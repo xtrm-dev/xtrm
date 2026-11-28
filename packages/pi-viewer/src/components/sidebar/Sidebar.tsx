@@ -8,7 +8,9 @@ import { plusLabel, type MenuAction } from "@/lib/menus"
 import { buildTree } from "@/lib/tree"
 import type { ViewerSession } from "@/shared/types"
 
-import { openMenuFromKeyboard, PlusAffordance, RowMenu } from "./RowMenu"
+import { openMenuFromKeyboard } from "./menu-keys"
+import { loadRowMenu, MenuRow, useRowMenuIdlePreload } from "./MenuRow"
+import { PlusAffordance } from "./PlusAffordance"
 import { SessionTree } from "./SessionTree"
 
 const STORAGE_KEY = "pi-viewer-sidebar"
@@ -67,6 +69,8 @@ export function Sidebar({
 
   // Menu actions that act inside the viewer. Copy writes the clipboard; collapse and expand fold every
   // session and window group. Create items are disabled until launch lands (P2).
+  useRowMenuIdlePreload()
+
   const onMenuAction = useCallback(
     (action: MenuAction) => {
       if (action.kind === "copy") void navigator.clipboard?.writeText(action.text).catch(() => undefined)
@@ -77,12 +81,19 @@ export function Sidebar({
   )
 
   return (
-    <aside aria-label="Sessions" data-testid="sidebar" className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
+    <aside
+      aria-label="Sessions"
+      data-testid="sidebar"
+      // The menu chunk also starts loading on the first pointer or focus inside the sidebar (MenuRow.tsx).
+      onPointerEnter={() => void loadRowMenu()}
+      onFocus={() => void loadRowMenu()}
+      className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
       <div className="flex h-11 shrink-0 items-center gap-1.5 px-2">
         <HalfSwitch />
         <IconButton data-testid="sidebar-collapse" tooltipSide="right" icon="sidebar" label="Collapse sidebar" shortcut={modShortcut("B")} aria-expanded onClick={onCollapse} />
       </div>
-      <RowMenu
+      <MenuRow
+        anchor="sessions-header"
         target={{ kind: "sessions" }}
         onAction={onMenuAction}
         trigger={

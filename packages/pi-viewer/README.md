@@ -78,7 +78,8 @@ Home, End, Enter, Space).
 Every sidebar row has a context menu: right-click, Shift+F10 or the ContextMenu key on a focused row, and a
 500 ms long press on a phone, where it opens as a bottom sheet. The menus are data (`src/lib/menus.ts`,
 unit-tested) rendered by one Base UI context menu (`src/components/sidebar/RowMenu.tsx`) in the console's
-menu anatomy. In P1 they carry copy items (session name, `session:index` target, pane id, worktree path or
+menu anatomy. That menu and Base UI are a lazy chunk (`MenuRow.tsx`): preloaded on idle, on the first pointer
+or focus in the sidebar, or on the first gesture, which is replayed at its anchor once the chunk lands. In P1 they carry copy items (session name, `session:index` target, pane id, worktree path or
 cwd, branch) and the Sessions header's Collapse all / Expand all; each row's create item is shown disabled
 with "coming with launch (P2)". The Sessions header has an always-visible `+`; session rows and multi-pane
 window rows show a `+` in the count slot on hover or focus (no layout shift); agent rows have none. Each `+`

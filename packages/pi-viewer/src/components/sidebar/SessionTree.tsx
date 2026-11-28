@@ -23,7 +23,9 @@ import {
   ROW_SELECTED,
   ROW_TWO_LINE,
 } from "./geometry"
-import { openMenuFromKeyboard, PlusAffordance, RowMenu } from "./RowMenu"
+import { openMenuFromKeyboard } from "./menu-keys"
+import { MenuRow } from "./MenuRow"
+import { PlusAffordance } from "./PlusAffordance"
 import { SidebarDot } from "./SidebarDot"
 
 const PROVIDER_LABEL = { pi: "Pi", claude: "Claude" } as const
@@ -269,7 +271,7 @@ export function SessionTree({
             )}
           </div>
         )
-        return <RowMenu key={row.key} target={target} trigger={element} onAction={onMenuAction} />
+        return <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
       })}
     </div>
   )

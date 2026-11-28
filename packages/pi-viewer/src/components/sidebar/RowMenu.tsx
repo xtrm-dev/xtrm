@@ -1,11 +1,13 @@
 import { ContextMenu } from "@base-ui/react/context-menu"
-import { Tooltip } from "radix-ui"
-import { cloneElement, useRef, type KeyboardEvent, type ReactElement, type TouchEvent } from "react"
+import { cloneElement, useRef, type ReactElement, type TouchEvent } from "react"
 
 import { menuFor, type MenuAction, type MenuEntry, type MenuItem, type MenuTarget } from "@/lib/menus"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
 
+// Loaded lazily (lead ruling 2026-11-28, XTRM-1160): this module and Base UI form their own chunk, imported by
+// MenuRow.tsx on idle, on the first pointer or focus in the sidebar, or on the first menu gesture.
+//
 // The console's menu anatomy (packages/xtrm-app/src/ui/menu.tsx OptionsMenu; design note XTRM-1078 §5.2):
 // popup min-w-48 rounded-lg bg-raised p-1 shadow-float, items h-8 rounded-md px-2, muted ink that turns
 // to ink on highlight, a 14px muted glyph, and a right-aligned faint detail. On a narrow screen the
@@ -14,22 +16,6 @@ const POPUP = "min-w-48 max-w-[min(22rem,calc(100vw-1rem))] rounded-lg bg-raised
 const ITEM =
   "flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-ink-muted outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[popup-open]:bg-hover"
 const DETAIL = "ml-auto max-w-52 truncate pl-4 text-xs text-ink-faint"
-
-/**
- * Shift+F10 and the ContextMenu key open the row's menu at its bottom-left (t3code contextMenuSource.ts).
- * Returns true when it handled the key.
- */
-export function openMenuFromKeyboard(event: KeyboardEvent<HTMLElement>): boolean {
-  if (!(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return false
-  event.preventDefault()
-  event.stopPropagation()
-  const target = event.currentTarget
-  const rect = target.getBoundingClientRect()
-  target.dispatchEvent(
-    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.bottom - 2, button: 2 }),
-  )
-  return true
-}
 
 function Item({ item, onAction }: { item: MenuItem; onAction: (action: MenuAction) => void }) {
   return (
@@ -106,41 +92,5 @@ export function RowMenu({
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
-  )
-}
-
-/**
- * The "+" affordance (design note §5.1, operator ruling 2026-11-28): a pointer affordance only, out of the
- * tab order, labelled for its tooltip. In P1 it is present but disabled; the label carries the reason.
- */
-export function PlusAffordance({ label, className }: { label: string; className?: string }) {
-  return (
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild>
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={label}
-          aria-disabled="true"
-          data-plus=""
-          onClick={(event) => {
-            event.stopPropagation()
-            event.preventDefault()
-          }}
-          onKeyDown={(event) => event.stopPropagation()}
-          className={cn(
-            "inline-flex size-5 shrink-0 cursor-default items-center justify-center rounded-[5px] text-ink-muted outline-none hover:bg-pressed hover:text-ink",
-            className,
-          )}
-        >
-          <Icon name="plus" size="xs" />
-        </button>
-      </Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Content side="right" sideOffset={6} className="z-50 rounded-md bg-raised px-2 py-1 text-xs text-ink shadow-float">
-          {label}
-        </Tooltip.Content>
-      </Tooltip.Portal>
-    </Tooltip.Root>
   )
 }

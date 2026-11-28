@@ -5,6 +5,10 @@
 // Read-only: it right-clicks, presses Shift+F10 and the ContextMenu key, long-presses on touch, and hovers.
 // The P1 menus hold only copy items, fold controls and disabled create items, so nothing it clicks can
 // change tmux. The gate never clicks an enabled item. Requires at least one session with a multi-pane window.
+//
+// The menu code is a lazy chunk (RowMenu-*.js). Each context holds that chunk back until its first gesture
+// is made, then releases it: the first right-click (1440), long press (390) and Shift+F10 (an extra pass)
+// must still open their menu once the chunk arrives.
 import { createRequire } from "node:module"
 import { mkdirSync } from "node:fs"
 
@@ -21,6 +25,21 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail ? ` -- ${detail}` : ""}`)
 }
 
+const CHUNK = /\/assets\/RowMenu-[^/]+\.js$/
+
+/** Holds the menu chunk until `release()`; `requested()` says whether the page asked for it yet. */
+async function holdChunk(ctx) {
+  let release
+  const gate = new Promise((resolve) => (release = resolve))
+  let asked = false
+  await ctx.route(CHUNK, async (route) => {
+    asked = true
+    await gate
+    await route.continue()
+  })
+  return { release: () => release(), requested: () => asked }
+}
+
 const browser = await chromium.launch()
 for (const [w, h] of [[1440, 900], [390, 844]]) {
   for (const theme of ["dark", "light"]) {
@@ -32,6 +51,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
       localStorage.removeItem("pi-viewer-sidebar")
       localStorage.removeItem("xtrm.console.layout.v1")
     }, theme)
+    const hold = await holdChunk(ctx)
     const p = await ctx.newPage()
     const errors = []
     p.on("console", (m) => (m.type() === "error" || m.type() === "warning") && errors.push(m.text()))
@@ -76,11 +96,18 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
         }
       }
 
-      // Right-click: the session menu, with its create item disabled and the reason shown.
+      // Right-click before the chunk is in: the gesture is kept and the menu opens once the chunk lands.
+      check(`${tag} the sidebar pointer has requested the menu chunk`, hold.requested())
       await session.click({ button: "right" })
+      await p.waitForTimeout(400)
       const sm = p.locator('[data-row-menu="session"]')
-      await sm.waitFor()
-      check(`${tag} right-click opens the session menu`, await sm.isVisible())
+      check(`${tag} no menu while the chunk is held`, (await sm.count()) === 0)
+      hold.release()
+      await sm.waitFor({ timeout: 5000 }).catch(() => undefined)
+      check(`${tag} the first right-click opens the session menu once the chunk arrives`, await sm.isVisible())
+      const anchor = await sm.boundingBox()
+      const sbox = await session.boundingBox()
+      check(`${tag} the replayed menu opens at the right-click point`, !!anchor && Math.abs(anchor.x - (sbox.x + sbox.width / 2)) <= 24 && anchor.y >= sbox.y && anchor.y <= sbox.y + sbox.height + 24, JSON.stringify([anchor, sbox]))
       const create = sm.locator('[data-menu-item="new-window"]')
       check(`${tag} New window disabled with the P2 reason`, (await create.getAttribute("data-disabled")) !== null && /coming with launch \(P2\)/.test(await create.innerText()))
       await shot("menu-session")
@@ -116,17 +143,23 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
       await shot("menu-sessions")
       await p.keyboard.press("Escape")
     } else {
-      // Phone: a 500 ms long press opens the agent row menu as a bottom sheet.
+      // Phone: a 500 ms long press opens the agent row menu as a bottom sheet. The chunk is held through the
+      // press and released while the finger is still down, so the row is replaced under the finger and the
+      // lift lands on the detached row: the menu must open and the sidebar overlay must stay.
       const box = await pane.boundingBox()
       const cdp = await ctx.newCDPSession(p)
       const pt = [{ x: box.x + 40, y: box.y + box.height / 2 }]
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pt })
       await p.waitForTimeout(750)
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
       const pm = p.locator('[data-row-menu="pane"]')
-      await pm.waitFor({ timeout: 3000 }).catch(() => undefined)
+      check(`${tag} no menu while the chunk is held`, (await pm.count()) === 0)
+      hold.release()
+      await pm.waitFor({ timeout: 5000 }).catch(() => undefined)
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await p.waitForTimeout(400)
       const visible = await pm.isVisible()
-      check(`${tag} long press opens the agent row menu`, visible)
+      check(`${tag} the first long press opens the agent row menu once the chunk arrives`, visible)
+      check(`${tag} the sidebar overlay stays open after the lift`, await p.locator('[role="treeitem"]').first().isVisible())
       if (visible) {
         const r = await pm.boundingBox()
         check(`${tag} the menu is a bottom sheet`, Math.abs(r.y + r.height - h) <= 2 && r.width >= w - 2, JSON.stringify(r))
@@ -140,6 +173,38 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     await ctx.close()
   }
 }
+// Shift+F10 as the very first gesture, with the chunk held until after the key press.
+{
+  const tag = "1440-dark keyboard-first"
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+  await ctx.addInitScript(() => localStorage.setItem("pi-viewer-theme", "dark"))
+  const hold = await holdChunk(ctx)
+  const p = await ctx.newPage()
+  const errors = []
+  p.on("pageerror", (e) => errors.push(String(e)))
+  await p.goto(URL)
+  await p.waitForSelector('[role="treeitem"]')
+  const pane = p.locator('[role="treeitem"][data-key^="p:"]').first()
+  const key = await pane.getAttribute("data-key")
+  await pane.focus()
+  await p.keyboard.press("Shift+F10")
+  await p.waitForTimeout(400)
+  const pm = p.locator('[data-row-menu="pane"]')
+  check(`${tag}: no menu while the chunk is held`, (await pm.count()) === 0)
+  hold.release()
+  await pm.waitFor({ timeout: 5000 }).catch(() => undefined)
+  check(`${tag}: the first Shift+F10 opens the agent row menu once the chunk arrives`, await pm.isVisible())
+  const r = await pm.boundingBox()
+  const b = await pane.boundingBox()
+  check(`${tag}: the menu opens at the row's bottom-left`, !!r && Math.abs(r.x - (b.x + 12)) <= 16 && Math.abs(r.y - (b.y + b.height)) <= 16, JSON.stringify([r, b]))
+  await p.keyboard.press("Escape")
+  await p.waitForTimeout(200)
+  const focused = await p.evaluate(() => document.activeElement?.getAttribute("data-key") ?? document.activeElement?.tagName)
+  check(`${tag}: focus returns to the agent row after Escape`, focused === key, String(focused))
+  check(`${tag}: no page errors`, errors.length === 0, JSON.stringify(errors))
+  await ctx.close()
+}
+
 await browser.close()
 console.log(failures ? `${failures} check(s) failed` : "all checks passed")
 process.exit(failures ? 1 : 0)
