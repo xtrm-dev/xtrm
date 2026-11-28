@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { statSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { gzip } from "node:zlib"
 import { promisify } from "node:util"
@@ -19,7 +20,10 @@ import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
 import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
-import { tmuxArgs } from "./tmux.ts"
+import { audit } from "./audit.ts"
+import { auditArgv, launchPlan, readOutcome } from "./launch.ts"
+import { isIssueRef, isProjectId, issueByRef, issues, mainRootOf, projects, topology } from "./pickers.ts"
+import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
@@ -656,7 +660,114 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     return true
   }
 
+  // The draft's pickers (XTRM-1163, design note §6): reads, so no requireWrite and no audit line.
+  if (url.pathname === "/api/topology" && method === "GET") {
+    const cwds = (await currentDiscovery()).sessions.flatMap((session) => session.agents.map((agent) => agent.worktree || agent.cwd))
+    await sendJson(req, res, 200, await topology(cwds))
+    return true
+  }
+  // The repository a path belongs to (design note §5.3: the Repo picker's "Other path…" and the issue
+  // picker's project both need the main checkout, not a worktree or a subdirectory).
+  if (url.pathname === "/api/repo" && method === "GET") {
+    const path = url.searchParams.get("path") ?? ""
+    if (!path.startsWith("/") || path.length > 4096 || /[\u0000-\u001f\u007f]/.test(path)) throw new ApiError(400, "path must be an absolute path")
+    if (!isDir(path)) throw new ApiError(404, `${path} is not a directory`)
+    const root = await mainRootOf(path)
+    if (!root) throw new ApiError(404, `${path} is not inside a git repository`)
+    await sendJson(req, res, 200, { root })
+    return true
+  }
+  if (url.pathname === "/api/projects" && method === "GET") {
+    await sendJson(req, res, 200, { projects: await readSource(projects) })
+    return true
+  }
+  if (url.pathname === "/api/issues" && method === "GET") {
+    const ref = url.searchParams.get("ref")
+    if (ref !== null) {
+      if (!isIssueRef(ref)) throw new ApiError(400, "invalid issue key")
+      await sendJson(req, res, 200, { issue: await readSource(() => issueByRef(ref.toUpperCase()), 404) })
+      return true
+    }
+    const project = url.searchParams.get("project") ?? ""
+    if (!isProjectId(project)) throw new ApiError(400, "invalid project id")
+    await sendJson(req, res, 200, { issues: await readSource(() => issues(project)) })
+    return true
+  }
+
+  // A launch starts `xt <runtime>` for a New session (XTRM-1163, design note §3.2, §3.4, §6). It is a
+  // write: same-origin JSON only, one audit line per attempt that reached xt.
+  if (url.pathname === "/api/launch" && method === "POST") {
+    requireWrite(req)
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      throw new ApiError(400, "invalid JSON body")
+    }
+    // The git probe is async; it runs once for the requested cwd, before the pure planner reads it.
+    const cwd = typeof (body as { cwd?: unknown } | null)?.cwd === "string" ? ((body as { cwd: string }).cwd) : ""
+    const root = cwd.startsWith("/") && isDir(cwd) ? await mainRootOf(cwd) : null
+    const plan = launchPlan(body, { isDir, repoRoot: (path) => (path === cwd ? root : null), socket: TMUX_SOCKET, env: process.env })
+    if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    const started = Date.now()
+    const { stdout, stderr, exit } = await runLaunch(plan.argv, plan.request.cwd, plan.env)
+    const outcome = readOutcome(stdout, stderr, exit)
+    await audit({
+      at: new Date(started).toISOString(),
+      route: "/api/launch",
+      argv: auditArgv(plan.argv),
+      cwd: plan.request.cwd,
+      paneId: outcome.paneId,
+      outcome: { status: outcome.status, reason_code: outcome.reason_code, summary: outcome.summary, exit: outcome.exit },
+      ms: Date.now() - started,
+    })
+    if (outcome.status === "ok") void refreshDiscovery().catch(() => undefined)
+    await sendJson(req, res, 200, { ...outcome, argv: plan.argv })
+    return true
+  }
+
   throw new ApiError(404, "unknown api route")
+}
+
+function isDir(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** A picker source failure is a 502 with the CLI's own message, not a 500. */
+async function readSource<T>(load: () => Promise<T>, missing = 502): Promise<T> {
+  try {
+    return await load()
+  } catch (error) {
+    throw new ApiError(missing, error instanceof Error ? error.message.split("\n")[0]!.slice(0, 300) : "source failed")
+  }
+}
+
+type LaunchRunner = (argv: string[], cwd: string, env: Record<string, string>) => Promise<{ stdout: string; stderr: string; exit: number | null }>
+
+/** xt takes seconds to create a worktree and a session; two minutes is the console host's own limit. */
+/** The only program the launch route runs; request data only ever becomes xt's arguments (argv, no shell). */
+const LAUNCHER = "xt"
+
+const defaultLaunch: LaunchRunner = (argv, cwd, env) =>
+  new Promise((resolve) => {
+    if (argv[0] !== LAUNCHER) {
+      resolve({ stdout: "", stderr: `✗ refused: the launch argv must start with ${LAUNCHER}`, exit: -1 })
+      return
+    }
+    execFile(LAUNCHER, argv.slice(1), { cwd, env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+      const code = error && typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : error ? -1 : 0
+      resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? (error instanceof Error ? error.message : "")), exit: code })
+    })
+  })
+
+let runLaunch: LaunchRunner = defaultLaunch
+/** Tests record the argv and env instead of starting xt; `null` restores the real runner. */
+export function overrideLaunchRunner(next: LaunchRunner | null): void {
+  runLaunch = next ?? defaultLaunch
 }
 
 export async function handleApi(req: IncomingMessage, res: ServerResponse): Promise<boolean> {

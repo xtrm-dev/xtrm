@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Connect, Plugin } from "vite"
 
 import { handleApi, INTERNAL_ERROR } from "./api.ts"
+import { TMUX_SOCKET } from "./tmux.ts"
 
 function attach(middlewares: Connect.Server): void {
   middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
@@ -24,12 +25,16 @@ function attach(middlewares: Connect.Server): void {
 
 /** Serves the read-only tmux/pi API in both dev and preview. No other process is touched. */
 export function piViewerApi(): Plugin {
+  // One line at start: which tmux server every call names (XTRM-1162 item 2).
+  const announce = () => console.info(`[pi-viewer] tmux socket: ${TMUX_SOCKET}${process.env.PI_VIEWER_TMUX_SOCKET?.trim() ? " (PI_VIEWER_TMUX_SOCKET)" : " (default)"}`)
   return {
     name: "pi-viewer-api",
     configureServer(server) {
+      announce()
       attach(server.middlewares)
     },
     configurePreviewServer(server) {
+      announce()
       attach(server.middlewares)
     },
   }

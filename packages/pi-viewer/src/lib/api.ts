@@ -109,3 +109,50 @@ export async function stopAgent(paneId: string): Promise<void> {
     body: JSON.stringify({ paneId }),
   })
 }
+
+// --- The new-thread draft (XTRM-1163; design note XTRM-1078 §6) ---------------------------------------
+
+export interface TopologyPayload {
+  windows: { session: string; index: number; name: string; id: string; panes: number }[]
+  roles: { name: string; description: string; category: string; model: string | null }[]
+  repos: string[]
+  errors: string[]
+}
+
+export function fetchTopology(): Promise<TopologyPayload> {
+  return request<TopologyPayload>("/api/topology")
+}
+
+/** The main checkout of the repository a path belongs to; rejects when the path is not in a git repo. */
+export function fetchRepo(path: string): Promise<{ root: string }> {
+  return request(`/api/repo?path=${encodeURIComponent(path)}`)
+}
+
+export function fetchProjects(): Promise<{ projects: import("@/lib/issue-search").IssueProject[] }> {
+  return request("/api/projects")
+}
+
+export function fetchIssues(project: string): Promise<{ issues: import("@/lib/issue-search").IssueRow[] }> {
+  return request(`/api/issues?project=${encodeURIComponent(project)}`)
+}
+
+export function fetchIssue(ref: string): Promise<{ issue: import("@/lib/issue-search").IssueRow }> {
+  return request(`/api/issues?ref=${encodeURIComponent(ref)}`)
+}
+
+/** The route's answer: the outcome (server/launch.ts LaunchOutcome) plus the argv it ran. */
+export interface LaunchAnswer {
+  status: "ok" | "failed"
+  reason_code: string | null
+  summary: string
+  session: string | null
+  paneId: string | null
+  worktree: string | null
+  branch: string | null
+  exit: number | null
+  argv: string[]
+}
+
+export function launchThread(body: import("@/shared/launch").LaunchRequest): Promise<LaunchAnswer> {
+  return request<LaunchAnswer>("/api/launch", { method: "POST", body: JSON.stringify(body) })
+}

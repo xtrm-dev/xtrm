@@ -1,6 +1,6 @@
 import { cloneElement, lazy, Suspense, useEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactElement, type TouchEvent } from "react"
 
-import type { MenuAction, MenuTarget } from "@/lib/menus"
+import { LONG_PRESS_MS, type MenuAction, type MenuTarget } from "@/lib/menus"
 
 // The row menus load lazily (lead ruling 2026-11-28, XTRM-1160; design note XTRM-1078 §5.2 and §8).
 // RowMenu.tsx and Base UI form their own chunk, so the cold load keeps the app chunk at its old size.
@@ -15,14 +15,49 @@ let loaded: RowMenuModule | null = null
 let loading: Promise<RowMenuModule> | null = null
 const listeners = new Set<() => void>()
 
-/** Starts the chunk import once; every later call returns the same promise. */
+const failureListeners = new Set<(message: string) => void>()
+/** The row whose focus the swap must keep (XTRM-1162 item 4), read just before every row remounts. */
+let focusedAtSwap: string | null = null
+
+/**
+ * Starts the chunk import once; every later call returns the same promise. A rejected import is forgotten,
+ * so the next pointer, focus or gesture tries again; when a gesture was waiting for it, the failure is
+ * signalled (XTRM-1162 item 3).
+ */
+/** The chunk URL a failed import named, and how many retries ran: the browser caches a failed import per URL. */
+let failedUrl: string | null = null
+let retries = 0
+
+function importRowMenu(): Promise<RowMenuModule> {
+  if (!failedUrl) return import("./RowMenu")
+  retries += 1
+  // A fresh URL for the same chunk; its own imports resolve to the modules already loaded.
+  return import(/* @vite-ignore */ `${failedUrl}${failedUrl.includes("?") ? "&" : "?"}retry=${retries}`) as Promise<RowMenuModule>
+}
+
 export function loadRowMenu(): Promise<RowMenuModule> {
-  loading ??= import("./RowMenu").then((module) => {
-    loaded = module
-    for (const listener of listeners) listener()
-    return module
-  })
+  loading ??= importRowMenu().then(
+    (module) => {
+      focusedAtSwap = document.activeElement?.closest("[data-menu-anchor]")?.getAttribute("data-menu-anchor") ?? null
+      loaded = module
+      for (const listener of listeners) listener()
+      return module
+    },
+    (error: unknown) => {
+      loading = null
+      failedUrl ??= /(https?:\/\/[^\s'"]+?\.(?:js|tsx?))(?:\?[^\s'"]*)?/.exec(String(error instanceof Error ? error.message : error))?.[1] ?? null
+      console.warn("[pi-viewer] row menu failed to load; the next gesture retries", error)
+      if (pending) for (const listener of failureListeners) listener("The menu could not load. Try again.")
+      throw error
+    },
+  )
   return loading
+}
+
+/** Calls `listener` when a waiting gesture's chunk failed to load. Returns the unsubscribe. */
+export function onRowMenuFailure(listener: (message: string) => void): () => void {
+  failureListeners.add(listener)
+  return () => failureListeners.delete(listener)
 }
 
 function subscribe(listener: () => void) {
@@ -36,10 +71,10 @@ const useRowMenuReady = () => useSyncExternalStore(subscribe, () => loaded !== n
 export function useRowMenuIdlePreload() {
   useEffect(() => {
     if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(() => void loadRowMenu())
+      const id = window.requestIdleCallback(() => void loadRowMenu().catch(() => undefined))
       return () => window.cancelIdleCallback(id)
     }
-    const id = window.setTimeout(() => void loadRowMenu(), 1500)
+    const id = window.setTimeout(() => void loadRowMenu().catch(() => undefined), 1500)
     return () => window.clearTimeout(id)
   }, [])
 }
@@ -61,9 +96,19 @@ function replay(anchor: string) {
   element?.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 }))
 }
 
-/** Mounts with the loaded menu (after its effects) and replays a gesture recorded before the chunk. */
+/**
+ * Mounts with the loaded menu (after its effects). It replays a gesture recorded before the chunk, and puts
+ * focus back on a row that held it when the swap remounted every row (XTRM-1162 item 4).
+ */
 function Replay({ anchor }: { anchor: string }) {
-  useEffect(() => replay(anchor), [anchor])
+  useEffect(() => {
+    if (focusedAtSwap === anchor) {
+      focusedAtSwap = null
+      const element = document.querySelector<HTMLElement>(`[data-menu-anchor="${CSS.escape(anchor)}"]`)
+      if (element && (document.activeElement === document.body || document.activeElement === null)) element.focus({ preventScroll: true })
+    }
+    replay(anchor)
+  }, [anchor])
   return null
 }
 
@@ -71,10 +116,9 @@ function Replay({ anchor }: { anchor: string }) {
 function record(anchor: string, x: number, y: number, focused: boolean) {
   pending = { anchor, x, y, focused }
   if (loaded) replay(anchor)
-  else void loadRowMenu()
+  else void loadRowMenu().catch(() => undefined)
 }
 
-const LONG_PRESS_MS = 500
 const MOVE_SLOP = 10
 
 type RowProps = {

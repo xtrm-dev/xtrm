@@ -26,3 +26,9 @@ test("a row from an older format without the two fields still parses", () => {
   assert.equal(panes[0]!.worktree, null)
   assert.equal(panes[0]!.branch, null)
 })
+
+test("no tmux output: the message names the socket that was asked (XTRM-1162 item 2)", () => {
+  const { panes, error } = parseTmuxPanes(null, "/tmp/pv/s.sock")
+  assert.deepEqual(panes, [])
+  assert.match(error ?? "", /tmux is not running on \/tmp\/pv\/s\.sock/)
+})
