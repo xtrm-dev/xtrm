@@ -54,12 +54,17 @@ export function parsePanes(text: string): TmuxPane[] {
 
 const PANE = /^%\d+$/
 const WINDOW = /^@\d+$/
-/** A tmux session name: tmux itself refuses ":" and "." in one. */
-const SESSION = /^[^\u0000-\u001f\u007f:.]{1,128}$/
-const NAME = /^[^\u0000-\u001f\u007f]{1,128}$/
+/**
+ * A tmux session or window name. tmux itself refuses ":" and "." in a session name. A leading "=", "+", "%",
+ * "@" or "$" would make a tmux target an exact-match prefix, an offset or an id ("$7" is session id 7), and a
+ * leading "-" would read as a flag, so those are refused as #530 refuses them for a launch (#531 review).
+ */
+const SESSION = /^[^\u0000-\u001f\u007f:.=+%@$-][^\u0000-\u001f\u007f:.]{0,127}$/
+const NAME = /^[^\u0000-\u001f\u007f=+%@$-][^\u0000-\u001f\u007f]{0,127}$/
 
-const sessionName = (value: unknown): value is string => typeof value === "string" && SESSION.test(value) && !value.startsWith("-")
-const windowName = (value: unknown): value is string => typeof value === "string" && NAME.test(value) && !value.startsWith("-")
+const validWindowName = (value: string) => NAME.test(value)
+export const sessionName = (value: unknown): value is string => typeof value === "string" && SESSION.test(value)
+const windowName = (value: unknown): value is string => typeof value === "string" && NAME.test(value)
 
 /** A move body, or why it is invalid. Only the keys of each shape are accepted. */
 export function parseMove(body: unknown): MoveRequest | string {
@@ -81,7 +86,7 @@ export function parseMove(body: unknown): MoveRequest | string {
     target = { kind: "window", windowId: t.windowId }
   } else if (t.kind === "new-window" && pane) {
     if (!only(["session", "name"]) || !sessionName(t.session)) return "to.session must be a tmux session name"
-    if (t.name !== undefined && !windowName(t.name)) return "to.name must be one line and must not start with \"-\""
+    if (t.name !== undefined && !windowName(t.name)) return "to.name must be one line and must not start with - = + % @ or $"
     target = t.name === undefined ? { kind: "new-window", session: t.session } : { kind: "new-window", session: t.session, name: t.name }
   } else if (t.kind === "session" && !pane) {
     if (!only(["session"]) || !sessionName(t.session)) return "to.session must be a tmux session name"
@@ -96,9 +101,16 @@ export function parseMove(body: unknown): MoveRequest | string {
   return pane ? { paneId: b.paneId as string, to: target } : { windowId: b.windowId as string, to: target }
 }
 
+/**
+ * One argument of a tmux call. A string is passed as it is. A reference is filled in by runMove from the ids
+ * that this request's own new-session printed: `{ newSession: "target" }` is "$N:" and `{ newSession:
+ * "placeholder" }` is "$N:@M". A typed field, so no user-supplied name can be mistaken for one (#531 review).
+ */
+export type MoveArg = string | { newSession: "target" | "placeholder" }
+
 /** One tmux call, without -S (the runner adds it). `capture` names the value its stdout provides. */
 export interface MoveStep {
-  args: string[]
+  args: MoveArg[]
   capture?: "new-session"
 }
 
@@ -108,10 +120,6 @@ export type MovePlan =
 
 const fail = (code: number, reason: string): MovePlan => ({ ok: false, code, reason })
 
-/** The placeholder a step after `new-session` uses for the new session's id and its placeholder window. */
-export const NEW_SESSION = "{new-session}"
-export const NEW_SESSION_WINDOW = "{new-session-window}"
-
 function newSessionStep(name?: string): MoveStep {
   // A placeholder window holds the session open until the moved pane or window arrives; it is removed after.
   const args = ["new-session", "-d", "-P", "-F", "#{session_id}\t#{window_id}"]
@@ -119,7 +127,7 @@ function newSessionStep(name?: string): MoveStep {
   args.push("sleep", "600")
   return { args, capture: "new-session" }
 }
-const dropPlaceholder: MoveStep = { args: ["kill-window", "-t", NEW_SESSION_WINDOW] }
+const dropPlaceholder: MoveStep = { args: ["kill-window", "-t", { newSession: "placeholder" }] }
 
 /**
  * Validates a move against tmux as it is now and builds its steps and its undo. `agents` is the set of
@@ -130,6 +138,8 @@ export function movePlan(body: unknown, state: { panes: readonly TmuxPane[]; age
   if (typeof request === "string") return fail(400, request)
   const { panes } = state
   const sessions = new Set(panes.map((p) => p.session))
+  // An existing session is targeted by its $id from this fresh read, never by its name (#531 review).
+  const sessionId = (name: string) => panes.find((p) => p.session === name)?.sessionId ?? null
   const windowsIn = (session: string) => new Set(panes.filter((p) => p.session === session).map((p) => p.windowId)).size
   const to = request.to
 
@@ -144,15 +154,16 @@ export function movePlan(body: unknown, state: { panes: readonly TmuxPane[]; age
       if (target.windowId === pane.windowId) return fail(409, "the pane is already in that window")
       steps.push({ args: ["join-pane", "-d", "-s", pane.paneId, "-t", to.windowId] }, { args: ["select-layout", "-t", to.windowId, "tiled"] })
     } else if (to.kind === "new-window") {
-      if (!sessions.has(to.session)) return fail(409, `session ${to.session} is gone; choose another place`)
+      const id = sessionId(to.session)
+      if (!id) return fail(409, `session ${to.session} is gone; choose another place`)
       if (alone && to.session === pane.session) return fail(409, "the pane already has a window of its own in that session")
-      const args = ["break-pane", "-d", "-s", pane.paneId, "-t", `=${to.session}:`]
+      const args: MoveArg[] = ["break-pane", "-d", "-s", pane.paneId, "-t", `${id}:`]
       if (to.name) args.push("-n", to.name)
       steps.push({ args })
     } else {
       if (to.kind !== "new-session") return fail(400, "a pane moves to a window, a new window or a new session")
       if (to.name && sessions.has(to.name)) return fail(409, `a session named ${to.name} already exists`)
-      steps.push(newSessionStep(to.name), { args: ["break-pane", "-d", "-s", pane.paneId, "-t", `${NEW_SESSION}:`] }, dropPlaceholder)
+      steps.push(newSessionStep(to.name), { args: ["break-pane", "-d", "-s", pane.paneId, "-t", { newSession: "target" }] }, dropPlaceholder)
     }
     // The undo puts the pane back where it is now: into its window when that window keeps other panes; else
     // into a window of its own in its session, named as before; else, when the session ends with it, into a
@@ -160,8 +171,10 @@ export function movePlan(body: unknown, state: { panes: readonly TmuxPane[]; age
     const undoTo: MoveTo = !alone
       ? { kind: "window", windowId: pane.windowId }
       : windowsIn(pane.session) > 1 || (to.kind === "new-window" && to.session === pane.session)
-        ? { kind: "new-window", session: pane.session, ...(pane.windowName ? { name: pane.windowName } : {}) }
-        : { kind: "new-session", name: pane.session }
+        ? { kind: "new-window", session: pane.session, ...(pane.windowName && validWindowName(pane.windowName) ? { name: pane.windowName } : {}) }
+        : sessionName(pane.session)
+          ? { kind: "new-session", name: pane.session }
+          : { kind: "new-session" }
     return { ok: true, request, steps, undo: { paneId: pane.paneId, to: undoTo }, source: { session: pane.session, windowId: pane.windowId } }
   }
 
@@ -170,15 +183,21 @@ export function movePlan(body: unknown, state: { panes: readonly TmuxPane[]; age
   if (!panes.some((p) => p.windowId === request.windowId && state.agents.has(p.paneId))) return fail(404, "the window holds no pi or claude agent")
   const steps: MoveStep[] = []
   if (to.kind === "session") {
-    if (!sessions.has(to.session)) return fail(409, `session ${to.session} is gone; choose another place`)
+    const id = sessionId(to.session)
+    if (!id) return fail(409, `session ${to.session} is gone; choose another place`)
     if (to.session === window.session) return fail(409, "the window is already in that session")
-    steps.push({ args: ["move-window", "-d", "-s", window.windowId, "-t", `=${to.session}:`] })
+    steps.push({ args: ["move-window", "-d", "-s", window.windowId, "-t", `${id}:`] })
   } else {
     if (to.kind !== "new-session") return fail(400, "a window moves to a session or a new session")
     if (to.name && sessions.has(to.name)) return fail(409, `a session named ${to.name} already exists`)
-    steps.push(newSessionStep(to.name), { args: ["move-window", "-d", "-s", window.windowId, "-t", `${NEW_SESSION}:`] }, dropPlaceholder)
+    steps.push(newSessionStep(to.name), { args: ["move-window", "-d", "-s", window.windowId, "-t", { newSession: "target" }] }, dropPlaceholder)
   }
-  const undoTo: MoveTo = windowsIn(window.session) > 1 ? { kind: "session", session: window.session } : { kind: "new-session", name: window.session }
+  const undoTo: MoveTo =
+    windowsIn(window.session) > 1
+      ? { kind: "session", session: window.session }
+      : sessionName(window.session)
+        ? { kind: "new-session", name: window.session }
+        : { kind: "new-session" }
   return { ok: true, request, steps, undo: { windowId: window.windowId, to: undoTo }, source: { session: window.session, windowId: window.windowId } }
 }
 
@@ -186,30 +205,36 @@ export function movePlan(body: unknown, state: { panes: readonly TmuxPane[]; age
 export type TmuxRun = (args: string[]) => Promise<string>
 
 /**
- * Runs the steps in order. A step that exits non-zero is recorded, not trusted: the route reads where the
- * pane or window ended up and decides from that. A new session that never received its pane or window is
- * removed again (by id, on the viewer's own server).
+ * Runs the steps in order and stops at the first step that exits non-zero: a later step never runs on a state
+ * the failed one may not have made (#531 review). A non-zero exit is recorded, not trusted: tmux.conf hooks
+ * can make a command fail after it did its work (CORE-2826 saw it for split-window), so the route reads where
+ * the pane or window landed and decides from that.
+ *
+ * When this request created a session and a step failed, the runner reads that session again and removes
+ * only what is provably its own leftover: the whole session when it holds nothing but the placeholder, else
+ * only the placeholder window. It never removes a session that holds the moved pane or window, and when the
+ * read fails it removes nothing.
  */
 export async function runMove(steps: readonly MoveStep[], run: TmuxRun): Promise<{ argv: string[][]; errors: string[] }> {
   const argv: string[][] = []
   const errors: string[] = []
   let session: string | null = null
   let placeholder: string | null = null
+  let failed = false
   for (const step of steps) {
-    const args = step.args.map((arg) =>
-      // The placeholder is addressed inside the new session by ids only ($N:@M), never by a name (lead ruling
-      // on XTRM-1166): a name could match a session or window this request did not create.
-      arg === NEW_SESSION_WINDOW
-        ? session && placeholder
-          ? `${session}:${placeholder}`
-          : arg
-        : arg.startsWith(NEW_SESSION) && session
-          ? session + arg.slice(NEW_SESSION.length)
-          : arg,
-    )
-    if (args.some((arg) => arg.includes("{new-session"))) {
-      errors.push(`skipped ${args[0]}: the new session was not created`)
-      continue
+    const args: string[] = []
+    for (const arg of step.args) {
+      if (typeof arg === "string") args.push(arg)
+      else if (session && (arg.newSession === "target" || placeholder)) args.push(arg.newSession === "target" ? `${session}:` : `${session}:${placeholder}`)
+      else {
+        args.length = 0
+        break
+      }
+    }
+    if (!args.length) {
+      errors.push(`skipped ${String(step.args[0])}: the new session's ids are unknown`)
+      failed = true
+      break
     }
     argv.push(args)
     try {
@@ -221,15 +246,28 @@ export async function runMove(steps: readonly MoveStep[], run: TmuxRun): Promise
       }
     } catch (error) {
       errors.push(`${args[0]}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`)
-      // The pane or window never reached the new session: remove it rather than leave an empty session. Only a
-      // session this request created is removed, and only by the $id new-session printed.
-      if (session && args[0] !== "kill-window" && args[0] !== "kill-session") {
-        argv.push(["kill-session", "-t", session])
-        await run(["kill-session", "-t", session]).catch(() => undefined)
-        session = null
-        placeholder = null
-        break
-      }
+      failed = true
+      break
+    }
+  }
+  if (failed && session) {
+    let inSession: TmuxPane[]
+    try {
+      inSession = parsePanes(await run(["list-panes", "-a", "-F", PANE_FORMAT])).filter((p) => p.sessionId === session)
+    } catch (error) {
+      errors.push(`left ${session} as it is: it could not be read again (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`)
+      return { argv, errors }
+    }
+    const moved = inSession.filter((p) => p.windowId !== placeholder)
+    const cleanup =
+      inSession.length && !moved.length
+        ? ["kill-session", "-t", session]
+        : moved.length && placeholder && inSession.some((p) => p.windowId === placeholder)
+          ? ["kill-window", "-t", `${session}:${placeholder}`]
+          : null
+    if (cleanup) {
+      argv.push(cleanup)
+      await run(cleanup).catch((error: unknown) => errors.push(`${cleanup[0]}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`))
     }
   }
   return { argv, errors }

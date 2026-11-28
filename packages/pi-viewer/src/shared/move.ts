@@ -23,4 +23,6 @@ export interface MoveAnswer {
   window: number
   windowName: string
   undo: MoveRequest
+  /** tmux messages from steps that exited non-zero although the move landed (a tmux.conf hook). */
+  warnings?: string[]
 }

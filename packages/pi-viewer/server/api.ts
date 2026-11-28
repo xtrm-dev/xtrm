@@ -758,9 +758,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const request: MoveRequest = plan.request
     const moved = "paneId" in request ? after.find((p) => p.paneId === request.paneId) : after.find((p) => p.windowId === request.windowId)
     const ok = landed(request, moved, plan.source)
-    const summary = ok
-      ? `moved to ${moved!.session} › ${moved!.windowName || `window ${moved!.windowIndex}`}`
-      : `the move did not land${errors.length ? `: ${errors.join("; ")}` : ""}`.slice(0, 240)
+    // Landed despite a non-zero exit (a tmux.conf hook): a success, with tmux's message kept as a warning.
+    const summary = (
+      ok
+        ? `moved to ${moved!.session} › ${moved!.windowName || `window ${moved!.windowIndex}`}${errors.length ? ` (tmux reported: ${errors.join("; ")})` : ""}`
+        : `the move did not land${errors.length ? `: ${errors.join("; ")}` : ""}`
+    ).slice(0, 240)
     await audit({
       at: new Date(started).toISOString(),
       route: "/api/move",
@@ -782,6 +785,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       window: moved!.windowIndex,
       windowName: moved!.windowName,
       undo: plan.undo,
+      ...(errors.length ? { warnings: errors.map((e) => e.slice(0, 240)) } : {}),
     })
     return true
   }

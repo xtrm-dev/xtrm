@@ -237,6 +237,13 @@ Pane row ▸ **Close thread…** opens a console `DialogFrame` (`packages/xtrm-a
   - otherwise, when its session ended with it, a new session with the old session name.
   A window moves back to its session, or to a new session with the old name when that session ended.
 - **Destinations.** The Move submenus list tmux's own windows from `/api/topology`, the source the Placement picker uses, so windows without an agent are destinations too. A window without an agent is not offered as a window to move (Session ▸ Move window here), because the route moves only windows that hold an agent.
+- **#531 review fixes (XTRM-1169).**
+  - A failed step stops the move, and no later step runs.
+  - When this request created a session and a step failed, the runner reads that session again by `$N`. If the session holds nothing but the placeholder, the runner removes the session. If the moved pane or window is in it, the runner removes only the placeholder (`$N:@M`). **It never removes a session that holds the moved pane or window.** If the read itself fails, it removes nothing.
+  - A move that landed despite a non-zero exit is a success; tmux's message is returned as `warnings` and kept in the audit summary.
+  - An existing destination session is targeted by its `$id` from the fresh read, never by its name.
+  - Session and window names refuse a leading `=`, `+`, `%`, `@`, `$` or `-`, as #530 does for a launch. An undo never carries such a name; the session is then recreated unnamed.
+  - The new session's references are typed fields in the step, not string sentinels, so no user-supplied name can be read as one.
 - **After a move,** the route reads where the pane or window really is. Hooks in the operator's `tmux.conf` can make tmux exit non-zero after a command that did run. A move that did not land is a 502. The route then waits for a fresh discovery before it answers, so the next menu is built from the new state.
 
 - Moves are reversible, so there is no confirmation. A toast reads "Moved worker-a3 to xx › workers · Undo" (5 s, `mod+z` while it shows).

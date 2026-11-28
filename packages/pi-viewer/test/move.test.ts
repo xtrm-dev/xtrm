@@ -78,37 +78,6 @@ test("a pane that is its session's last: the undo recreates the session by name"
   assert.deepEqual(p.undo, { paneId: "%5", to: { kind: "new-session", name: "yy" } })
 })
 
-test("a pane to a new window (break-pane, exact session target, optional name)", () => {
-  const p = plan({ paneId: "%2", to: { kind: "new-window", session: "yy", name: "w2" } })
-  assert.ok(p.ok)
-  assert.deepEqual(p.steps.map((s) => s.args), [["break-pane", "-d", "-s", "%2", "-t", "=yy:", "-n", "w2"]])
-  assert.deepEqual(p.undo, { paneId: "%2", to: { kind: "window", windowId: "@1" } })
-})
-
-test("a pane or window to a new session: a placeholder window holds it, then is removed", () => {
-  const p = plan({ paneId: "%2", to: { kind: "new-session", name: "fresh" } })
-  assert.ok(p.ok)
-  assert.deepEqual(p.steps.map((s) => s.args), [
-    ["new-session", "-d", "-P", "-F", "#{session_id}\t#{window_id}", "-s", "fresh", "sleep", "600"],
-    ["break-pane", "-d", "-s", "%2", "-t", "{new-session}:"],
-    ["kill-window", "-t", "{new-session-window}"],
-  ])
-  const w = plan({ windowId: "@2", to: { kind: "new-session" } })
-  assert.ok(w.ok)
-  assert.deepEqual(w.steps[1]!.args, ["move-window", "-d", "-s", "@2", "-t", "{new-session}:"])
-  assert.deepEqual(w.undo, { windowId: "@2", to: { kind: "session", session: "xx" } })
-})
-
-test("a window to another session (move-window); the undo moves it back, or recreates a session that ended", () => {
-  const p = plan({ windowId: "@2", to: { kind: "session", session: "yy" } })
-  assert.ok(p.ok)
-  assert.deepEqual(p.steps.map((s) => s.args), [["move-window", "-d", "-s", "@2", "-t", "=yy:"]])
-  assert.deepEqual(p.undo, { windowId: "@2", to: { kind: "session", session: "xx" } })
-  const last = plan({ windowId: "@5", to: { kind: "session", session: "xx" } })
-  assert.ok(last.ok)
-  assert.deepEqual(last.undo, { windowId: "@5", to: { kind: "new-session", name: "yy" } })
-})
-
 test("stale, foreign and no-op targets are refused", () => {
   const cases: [unknown, number, RegExp][] = [
     [{ paneId: "%9", to: { kind: "new-session" } }, 404, /not a pi or claude agent/],
@@ -131,49 +100,154 @@ test("stale, foreign and no-op targets are refused", () => {
   assert.equal(notAgent.code, 404)
 })
 
-test("runMove fills the new session's ids into later steps and removes a session that never got its pane", async () => {
+test("a pane to a new window: break-pane targets the session by its $id, never its name", () => {
+  const p = plan({ paneId: "%2", to: { kind: "new-window", session: "yy", name: "w2" } })
+  assert.ok(p.ok)
+  assert.deepEqual(p.steps.map((s) => s.args), [["break-pane", "-d", "-s", "%2", "-t", "$1:", "-n", "w2"]])
+  assert.deepEqual(p.undo, { paneId: "%2", to: { kind: "window", windowId: "@1" } })
+})
+
+test("a window to another session: move-window targets the session by its $id; the undo moves it back, or recreates a session that ended", () => {
+  const p = plan({ windowId: "@2", to: { kind: "session", session: "yy" } })
+  assert.ok(p.ok)
+  assert.deepEqual(p.steps.map((s) => s.args), [["move-window", "-d", "-s", "@2", "-t", "$1:"]])
+  assert.deepEqual(p.undo, { windowId: "@2", to: { kind: "session", session: "xx" } })
+  const last = plan({ windowId: "@5", to: { kind: "session", session: "xx" } })
+  assert.ok(last.ok)
+  assert.deepEqual(last.undo, { windowId: "@5", to: { kind: "new-session", name: "yy" } })
+})
+
+test("a leading target sigil or dash on a session or window name is refused (#531 review)", () => {
+  for (const sigil of ["=", "+", "%", "@", "$", "-"]) {
+    for (const body of [
+      { paneId: "%1", to: { kind: "new-window", session: `${sigil}7` } },
+      { paneId: "%1", to: { kind: "new-window", session: "xx", name: `${sigil}w` } },
+      { windowId: "@2", to: { kind: "session", session: `${sigil}7` } },
+      { windowId: "@2", to: { kind: "new-session", name: `${sigil}7` } },
+    ]) {
+      const r = plan(body)
+      assert.ok(!r.ok, JSON.stringify(body))
+      assert.equal(r.code, 400, JSON.stringify(body))
+    }
+  }
+  // A session literally named "7$" (sigil not leading) is a name, and it is still targeted by its $id.
+  const odd = parsePanes("%1\txx\t$0\t@1\t1\tthreads\t2\n%9\t7$\t$4\t@9\t1\tw\t1")
+  const r = movePlan({ paneId: "%1", to: { kind: "new-window", session: "7$" } }, { panes: odd, agents })
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.deepEqual(r.steps[0]!.args.slice(-2), ["-t", "$4:"])
+})
+
+test("an undo never carries a name the route would refuse: a source session named with a sigil is recreated unnamed", () => {
+  const odd = parsePanes("%1\t$weird\t$3\t@1\t1\t-w\t1\n%2\txx\t$0\t@2\t1\tthreads\t1")
+  const r = movePlan({ paneId: "%1", to: { kind: "window", windowId: "@2" } }, { panes: odd, agents: new Set(["%1", "%2"]) })
+  assert.ok(r.ok)
+  assert.deepEqual(r.undo, { paneId: "%1", to: { kind: "new-session" } })
+  assert.equal(typeof parseMove(r.undo), "object", "the undo body passes the route's own validation")
+})
+
+test("a new session: typed references, filled from this request's own $id and @id only", () => {
+  const p = plan({ paneId: "%2", to: { kind: "new-session", name: "fresh" } })
+  assert.ok(p.ok)
+  assert.deepEqual(p.steps.map((s) => s.args), [
+    ["new-session", "-d", "-P", "-F", "#{session_id}\t#{window_id}", "-s", "fresh", "sleep", "600"],
+    ["break-pane", "-d", "-s", "%2", "-t", { newSession: "target" }],
+    ["kill-window", "-t", { newSession: "placeholder" }],
+  ])
+  const w = plan({ windowId: "@2", to: { kind: "new-session" } })
+  assert.ok(w.ok)
+  assert.deepEqual(w.steps[1]!.args, ["move-window", "-d", "-s", "@2", "-t", { newSession: "target" }])
+  assert.deepEqual(w.undo, { windowId: "@2", to: { kind: "session", session: "xx" } })
+})
+
+test("a user name that looks like a reference is passed as it is, never filled in (#531 review)", async () => {
+  const p = plan({ paneId: "%2", to: { kind: "new-session", name: "{new-session}" } })
+  assert.ok(p.ok)
+  const calls: string[][] = []
+  await runMove(p.steps, async (args) => (calls.push(args), args[0] === "new-session" ? "$7\t@70\n" : ""))
+  assert.deepEqual(calls[0]!.slice(5, 7), ["-s", "{new-session}"])
+  assert.deepEqual(calls.slice(1), [["break-pane", "-d", "-s", "%2", "-t", "$7:"], ["kill-window", "-t", "$7:@70"]])
+})
+
+/** A tmux stand-in: list-panes answers from `state`, other calls run `on` (which may throw). */
+function fakeTmux(state: () => string, on: (args: string[]) => string = () => "") {
+  const calls: string[][] = []
+  const run = async (args: string[]) => {
+    calls.push(args)
+    if (args[0] === "list-panes") return state()
+    return on(args)
+  }
+  return { calls, run }
+}
+
+test("a step that exits non-zero after the pane landed in the new session: only the placeholder goes, never the session (#531 HIGH)", async () => {
+  const p = plan({ paneId: "%2", to: { kind: "new-session" } })
+  assert.ok(p.ok)
+  // break-pane does its work, then a hook makes it exit 1; the pane is in $8 next to the placeholder @80.
+  const t = fakeTmux(
+    () => "%80\t3\t$8\t@80\t1\tsleep\t1\n%2\t3\t$8\t@81\t2\tpi\t1\n%1\txx\t$0\t@1\t1\tthreads\t1",
+    (args) => {
+      if (args[0] === "new-session") return "$8\t@80\n"
+      if (args[0] === "break-pane") throw new Error("no current client")
+      return ""
+    },
+  )
+  const r = await runMove(p.steps, t.run)
+  assert.ok(!t.calls.some((c) => c[0] === "kill-session"), JSON.stringify(t.calls))
+  assert.deepEqual(t.calls.at(-1), ["kill-window", "-t", "$8:@80"], "only the placeholder is removed")
+  assert.equal(r.errors.length, 1)
+})
+
+test("a step that failed and left the new session holding only the placeholder: that session is removed by $id", async () => {
+  const p = plan({ paneId: "%2", to: { kind: "new-session" } })
+  assert.ok(p.ok)
+  const t = fakeTmux(
+    () => "%80\t3\t$8\t@80\t1\tsleep\t1\n%2\txx\t$0\t@1\t1\tthreads\t2",
+    (args) => {
+      if (args[0] === "new-session") return "$8\t@80\n"
+      if (args[0] === "break-pane") throw new Error("can't find pane")
+      return ""
+    },
+  )
+  await runMove(p.steps, t.run)
+  assert.deepEqual(t.calls.at(-1), ["kill-session", "-t", "$8"])
+  assert.ok(!t.calls.some((c) => c[0] === "kill-window"), "the placeholder step never ran after the failure")
+})
+
+test("a new session that cannot be read again is left as it is: nothing is killed blind", async () => {
   const p = plan({ paneId: "%2", to: { kind: "new-session" } })
   assert.ok(p.ok)
   const calls: string[][] = []
-  const ok = await runMove(p.steps, async (args) => (calls.push(args), args[0] === "new-session" ? "$7\t@70\n" : ""))
-  assert.deepEqual(ok.errors, [])
-  assert.deepEqual(calls[0]!.slice(0, 5), ["new-session", "-d", "-P", "-F", "#{session_id}\t#{window_id}"], "the new session's $id is captured")
-  assert.deepEqual(calls.slice(1), [["break-pane", "-d", "-s", "%2", "-t", "$7:"], ["kill-window", "-t", "$7:@70"]], "the placeholder is killed by $id:@id only")
-  assert.deepEqual(auditMoveArgv(ok.argv).slice(0, 3), ["tmux", "new-session", "-d"])
-
-  const failing: string[][] = []
-  const bad = await runMove(p.steps, async (args) => {
-    failing.push(args)
+  const r = await runMove(p.steps, async (args) => {
+    calls.push(args)
     if (args[0] === "new-session") return "$8\t@80\n"
-    if (args[0] === "break-pane") throw new Error("can't find pane")
-    return ""
+    throw new Error("server busy")
   })
-  assert.equal(bad.errors.length, 1)
-  assert.deepEqual(failing.at(-1), ["kill-session", "-t", "$8"], "the empty session is removed by id")
+  assert.ok(!calls.some((c) => c[0].startsWith("kill-")), JSON.stringify(calls))
+  assert.match(r.errors.at(-1)!, /left \$8 as it is/)
 })
 
-test("cleanup runs only on a session this request created, and never by a name", async () => {
-  // A join that fails creates nothing, so nothing is removed.
+test("a failed step stops the move: a failed join-pane runs no select-layout, and creates nothing to clean up", async () => {
   const join = plan({ paneId: "%1", to: { kind: "window", windowId: "@2" } })
   assert.ok(join.ok)
   const calls: string[][] = []
   const r = await runMove(join.steps, async (args) => {
     calls.push(args)
-    throw new Error("no current client")
+    throw new Error("can't join")
   })
-  assert.equal(r.errors.length, 2)
-  assert.ok(!calls.some((c) => c[0] === "kill-session" || c[0] === "kill-window"), JSON.stringify(calls))
+  assert.deepEqual(calls.map((c) => c[0]), ["join-pane"])
+  assert.equal(r.errors.length, 1)
 
-  // A new session whose output is not an id ($N, @M) is never targeted: the later steps are skipped, not
-  // sent with a guessed target, and no kill runs.
+  // A new-session output that is not in id form: nothing later is sent with a guessed target, nothing is killed.
   const named = plan({ paneId: "%2", to: { kind: "new-session", name: "fresh" } })
   assert.ok(named.ok)
   const sent: string[][] = []
   const odd = await runMove(named.steps, async (args) => (sent.push(args), args[0] === "new-session" ? "fresh\twindow\n" : ""))
   assert.deepEqual(sent.map((c) => c[0]), ["new-session"])
-  assert.equal(odd.errors.length, 2)
-  // Every kill target in any argv is an id form, never a name.
-  for (const args of [...calls, ...sent]) if (args[0]?.startsWith("kill-")) assert.match(args[2]!, /^\$\d+(:@\d+)?$/)
+  assert.match(odd.errors[0]!, /ids are unknown/)
+})
+
+test("the audit argv is one flat list with ';' between tmux calls", () => {
+  assert.deepEqual(auditMoveArgv([["join-pane", "-d"], ["select-layout", "tiled"]]), ["tmux", "join-pane", "-d", ";", "tmux", "select-layout", "tiled"])
 })
 
 test("landed reads where the pane or window really is", () => {
@@ -254,6 +328,28 @@ test("the route: a move that did not land is a 502 with an audit line, even when
   assert.match(answer.body.error, /did not land/)
   const last = readFileSync(process.env.PI_VIEWER_AUDIT_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)
   assert.equal(last.outcome.status, "failed")
+  overrideMoveTmux(null)
+  overrideWriteDiscovery(null)
+})
+
+test("the route: landed despite a non-zero exit is a success with a warning (#531 review)", async () => {
+  overrideWriteDiscovery(async () => discovery as never)
+  let moved = false
+  overrideMoveTmux(async (args) => {
+    if (args[0] === "join-pane") {
+      moved = true
+      throw new Error("no current client")
+    }
+    if (args[0] === "list-panes") return moved ? PANES.replace("%1\txx\t$0\t@1\t1\tthreads\t2", "%1\txx\t$0\t@2\t2\tworkers\t2") : PANES
+    return ""
+  })
+  const answer = await call({ paneId: "%1", to: { kind: "window", windowId: "@2" } })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.windowId, "@2")
+  assert.match(answer.body.warnings[0], /no current client/)
+  const last = readFileSync(process.env.PI_VIEWER_AUDIT_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)
+  assert.equal(last.outcome.status, "ok")
+  assert.match(last.outcome.summary, /tmux reported: join-pane: no current client/)
   overrideMoveTmux(null)
   overrideWriteDiscovery(null)
 })
