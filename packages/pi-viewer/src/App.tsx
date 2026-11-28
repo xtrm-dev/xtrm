@@ -105,6 +105,10 @@ export default function App() {
   const [chatWidth, setChatWidth] = useState(loadWidth)
   // The New-thread draft (XTRM-1163): null while the main pane shows a thread.
   const [draft, setDraft] = useState<Draft | null>(null)
+  // The draft row's spinner while the launch runs, and after it: the launched pane's row stays a spinning draft
+  // row at its placement until discovery lists the real row, then it is replaced (XTRM-1168, note §5.3).
+  const [draftStarting, setDraftStarting] = useState(false)
+  const [pendingRow, setPendingRow] = useState<{ placement: LaunchPlacement; paneId: string; at: number } | null>(null)
   const [prefs, setPrefs] = useState<DraftPrefs>(() => readPrefs(localStorage.getItem(PREFS_KEY)))
   const [notice, setNotice] = useState<string | null>(null)
   // The last move and its undo (design note §5.5): shown for 5 s; Undo or mod+z moves it back.
@@ -471,10 +475,34 @@ export default function App() {
       // the next draft starts from the defaults
     }
     setDraft(null)
+    setDraftStarting(false)
+    if (answer.paneId) setPendingRow({ placement: from.placement, paneId: answer.paneId, at: Date.now() })
+    // Look for the new pane now and once more shortly after, rather than at the next 10 s poll.
+    reloadSessions.current()
+    window.setTimeout(() => reloadSessions.current(), 2_500)
     setNotice(`Started ${answer.branch ?? answer.paneId ?? "a thread"}${answer.session ? ` in ${answer.session}` : ""}`)
     // The new pane becomes the scope; discovery lists it within a poll, and the scope waits for it.
     if (answer.session && answer.paneId) select({ kind: "pane", session: answer.session, window: null, paneId: answer.paneId })
   }
+
+  // A new draft replaces the previous launch's pending row, so the old one cannot come back when it closes.
+  useEffect(() => {
+    if (draft) setPendingRow(null)
+  }, [draft])
+
+  // The pending draft row goes once discovery lists the launched pane, or after 30 s if it never does.
+  useEffect(() => {
+    if (!pendingRow) return
+    if (sessions.some((session) => session.agents.some((agent) => agent.paneId === pendingRow.paneId))) {
+      setPendingRow(null)
+      return
+    }
+    const id = window.setTimeout(() => {
+      setPendingRow(null)
+      setNotice(`${pendingRow.paneId} is still starting; check its session in tmux`)
+    }, Math.max(0, 30_000 - (Date.now() - pendingRow.at)))
+    return () => window.clearTimeout(id)
+  }, [pendingRow, sessions])
 
   // --- Move (XTRM-1166, design note §5.5): no confirmation, an Undo toast, and the selection follows. ---
 
@@ -598,7 +626,13 @@ export default function App() {
           onNewThread={openDraft}
           onMove={(request, to) => void runMove(request, to)}
           flashKey={flashKey}
-          draft={draft?.placement.kind === "session"}
+          draftRow={
+            draft
+              ? { placement: draft.placement, state: draftStarting ? "starting" : "idle" }
+              : pendingRow
+                ? { placement: pendingRow.placement, state: "starting" }
+                : null
+          }
           onNotice={setNotice}
           emptyText={discoveryError}
         />
@@ -657,7 +691,18 @@ export default function App() {
 
       {draft ? (
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
-          <NewThreadDraft draft={draft} onChange={setDraft} prefs={prefs} onClose={() => setDraft(null)} onLaunched={launched} onNotice={setNotice} />
+          <NewThreadDraft
+            draft={draft}
+            onChange={setDraft}
+            prefs={prefs}
+            onClose={() => {
+              setDraft(null)
+              setDraftStarting(false)
+            }}
+            onLaunched={launched}
+            onNotice={setNotice}
+            onStarting={setDraftStarting}
+          />
         </Suspense>
       ) : !sessionName ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">

@@ -214,6 +214,7 @@ export function NewThreadDraft({
   onClose,
   onLaunched,
   onNotice,
+  onStarting,
 }: {
   draft: Draft
   onChange: (next: Draft) => void
@@ -222,6 +223,8 @@ export function NewThreadDraft({
   onLaunched: (answer: LaunchAnswer, draft: Draft) => void
   /** Short results for the user: a copy that worked or failed (the XTRM-1162 copy path). */
   onNotice?: (message: string) => void
+  /** The launch is running (true) or has failed and the draft is editable again (false): the draft row's spinner. */
+  onStarting?: (starting: boolean) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [topology, setTopology] = useState<TopologyPayload | null>(null)
@@ -327,12 +330,17 @@ export function NewThreadDraft({
     setOpen(null)
     setPhase({ kind: "starting", at: Date.now() })
     setNow(Date.now())
+    onStarting?.(true)
     try {
       const answer = await launchThread(requestOf(draft))
       if (answer.status === "ok") onLaunched(answer, draft)
-      else setPhase({ kind: "failed", answer, error: null })
+      else {
+        setPhase({ kind: "failed", answer, error: null })
+        onStarting?.(false)
+      }
     } catch (error) {
       setPhase({ kind: "failed", answer: null, error: error instanceof Error ? error.message : String(error) })
+      onStarting?.(false)
     }
   }
   // --- Picker rows ------------------------------------------------------------------------------

@@ -157,7 +157,13 @@ Disabled items stay visible with their reason, for example "Close thread… · a
 
 ### 5.3 The new-thread draft (one component)
 
-The main pane switches to a **draft** scope. The sidebar shows a draft row at the target placement: a dashed row border and a static hollow dot, the size of the status dots. **Shipped so far for New session only** (P2): the draft row at a window or pane placement (a, a', b, d with a window) is deferred to **XTRM-1168** (lead ruling on the #530 review, 2026-11-28). Every dashed or dotted ring tried at 7-10px read as a loader, so the dashes are on the row border, not on the dot. The dot becomes a spinner only after Enter, while the launch runs (F5). The draft has three parts, from top to bottom:
+The main pane switches to a **draft** scope. The sidebar shows a draft row at the target placement: a dashed row border and a static hollow dot, the size of the status dots. **Shipped for every placement in XTRM-1168** (P2 had it for New session only; deferred on the #530 review). The row's place comes from `draftSlot` (`packages/pi-viewer/src/lib/draft-row.ts`):
+- a new session: the top of the tree;
+- a new window: the last child of its session;
+- a pane: after the last pane of its window, or, when the window has no row (one agent), right after that agent;
+- a collapsed group: right under its row;
+- a session the tree does not show: the top.
+The dot spins from Enter until discovery lists the launched pane (at most 30 s), and then the real row replaces it. A failed launch leaves the row idle; closing the draft removes it. Every dashed or dotted ring tried at 7-10px read as a loader, so the dashes are on the row border, not on the dot. The dot becomes a spinner only after Enter, while the launch runs (F5). The draft has three parts, from top to bottom:
 
 1. **Hero:** "New thread" (`text-base font-semibold`) and one plain sentence for the placement: "Adds a pane to **workers** in **xx**." The sentence updates as the pickers change.
 2. **Where row** (above the box, left-aligned, the same 13px muted step as the existing under-row): `Placement ▾` (for example "Add pane to xx › workers") · `Repo ▾ path` · `Worktree ▾`.

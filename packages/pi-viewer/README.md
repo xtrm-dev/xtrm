@@ -110,6 +110,8 @@ path's main checkout `{root}`, or 404 outside a git repo, for the Repo picker an
 `/api/launch` refuses a `cwd` outside a git repo the same way. The issue search copies the console's
 functions (`src/lib/issue-search.ts`).
 Gate, on a private tmux server only: `scripts/launch-gate.sh <own port> [screenshot-dir]`.
+The sidebar draft row sits at the draft's placement (`src/lib/draft-row.ts`, XTRM-1168) and spins while the
+launch runs; gate: `GATE_SCRIPT=scripts/draft-row-gate.mjs scripts/launch-gate.sh <own port> [screenshot-dir]`.
 
 ### Move (XTRM-1166)
 
