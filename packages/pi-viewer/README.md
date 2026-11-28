@@ -73,6 +73,22 @@ indent step is 0.75rem (the console's `INDENT_REM` is 1.25). `src/components/sid
 names the source of each. The tree is keyboard operable (`role="tree"`, `aria-expanded`, roving focus; arrows,
 Home, End, Enter, Space).
 
+### Row menus and the "+" affordances (XTRM-1160)
+
+Every sidebar row has a context menu: right-click, Shift+F10 or the ContextMenu key on a focused row, and a
+500 ms long press on a phone, where it opens as a bottom sheet. The menus are data (`src/lib/menus.ts`,
+unit-tested) rendered by one Base UI context menu (`src/components/sidebar/RowMenu.tsx`) in the console's
+menu anatomy. That menu and Base UI are a lazy chunk (`MenuRow.tsx`): preloaded on idle, on the first pointer
+or focus in the sidebar, or on the first gesture, which is replayed at its anchor once the chunk lands. In P1 they carry copy items (session name, `session:index` target, pane id, worktree path or
+cwd, branch) and the Sessions header's Collapse all / Expand all; each row's create item is shown disabled
+with "coming with launch (P2)". The Sessions header has an always-visible `+`; session rows and multi-pane
+window rows show a `+` in the count slot on hover or focus (no layout shift); agent rows have none. Each `+`
+is out of the tab order and disabled in P1. Design: `docs/design/xtrm-1078-session-lifecycle.md` §5.1-5.2.
+Gate: `PI_VIEWER_URL=http://127.0.0.1:<own port>/ node scripts/row-menu-gate.mjs [screenshot-dir]`.
+
+The server names its tmux server on every call (`-S`): `PI_VIEWER_TMUX_SOCKET` when set, else
+`$TMUX_TMPDIR/tmux-<uid>/default` (or `/tmp`), never an inherited `$TMUX` (`server/tmux.ts`).
+
 ### Browser gate
 
 `scripts/sidebar-gate.mjs` checks the sidebar against a running viewer at 1440 and 390 wide, dark and light

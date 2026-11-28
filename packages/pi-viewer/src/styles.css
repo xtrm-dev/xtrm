@@ -807,3 +807,24 @@
     max-width: min(100%, calc(var(--chat-lane) + 6rem));
   }
 }
+
+/* Row context menus on a narrow screen (XTRM-1160, design note XTRM-1078 §5.1): the same menu as a bottom
+   sheet with 44px rows. The positioner's inline placement is overridden only below the shell's narrow
+   breakpoint (src/shell/layout.ts NARROW_QUERY). */
+@media (max-width: 767px) {
+  [data-row-menu-positioner] {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    transform: none !important;
+  }
+  [data-row-menu] {
+    max-width: none;
+    width: 100%;
+    border-radius: 0.75rem 0.75rem 0 0;
+    padding: 0.5rem 0.5rem 1.25rem;
+  }
+  [data-row-menu] [role="menuitem"] {
+    height: 2.75rem;
+    font-size: var(--text-base);
+  }
+}

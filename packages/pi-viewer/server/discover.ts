@@ -22,6 +22,7 @@ import { repoNameOf } from "./repo.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
 import { prunePaneReads, withPaneAttention } from "./attention.ts"
 import { lastWriteAt, parseSessionFile, readSessionName, sessionIdFromFile, statusOf, type AgentState } from "./session.ts"
+import { tmuxArgs } from "./tmux.ts"
 
 const HOME = homedir()
 const SESSIONS_ROOT = join(HOME, ".pi", "agent", "sessions")
@@ -40,6 +41,9 @@ export interface TmuxPane {
   role: string | null
   serverPid: string
   socketPath: string
+  /** Read-only identity (XTRM-1160): @agent_worktree and @agent_branch, null when unset. */
+  worktree: string | null
+  branch: string | null
 }
 
 interface Proc {
@@ -87,16 +91,18 @@ const TMUX_FORMAT = [
   "#{@agent_role}",
   "#{pid}",
   "#{socket_path}",
+  "#{@agent_worktree}",
+  "#{@agent_branch}",
 ].join("\t")
-const TMUX_ARGS = ["list-panes", "-a", "-F", TMUX_FORMAT]
+const TMUX_ARGS = tmuxArgs(["list-panes", "-a", "-F", TMUX_FORMAT])
 const PS_ARGS = ["-eo", "pid=,ppid=,comm=,args="]
 
-function parseTmuxPanes(output: string | null): { panes: TmuxPane[]; error?: string } {
+export function parseTmuxPanes(output: string | null): { panes: TmuxPane[]; error?: string } {
   if (output === null) return { panes: [], error: "tmux is not running or not installed" }
   const panes: TmuxPane[] = []
   for (const line of output.split("\n")) {
     if (!line.trim()) continue
-    const [session, windowIndex, windowId, windowName, paneIndex, paneId, panePid, command, cwd, title, role, serverPid, socketPath] =
+    const [session, windowIndex, windowId, windowName, paneIndex, paneId, panePid, command, cwd, title, role, serverPid, socketPath, worktree, branch] =
       line.split("\t")
     if (!session || !paneId) continue
     panes.push({
@@ -113,6 +119,8 @@ function parseTmuxPanes(output: string | null): { panes: TmuxPane[]; error?: str
       role: role?.trim() || null,
       serverPid: serverPid ?? "",
       socketPath: socketPath ?? "",
+      worktree: worktree?.trim() || null,
+      branch: branch?.trim() || null,
     })
   }
   return { panes }
@@ -321,6 +329,8 @@ function resolveClaudePane(
     paneIndex: pane.paneIndex,
     name,
     role: pane.role,
+    worktree: pane.worktree,
+    branch: pane.branch,
     title: pane.title,
     cwd,
     repo: repoNameOf(cwd),
@@ -421,6 +431,8 @@ function resolvePaneAgent(
     paneIndex: pane.paneIndex,
     name,
     role: pane.role,
+    worktree: pane.worktree,
+    branch: pane.branch,
     title: pane.title,
     cwd: chosen.cwd,
     repo: repoNameOf(chosen.cwd),

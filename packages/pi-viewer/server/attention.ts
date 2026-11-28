@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 
 import type { AgentProvider, ViewerAgent } from "../src/shared/types.ts"
+import { tmuxArgs } from "./tmux.ts"
 
 /**
  * Permission prompts never reach the transcript: while one is open the agent reads as
@@ -154,7 +155,7 @@ export const capturePane: CapturePane = (paneId) =>
   new Promise((resolve) => {
     execFile(
       "tmux",
-      ["capture-pane", "-p", "-J", "-t", paneId],
+      tmuxArgs(["capture-pane", "-p", "-J", "-t", paneId]),
       { encoding: "utf8", timeout: 1_000, maxBuffer: 1024 * 1024 },
       (error, stdout) => resolve(error ? null : stdout),
     )

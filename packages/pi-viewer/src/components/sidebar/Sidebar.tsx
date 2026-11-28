@@ -4,9 +4,13 @@ import { HalfSwitch } from "@/shell/HalfSwitch"
 import { IconButton } from "@/shell/IconButton"
 import { modShortcut } from "@/shell/layout"
 import type { Scope } from "@/lib/scope"
+import { plusLabel, type MenuAction } from "@/lib/menus"
 import { buildTree } from "@/lib/tree"
 import type { ViewerSession } from "@/shared/types"
 
+import { openMenuFromKeyboard } from "./menu-keys"
+import { loadRowMenu, MenuRow, useRowMenuIdlePreload } from "./MenuRow"
+import { PlusAffordance } from "./PlusAffordance"
 import { SessionTree } from "./SessionTree"
 
 const STORAGE_KEY = "pi-viewer-sidebar"
@@ -63,20 +67,54 @@ export function Sidebar({
     })
   }, [])
 
+  // Menu actions that act inside the viewer. Copy writes the clipboard; collapse and expand fold every
+  // session and window group. Create items are disabled until launch lands (P2).
+  useRowMenuIdlePreload()
+
+  const onMenuAction = useCallback(
+    (action: MenuAction) => {
+      if (action.kind === "copy") void navigator.clipboard?.writeText(action.text).catch(() => undefined)
+      else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
+      else if (action.kind === "expand-all") setClosed(new Set())
+    },
+    [tree],
+  )
+
   return (
-    <aside aria-label="Sessions" data-testid="sidebar" className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
+    <aside
+      aria-label="Sessions"
+      data-testid="sidebar"
+      // The menu chunk also starts loading on the first pointer or focus inside the sidebar (MenuRow.tsx).
+      onPointerEnter={() => void loadRowMenu()}
+      onFocus={() => void loadRowMenu()}
+      className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
       <div className="flex h-11 shrink-0 items-center gap-1.5 px-2">
         <HalfSwitch />
         <IconButton data-testid="sidebar-collapse" tooltipSide="right" icon="sidebar" label="Collapse sidebar" shortcut={modShortcut("B")} aria-expanded onClick={onCollapse} />
       </div>
-      <div className="flex h-8 shrink-0 items-center gap-1.5 pl-3">
-        {/* The console header row (xtrm-app AgentSidebar.tsx:223-224): text-sm medium in ink, count text-xs faint. */}
-        <h2 className="text-sm font-medium text-ink">Sessions</h2>
-        <span className="text-xs text-ink-faint tabular">{total || ""}</span>
-      </div>
+      <MenuRow
+        anchor="sessions-header"
+        target={{ kind: "sessions" }}
+        onAction={onMenuAction}
+        trigger={
+          <div
+            data-testid="sessions-header"
+            tabIndex={0}
+            aria-label="Sessions, context menu with Shift+F10"
+            onKeyDown={(event) => void openMenuFromKeyboard(event)}
+            className="mx-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md pr-1.5 pl-2 outline-none focus-visible:bg-hover"
+          >
+            {/* The console header row (xtrm-app AgentSidebar.tsx:223-224): text-sm medium in ink, count text-xs faint. */}
+            <h2 className="text-sm font-medium text-ink">Sessions</h2>
+            <span className="text-xs text-ink-faint tabular">{total || ""}</span>
+            {/* Always visible (operator ruling 2026-11-28): the "+" on the fixed header adds a session. */}
+            <PlusAffordance label={plusLabel("sessions")} className="ml-auto" />
+          </div>
+        }
+      />
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-1 pb-2">
         {tree.length ? (
-          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} />
+          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} />
         ) : (
           <p className="px-3 py-2 text-xs text-ink-faint">No pi or claude agent in tmux.</p>
         )}

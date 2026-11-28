@@ -9,6 +9,7 @@ import {
   type SessionNode,
   type WindowNode,
 } from "@/lib/tree"
+import { plusLabel, type MenuAction, type MenuTarget } from "@/lib/menus"
 import { scopeRowKey, type Scope } from "@/lib/scope"
 import { sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
@@ -22,6 +23,9 @@ import {
   ROW_SELECTED,
   ROW_TWO_LINE,
 } from "./geometry"
+import { openMenuFromKeyboard } from "./menu-keys"
+import { MenuRow } from "./MenuRow"
+import { PlusAffordance } from "./PlusAffordance"
 import { SidebarDot } from "./SidebarDot"
 
 const PROVIDER_LABEL = { pi: "Pi", claude: "Claude" } as const
@@ -71,7 +75,17 @@ function GroupRow({
       >
         <Icon name="chevronDown" size="xs" className={cn("transition-transform", !row.expanded && "-rotate-90")} />
       </span>
-      <span className="ml-auto shrink-0 text-xs text-ink-faint tabular">{count}</span>
+      {/* The count slot (design note §5.1): on hover or keyboard focus the row's "+" takes the count's place,
+          absolutely positioned on the same right edge, so the row never shifts or widens. */}
+      <span data-count-slot="" className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
+        <span data-count="" className="text-xs text-ink-faint tabular group-hover/row:invisible group-focus-visible/row:invisible">
+          {count}
+        </span>
+        <PlusAffordance
+          label={plusLabel(isSession ? "session" : "window")}
+          className="invisible absolute top-0 right-0 group-hover/row:visible group-focus-visible/row:visible"
+        />
+      </span>
     </>
   )
 }
@@ -107,12 +121,14 @@ export function SessionTree({
   collapsed,
   onToggle,
   onSelect,
+  onMenuAction,
 }: {
   tree: SessionNode[]
   scope: Scope | null
   collapsed: ReadonlySet<string>
   onToggle: (key: string, open: boolean) => void
   onSelect: (scope: Scope) => void
+  onMenuAction: (action: MenuAction) => void
 }) {
   const rows = useMemo(() => flatten(tree, collapsed), [tree, collapsed])
   const refs = useRef(new Map<string, HTMLDivElement>())
@@ -192,9 +208,24 @@ export function SessionTree({
             : row.node.kind === "session"
               ? `${row.node.name}, ${row.node.count} agents`
               : `${row.node.name}, ${row.node.panes.length} agents`
-        return (
+        const node = row.node
+        const target: MenuTarget =
+          node.kind === "pane"
+            ? {
+                kind: "pane",
+                session: node.session,
+                windowIndex: node.agent.windowIndex,
+                windowName: node.agent.windowName,
+                paneId: node.agent.paneId,
+                cwd: node.agent.cwd,
+                worktree: node.agent.worktree ?? null,
+                branch: node.agent.branch ?? null,
+              }
+            : node.kind === "window"
+              ? { kind: "window", session: node.session, windowIndex: node.index, windowName: node.name }
+              : { kind: "session", session: node.name }
+        const element = (
           <div
-            key={row.key}
             ref={(element) => {
               if (element) refs.current.set(row.key, element)
               else refs.current.delete(row.key)
@@ -226,9 +257,12 @@ export function SessionTree({
                 if (focusedRef.current === key && refs.current.get(key)?.isConnected) focusedRef.current = null
               }, 0)
             }}
-            onKeyDown={(event) => handleKeyDown(event, row)}
+            onKeyDown={(event) => {
+              if (openMenuFromKeyboard(event)) return
+              handleKeyDown(event, row)
+            }}
             style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
-            className={cn(ROW_BASE, row.node.kind === "pane" ? ROW_TWO_LINE : ROW_ONE_LINE, selected && ROW_SELECTED)}
+            className={cn("group/row", ROW_BASE, row.node.kind === "pane" ? ROW_TWO_LINE : ROW_ONE_LINE, selected && ROW_SELECTED)}
           >
             {row.node.kind === "pane" ? (
               <PaneRowBody pane={row.node} selected={selected} />
@@ -237,6 +271,7 @@ export function SessionTree({
             )}
           </div>
         )
+        return <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
       })}
     </div>
   )
