@@ -9,7 +9,7 @@ import {
   type SessionNode,
   type WindowNode,
 } from "@/lib/tree"
-import { plusLabel, type MenuAction, type MenuTarget } from "@/lib/menus"
+import { plusLabel, type MenuAction, type MenuTarget, type MovePlace } from "@/lib/menus"
 import { scopeRowKey, type Scope } from "@/lib/scope"
 import { sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
@@ -131,6 +131,7 @@ export function SessionTree({
   onToggle,
   onSelect,
   onMenuAction,
+  flashKey = null,
 }: {
   tree: SessionNode[]
   scope: Scope | null
@@ -138,8 +139,19 @@ export function SessionTree({
   onToggle: (key: string, open: boolean) => void
   onSelect: (scope: Scope) => void
   onMenuAction: (action: MenuAction) => void
+  /** A row that just arrived by a move: it is scrolled into view and fades in once (design note §5.5). */
+  flashKey?: string | null
 }) {
   const rows = useMemo(() => flatten(tree, collapsed), [tree, collapsed])
+  // The places a Move submenu lists: every session and its agent windows, as the tree knows them.
+  const places = useMemo<MovePlace[]>(
+    () => tree.map((session) => ({ session: session.name, windows: session.windows.map((w) => ({ id: w.windowId, index: w.index, name: w.name })) })),
+    [tree],
+  )
+  const windowAgents = useMemo(() => new Map(tree.flatMap((session) => session.windows.map((w) => [w.windowId, w.panes.length] as const))), [tree])
+  useLayoutEffect(() => {
+    if (flashKey) refs.current.get(flashKey)?.scrollIntoView({ block: "nearest" })
+  }, [flashKey, rows])
   const refs = useRef(new Map<string, HTMLDivElement>())
   const [focusKey, setFocusKey] = useState<string | null>(null)
   // The row that holds focus now, and the parents seen so far. When a render removes the focused
@@ -225,14 +237,17 @@ export function SessionTree({
                 session: node.session,
                 windowIndex: node.agent.windowIndex,
                 windowName: node.agent.windowName,
+                windowId: node.agent.windowId,
+                alone: (windowAgents.get(node.agent.windowId) ?? 1) <= 1,
+                places,
                 paneId: node.agent.paneId,
                 cwd: node.agent.cwd,
                 worktree: node.agent.worktree ?? null,
                 branch: node.agent.branch ?? null,
               }
             : node.kind === "window"
-              ? { kind: "window", session: node.session, windowIndex: node.index, windowName: node.name }
-              : { kind: "session", session: node.name }
+              ? { kind: "window", session: node.session, windowIndex: node.index, windowName: node.name, windowId: node.windowId, places }
+              : { kind: "session", session: node.name, places }
         const element = (
           <div
             ref={(element) => {
@@ -271,7 +286,8 @@ export function SessionTree({
               handleKeyDown(event, row)
             }}
             style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
-            className={cn("group/row", ROW_BASE, row.node.kind === "pane" ? ROW_TWO_LINE : ROW_ONE_LINE, selected && ROW_SELECTED)}
+            data-flash={row.key === flashKey ? "" : undefined}
+            className={cn("group/row", ROW_BASE, row.node.kind === "pane" ? ROW_TWO_LINE : ROW_ONE_LINE, selected && ROW_SELECTED, row.key === flashKey && "xtrm-row-flash")}
           >
             {row.node.kind === "pane" ? (
               <PaneRowBody pane={row.node} selected={selected} />

@@ -22,6 +22,7 @@ import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
+import { auditMoveArgv, landed, movePlan, PANE_FORMAT, parsePanes, runMove, type MoveRequest, type TmuxRun } from "./move.ts"
 import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, topology } from "./pickers.ts"
 import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
 
@@ -730,7 +731,81 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     return true
   }
 
+  // A move runs native tmux join-pane, break-pane or move-window on the viewer's server (XTRM-1166, design
+  // note §5.5, §6). It is a write: same-origin JSON only, a re-read of tmux and of the agents before the
+  // move, one audit line, and an undo body in the answer. There is no confirmation: the undo reverses it.
+  if (url.pathname === "/api/move" && method === "POST") {
+    requireWrite(req)
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      throw new ApiError(400, "invalid JSON body")
+    }
+    const readPanes = async () => parsePanes(await moveTmux(["list-panes", "-a", "-F", PANE_FORMAT]))
+    let panes
+    try {
+      panes = await readPanes()
+    } catch (error) {
+      throw new ApiError(502, `tmux list-panes failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`)
+    }
+    const agents = new Set((await writeDiscovery()).sessions.flatMap((session) => session.agents.map((agent) => agent.paneId)))
+    const plan = movePlan(body, { panes, agents })
+    if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    const started = Date.now()
+    const { argv, errors } = await runMove(plan.steps, moveTmux)
+    const after = await readPanes().catch(() => [])
+    const request: MoveRequest = plan.request
+    const moved = "paneId" in request ? after.find((p) => p.paneId === request.paneId) : after.find((p) => p.windowId === request.windowId)
+    const ok = landed(request, moved, plan.source)
+    const summary = ok
+      ? `moved to ${moved!.session} › ${moved!.windowName || `window ${moved!.windowIndex}`}`
+      : `the move did not land${errors.length ? `: ${errors.join("; ")}` : ""}`.slice(0, 240)
+    await audit({
+      at: new Date(started).toISOString(),
+      route: "/api/move",
+      argv: auditMoveArgv(argv),
+      cwd: "",
+      paneId: "paneId" in request ? request.paneId : null,
+      outcome: { status: ok ? "ok" : "failed", reason_code: null, summary },
+      ms: Date.now() - started,
+    })
+    void refreshDiscovery().catch(() => undefined)
+    if (!ok) throw new ApiError(502, summary)
+    await sendJson(req, res, 200, {
+      status: "ok",
+      paneId: "paneId" in request ? request.paneId : null,
+      windowId: moved!.windowId,
+      session: moved!.session,
+      window: moved!.windowIndex,
+      windowName: moved!.windowName,
+      undo: plan.undo,
+    })
+    return true
+  }
+
   throw new ApiError(404, "unknown api route")
+}
+
+/**
+ * The env of the viewer's tmux calls for a move. A new session takes its environment from the command that
+ * creates it, so it gets the allowlist only, never the viewer shell's agent identity (§3.4 conclusion 4).
+ */
+const defaultMoveTmux: TmuxRun = async (args) => (await execFileAsync("tmux", tmuxArgs(args), { timeout: 5_000, env: moveEnv() })).stdout
+let moveTmux: TmuxRun = defaultMoveTmux
+
+/** Tests replace the move's tmux calls (they receive the argv without -S); null restores tmux. */
+export function overrideMoveTmux(next: TmuxRun | null): void {
+  moveTmux = next ?? defaultMoveTmux
+}
+
+function moveEnv(): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const key of ["HOME", "PATH", "USER", "LANG", "TMUX_TMPDIR"]) {
+    const value = process.env[key]
+    if (value) env[key] = value
+  }
+  return env
 }
 
 function isDir(path: string): boolean {

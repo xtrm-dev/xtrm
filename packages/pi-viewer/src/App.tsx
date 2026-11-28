@@ -5,7 +5,7 @@ import { Composer } from "@/components/Composer"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
-import { useSidebarLayout } from "@/shell/layout"
+import { modShortcut, useSidebarLayout } from "@/shell/layout"
 import { ViewerHeader } from "@/components/ViewerHeader"
 import { laneValue, loadWidth, saveWidth } from "@/lib/chat-width"
 import {
@@ -16,7 +16,8 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
-import { fetchSessions, fetchThread, invalidateDetails, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
+import { fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
+import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
 import type { LaunchPlacement } from "@/shared/launch"
 
@@ -106,6 +107,11 @@ export default function App() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [prefs, setPrefs] = useState<DraftPrefs>(() => readPrefs(localStorage.getItem(PREFS_KEY)))
   const [notice, setNotice] = useState<string | null>(null)
+  // The last move and its undo (design note §5.5): shown for 5 s; Undo or mod+z moves it back.
+  const [moveToast, setMoveToast] = useState<{ id: number; text: string; undo: MoveRequest } | null>(null)
+  const [flashKey, setFlashKey] = useState<string | null>(null)
+  // Runs a discovery poll now (after a move), instead of waiting for the next interval.
+  const reloadSessions = useRef<() => void>(() => undefined)
   // One root variable carries the lane width to the thread, the composer and the presence line.
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--chat-lane", laneValue(chatWidth))
@@ -210,6 +216,7 @@ export default function App() {
       }
     }
     void load()
+    reloadSessions.current = () => void load()
     const timer = window.setInterval(() => void load(), 10_000)
     return () => {
       live = false
@@ -469,6 +476,61 @@ export default function App() {
     if (answer.session && answer.paneId) select({ kind: "pane", session: answer.session, window: null, paneId: answer.paneId })
   }
 
+  // --- Move (XTRM-1166, design note §5.5): no confirmation, an Undo toast, and the selection follows. ---
+
+  async function runMove(request: MoveRequest, to: string, undoing = false) {
+    const agent = "paneId" in request ? sessionsRef.current.flatMap((s) => s.agents).find((a) => a.paneId === request.paneId) : undefined
+    const what = agent ? agent.name : "paneId" in request ? request.paneId : "the window"
+    let answer: MoveAnswer
+    try {
+      answer = await moveThread(request)
+    } catch (error) {
+      setMoveToast(null)
+      setNotice(`${undoing ? "Undo" : "Move"} failed: ${errorText(error)}`)
+      return
+    }
+    const where = `${answer.session} › ${answer.windowName || `window ${answer.window}`}`
+    if (answer.paneId) {
+      select({ kind: "pane", session: answer.session, window: answer.window, windowId: answer.windowId, paneId: answer.paneId })
+      setFlashKey(`p:${answer.paneId}`)
+    } else {
+      select({ kind: "window", session: answer.session, window: answer.window, windowId: answer.windowId })
+      setFlashKey(`w:${answer.session}:${answer.windowId}`)
+    }
+    reloadSessions.current()
+    if (undoing) {
+      setMoveToast(null)
+      setNotice(`Moved ${what} back to ${where}`)
+    } else {
+      setMoveToast({ id: Date.now(), text: `Moved ${what} to ${answer.paneId ? where : to}`, undo: answer.undo })
+    }
+  }
+
+  useEffect(() => {
+    if (!flashKey) return
+    const id = window.setTimeout(() => setFlashKey(null), 1_000)
+    return () => window.clearTimeout(id)
+  }, [flashKey])
+
+  useEffect(() => {
+    if (!moveToast) return
+    const id = window.setTimeout(() => setMoveToast(null), 5_000)
+    // mod+z while the toast shows, never inside a text field (where it is the field's own undo).
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "z" || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return
+      event.preventDefault()
+      void runMove(moveToast.undo, "", true)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => {
+      window.clearTimeout(id)
+      window.removeEventListener("keydown", onKey)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runMove reads refs and setters; the toast id is the key
+  }, [moveToast])
+
   function select(next: Scope) {
     if (sameScope(next, scope)) {
       // The same target: no history entry. A pane opened without its window learns it quietly.
@@ -532,6 +594,8 @@ export default function App() {
           }}
           onCollapse={() => shell.setOpen(false)}
           onNewThread={openDraft}
+          onMove={(request, to) => void runMove(request, to)}
+          flashKey={flashKey}
           draft={draft?.placement.kind === "session"}
           onNotice={setNotice}
           emptyText={discoveryError}
@@ -554,6 +618,25 @@ export default function App() {
       {notice ? (
         <div role="status" data-testid="notice" className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-md bg-raised px-3 py-1.5 text-xs text-ink shadow-float">
           {notice}
+        </div>
+      ) : null}
+
+      {moveToast ? (
+        <div
+          role="status"
+          data-testid="move-toast"
+          className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-md bg-raised px-3 py-1.5 text-xs text-ink shadow-float"
+        >
+          <span>{moveToast.text}</span>
+          <button
+            type="button"
+            data-move-undo=""
+            onClick={() => void runMove(moveToast.undo, "", true)}
+            className="font-medium text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+            title={`Undo (${modShortcut("Z")})`}
+          >
+            Undo
+          </button>
         </div>
       ) : null}
 

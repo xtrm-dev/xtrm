@@ -8,6 +8,7 @@ import { copyText } from "@/lib/clipboard"
 import { plusLabel, type MenuAction } from "@/lib/menus"
 import { buildTree } from "@/lib/tree"
 import type { LaunchPlacement } from "@/shared/launch"
+import type { MoveRequest } from "@/shared/move"
 import type { ViewerSession } from "@/shared/types"
 
 import { openMenuFromKeyboard } from "./menu-keys"
@@ -42,6 +43,8 @@ export function Sidebar({
   onSelect,
   onCollapse,
   onNewThread,
+  onMove,
+  flashKey = null,
   draft = false,
   onNotice,
   emptyText,
@@ -52,6 +55,10 @@ export function Sidebar({
   onCollapse: () => void
   /** Opens the New-thread draft prefilled with a placement: entry points c, b, a and a' (design note §5.1). */
   onNewThread?: (placement: LaunchPlacement) => void
+  /** Runs a Move menu item (design note §5.5): the /api/move body and the destination in words. */
+  onMove?: (request: MoveRequest, to: string) => void
+  /** The row that just arrived by a move, which fades in once. */
+  flashKey?: string | null
   /** A draft is open for a new session: the tree shows its dashed draft row (design note §5.3). */
   draft?: boolean
   /** Shows a short result line to the user (a failed copy, XTRM-1162 item 5). */
@@ -91,10 +98,11 @@ export function Sidebar({
       // A refused clipboard (no permission, an insecure origin) is said, not swallowed (XTRM-1162 item 5).
       if (action.kind === "copy") void copyText(action.text, onNotice)
       else if (action.kind === "create") onNewThread?.(action.placement)
+      else if (action.kind === "move") onMove?.(action.request, action.to)
       else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
       else if (action.kind === "expand-all") setClosed(new Set())
     },
-    [tree, onNewThread, onNotice],
+    [tree, onNewThread, onMove, onNotice],
   )
 
   return (
@@ -139,7 +147,7 @@ export function Sidebar({
           </div>
         ) : null}
         {tree.length ? (
-          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} />
+          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} flashKey={flashKey} />
         ) : (
           <p data-testid="sidebar-empty" className="px-3 py-2 text-xs text-ink-faint">
             {emptyText ?? "No pi or claude agent in tmux."} Start one with New session (+ above).

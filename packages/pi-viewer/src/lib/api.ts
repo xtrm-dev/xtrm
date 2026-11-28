@@ -153,6 +153,11 @@ export interface LaunchAnswer {
   argv: string[]
 }
 
+/** POST /api/move (XTRM-1166): a pane or window move; the answer carries the undo body. */
+export function moveThread(body: import("@/shared/move").MoveRequest): Promise<import("@/shared/move").MoveAnswer> {
+  return request<import("@/shared/move").MoveAnswer>("/api/move", { method: "POST", body: JSON.stringify(body) })
+}
+
 export function launchThread(body: import("@/shared/launch").LaunchRequest): Promise<LaunchAnswer> {
   return request<LaunchAnswer>("/api/launch", { method: "POST", body: JSON.stringify(body) })
 }
