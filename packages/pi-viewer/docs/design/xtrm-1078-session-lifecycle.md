@@ -5,7 +5,7 @@ Contract: Substrate `XTRM-1078` rev 2; journal seq 2-5 (operator note, lead inve
 Mockups: [`mockups/session-lifecycle.html`](mockups/session-lifecycle.html) (desktop 1440, `?w=390` for phone, `?theme=light|dark`). Screenshots: [`shots/XTRM-1078/`](shots/XTRM-1078/) (`xtrm-1078-<frame>-<theme>.png`, frames F1-F13 at 1440 and M1-M3 at 390).
 Reference studied: `pingdotgg/t3code` at `17a44b5e5fb9548571a0e3016ec51f5d74b884c8` (2026-11-28), shallow clone, source read only. `T3/` means `apps/web/src/`.
 
-Every statement is marked when it matters: **verified** (read in source or observed in a command this session), **inferred** (derived, not observed), **proposal** (my design choice, open to the operator).
+Code citations name their package from the repo root (`packages/pi-viewer/…`, `packages/xtrm-app/…`); `T3/` is t3code's `apps/web/src/`. Every statement is marked when it matters: **verified** (read in source or observed in a command this session), **inferred** (derived, not observed), **proposal** (my design choice, open to the operator).
 
 ## 1. Summary
 
@@ -13,7 +13,7 @@ Every statement is marked when it matters: **verified** (read in source or obser
 2. The composer shows **where** above the box (placement, repo, worktree) and **who** under it (runtime, role, model, issue). A quiet **Command** disclosure under the who-row expands to the exact, full `xt` argv that Enter will run, with Copy. It never shows a truncated argv. That preview is how "every action is visible" is met before the action runs.
 3. **Close** is a dialog on the pane row. It shows the worktree's git state and has three actions: Commit and push, Discard (behind its own confirmation, which lists the files), and Close, which is enabled only when the tree is clean and pushed. Close ends the agent's pane and runs `xt worktree release --pane`.
 4. **Move** is a submenu on the pane and window rows. It uses native `tmux join-pane`, `break-pane` and `move-window`, all with `-S`. Moves are reversible, so they get an **Undo** toast and no confirmation, as t3code does for archive.
-5. Phase 2 needs four viewer host endpoints (`/api/launch`, `/api/worktree-status`, `/api/worktree-action`, `/api/move`) and one audit log. It needs **core-cli changes** that the contract allows only when an existing flag cannot express the need. The private-socket test in §3.4 found more gaps than draft 1 expected: the `--json` launch path ignores `--pane`, refuses `--window`, and a failed placement leaves orphan panes. §4 states each gap with evidence.
+5. Phase 2 needs seven viewer host routes (§6): three writes (`POST /api/launch`, `/api/worktree-action`, `/api/move`) plus four reads (`GET /api/worktree-status`, `/api/projects`, `/api/issues`, `/api/topology`), and one audit log. It needs **core-cli changes** that the contract allows only when an existing flag cannot express the need. The private-socket test in §3.4 found more gaps than draft 1 expected: the `--json` launch path ignores `--pane`, refuses `--window`, and a failed placement leaves orphan panes. §4 states each gap with evidence.
 
 ## 2. What t3code does, and what we take
 
@@ -42,12 +42,12 @@ Each point ends with a **proposal**.
 
 ### 3.1 The window header does not exist for most windows (verified)
 
-The sidebar omits a window row when the window holds one agent pane (`README.md` "Sidebar"; `src/lib/tree.ts:190`). Entry point (a), "right-click a window header", is therefore unreachable for every single-pane window. Windows and sessions that hold **no** agent are omitted as well.
+The sidebar omits a window row when the window holds one agent pane (`packages/pi-viewer/README.md` "Sidebar"; `packages/pi-viewer/src/lib/tree.ts:190`). Entry point (a), "right-click a window header", is therefore unreachable for every single-pane window. Windows and sessions that hold **no** agent are omitted as well.
 **Proposal:** the pane row menu also carries "Add pane beside" (a pane in the same window). The placement picker lists targets from tmux itself (`list-windows -a`), not from the agent tree, so the operator can also target windows that are not shown.
 
 ### 3.2 The host launch endpoint cannot carry this launch (verified)
 
-The XTRM-557.9 / XTRM-601 launch path takes `command: "pi" | "xt pi"` only, with options `name, role, bead, model, thinking, prompt` (`packages/xtrm-app/src/adapters/agent/protocol.ts:221-229`, `server/agent-host-ssh.ts` `launchRequestError`). It has no claude, no codex and no placement option. It is also the console's bridge to the agent host, not a viewer route: the viewer server today has only `/api/sessions`, `/api/thread`, `/api/event`, `/api/send` and `/api/stop` (`server/api.ts:509-660`).
+The XTRM-557.9 / XTRM-601 launch path takes `command: "pi" | "xt pi"` only, with options `name, role, bead, model, thinking, prompt` (`packages/xtrm-app/src/adapters/agent/protocol.ts:221-229`, `packages/xtrm-app/server/agent-host-ssh.ts` `launchRequestError`). It has no claude, no codex and no placement option. It is also the console's bridge to the agent host, not a viewer route: the viewer server today has only `/api/health`, `/api/sessions`, `/api/thread`, `/api/event`, `/api/send` and `/api/stop` (`packages/pi-viewer/server/api.ts:509-660`).
 **Proposal:** phase 2 adds a viewer route `POST /api/launch` that runs `xt <runtime> [name] --no-attach --json <placement flags>` through `execFile` (argv, no shell). It ports the endpoint's validation rules unchanged: absolute cwd, known options only, no value starting with `-`, no control characters, no Anthropic model on pi. It uses the same `xtrm.command-outcome.v1` result. The agent-host launch request can adopt the same option set when the multi-host design lands (a non-goal now). **Lead decision needed:** a viewer-local route, or extending the core agent host first.
 
 ### 3.3 `xt codex` cannot be placed (verified)
@@ -76,9 +76,9 @@ Also observed: launched from this agent's pane, the child inherited `XTMUX_AGENT
 1. The socket is solved without a fake `TMUX`. The viewer runs `xt` with `XTRM_SESSION_SOCKET=<its socket>` and **no** `TMUX`. A fake `TMUX` corrupts `@agent_parent_session`. The variable the lead proposed (`XTMUX_SOCKET`) is not needed; C2 as a socket change is dropped.
 2. Placement is the real gap. Only `--new-session` works from a process with no tmux client. With `--json`, `--pane` is silently ignored (a wrong placement reported as `ok`) and `--window` is refused. Filed by the lead as **CORE-2826**.
 3. A failed placement leaves a running orphan pane, a worktree and a branch. Filed by the lead as **CORE-2827**.
-6. Under `--json`, launch failures print plain text and no `xtrm.command-outcome.v1` object, so there is no `reason_code` to show. The viewer maps them to `{status: "failed", reason_code: null}`, plus the exit status and the last `✗` line from xt's output. Proposed as C5: `--json` emits an outcome on every exit.
 4. The viewer builds the child env from an allowlist (`HOME`, `PATH`, `USER`, `LANG`, `TMUX_TMPDIR`, `XTRM_SESSION_SOCKET`) and passes identity only as flags. Inheriting the env of the shell that started the viewer would stamp every launch with that shell's issue and role. The dispatcher leak is reported to core with C4.
-5. The viewer's own tmux calls take `-S <socket>` everywhere. Today they carry none (`server/api.ts:619-620,649`, `server/discover.ts:91`); P1 fixes that.
+5. The viewer's own tmux calls take `-S <socket>` everywhere. Today they carry none (`packages/pi-viewer/server/api.ts:619-620,649`, `packages/pi-viewer/server/discover.ts:91`); P1 fixes that.
+6. Under `--json`, launch failures print plain text and no `xtrm.command-outcome.v1` object, so there is no `reason_code` to show. The viewer maps them to `{status: "failed", reason_code: null}`, plus the exit status and the last `✗` line from xt's output. Filed by the lead as **CORE-2828** (C5): `--json` emits an outcome on every exit.
 
 ### 3.5 Close and the release command (partly verified, partly open)
 
@@ -89,7 +89,7 @@ Also observed: launched from this agent's pane, the child inherited `XTMUX_AGENT
 
 ### 3.6 Over-built or premature
 
-- **A command palette.** The viewer has none, and the console's `cmdk` palette is a separate surface. **Proposal:** phase 2 ships the shortcut `Ctrl+Alt+N` / `⌃⌥N` and the menus. A palette waits for the shared shell work (XTRM-1098).
+- **A command palette.** The viewer has none, and the console's `cmdk` palette is a separate surface. **Proposal:** phase 2 ships the shortcut `Ctrl+Alt+N` / `⌃⌥N` (as New session until CORE-2826, §8) and the menus. A palette waits for the shared shell work (XTRM-1098).
 - **"Commit and push" while the agent works.** Committing under a working agent races its edits. **Proposal:** Commit and push and Discard are disabled while the pane's status is `working`, with that reason. The operator asks the agent to stop first. Stopping is the existing Esc control, and the close flow does not add an interrupt (non-goal).
 - **Role list as a flat dropdown.** `specialists list --json` returns 36 roles (verified), including `manager`, `board-helper` and `transcriber`. **Proposal:** a searchable list grouped by `category`, the description as line 2, and the role's default model shown as the model picker's placeholder, because `--model` overrides `specialist.execution.model`.
 
@@ -161,7 +161,7 @@ The main pane switches to a **draft** scope. The sidebar shows a draft row at th
 2. **Where row** (above the box, left-aligned, the same 13px muted step as the existing under-row): `Placement ▾` (for example "Add pane to xx › workers") · `Repo ▾ path` · `Worktree ▾`.
 3. **The composer box**, which is the existing `xtrm-composer-box` (same fill, shadow, 56px one-line height, 32px send button). The placeholder is "Describe the task, or leave empty to start idle". The send glyph is the same `CornerDownLeft`. Enter launches and Shift+Enter adds a newline.
 4. **Who row** (under the box): `Runtime ▾` · `Role ▾` · `Model ▾` · `Issue ▾`.
-5. **Command** disclosure on its own full-width line under the who-row. It is closed by default and shows only the word "Command". Open, it shows the full argv, wrapped and never truncated, with Copy: `xt claude --role worker --issue XTRM-1078 --pane xx:workers --layout tiled --no-attach --json`.
+5. **Command** disclosure on its own full-width line under the who-row, on desktop and phone alike. It is closed by default and shows only the word "Command". When the placement is a window or a pane, its header carries a quiet tag **needs CORE-2826**: that argv keeps `--json`, because the viewer needs the outcome object, and today `xt` refuses `--window` with `--json` and ignores `--pane` under it (§3.4). P2 does not offer those placements until CORE-2826 merges; the frames that show them (F3, F4, F6, F12, F13, M2) show the design after that. Open, it shows the full argv, wrapped and never truncated, with Copy: `xt claude --role worker --issue XTRM-1078 --pane xx:workers --layout tiled --no-attach --json`.
 
 Hero, where-row, box, who-row and Command form **one block, centred vertically** in the main pane, as in t3code's draft. There is no void between the heading and the box at any width (F3, F4, M2). The launch card sits directly under the block.
 
@@ -178,18 +178,18 @@ Pickers (all popovers that open upward from their trigger, like the current agen
 
 **Issue picker** (F12, F13). It reuses the console's code. It invents no new mapping, ranking or paging. Sources, verified in `packages/xtrm-app`:
 
-- *Project mapping.* Substrate projects carry `gitRoots` from the project-repo links (`src/adapters/substrate/live.ts:122-129` `mapProjects`; the bridge runs `sb project links`, `server/substrate-cli.ts:129-130`). `projectForRepo` (`src/app/queries.ts:255`) matches a git-root basename, then the project name.
-- *Issues.* `listIssues` walks the projection, `sb issue query --project <id> --limit 500 [--cursor <c>]` (`server/substrate-cli.ts:133-140`), 500 rows a page (`BOARD_PAGE_LIMIT`, `live.ts:442`) until `hasMore` is false (`live.ts:467-481`). Readiness comes from the row and is never reconstructed. `useIssues` caches it for 30 s (`queries.ts:282-291`).
-- *Search.* `issueKeyFromQuery` and `rankSearch` (`src/shell/search-rank.ts:4,20`). A typed key such as `XTRM-1078` is detected. The ranking is: exact key, key prefix, title prefix, words, any match. The cap applies **after** filtering, so a board of 500+ issues never hides a match. The call site to copy is `src/shell/GlobalSearch.tsx:58-64`.
-- *Status.* `issueStatusId` (`src/issues/issue-table.ts:46`) derives the status that line 2 shows: a settled lifecycle, then deferred, then claimed = in progress, then blocked, then ready, else open.
+- *Project mapping.* Substrate projects carry `gitRoots` from the project-repo links (`packages/xtrm-app/src/adapters/substrate/live.ts:122-129` `mapProjects`; the bridge runs `sb project links`, `packages/xtrm-app/server/substrate-cli.ts:129-130`). `projectForRepo` (`packages/xtrm-app/src/app/queries.ts:255`) matches a git-root basename, then the project name.
+- *Issues.* `listIssues` walks the projection, `sb issue query --project <id> --limit 500 [--cursor <c>]` (`packages/xtrm-app/server/substrate-cli.ts:133-140`), 500 rows a page (`BOARD_PAGE_LIMIT`, `packages/xtrm-app/src/adapters/substrate/live.ts:442`) until `hasMore` is false (same file, `:467-481`). Readiness comes from the row and is never reconstructed. `useIssues` caches it for 30 s (`packages/xtrm-app/src/app/queries.ts:282-291`).
+- *Search.* `issueKeyFromQuery` and `rankSearch` (`packages/xtrm-app/src/shell/search-rank.ts:4,20`). A typed key such as `XTRM-1078` is detected. The ranking is: exact key, key prefix, title prefix, words, any match. The cap applies **after** filtering, so a board of 500+ issues never hides a match. The call site to copy is `packages/xtrm-app/src/shell/GlobalSearch.tsx:58-64`.
+- *Status.* `issueStatusId` (`packages/xtrm-app/src/issues/issue-table.ts:46`) derives the status that line 2 shows: a settled lifecycle, then deferred, then claimed = in progress, then blocked, then ready, else open.
 
 Behaviour:
 
-1. **Project resolution follows the Repo picker.** The viewer has real paths. It resolves a worktree to its main checkout (`git rev-parse --git-common-dir`; `server/repo.ts` already does this), matches that path **exactly** against `gitRoots`, and falls back to `projectForRepo`'s basename-then-name rule. The resolved project is the picker's header ("xtrm · prj_xtrm"). When the repo changes, the issue resets.
+1. **Project resolution follows the Repo picker.** The viewer has real paths. It resolves a worktree to its main checkout (`git rev-parse --git-common-dir`; `packages/pi-viewer/server/repo.ts` already does this), matches that path **exactly** against `gitRoots`, and falls back to `projectForRepo`'s basename-then-name rule. The resolved project is the picker's header ("xtrm · prj_xtrm"). When the repo changes, the issue resets.
 2. **Combobox.** Typing title words or a key ranks with `rankSearch`. On an empty query, the list shows the project's **ready** and **in-progress** issues first (readiness from the row), not the whole board, then "Type to search N issues". Line 1 holds the key (mono) and the title. Line 2 holds the status glyph and word from `issueStatusId`, the readiness, and the parent key when there is one. The cap is 50 rows after ranking; the list's height stays fixed while typing (t3code's frozen height).
 3. **A key from another project** (a different prefix) resolves through `sb issue show <ref> --json` and gets a quiet note: "belongs to prj_core, not this repo's project". It is allowed, because xt warns but launches.
 4. **A repo with no bound project:** the picker says "No Substrate project for this repo" and accepts only a typed key, which is validated the same way (F13).
-5. **Code reuse.** The viewer copies the four pure functions (`projectForRepo`, `issueKeyFromQuery`, `rankSearch`, `issueStatusId`) into `src/lib/issue-search.ts`. Each copy carries a source pointer, the way `src/components/sidebar/geometry.ts` copies the console today. This duplication is a **later extraction candidate** (a shared package); none is created now.
+5. **Code reuse.** The viewer copies the four pure functions (`projectForRepo`, `issueKeyFromQuery`, `rankSearch`, `issueStatusId`) into `packages/pi-viewer/src/lib/issue-search.ts`. Each copy carries a source pointer, the way `packages/pi-viewer/src/components/sidebar/geometry.ts` copies the console today. This duplication is a **later extraction candidate** (a shared package); none is created now.
 
 **Default placement (d, `Ctrl+Alt+N`, and the phone top-bar `+`):** the window of the currently selected scope when one is selected, else a new session. The last-used repo, runtime, role and model persist in localStorage. As in t3code, a picker that is not at its default reads in `--x-ink`.
 
@@ -229,7 +229,7 @@ Pane row ▸ **Close thread…** opens a console `DialogFrame` (`packages/xtrm-a
 
 ## 6. Host endpoints (phase 2)
 
-All endpoints are `POST`, pass `requireWrite` and `hostVerdict` (`server/guard.ts`), use `execFile` with argv only, use `-S <sock>` on every tmux call, are re-checked against a fresh discovery, and write one audit line (§7).
+Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as every `/api/` request does today. The three **POST** routes (`/api/launch`, `/api/worktree-action`, `/api/move`) also pass `requireWrite` (`packages/pi-viewer/server/api.ts:56`), re-check their pane against a fresh discovery, and write one audit line (§7). The four **GET** routes (`/api/worktree-status`, `/api/projects`, `/api/issues`, `/api/topology`) are reads: no `requireWrite`, no audit line. All routes use `execFile` with argv only and `-S <sock>` on every tmux call.
 
 | Route | Body | Runs | Returns |
 |---|---|---|---|
@@ -237,7 +237,7 @@ All endpoints are `POST`, pass `requireWrite` and `hostVerdict` (`server/guard.t
 | `/api/worktree-status` (GET) | `?paneId=` | `git -C <@agent_worktree> status --porcelain=v2 --branch`, `git log --oneline @{u}..` | `{worktree, branch, files[], ahead, upstream, agentStatus}` |
 | `/api/worktree-action` | `{paneId, action: "commit-push"\|"discard"\|"release", message?, files?}` | commit plus push / restore plus clean on `files` (each must be in the last status) / `xt worktree release --pane` | outcome plus a fresh status |
 | `/api/move` | `{paneId?, windowTarget?, to: {kind, session, window?}}` | `join-pane` / `break-pane` / `move-window` | `{paneId, session, window}` plus the undo body |
-| `/api/projects` (GET) | — | `sb project list` and `sb project links` (the bridge's argv, `server/substrate-cli.ts:127-130`; cached 60 s) | `[{id, prefix, name, gitRoots}]` |
+| `/api/projects` (GET) | — | `sb project list` and `sb project links` (the bridge's argv, `packages/xtrm-app/server/substrate-cli.ts:127-130`; cached 60 s) | `[{id, prefix, name, gitRoots}]` |
 | `/api/issues` (GET) | `?project=` (or `?ref=` for one key) | `sb issue query --project <id> --limit 500 [--cursor]`, walked until `hasMore` is false, cached 30 s; `?ref=` runs `sb issue show <ref> --json` | projection rows as `sb issue query --json` emits them (`humanRef, title, lifecycleState, readinessState, dispatchable, claimState, blockedBy, parentRef`, verified 2026-11-28) |
 | `/api/topology` (GET) | — | `tmux -S list-windows -a`, `xt topology --json --no-github`, `specialists list --json` (cached 60 s) | picker data |
 
@@ -252,7 +252,7 @@ All endpoints are `POST`, pass `requireWrite` and `hostVerdict` (`server/guard.t
 | PR | Content | Gate |
 |---|---|---|
 | P1 | Socket resolution and `-S` on all existing viewer tmux calls; `menus.ts` builder plus the Base UI context menu on all four row kinds (copy items only); Shift+F10 and long press; the "+" affordances (always-visible on the Sessions header, hover in the count slot on session and multi-pane window rows, `tabindex=-1`, `aria-label` tooltips; they open the draft once P2 lands); the gzipped bundle delta for Base UI in the PR | unit tests for the builder; browser gate: menus on each row kind, keyboard open, `+` visible on hover/focus with no layout shift (row width and count position measured before and after), no `+` on agent rows |
-| P2 | `/api/topology`, `/api/launch` (child env from an allowlist, `XTRM_SESSION_SOCKET`, identity only as flags), `/api/projects`, `/api/issues`, `src/lib/issue-search.ts` (the four copied pure functions, with unit tests copied from the console's), the draft scope, pickers, Command disclosure, launch card, `Ctrl+Alt+N`. **Ships entry point (c) New session only; a, a', b and d stay hidden until CORE-2826 merges** | gate on a private socket: (c) starts a session, `@agent_*` match the identity doc with no inherited issue or role; failure card on a taken branch. **When CORE-2826 merges**, a follow-up PR enables a, a', b and d and extends the same gate to all of them |
+| P2 | `/api/topology`, `/api/launch` (child env from an allowlist, `XTRM_SESSION_SOCKET`, identity only as flags), `/api/projects`, `/api/issues`, `packages/pi-viewer/src/lib/issue-search.ts` (the four copied pure functions, with unit tests copied from the console's), the draft scope, pickers, Command disclosure, launch card, `Ctrl+Alt+N`. **Ships entry point (c) New session, and (d) `Ctrl+Alt+N` opening New session. The window and pane placements (a, a', b, and (d) with a window selected) stay hidden until CORE-2826 merges** | gate on a private socket: (c) starts a session, `@agent_*` match the identity doc with no inherited issue or role; failure card on a taken branch. **When CORE-2826 merges**, a follow-up PR enables a, a', b and the window default of d, and extends the same gate to all of them |
 | P3 | `/api/worktree-status`, `/api/worktree-action`, close dialog, discard confirmation | browser gate: dirty → commit and push → close; dirty → discard → close; working agent disables actions |
 | P4 | `/api/move`, Move submenus, Undo toast | browser gate: join, break, move-window and undo; options unchanged after each |
 | core | C1, C2, C3, C4 (owner 9hym); CORE-2825 | core CI |

@@ -234,3 +234,4 @@ svg { display: block; }
 .sg { display: inline-flex; color: var(--x-ink-faint); }
 .sg.prog { color: var(--x-accent-ink); } .sg.blk { color: var(--x-danger); } .sg.ok { color: var(--x-success); }
 .inote { display: flex; gap: 6px; align-items: center; margin: 2px 8px 4px 8px; padding: 6px 8px; border-radius: 6px; font-size: 0.72rem; color: var(--x-ink-muted); background: var(--x-hover); }
+.needs { margin-left: 8px; padding: 0 6px; border-radius: 99px; font-size: 0.625rem; line-height: 1rem; color: var(--x-note); background: color-mix(in srgb, var(--x-note) 12%, transparent); }

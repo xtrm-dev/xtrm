@@ -100,6 +100,7 @@ function draftComposer(o) {
     window: "xt claude --role worker --window --session xx --no-attach --json",
     session: "xt claude --role worker --new-session --no-attach --json",
   }[o.place]
+  const needs = o.place === "session" ? "" : `<span class="needs" title="xt refuses --window with --json and ignores --pane under it today; P2 offers this placement after CORE-2826">needs CORE-2826</span>`
   const set = (k) => (o.set || []).includes(k) ? "set" : ""
   const locked = o.issuePrompt
   return {
@@ -120,8 +121,8 @@ function draftComposer(o) {
       <span class="pick ${set("issue")}">${o.issue === false ? '<span class="faint">No issue</span>' : (o.issueLabel || "XTRM-1078")} ${i("down", 12)}</span>
     </div>
     ${o.cmdOpen
-      ? `<div class="cmd open"><span class="cmdh">${i("down", 11)}Command<span class="copy">${i("copy", 11)}Copy</span></span><code class="mono">${argv}</code></div>`
-      : `<div class="cmd"><span class="cmdh">${i("right", 11)}Command</span></div>`}
+      ? `<div class="cmd open"><span class="cmdh">${i("down", 11)}Command${needs}<span class="copy">${i("copy", 11)}Copy</span></span><code class="mono">${argv}</code></div>`
+      : `<div class="cmd"><span class="cmdh">${i("right", 11)}Command${needs}</span></div>`}
     </div></div>`,
   }
 }
@@ -297,7 +298,7 @@ M["M1"] = {
   ${mi("Add pane beside", { icon: "split" })}${mi("Move to", { icon: "move", sub: true })}${sep}${mi("Copy", { icon: "copy", sub: true })}${sep}${mi("Close thread…", { icon: "trash", dng: true })}</div></div>`,
 }
 M["M2"] = {
-  t: "Phone: draft thread", why: "The pickers wrap; the command preview is hidden on phone.",
+  t: "Phone: draft thread", why: "The pickers wrap; the Command line stays (collapsed), as on desktop. The pane placement carries its needs CORE-2826 tag.",
   html: () => { const d = draftComposer({ place: "pane", set: ["place"] }); return mobile({ title: "New thread", body: `<div class="draftwrap"><div class="lane" style="padding:0 12px">${d.hero}</div>${d.composer}</div>`, composer: "" }) },
 }
 M["M3"] = {
