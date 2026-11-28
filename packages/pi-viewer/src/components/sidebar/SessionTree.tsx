@@ -200,8 +200,8 @@ export function SessionTree({
     const map = new Map<string, { glyph: HostGlyphName; label: string }>()
     for (const session of tree) {
       for (const window of session.windows) {
-        const host = windowHosts.get(window.key) ?? windowHost(window.panes.map((pane) => pane.agent), localHost)
-        if (window.panes.length !== 1 && !host.mixed) continue
+        const host = windowHosts.get(window.key)
+        if (!host || (window.panes.length !== 1 && !host.mixed)) continue
         for (const pane of window.panes) map.set(pane.key, { glyph: hostGlyph(pane.agent.host, localHost), label: hostLabel(pane.agent.host, localHost) })
       }
     }
