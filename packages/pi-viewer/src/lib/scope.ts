@@ -1,6 +1,5 @@
 import type { ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
 
-
 /**
  * What the thread shows. The sidebar levels are real entities:
  * - session: the combined thread of every agent in a tmux session (the Channel)
@@ -253,7 +252,6 @@ export interface ScopeLabel {
 export interface TrailCrumb {
   key: "session" | "window" | "agent"
   label: string
-  icon: "monitor" | "server" | null
   /** Null on the current page. */
   scope: Scope | null
   title?: string
@@ -272,7 +270,6 @@ export function scopeTrail(scope: Scope | null, agents: ViewerAgent[]): TrailCru
   trail.push({
     key: "session",
     label: scope.session,
-    icon: null,
     scope: scope.kind === "session" ? null : { kind: "session", session: scope.session },
     title: `Session: ${scope.session}`,
   })
@@ -282,12 +279,35 @@ export function scopeTrail(scope: Scope | null, agents: ViewerAgent[]): TrailCru
   trail.push({
     key: "window",
     label: name,
-    icon: null,
-    scope: scope.kind === "pane" ? { kind: "window", session: scope.session, window: index } : null,
+    // The stable id rides along when the scope has one: a window renumbered between the click and the
+    // next poll would otherwise land the operator on whatever took that index (XTRM-1174 finding 7).
+    scope:
+      scope.kind === "pane"
+        ? { kind: "window", session: scope.session, window: index, ...(scope.windowId ? { windowId: scope.windowId } : {}) }
+        : null,
     title: `Window ${index ?? "?"} of session ${scope.session}`,
   })
-  if (scope.kind === "pane") trail.push({ key: "agent", label: agents[0]?.name ?? scope.paneId, icon: null, scope: null })
+  if (scope.kind === "pane") trail.push({ key: "agent", label: agents[0]?.name ?? scope.paneId, scope: null })
   return trail
+}
+
+/** One crumb as the bar renders it: a label, and a click only where there is a scope to go to. */
+export interface TrailLink {
+  key: string
+  label: string
+  title?: string
+  onClick?: () => void
+}
+
+/**
+ * The trail as clickable crumbs (XTRM-1155). The leaf gets no `onClick`, so it renders as text with
+ * `aria-current="page"`; every step above it hands its own scope back to `onSelect`.
+ */
+export function trailCrumbs(trail: TrailCrumb[], onSelect: (scope: Scope) => void): TrailLink[] {
+  return trail.map((step) => {
+    const target = step.scope
+    return { key: step.key, label: step.label, title: step.title, onClick: target ? () => onSelect(target) : undefined }
+  })
 }
 
 export function describeScope(scope: Scope | null, agents: ViewerAgent[]): ScopeLabel | null {

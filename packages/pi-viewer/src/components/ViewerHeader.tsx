@@ -14,7 +14,7 @@ import {
   widthLabel,
   type ChatWidth,
 } from "@/lib/chat-width"
-import type { Scope, TrailCrumb } from "@/lib/scope"
+import { trailCrumbs, type Scope, type TrailCrumb } from "@/lib/scope"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
 import { IconButton } from "@/shell/IconButton"
@@ -180,13 +180,10 @@ export function ViewerHeader({
   /** The phone's top-bar "+": the sidebar is a drawer there, so the draft keeps a visible entry (design note §5.1, M2). */
   onNewThread?: () => void
 }) {
-  const crumbs: Crumb[] = trail.map((step, index) => ({
-    key: step.key,
-    label: step.label,
-    icon: step.icon,
-    title: step.title,
+  const crumbs: Crumb[] = trailCrumbs(trail, onScopeSelect).map((crumb, index) => ({
+    ...crumb,
+    // The leaf keeps the title's test id: the bar's one stable handle for "what am I looking at".
     testId: index === trail.length - 1 ? "scope-title" : undefined,
-    onClick: step.scope ? () => onScopeSelect(step.scope as Scope) : undefined,
   }))
   return (
     // The console's top bar is 44px (h-11) and carries the sidebar reopen button while the sidebar is closed.

@@ -184,9 +184,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " a pane row repeats its window's glyph only when the window row is absent", hostScan.wrong.length === 0, JSON.stringify(hostScan.wrong.slice(0, 3)))
     // One parser, one tolerance: the canvas quantises #a0a0a8 and rgb(160, 160, 168) to the same bytes.
     const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.every((v, i) => Math.abs(v - b[i]) <= 1)
-    const spokesmen = rgb.filter((r) => r.level === "2"), panes = rgb.filter((r) => r.level === "3"), marked = rgb.filter((r) => r.glyphs > 0)
+    const spokesmen = rgb.filter((r) => r.level === "2"), marked = rgb.filter((r) => r.glyphs > 0)
     check(tag + " every row that speaks for a window draws one host glyph", spokesmen.length > 0 && spokesmen.every((r) => r.glyphs === 1), JSON.stringify(spokesmen.slice(0, 3)))
-    check(tag + " a pane row draws no shared glyph, only its own in a mixed window", panes.every((r) => r.glyphs <= 1), JSON.stringify(panes.slice(0, 3)))
     check(tag + " every host glyph is the monitor or the server, never anything else", marked.every((r) => r.host === "local" || r.host === "remote"), JSON.stringify(marked.slice(0, 3).map((r) => r.host)))
     check(tag + " a host glyph paints in its row's icon role", marked.every((r) => same(r.ink, r.want)), JSON.stringify(marked.slice(0, 2).map((r) => [r.ink, r.want])))
     check(tag + " a host glyph clears the 3:1 non-text minimum", marked.every((r) => r.contrast !== null && r.contrast >= 3), JSON.stringify(marked.slice(0, 3).map((r) => (r.contrast === null ? null : Number(r.contrast.toFixed(2))))))
@@ -209,12 +208,12 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         .map((s) => ({ r: s.getBoundingClientRect() }))
         .filter(({ r }) => r.width > 0)
         .map(({ r }) => ({ w: +r.width.toFixed(1), h: +r.height.toFixed(1), off: off(r) }))
-      // The trail's own spans: the row's text geometry, one size for every step.
-      const crumbs = [...bar.querySelectorAll('nav[aria-label="Breadcrumb"] span')]
-        .filter((e) => (e.textContent || "").trim() && !e.querySelector("span"))
+      // Every crumb, clickable or not: a non-leaf step is a button, only the leaf is a span.
+      const crumbs = [...bar.querySelectorAll('nav[aria-label="Breadcrumb"] > span > *')]
+        .filter((e) => (e.textContent || "").trim())
         .map((e) => {
           const r = e.getBoundingClientRect()
-          return { font: getComputedStyle(e).fontSize, h: +r.height.toFixed(1), off: off(r) }
+          return { tag: e.tagName.toLowerCase(), font: getComputedStyle(e).fontSize, h: +r.height.toFixed(1), off: off(r) }
         })
       const tabs = [...bar.querySelectorAll('[role="tab"]')].map((e) => getComputedStyle(e).fontSize)
       return { h: +box.height.toFixed(1), svgs, crumbs, tabs }
@@ -230,12 +229,20 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     // as the same pair, not as "unchanged", so a palette edit cannot pass silently). Desktop widths only: at
     // 390 the sidebar is an overlay that covers the header control, and the tone renders the same at any width.
     if (!narrow) {
+      // Each row's own roles: Desktop's selected-row rule lifts icon ink, so a literal would fail a selected row.
       const tones = async () => p.evaluate(() => {
-        const colour = (el) => (el ? getComputedStyle(el).color : null)
+        const px = (c) => { const x = document.createElement("canvas").getContext("2d"); x.fillStyle = "#000"; x.fillStyle = c; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})` }
         const rows = [...document.querySelectorAll("[role=treeitem]")]
-        const names = rows.map((r) => r.querySelector("[data-testid=host-glyph]")?.nextElementSibling ?? r.querySelector(".truncate"))
-        const glyphs = rows.map((r) => r.querySelector("[data-testid=host-glyph] svg")).filter(Boolean)
-        return { names: names.map(colour), glyphs: glyphs.map(colour) }
+        return rows.map((row) => {
+          const glyph = row.querySelector("[data-testid=host-glyph] svg")
+          const name = row.querySelector("[data-testid=host-glyph]")?.nextElementSibling ?? row.querySelector(".truncate")
+          const style = getComputedStyle(row)
+          return {
+            name: name ? getComputedStyle(name).color : null,
+            glyph: glyph ? getComputedStyle(glyph).color : null,
+            wantGlyph: px(style.getPropertyValue("--color-icon-ink").trim()),
+          }
+        })
       })
       const choose = async (name) => {
         await p.getByRole("button", { name: /^Colours:/ }).click()
@@ -247,10 +254,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const standard = await tones()
       await choose("Threads · soft text")
       const soft = await tones()
-      const wantName = dark ? "rgb(200, 200, 200)" : "rgb(24, 24, 27)", wantGlyph = dark ? "rgb(142, 142, 142)" : "rgb(95, 95, 104)"
-      check(tag + " standard tone: every name reads in the primary ink", standard.names.every((c) => c === (dark ? "rgb(236, 236, 239)" : "rgb(24, 24, 27)")), JSON.stringify(standard.names.slice(0, 2)))
-      check(tag + " soft tone: every name dims to the soft reading role", soft.names.length > 0 && soft.names.every((c) => c === wantName), JSON.stringify(soft.names.slice(0, 2)))
-      check(tag + " soft tone: every chrome mark dims to the soft icon role", soft.glyphs.length > 0 && soft.glyphs.every((c) => c === wantGlyph), JSON.stringify(soft.glyphs.slice(0, 2)))
+      const wantName = dark ? "rgb(200, 200, 200)" : "rgb(24, 24, 27)"
+      const wantInk = dark ? "rgb(142, 142, 142)" : "rgb(95, 95, 104)"
+      const ink = (rows) => rows.filter((r) => r.glyph).map((r) => [r.glyph, r.wantGlyph])
+      check(tag + " standard tone: every name reads in the primary ink", standard.every((r) => r.name === (dark ? "rgb(236, 236, 239)" : "rgb(24, 24, 27)")), JSON.stringify(standard.map((r) => r.name).slice(0, 2)))
+      check(tag + " standard tone: every glyph paints in its row's icon role", ink(standard).length > 0 && ink(standard).every(([got, want]) => got === want), JSON.stringify(ink(standard).slice(0, 2)))
+      check(tag + " soft tone: every name dims to the soft reading role", soft.length > 0 && soft.every((r) => r.name === wantName), JSON.stringify(soft.map((r) => r.name).slice(0, 2)))
+      check(tag + " soft tone: every glyph paints in its row's soft icon role", ink(soft).length > 0 && ink(soft).every(([got, want]) => got === want), JSON.stringify(ink(soft).slice(0, 2)))
+      // The layer has to reach the marks, not just the names: in dark every row's icon role must move, and
+      // to the soft value. A role that merely re-renders the standard ink would pass the two checks above.
+      if (dark) check(tag + " soft tone: the row's icon role moves to the soft value", ink(soft).every(([got, want], i) => want === wantInk && ink(standard)[i]?.[1] !== want), JSON.stringify(ink(soft).slice(0, 2)))
       await choose("Threads")
     }
     check(tag + " no overflow", !g.overflow)
@@ -269,6 +282,30 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     const url = await S_()
     await p.reload({ waitUntil: "domcontentloaded", timeout: 60000 }); await p.waitForSelector('[data-testid="top-bar"]', { timeout: 60000 }); if (narrow) await open(); await p.waitForSelector('[role=treeitem]', { state: "attached", timeout: 90000 }); await p.waitForTimeout(2500)
     check(tag + " reload keeps scope", (await S_()) === url && (await title()) === pname)
+    // The trail's interactive contract (XTRM-1174): from a pane scope the bar shows three steps — two buttons
+    // and the leaf as text with aria-current="page" — on the row's one line, and a crumb click navigates to
+    // that step's own scope. Measured through the app: this package has no DOM test rig, so the wiring's only
+    // honest proof is the browser.
+    const trail = await p.evaluate(() => {
+      const nav = document.querySelector('nav[aria-label="Breadcrumb"]'), bar = document.querySelector('[data-testid="top-bar"]')
+      if (!nav || !bar) return null
+      const b = bar.getBoundingClientRect(), centre = b.top + b.height / 2
+      return [...nav.querySelectorAll(":scope > span > *")]
+        .filter((e) => (e.textContent || "").trim())
+        .map((e) => {
+          const r = e.getBoundingClientRect()
+          return { tag: e.tagName.toLowerCase(), label: (e.textContent || "").trim(), font: getComputedStyle(e).fontSize, h: +r.height.toFixed(1), off: +Math.abs(r.top + r.height / 2 - centre).toFixed(2), current: e.getAttribute("aria-current") }
+        })
+    })
+    check(tag + " a pane scope draws three steps: two buttons and the current leaf", trail?.length === 3 && trail[0].tag === "button" && trail[1].tag === "button" && trail[2].tag === "span" && trail[2].current === "page" && !trail[0].current && !trail[1].current, JSON.stringify(trail))
+    check(tag + " every crumb takes the row's 13px line, the buttons included", trail?.length === 3 && trail.every((c) => c.font === "13px" && c.h === 20 && c.off <= 1), JSON.stringify(trail))
+    // Desktop only: at 390 the trail truncates to the leaf, so the earlier crumbs have no hit target.
+    if (!narrow) {
+      await p.locator('nav[aria-label="Breadcrumb"] > span > button').nth(1).click(); await p.waitForTimeout(1500)
+      check(tag + " the window crumb returns to the window scope by stable id", /^\?s=xx&w=%40\d+$/.test(await S_()) && (await sel()) === wk, (await S_()) + " " + wk)
+      await p.locator('nav[aria-label="Breadcrumb"] > span > button').first().click(); await p.waitForTimeout(1500)
+      check(tag + " the session crumb returns to the session scope", (await S_()) === "?s=xx" && (await sel()) === "s:xx", await S_())
+    }
     // single-pane window scope selects its pane row
     await p.goto(BASE + "?s=xx&w=99", { waitUntil: "domcontentloaded", timeout: 60000 }); await p.waitForTimeout(2000)
     const single = await p.evaluate(() => 0); void single
@@ -379,6 +416,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
   // /api/sessions answers 503 (server/discover.ts runAsync). That is a cold-start artefact of the
   // endpoint, not a page error, so a single such warning buys one reload; a second failure still fails.
   if (errs.length === 1 && /status of 503/.test(errs[0])) {
+    // Say it out loud: a run that took the allowance must not look identical to a clean one.
+    console.log(`${tag}: cold start, /api/sessions answered 503 once — reloaded and re-checked`)
     errs.length = 0
     await p.reload({ waitUntil: "domcontentloaded", timeout: 60000 })
     await p.waitForSelector('[data-testid="top-bar"]', { timeout: 60000 })

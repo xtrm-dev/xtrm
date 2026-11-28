@@ -4,7 +4,10 @@ import { Icon, type IconName } from "@/shell/icon"
 /**
  * The console's breadcrumb (packages/xtrm-app/src/ui/breadcrumbs.tsx, used in the issue drawer), copied
  * for the same reason the icon registry is: this package has no dependency on xtrm-app and the workspace
- * hoists no node_modules for it. API, separator and aria-current stay the console's.
+ * hoists no node_modules for it. The props, the `onClick && !last` rule that makes the last crumb text
+ * rather than a button, and `aria-current="page"` on that last crumb stay the console's. Two things differ
+ * on purpose: the wrapper is a `span` (these crumbs sit inside the bar's line, not a block of their own),
+ * and the separator sits before every crumb but the first, where the console puts it after.
  */
 export interface Crumb {
   key: string
@@ -42,7 +45,7 @@ export function Breadcrumbs({
                 <Icon name={item.icon} size="xs" />
               </span>
             ) : null}
-            {item.onClick ? (
+            {item.onClick && !last ? (
               <button
                 type="button"
                 onClick={item.onClick}
