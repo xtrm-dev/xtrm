@@ -39,8 +39,8 @@ function pane(p, ind, cls = "") {
   return `<div class="row p ${cls}" style="padding-left:${8 + ind * 12}px"><div style="min-width:0;flex:1"><div class="tsm ink">${p.name}</div>
   <div class="l2">${role}<span>${p.rt}</span><span style="display:inline-flex;gap:2px;align-items:center">${i("folder", 10)}${p.repo}</span></div></div><span class="dot ${p.st}"></span></div>`
 }
-const group = (name, n, ind, session, cls = "") =>
-  `<div class="row g ${cls}" style="padding-left:${8 + ind * 12}px"><span class="tsm ${session ? "b ink" : "m muted"}">${name}</span><span class="chev">${i("down", 12)}</span><span class="cnt">${n}</span></div>`
+const group = (name, n, ind, session, cls = "", hover = null) =>
+  `<div class="row g ${cls} ${hover ? "hov" : ""}" style="padding-left:${8 + ind * 12}px"><span class="tsm ${session ? "b ink" : "m muted"}">${name}</span><span class="chev">${i("down", 12)}</span><span class="slot">${hover ? `<span class="gplus" aria-label="${hover}">${i("plus", 13)}</span><span class="tip">${hover}</span>` : `<span class="cnt">${n}</span>`}</span></div>`
 const draftRow = (ind, label, starting) =>
   `<div class="row p draft" style="padding-left:${8 + ind * 12}px"><div style="min-width:0;flex:1"><div class="tsm muted">${label}</div><div class="l2"><span>${starting ? "Starting…" : "Draft"}</span></div></div>${starting ? '<span class="spin sm"></span>' : '<span class="hdot" title="Draft: not started"></span>'}</div>`
 
@@ -49,12 +49,12 @@ function sidebar(o = {}) {
   return `<aside class="side">
   <div class="hdr"><div class="seg"><span>Work</span><span class="on">Agents</span></div><span class="ib" style="margin-left:auto">${i("sidebar")}</span></div>
   <div class="sh ${c === "hdr" ? "row ctx" : ""}" style="${c === "hdr" ? "margin:0 4px;height:32px;padding-left:8px" : ""}"><h2 class="tsm m ink" style="margin:0">Sessions</h2><span class="txs faint">5</span>
-    <span class="ib plus ${o.plus ? "on" : ""}" style="${o.plus ? "" : "opacity:.0"}">${i("plus")}</span></div>
+    <span class="ib plus ${o.plus ? "on" : ""}" aria-label="New thread in new session">${i("plus")}</span>${o.plusTip ? `<span class="tip tip-h">New thread in new session</span>` : ""}</div>
   <div class="tree">
-    ${group("xx", 4, 0, true, c === "sess" ? "ctx" : "")}
+    ${group("xx", 4, 0, true, c === "sess" ? "ctx" : "", o.hover && o.hover.includes("sess") ? "New thread in new window" : null)}
     ${o.draft === "sess" ? draftRow(1, "New window", o.starting) : ""}
     ${pane(PANES.lead, 1, o.sel === "lead" ? "sel" : "")}
-    ${o.moved ? "" : group("workers", 2, 1, false, c === "win" ? "ctx" : "")}
+    ${o.moved ? "" : group("workers", 2, 1, false, c === "win" ? "ctx" : "", o.hover && o.hover.includes("win") ? "New thread in this window" : null)}
     ${pane(PANES.w1, o.moved ? 1 : 2, (o.sel === "w1" ? "sel " : "") + (c === "w1" ? "ctx" : "") + (o.flash === "w1" ? " flash" : ""))}
     ${o.moved ? "" : pane(PANES.w2, 2, c === "w2" ? "ctx" : "")}
     ${o.draft === "win" ? draftRow(2, "New thread", o.starting) : ""}
@@ -70,7 +70,7 @@ function sidebar(o = {}) {
 function topbar(title, o = {}) {
   return `<div class="top"><span class="tsm b">${title}</span>${o.detail ? `<span class="t2xs faint">${o.detail}</span>` : ""}
   <div class="r"><div class="seg"><span class="on">Channel</span><span>All events</span></div><span class="ib">${i("sun")}</span>
-  <span class="newbtn ${o.newOn ? "" : "ghost"}">${i("plus", 13)}New thread<span class="kbd">Ctrl Alt N</span></span></div></div>`
+</div></div>`
 }
 function threadBody() {
   return `<div class="thread"><div class="lane">
@@ -145,7 +145,7 @@ const mi = (label, o = {}) =>
 const sep = '<div class="sep"></div>'
 
 const MENU_PANE = (top, left, hiMove) => `<div class="pop" style="top:${top}px;left:${left}px;min-width:224px">
-  ${mi("New thread beside", { icon: "split", det: "in workers" })}
+  ${mi("Add pane beside", { icon: "split", det: "in workers" })}
   ${mi("Move to", { icon: "move", sub: true, hi: hiMove })}
   ${sep}${mi("Copy", { icon: "copy", sub: true })}
   ${sep}${mi("Close thread…", { icon: "trash", dng: true })}</div>`
@@ -169,16 +169,16 @@ F["F1"] = {
     overlay: MENU_PANE(208, -40, true) + MENU_MOVE(208 + 40, 190) }).replace('<div class="main">', '<div class="main" style="overflow:visible">'),
 }
 F["F2"] = {
-  t: "Header menus: Sessions header, session row, window row", why: "Entry points c, b, a. The + on the Sessions header appears on hover and focus. A disabled item keeps its reason.",
+  t: "Right-click menus: Sessions header, session row, window row, agent row", why: "The keyboard path (Shift+F10) to entries c, b, a, a\u2032. Items name the structure they create. A disabled item keeps its reason.",
   html: () => {
     const sess = `<div class="pop" style="position:relative;display:inline-block;vertical-align:top;margin-right:24px">
       <div class="hd">Sessions</div>${mi("New session", { icon: "session", hi: true })}${sep}${mi("Collapse all")}${mi("Expand all")}</div>`
     const s = `<div class="pop" style="position:relative;display:inline-block;vertical-align:top;margin-right:24px;min-width:232px">
-      <div class="hd">Session xx</div>${mi("New thread in new window", { icon: "window", hi: true })}${sep}${mi("Move window here", { icon: "move", sub: true })}${sep}${mi("Copy session name", { icon: "copy" })}</div>`
+      <div class="hd">Session xx</div>${mi("New window in xx", { icon: "window", hi: true })}${sep}${mi("Move window here", { icon: "move", sub: true })}${sep}${mi("Copy session name", { icon: "copy" })}</div>`
     const w = `<div class="pop" style="position:relative;display:inline-block;vertical-align:top;margin-right:24px;min-width:232px">
-      <div class="hd">Window xx › workers</div>${mi("New thread in this window", { icon: "split", hi: true })}${mi("Move window to", { icon: "move", sub: true })}${sep}${mi("Copy target", { icon: "copy", det: "xx:2" })}</div>`
+      <div class="hd">Window xx › workers</div>${mi("Add pane to this window", { icon: "split", hi: true })}${mi("Move window to", { icon: "move", sub: true })}${sep}${mi("Copy target", { icon: "copy", det: "xx:2" })}</div>`
     const p = `<div class="pop" style="position:relative;display:inline-block;vertical-align:top;min-width:232px">
-      <div class="hd">sessiondesign · working</div>${mi("New thread beside", { icon: "split" })}${mi("Move to", { icon: "move", sub: true })}${sep}${mi("Copy", { icon: "copy", sub: true })}${sep}${mi("Close thread…", { icon: "trash", dng: true, dis: true, det: "agent is working" })}</div>`
+      <div class="hd">sessiondesign · working</div>${mi("Add pane beside", { icon: "split" })}${mi("Move to", { icon: "move", sub: true })}${sep}${mi("Copy", { icon: "copy", sub: true })}${sep}${mi("Close thread…", { icon: "trash", dng: true, dis: true, det: "agent is working" })}</div>`
     return desktop({ side: sidebar({ ctx: "hdr", plus: true }), title: "thread-lead",
       body: `<div class="thread"><div class="lane" style="max-width:1080px;padding-top:40px">${sess}${s}${w}${p}<p class="txs faint" style="margin-top:18px">Four row kinds, one builder (menus.ts). Shown side by side here; in the app one menu opens at the pointer or at the row's bottom-left from the keyboard.</p></div></div>`,
       composer: messageComposer() })
@@ -208,7 +208,7 @@ F["F4"] = {
       <div class="mi two"><div class="tx"><span>product-manager</span><span class="d2">Turns intent into a dispatchable contract</span></div></div></div>` }),
 }
 F["F5"] = {
-  t: "Launch running (entry d, top-bar button)", why: "The fields lock and the send button spins. A launch card with elapsed time; the sidebar shows the draft row at its target.",
+  t: "Launch running (entry d, Ctrl+Alt+N with nothing selected)", why: "The fields lock and the send button spins. A launch card with elapsed time; the sidebar shows the draft row at its target.",
   html: () => draftFrame({ place: "session", newOn: true, busy: true, starting: true, set: ["place", "wt"], issue: false, text: "Audit the jira-cleanup skill against the current board",
     argv: "xt claude --role worker --new-session --prompt '…' --no-attach --json",
     card: `<div class="card"><div class="t">${'<span class="spin"></span>'}<span class="shimmer">Starting claude in a new worktree…</span><span class="txs faint" style="margin-left:auto">4 s</span></div>
@@ -259,6 +259,11 @@ F["F10"] = {
   html: () => desktop({ side: sidebar({ ctx: "w1" }), title: "sessiondesign", body: threadBody(), composer: messageComposer(), overlay: closeDialog({ working: true }) }),
 }
 
+F["F11"] = {
+  t: "The \u201c+\u201d rule: hover \u201c+\u201d on a session row and a window row", why: "Operator ruling 2026-11-28. Every + adds a child to its row. Sessions header: always visible (new session). Session and multi-pane window rows: on hover or focus the + takes the count's slot (no layout shift). Agent rows: none. Two hover states shown together here for comparison; in the app only the hovered row shows its +.",
+  html: () => desktop({ side: sidebar({ hover: ["sess", "win"], sel: "lead" }), title: "thread-lead", body: threadBody(), composer: messageComposer() }),
+}
+
 // ---- phone ------------------------------------------------------------------
 function mobile(inner, overlay = "") {
   return `<div class="frame mobile"><div class="mtop"><span class="ib">${i("menu")}</span><span class="tsm b">${inner.title}</span>
@@ -269,7 +274,7 @@ M["M1"] = {
   t: "Phone: long press on a pane row opens a bottom sheet", why: "Same items as F1, 44px rows.",
   html: () => `<div class="frame mobile" style="flex-direction:row">${sidebar({ ctx: "w1" }).replace('class="side"', 'class="side" style="width:100%"')}
   <div class="backdrop"></div><div class="sheet"><div class="grab"></div><div class="hd txs faint" style="padding:0 8px 6px">sessiondesign</div>
-  ${mi("New thread beside", { icon: "split" })}${mi("Move to", { icon: "move", sub: true })}${sep}${mi("Copy", { icon: "copy", sub: true })}${sep}${mi("Close thread…", { icon: "trash", dng: true })}</div></div>`,
+  ${mi("Add pane beside", { icon: "split" })}${mi("Move to", { icon: "move", sub: true })}${sep}${mi("Copy", { icon: "copy", sub: true })}${sep}${mi("Close thread…", { icon: "trash", dng: true })}</div></div>`,
 }
 M["M2"] = {
   t: "Phone: draft thread", why: "The pickers wrap; the command preview is hidden on phone.",

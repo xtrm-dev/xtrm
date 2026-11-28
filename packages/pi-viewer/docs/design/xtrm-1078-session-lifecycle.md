@@ -1,15 +1,15 @@
 # Start, close and move agent sessions from the threads app (XTRM-1078)
 
-Status: phase-1 draft 3 (thread-lead reviews of #527 applied: round 1 rulings in §9, design fixes a-g, the socket test in §3.4; round 2 polish: draft dot, runtime/model rule, F6, F10, §8). For the operator after the lead. No application code changes in this phase.
+Status: phase-1 draft 4, **design approved by the operator on 2026-11-28** with one change to the entry points (the "+" rule, §5.1), applied here. History: draft 3 (thread-lead reviews of #527 applied: round 1 rulings in §9, design fixes a-g, the socket test in §3.4; round 2 polish: draft dot, runtime/model rule, F6, F10, §8). For the operator after the lead. No application code changes in this phase.
 Contract: Substrate `XTRM-1078` rev 2; journal seq 2-5 (operator note, lead inventory, the native-tmux correction, the operator direction).
-Mockups: [`mockups/session-lifecycle.html`](mockups/session-lifecycle.html) (desktop 1440, `?w=390` for phone, `?theme=light|dark`). Screenshots: [`shots/XTRM-1078/`](shots/XTRM-1078/) (`xtrm-1078-<frame>-<theme>.png`, frames F1-F10 at 1440 and M1-M3 at 390).
+Mockups: [`mockups/session-lifecycle.html`](mockups/session-lifecycle.html) (desktop 1440, `?w=390` for phone, `?theme=light|dark`). Screenshots: [`shots/XTRM-1078/`](shots/XTRM-1078/) (`xtrm-1078-<frame>-<theme>.png`, frames F1-F11 at 1440 and M1-M3 at 390).
 Reference studied: `pingdotgg/t3code` at `17a44b5e5fb9548571a0e3016ec51f5d74b884c8` (2026-11-28), shallow clone, source read only. `T3/` means `apps/web/src/`.
 
 Every statement is marked when it matters: **verified** (read in source or observed in a command this session), **inferred** (derived, not observed), **proposal** (my design choice, open to the operator).
 
 ## 1. Summary
 
-1. Starting a thread is a **draft thread** in the main pane, not a form or a modal. It uses the composer the operator already knows: the prompt box, with the pickers placed around it the same way as the existing target, model and effort under-row. The four entry points open the same draft. They differ only in the placement prefilled into the placement picker.
+1. Starting a thread is a **draft thread** in the main pane, not a form or a modal. It uses the composer the operator already knows: the prompt box, with the pickers placed around it the same way as the existing target, model and effort under-row. Every entry point opens the same draft. They differ only in the placement prefilled into the placement picker. **Operator ruling of 2026-11-28:** every "+" adds a child to the row it sits on. There is an always-visible "+" on the Sessions header (new session), and a hover "+" on session rows (new window) and multi-pane window rows (add pane). Agent rows have no "+". The desktop top bar has no New-thread button; the no-context entry is `Ctrl+Alt+N` only (§5.1).
 2. The composer shows **where** above the box (placement, repo, worktree) and **who** under it (runtime, role, model, issue). A quiet **Command** disclosure under the who-row expands to the exact, full `xt` argv that Enter will run, with Copy. It never shows a truncated argv. That preview is how "every action is visible" is met before the action runs.
 3. **Close** is a dialog on the pane row. It shows the worktree's git state and has three actions: Commit and push, Discard (behind its own confirmation, which lists the files), and Close, which is enabled only when the tree is clean and pushed. Close ends the agent's pane and runs `xt worktree release --pane`.
 4. **Move** is a submenu on the pane and window rows. It uses native `tmux join-pane`, `break-pane` and `move-window`, all with `-S`. Moves are reversible, so they get an **Undo** toast and no confirmation, as t3code does for archive.
@@ -43,7 +43,7 @@ Each point ends with a **proposal**.
 ### 3.1 The window header does not exist for most windows (verified)
 
 The sidebar omits a window row when the window holds one agent pane (`README.md` "Sidebar"; `src/lib/tree.ts:190`). Entry point (a), "right-click a window header", is therefore unreachable for every single-pane window. Windows and sessions that hold **no** agent are omitted as well.
-**Proposal:** the pane row menu also carries "New thread beside" (a pane in the same window). The placement picker lists targets from tmux itself (`list-windows -a`), not from the agent tree, so the operator can also target windows that are not shown.
+**Proposal:** the pane row menu also carries "Add pane beside" (a pane in the same window). The placement picker lists targets from tmux itself (`list-windows -a`), not from the agent tree, so the operator can also target windows that are not shown.
 
 ### 3.2 The host launch endpoint cannot carry this launch (verified)
 
@@ -111,12 +111,12 @@ Also observed: launched from this agent's pane, the child inherited `XTMUX_AGENT
 | C2 = **CORE-2826** | Launcher placement from a process with no tmux client: `--pane`, `--workers` and `--window [--window-name] --session` must work under `XTRM_SESSION_SOCKET` and with `--json`. An unsupported combination must fail, never report `ok` for a different placement | `--json` ignores `--pane` and refuses `--window`; without `--json`, placement fails with "no current client" | §3.4 table |
 | C3 | `xt worktree release --pane <id> --confirmed-by <actor>`, logged, server from `XTRM_SESSION_SOCKET` | Without `--client` release only checks; it refuses without `TMUX` | §3.5, core `worktree-release-pane.ts` |
 | C4 = **CORE-2827** | Bug: a failed placement rolls back its pane, worktree and branch. Identity comes from flags, not from inherited `XTMUX_AGENT_*` env or ancestors | Orphan panes and worktrees after "no current client"; `@agent_issue`/`@agent_role`/`@agent_dispatcher` leaked | §3.4 |
-| C5 | `--json` emits an `xtrm.command-outcome.v1` object on every exit, failures included | Branch and path collisions print plain text only | §3.4 |
+| C5 = **CORE-2828** | `--json` emits an `xtrm.command-outcome.v1` object on every exit, failures included | Branch and path collisions print plain text only | §3.4 |
 | — | CORE-2825: release `--dry-run` nudges (filed by the lead) | | §3.5 |
 
-Filed: CORE-2825, CORE-2826, CORE-2827. C1 and C3 are filed after operator approval (lead ruling). C5 is a proposal for the lead.
+Filed: CORE-2825, CORE-2826, CORE-2827, CORE-2828. C1 and C3 are filed after operator approval (lead ruling).
 
-Until CORE-2826 lands, phase 2 ships entry point (c), New session, only. It works today (`--new-session --json` under `XTRM_SESSION_SOCKET`). Entry points a, a', b and d stay hidden until then.
+Until CORE-2826 lands, phase 2 ships entry point (c), New session, only. It works today (`--new-session --json` under `XTRM_SESSION_SOCKET`). The hover `+` on session and window rows, the agent-row menu item and `Ctrl+Alt+N` with a window selected stay hidden until then; `Ctrl+Alt+N` falls back to New session.
 
 No new verb for move or close (non-goal, journal seq 4).
 
@@ -124,26 +124,32 @@ No new verb for move or close (non-goal, journal seq 4).
 
 ### 5.1 Entry points
 
-| # | Where | Gesture | Menu item | Prefilled placement |
-|---|---|---|---|---|
-| a | Window row (multi-pane window) | right-click, Shift+F10, ContextMenu key | New thread in this window | Pane in `session:window` (`--pane <session>:<window> --layout tiled`) |
-| a' | Pane row (any) | same | New thread beside | Pane in that pane's window |
-| b | Session row | same | New thread in new window | New window in that session (`--window --session <s>`) |
-| c | Fixed "Sessions" header | same, plus a `+` icon button that appears on hover/focus | New session | New session (`--new-session`) |
-| d | Top bar, far right | `+ New thread` button; `Ctrl+Alt+N` (Linux, Windows) / `⌃⌥N` (macOS) anywhere | — | Default (§5.3) |
+**Operator ruling, 2026-11-28 (the "+" rule).** Every "+" adds a child to the row it sits on and opens the same New-thread draft, prefilled with that placement. Right-click menus are unchanged and remain the keyboard path (Shift+F10, ContextMenu key). The hover "+" is a pointer affordance only: `tabindex="-1"`, with an `aria-label` that also feeds its tooltip.
+
+| # | Where | Pointer | Keyboard | Menu item | Prefilled placement |
+|---|---|---|---|---|---|
+| c | Fixed "Sessions" header | always-visible `+` at the far right, tooltip "New thread in new session" | Shift+F10 on the header | New session | New session (`--new-session`) |
+| b | Session row | hover `+` in the count slot, tooltip "New thread in new window" | Shift+F10 on the row | New window in `<s>` | New window in that session (`--window --session <s>`) |
+| a | Window row (multi-pane windows only) | hover `+` in the count slot, tooltip "New thread in this window" | Shift+F10 on the row | Add pane to this window | Pane in `session:window` (`--pane <session>:<window> --layout tiled`) |
+| a' | Agent (pane) row | **no `+`** | Shift+F10 on the row | Add pane beside | Pane in that pane's window |
+| d | Anywhere (desktop) | — (the top-bar button is removed) | `Ctrl+Alt+N` (Linux, Windows) / `⌃⌥N` (macOS) | — | Default (§5.3): the selected scope's window, else a new session |
+
+**Hover "+" geometry.** On a session or window row the `+` takes the place of the agent count while the row is hovered or holds keyboard focus. It uses the count's slot (the same right edge, a 20px hit box inside the 28px row), so there is no layout shift and no extra width (F11). The count returns when the pointer leaves. A keyboard user who focuses the row sees the `+` as a hint but reaches the action through Shift+F10, because the `+` is not in the tab order.
 
 **Shortcut check.** Google's Chrome shortcut page (support.google.com/chrome/answer/157179, Windows & Linux and Mac tabs, read 2026-11-28) assigns `Ctrl+Shift+O` (Bookmarks Manager), `Shift+Alt+N` and `⌘+Option+N` (split view), and `Shift+Alt+T` and `Shift+Alt+I`. It does not list `Ctrl+Alt+N` or `⌃⌥N`. Firefox's shortcut page could not be read (a challenge page was served), so Firefox is **unverified**. The P2 browser gate presses the key in Chrome and Firefox and asserts the draft opens. One known risk: on Windows, `Ctrl+Alt` acts as AltGr in Polish and other layouts (`AltGr+N` types `ń`). The handler matches `event.code === "KeyN"` with `ctrlKey && altKey` and never fires inside a text field. The fallback is a single `N` outside editable fields. The hint renders as text ("Ctrl Alt N") in the sans face, so no glyph reads as a digit.
 
-Mobile has no right-click. A long press (500 ms) on a row opens the same menu as a bottom sheet. The top-bar button stays, as an icon only.
+Mobile has no hover and no right-click. A long press (500 ms) on a row opens the same menu as a bottom sheet (M1). The top-bar `+` **stays on phone**, icon only, because the sidebar is a drawer there (M2). It opens the draft with the default placement.
 
 ### 5.2 Menus (one builder, Base UI menu, console anatomy)
 
 Anatomy is the console's `OptionsMenu` (`packages/xtrm-app/src/ui/menu.tsx`): `min-w-48 rounded-lg bg-raised p-1 shadow-float`, items `h-8 rounded-md px-2 text-sm text-ink-muted`, highlighted `bg-hover text-ink`, 16px muted icon. Added: a right-aligned `detail` in `text-xs text-ink-faint` (shortcut or reason), the submenu chevron, and a danger item (`text-danger`, `hover:bg-danger/10`) that always sits last after a separator. The viewer has `radix-ui`, not Base UI (verified, `package.json`). Phase 2 adds `@base-ui/react` to share the console's primitive, or ports the classes onto Radix's ContextMenu. **Proposal:** Base UI, one primitive family with the console.
 
-- **Sessions header:** New session · `⇧⌘O` hint not shown (that shortcut opens default placement) · ── · Collapse all, Expand all.
-- **Session row:** New thread in new window · ── · Move window here ▸ (lists windows of other sessions) · ── · Copy session name.
-- **Window row:** New thread in this window · Move window to ▸ (sessions, "New session") · ── · Copy target (`xx:2`).
-- **Pane row:** New thread beside · Move to ▸ (windows grouped by session; "New window in xx"; "New session") · ── · Copy ▸ (pane id, worktree path, branch) · ── · **Close thread…** (danger).
+Menu items name the structure they create (operator ruling, 2026-11-28).
+
+- **Sessions header:** New session · ── · Collapse all, Expand all.
+- **Session row:** New window in `<s>` · ── · Move window here ▸ (lists windows of other sessions) · ── · Copy session name.
+- **Window row:** Add pane to this window · Move window to ▸ (sessions, "New session") · ── · Copy target (`xx:2`).
+- **Pane row:** Add pane beside · Move to ▸ (windows grouped by session; "New window in xx"; "New session") · ── · Copy ▸ (pane id, worktree path, branch) · ── · **Close thread…** (danger).
 
 Disabled items stay visible with their reason, for example "Close thread… · agent is working".
 
@@ -170,7 +176,7 @@ Pickers (all popovers that open upward from their trigger, like the current agen
   **Runtime change rule:** when the runtime changes, the model resets to the role's default for that runtime, else to the runtime's own default (shown as "<Runtime> default", which sends no `--model`). The list then shows only the models that runtime can run. A free-text model that the new runtime cannot run is cleared. The same reset applies when the role changes (F6: Codex with "Codex default").
 - **Issue:** free text with a ref check (`sb issue show --json` through the host). It shows the title when the ref resolves.
 
-**Default placement (d):** the window of the currently selected scope when one is selected, else a new session. The last-used repo, runtime, role and model persist in localStorage. As in t3code, a picker that is not at its default reads in `--x-ink`.
+**Default placement (d, `Ctrl+Alt+N`, and the phone top-bar `+`):** the window of the currently selected scope when one is selected, else a new session. The last-used repo, runtime, role and model persist in localStorage. As in t3code, a picker that is not at its default reads in `--x-ink`.
 
 **Launch states**, in the draft timeline:
 
@@ -178,7 +184,7 @@ Pickers (all popovers that open upward from their trigger, like the current agen
 - *Ready:* the outcome `ok` arrives with `session_name:pane_id`. The viewer selects the new pane's scope. The draft row becomes the real pane row once discovery sees it (one poll). An audit toast reads "Started worker-a3 in xx › workers".
 - *Failed:* the card turns `--x-danger`. It shows the outcome `reason_code` and `summary` when xt returned an outcome; otherwise it shows the exit status and xt's own `✗` line (§3.4 item 6). Actions: Retry, Copy command, and "Use existing worktree" when the failure is a taken branch or path (`xt attach <slug> --fresh`). The fields unlock and keep their values. Nothing is lost. F6 shows a failure the UI cannot prevent: the branch `xt/8137` already exists. A placement the runtime cannot do is never offered (§3.3), so it cannot fail here.
 
-**Empty states:** with no tmux server, the sidebar says "No tmux server. Start one with New session" and the `+` stays. With no agent, the main pane offers the `+ New thread` button in place of "No agent".
+**Empty states:** with no tmux server, the sidebar says "No tmux server. Start one with New session" and the `+` stays. With no agent, the main pane shows "No agent" with the hint "Press Ctrl+Alt+N or use + on Sessions to start a thread".
 
 ### 5.4 Close
 
@@ -228,7 +234,7 @@ All endpoints are `POST`, pass `requireWrite` and `hostVerdict` (`server/guard.t
 
 | PR | Content | Gate |
 |---|---|---|
-| P1 | Socket resolution and `-S` on all existing viewer tmux calls; `menus.ts` builder plus the Base UI context menu on all four row kinds (copy items only); Shift+F10 and long press | unit tests for the builder; browser gate: menus on each row kind, keyboard open |
+| P1 | Socket resolution and `-S` on all existing viewer tmux calls; `menus.ts` builder plus the Base UI context menu on all four row kinds (copy items only); Shift+F10 and long press; the "+" affordances (always-visible on the Sessions header, hover in the count slot on session and multi-pane window rows, `tabindex=-1`, `aria-label` tooltips; they open the draft once P2 lands); the gzipped bundle delta for Base UI in the PR | unit tests for the builder; browser gate: menus on each row kind, keyboard open, `+` visible on hover/focus with no layout shift (row width and count position measured before and after), no `+` on agent rows |
 | P2 | `/api/topology`, `/api/launch` (child env from an allowlist, `XTRM_SESSION_SOCKET`, identity only as flags), the draft scope, pickers, Command disclosure, launch card, `Ctrl+Alt+N`. **Ships entry point (c) New session only; a, a', b and d stay hidden until CORE-2826 merges** | gate on a private socket: (c) starts a session, `@agent_*` match the identity doc with no inherited issue or role; failure card on a taken branch. **When CORE-2826 merges**, a follow-up PR enables a, a', b and d and extends the same gate to all of them |
 | P3 | `/api/worktree-status`, `/api/worktree-action`, close dialog, discard confirmation | browser gate: dirty → commit and push → close; dirty → discard → close; working agent disables actions |
 | P4 | `/api/move`, Move submenus, Undo toast | browser gate: join, break, move-window and undo; options unchanged after each |
