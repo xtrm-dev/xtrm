@@ -47,10 +47,14 @@ export interface MenuSubmenu {
 
 export type MenuEntry = MenuItem | MenuSubmenu | { type: "separator" }
 
-/** A session and its windows, as the tree knows them: the places a Move submenu lists. */
+/**
+ * A session and its windows: the places a Move submenu lists. They come from tmux itself (/api/topology, the
+ * Placement picker's source), so windows without an agent are offered too (lead ruling on XTRM-1166).
+ * `agent` is false for a window that holds no agent: it is a destination, but it cannot be moved itself.
+ */
 export interface MovePlace {
   session: string
-  windows: { id: string; index: number; name: string }[]
+  windows: { id: string; index: number; name: string; agent?: boolean }[]
 }
 
 export type MenuTarget =
@@ -130,7 +134,7 @@ function moveWindowHere(session: string, places: readonly MovePlace[]): MenuEntr
   const items: MenuItem[] = places
     .filter((place) => place.session !== session)
     .flatMap((place) =>
-      place.windows.map((w) => move(`move-here:${w.id}`, `${place.session} › ${windowLabel(w)}`, { windowId: w.id, to: { kind: "session", session } }, session)),
+      place.windows.filter((w) => w.agent !== false).map((w) => move(`move-here:${w.id}`, `${place.session} › ${windowLabel(w)}`, { windowId: w.id, to: { kind: "session", session } }, session)),
     )
   if (!items.length) return { type: "item", id: "move-here", label: "Move window here", icon: "window", detail: "no window in another session", disabled: true, action: { kind: "none" } }
   return { type: "submenu", id: "move-here", label: "Move window here", icon: "window", items }

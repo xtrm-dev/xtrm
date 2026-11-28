@@ -137,7 +137,8 @@ test("runMove fills the new session's ids into later steps and removes a session
   const calls: string[][] = []
   const ok = await runMove(p.steps, async (args) => (calls.push(args), args[0] === "new-session" ? "$7\t@70\n" : ""))
   assert.deepEqual(ok.errors, [])
-  assert.deepEqual(calls.slice(1), [["break-pane", "-d", "-s", "%2", "-t", "$7:"], ["kill-window", "-t", "@70"]])
+  assert.deepEqual(calls[0]!.slice(0, 5), ["new-session", "-d", "-P", "-F", "#{session_id}\t#{window_id}"], "the new session's $id is captured")
+  assert.deepEqual(calls.slice(1), [["break-pane", "-d", "-s", "%2", "-t", "$7:"], ["kill-window", "-t", "$7:@70"]], "the placeholder is killed by $id:@id only")
   assert.deepEqual(auditMoveArgv(ok.argv).slice(0, 3), ["tmux", "new-session", "-d"])
 
   const failing: string[][] = []
@@ -149,6 +150,30 @@ test("runMove fills the new session's ids into later steps and removes a session
   })
   assert.equal(bad.errors.length, 1)
   assert.deepEqual(failing.at(-1), ["kill-session", "-t", "$8"], "the empty session is removed by id")
+})
+
+test("cleanup runs only on a session this request created, and never by a name", async () => {
+  // A join that fails creates nothing, so nothing is removed.
+  const join = plan({ paneId: "%1", to: { kind: "window", windowId: "@2" } })
+  assert.ok(join.ok)
+  const calls: string[][] = []
+  const r = await runMove(join.steps, async (args) => {
+    calls.push(args)
+    throw new Error("no current client")
+  })
+  assert.equal(r.errors.length, 2)
+  assert.ok(!calls.some((c) => c[0] === "kill-session" || c[0] === "kill-window"), JSON.stringify(calls))
+
+  // A new session whose output is not an id ($N, @M) is never targeted: the later steps are skipped, not
+  // sent with a guessed target, and no kill runs.
+  const named = plan({ paneId: "%2", to: { kind: "new-session", name: "fresh" } })
+  assert.ok(named.ok)
+  const sent: string[][] = []
+  const odd = await runMove(named.steps, async (args) => (sent.push(args), args[0] === "new-session" ? "fresh\twindow\n" : ""))
+  assert.deepEqual(sent.map((c) => c[0]), ["new-session"])
+  assert.equal(odd.errors.length, 2)
+  // Every kill target in any argv is an id form, never a name.
+  for (const args of [...calls, ...sent]) if (args[0]?.startsWith("kill-")) assert.match(args[2]!, /^\$\d+(:@\d+)?$/)
 })
 
 test("landed reads where the pane or window really is", () => {

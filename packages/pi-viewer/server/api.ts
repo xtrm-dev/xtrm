@@ -770,7 +770,9 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       outcome: { status: ok ? "ok" : "failed", reason_code: null, summary },
       ms: Date.now() - started,
     })
-    void refreshDiscovery().catch(() => undefined)
+    // The answer waits for a fresh discovery, so the sidebar the client reloads next already shows the move
+    // and the next Move menu is built from where things are now, not from the last poll.
+    await refreshDiscovery().catch(() => undefined)
     if (!ok) throw new ApiError(502, summary)
     await sendJson(req, res, 200, {
       status: "ok",

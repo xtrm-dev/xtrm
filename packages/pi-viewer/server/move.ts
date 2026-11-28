@@ -197,7 +197,15 @@ export async function runMove(steps: readonly MoveStep[], run: TmuxRun): Promise
   let placeholder: string | null = null
   for (const step of steps) {
     const args = step.args.map((arg) =>
-      arg === NEW_SESSION_WINDOW ? (placeholder ?? arg) : arg.startsWith(NEW_SESSION) && session ? session + arg.slice(NEW_SESSION.length) : arg,
+      // The placeholder is addressed inside the new session by ids only ($N:@M), never by a name (lead ruling
+      // on XTRM-1166): a name could match a session or window this request did not create.
+      arg === NEW_SESSION_WINDOW
+        ? session && placeholder
+          ? `${session}:${placeholder}`
+          : arg
+        : arg.startsWith(NEW_SESSION) && session
+          ? session + arg.slice(NEW_SESSION.length)
+          : arg,
     )
     if (args.some((arg) => arg.includes("{new-session"))) {
       errors.push(`skipped ${args[0]}: the new session was not created`)
@@ -208,12 +216,13 @@ export async function runMove(steps: readonly MoveStep[], run: TmuxRun): Promise
       const out = await run(args)
       if (step.capture === "new-session") {
         const [id, window] = out.trim().split("\t")
-        if (id?.startsWith("$")) session = id
-        if (window?.startsWith("@")) placeholder = window
+        if (id && /^\$\d+$/.test(id)) session = id
+        if (window && /^@\d+$/.test(window)) placeholder = window
       }
     } catch (error) {
       errors.push(`${args[0]}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`)
-      // The pane or window never reached the new session: remove it rather than leave an empty session.
+      // The pane or window never reached the new session: remove it rather than leave an empty session. Only a
+      // session this request created is removed, and only by the $id new-session printed.
       if (session && args[0] !== "kill-window" && args[0] !== "kill-session") {
         argv.push(["kill-session", "-t", session])
         await run(["kill-session", "-t", session]).catch(() => undefined)

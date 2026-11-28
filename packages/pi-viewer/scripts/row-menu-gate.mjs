@@ -124,7 +124,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
       await pm.locator('[data-menu-item="copy"]').hover()
       await p.locator("[data-row-submenu]").waitFor()
       const sub = await p.locator("[data-row-submenu]").innerText()
-      check(`${tag} Copy submenu lists pane id and path`, /Pane id/.test(sub) && /Path/.test(sub), sub)
+      check(`${tag} Copy submenu lists pane id and path`, /Pane id/.test(sub) && /path/i.test(sub), sub)
       await shot("menu-pane")
       await p.keyboard.press("Escape")
       await p.keyboard.press("Escape")

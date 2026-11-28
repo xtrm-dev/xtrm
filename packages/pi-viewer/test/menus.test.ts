@@ -122,6 +122,17 @@ test("session row: Move window here lists the windows of the other sessions", ()
   assert.deepEqual(items(move.items)[1]!.action, { kind: "move", request: { windowId: "@2", to: { kind: "session", session: "yy" } }, to: "yy" })
 })
 
+test("a window without an agent is a Move destination, but is not offered as a window to move", () => {
+  const withProbe = [...places, { session: "probe", windows: [{ id: "@0", index: 1, name: "sleep", agent: false }] }]
+  const paneMove = sub(menuFor({ ...pane, windowId: "@2", alone: false, places: withProbe }), "move")
+  assert.ok(subLabels(paneMove).includes("probe › sleep"))
+  assert.deepEqual(items(paneMove.items).find((i) => i.label === "probe › sleep")!.action, { kind: "move", request: { paneId: "%16", to: { kind: "window", windowId: "@0" } }, to: "probe › sleep" })
+  const here = sub(menuFor({ kind: "session", session: "yy", places: withProbe }), "move-here")
+  assert.ok(!subLabels(here).some((l) => l.startsWith("probe")), JSON.stringify(subLabels(here)))
+  const windowMove = sub(menuFor({ kind: "window", session: "xx", windowIndex: 2, windowName: "workers", windowId: "@2", places: withProbe }), "move")
+  assert.ok(subLabels(windowMove).includes("probe"), "a session with no agent is a destination for a window")
+})
+
 test("the + tooltips name the structure they add", () => {
   assert.equal(plusLabel("sessions"), "New thread in new session")
   assert.equal(plusLabel("session"), "New thread in new window")

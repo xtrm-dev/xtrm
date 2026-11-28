@@ -4,6 +4,7 @@ import { HalfSwitch } from "@/shell/HalfSwitch"
 import { IconButton } from "@/shell/IconButton"
 import { modShortcut } from "@/shell/layout"
 import type { Scope } from "@/lib/scope"
+import { fetchTopology, type TopologyPayload } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
 import { plusLabel, type MenuAction } from "@/lib/menus"
 import { buildTree } from "@/lib/tree"
@@ -77,6 +78,19 @@ export function Sidebar({
   }, [closed])
 
   const tree = useMemo(() => buildTree(sessions), [sessions])
+  // The Move submenus list tmux's own windows, the Placement picker's source (/api/topology), read again on
+  // every discovery poll so a move or a new window shows up in the next menu.
+  const [tmuxWindows, setTmuxWindows] = useState<TopologyPayload["windows"] | null>(null)
+  useEffect(() => {
+    let live = true
+    void fetchTopology().then(
+      (topology) => live && setTmuxWindows(topology.windows.length ? topology.windows : null),
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+  }, [sessions])
   const total = useMemo(() => tree.reduce((sum, session) => sum + session.count, 0), [tree])
 
   const toggleGroup = useCallback((key: string, open: boolean) => {
@@ -147,7 +161,7 @@ export function Sidebar({
           </div>
         ) : null}
         {tree.length ? (
-          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} flashKey={flashKey} />
+          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} flashKey={flashKey} tmuxWindows={tmuxWindows} />
         ) : (
           <p data-testid="sidebar-empty" className="px-3 py-2 text-xs text-ink-faint">
             {emptyText ?? "No pi or claude agent in tmux."} Start one with New session (+ above).

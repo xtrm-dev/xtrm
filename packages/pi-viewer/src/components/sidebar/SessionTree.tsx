@@ -132,6 +132,7 @@ export function SessionTree({
   onSelect,
   onMenuAction,
   flashKey = null,
+  tmuxWindows = null,
 }: {
   tree: SessionNode[]
   scope: Scope | null
@@ -141,14 +142,33 @@ export function SessionTree({
   onMenuAction: (action: MenuAction) => void
   /** A row that just arrived by a move: it is scrolled into view and fades in once (design note §5.5). */
   flashKey?: string | null
+  /** Every window on the viewer's tmux server (/api/topology); null until read, then the tree stands in. */
+  tmuxWindows?: readonly { session: string; index: number; name: string; id: string; panes: number }[] | null
 }) {
   const rows = useMemo(() => flatten(tree, collapsed), [tree, collapsed])
   // The places a Move submenu lists: every session and its agent windows, as the tree knows them.
-  const places = useMemo<MovePlace[]>(
-    () => tree.map((session) => ({ session: session.name, windows: session.windows.map((w) => ({ id: w.windowId, index: w.index, name: w.name })) })),
-    [tree],
+  const places = useMemo<MovePlace[]>(() => {
+    const fromTree = tree.map((session) => ({ session: session.name, windows: session.windows.map((w) => ({ id: w.windowId, index: w.index, name: w.name, agent: true })) }))
+    if (!tmuxWindows?.length) return fromTree
+    // tmux's own list, in the tree's session order first; a window the tree shows holds an agent.
+    const agentWindows = new Set(tree.flatMap((session) => session.windows.map((w) => w.windowId)))
+    const order = [...tree.map((session) => session.name), ...tmuxWindows.map((w) => w.session)]
+    return [...new Set(order)]
+      .map((session) => ({
+        session,
+        windows: tmuxWindows.filter((w) => w.session === session).map((w) => ({ id: w.id, index: w.index, name: w.name, agent: agentWindows.has(w.id) })),
+      }))
+      .filter((place) => place.windows.length > 0)
+  }, [tree, tmuxWindows])
+  // How many panes each window holds: tmux's count when known (non-agent panes too), else the tree's agents.
+  const windowPanes = useMemo(
+    () =>
+      new Map<string, number>([
+        ...tree.flatMap((session) => session.windows.map((w) => [w.windowId, w.panes.length] as [string, number])),
+        ...(tmuxWindows ?? []).map((w) => [w.id, w.panes] as [string, number]),
+      ]),
+    [tree, tmuxWindows],
   )
-  const windowAgents = useMemo(() => new Map(tree.flatMap((session) => session.windows.map((w) => [w.windowId, w.panes.length] as const))), [tree])
   useLayoutEffect(() => {
     if (flashKey) refs.current.get(flashKey)?.scrollIntoView({ block: "nearest" })
   }, [flashKey, rows])
@@ -238,7 +258,7 @@ export function SessionTree({
                 windowIndex: node.agent.windowIndex,
                 windowName: node.agent.windowName,
                 windowId: node.agent.windowId,
-                alone: (windowAgents.get(node.agent.windowId) ?? 1) <= 1,
+                alone: (windowPanes.get(node.agent.windowId) ?? 1) <= 1,
                 places,
                 paneId: node.agent.paneId,
                 cwd: node.agent.cwd,
