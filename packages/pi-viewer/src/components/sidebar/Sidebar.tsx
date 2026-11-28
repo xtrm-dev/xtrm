@@ -9,7 +9,7 @@ import { buildTree } from "@/lib/tree"
 import type { ViewerSession } from "@/shared/types"
 
 import { openMenuFromKeyboard } from "./menu-keys"
-import { loadRowMenu, MenuRow, useRowMenuIdlePreload } from "./MenuRow"
+import { loadRowMenu, MenuRow, onRowMenuFailure, useRowMenuIdlePreload } from "./MenuRow"
 import { PlusAffordance } from "./PlusAffordance"
 import { SessionTree } from "./SessionTree"
 
@@ -39,11 +39,23 @@ export function Sidebar({
   scope,
   onSelect,
   onCollapse,
+  onNewSession,
+  draft = false,
+  onNotice,
+  emptyText,
 }: {
   sessions: ViewerSession[]
   scope: Scope | null
   onSelect: (scope: Scope) => void
   onCollapse: () => void
+  /** Opens the New-thread draft with a New session placement (entry point c, XTRM-1163). */
+  onNewSession?: () => void
+  /** A draft is open for a new session: the tree shows its dashed draft row (design note §5.3). */
+  draft?: boolean
+  /** Shows a short result line to the user (a failed copy, XTRM-1162 item 5). */
+  onNotice?: (text: string) => void
+  /** Why the tree is empty, when the server knows (no tmux server, and on which socket: XTRM-1162 item 2). */
+  emptyText?: string | null
 }) {
   const [closed, setClosed] = useState<Set<string>>(readClosed)
 
@@ -70,14 +82,20 @@ export function Sidebar({
   // Menu actions that act inside the viewer. Copy writes the clipboard; collapse and expand fold every
   // session and window group. Create items are disabled until launch lands (P2).
   useRowMenuIdlePreload()
+  useEffect(() => (onNotice ? onRowMenuFailure(onNotice) : undefined), [onNotice])
 
   const onMenuAction = useCallback(
     (action: MenuAction) => {
-      if (action.kind === "copy") void navigator.clipboard?.writeText(action.text).catch(() => undefined)
+      if (action.kind === "copy") {
+        // A refused clipboard (no permission, an insecure origin) is said, not swallowed (XTRM-1162 item 5).
+        const write = navigator.clipboard?.writeText(action.text)
+        if (!write) onNotice?.("Copy failed: the clipboard is not available here")
+        else void write.then(() => onNotice?.(`Copied ${action.text}`), () => onNotice?.("Copy failed: the browser refused the clipboard"))
+      } else if (action.kind === "create") onNewSession?.()
       else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
       else if (action.kind === "expand-all") setClosed(new Set())
     },
-    [tree],
+    [tree, onNewSession, onNotice],
   )
 
   return (
@@ -85,8 +103,8 @@ export function Sidebar({
       aria-label="Sessions"
       data-testid="sidebar"
       // The menu chunk also starts loading on the first pointer or focus inside the sidebar (MenuRow.tsx).
-      onPointerEnter={() => void loadRowMenu()}
-      onFocus={() => void loadRowMenu()}
+      onPointerEnter={() => void loadRowMenu().catch(() => undefined)}
+      onFocus={() => void loadRowMenu().catch(() => undefined)}
       className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
       <div className="flex h-11 shrink-0 items-center gap-1.5 px-2">
         <HalfSwitch />
@@ -108,15 +126,25 @@ export function Sidebar({
             <h2 className="text-sm font-medium text-ink">Sessions</h2>
             <span className="text-xs text-ink-faint tabular">{total || ""}</span>
             {/* Always visible (operator ruling 2026-11-28): the "+" on the fixed header adds a session. */}
-            <PlusAffordance label={plusLabel("sessions")} className="ml-auto" />
+            <PlusAffordance label={plusLabel("sessions")} className="ml-auto" onActivate={onNewSession} />
           </div>
         }
       />
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-1 pb-2">
+        {draft ? (
+          // The draft row at its placement (design note §5.3): a dashed row border and a static hollow dot;
+          // the dot never spins here, so it cannot read as a loader.
+          <div data-testid="draft-row" aria-hidden="true" className="mx-1 mb-0.5 flex h-8 items-center gap-2 rounded-md border border-dashed border-border-strong pl-3 text-sm text-ink-muted">
+            <span className="size-[7px] shrink-0 rounded-full border border-ink-muted" />
+            New thread
+          </div>
+        ) : null}
         {tree.length ? (
           <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} />
         ) : (
-          <p className="px-3 py-2 text-xs text-ink-faint">No pi or claude agent in tmux.</p>
+          <p data-testid="sidebar-empty" className="px-3 py-2 text-xs text-ink-faint">
+            {emptyText ?? "No pi or claude agent in tmux."} Start one with New session (+ above).
+          </p>
         )}
       </div>
     </aside>

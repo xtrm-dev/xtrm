@@ -89,6 +89,19 @@ Gate: `PI_VIEWER_URL=http://127.0.0.1:<own port>/ node scripts/row-menu-gate.mjs
 The server names its tmux server on every call (`-S`): `PI_VIEWER_TMUX_SOCKET` when set, else
 `$TMUX_TMPDIR/tmux-<uid>/default` (or `/tmp`), never an inherited `$TMUX` (`server/tmux.ts`).
 
+### New thread (XTRM-1163)
+
+The Sessions header `+`, the header menu's New session, `Ctrl+Alt+N` (or `N` outside a text field) and the
+phone top-bar `+` open the New-thread draft (`src/components/NewThreadDraft.tsx`, state in `src/lib/draft.ts`).
+Enter runs `POST /api/launch` (`server/launch.ts`): `xt <runtime> [name] --no-attach --json --new-session …`
+through execFile, with a child env built from an allowlist (`HOME PATH USER LANG TMUX_TMPDIR`, npm's
+`node_modules/.bin` dropped from PATH) plus `XTRM_SESSION_SOCKET`, and never `TMUX`. Window and pane
+placements are disabled with "needs CORE-2826". Each launch appends one line to
+`~/.xtrm/state/pi-viewer/actions.jsonl` (`PI_VIEWER_AUDIT_FILE` overrides; the prompt is stored as length and
+hash). The pickers read `GET /api/topology`, `/api/projects` and `/api/issues` (`server/pickers.ts`); the
+issue search copies the console's functions (`src/lib/issue-search.ts`).
+Gate, on a private tmux server only: `scripts/launch-gate.sh <own port> [screenshot-dir]`.
+
 ### Browser gate
 
 `scripts/sidebar-gate.mjs` checks the sidebar against a running viewer at 1440 and 390 wide, dark and light

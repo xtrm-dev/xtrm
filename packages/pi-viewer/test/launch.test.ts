@@ -44,6 +44,7 @@ test("the child env is the allowlist plus XTRM_SESSION_SOCKET: no TMUX, no inher
   assert.ok(p.ok)
   assert.deepEqual(p.env, { HOME: "/h", PATH: "/bin", USER: "u", LANG: "C.UTF-8", XTRM_SESSION_SOCKET: "/tmp/pv/s.sock" })
   assert.deepEqual(launchEnv({}, "/s"), { XTRM_SESSION_SOCKET: "/s" })
+  assert.equal(launchEnv({ PATH: "/r/node_modules/.bin:/r/pkg/node_modules/.bin/:/usr/bin:/home/u/.local/bin" }, "/s").PATH, "/usr/bin:/home/u/.local/bin", "npm's node_modules/.bin entries are dropped")
 })
 
 test("validation refuses what the console endpoint refuses", () => {
@@ -93,6 +94,10 @@ test("no outcome object: failed, the exit status and xt's last ✗ line (CORE-28
   assert.equal(o.reason_code, null)
   assert.equal(o.exit, 1)
   assert.equal(o.summary, "✗ Worktree branch already exists: xt/8137")
+})
+
+test("a ✗ line ending in a colon keeps the detail lines that follow it", () => {
+  assert.equal(readOutcome("", "✗ Incompatible runtime combination:\n  pi under claude\n  use --x\n", 1).summary, "✗ Incompatible runtime combination: pi under claude use --x")
 })
 
 test("a non-zero exit fails even when the object says ok", () => {

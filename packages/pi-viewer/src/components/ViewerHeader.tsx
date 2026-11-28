@@ -161,6 +161,7 @@ export function ViewerHeader({
   onChatWidthChange,
   sidebarOpen,
   onOpenSidebar,
+  onNewThread,
 }: {
   label: ScopeLabel | null
   view: "channel" | "all"
@@ -171,6 +172,8 @@ export function ViewerHeader({
   onChatWidthChange: (width: ChatWidth) => void
   sidebarOpen: boolean
   onOpenSidebar: () => void
+  /** The phone's top-bar "+": the sidebar is a drawer there, so the draft keeps a visible entry (design note §5.1, M2). */
+  onNewThread?: () => void
 }) {
   return (
     // The console's top bar is 44px (h-11) and carries the sidebar reopen button while the sidebar is closed.
@@ -178,6 +181,7 @@ export function ViewerHeader({
       {sidebarOpen ? null : (
         <IconButton data-testid="sidebar-reopen" icon="sidebar" label="Open sidebar" shortcut={modShortcut("B")} aria-expanded={false} onClick={onOpenSidebar} />
       )}
+      {onNewThread ? <IconButton data-testid="top-bar-new-thread" className="md:hidden" icon="plus" label="New thread" onClick={onNewThread} /> : null}
       <div className="flex min-w-0 items-baseline gap-2.5">
         <span className="min-w-0 truncate text-sm font-semibold text-ink" data-testid="scope-title">
           {label?.title ?? "No agent"}

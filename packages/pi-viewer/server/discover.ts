@@ -22,7 +22,7 @@ import { repoNameOf } from "./repo.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
 import { prunePaneReads, withPaneAttention } from "./attention.ts"
 import { lastWriteAt, parseSessionFile, readSessionName, sessionIdFromFile, statusOf, type AgentState } from "./session.ts"
-import { tmuxArgs } from "./tmux.ts"
+import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
 
 const HOME = homedir()
 const SESSIONS_ROOT = join(HOME, ".pi", "agent", "sessions")
@@ -97,8 +97,16 @@ const TMUX_FORMAT = [
 const TMUX_ARGS = tmuxArgs(["list-panes", "-a", "-F", TMUX_FORMAT])
 const PS_ARGS = ["-eo", "pid=,ppid=,comm=,args="]
 
-export function parseTmuxPanes(output: string | null): { panes: TmuxPane[]; error?: string } {
-  if (output === null) return { panes: [], error: "tmux is not running or not installed" }
+/**
+ * The no-server message names the socket the viewer asked, so a wrong socket is diagnosable from the page
+ * (XTRM-1162 item 2): PI_VIEWER_TMUX_SOCKET, else the default path (server/tmux.ts).
+ */
+export function noTmuxMessage(socket: string = TMUX_SOCKET): string {
+  return `tmux is not running on ${socket} (set PI_VIEWER_TMUX_SOCKET to read another server)`
+}
+
+export function parseTmuxPanes(output: string | null, socket: string = TMUX_SOCKET): { panes: TmuxPane[]; error?: string } {
+  if (output === null) return { panes: [], error: noTmuxMessage(socket) }
   const panes: TmuxPane[] = []
   for (const line of output.split("\n")) {
     if (!line.trim()) continue

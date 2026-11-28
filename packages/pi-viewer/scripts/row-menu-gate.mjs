@@ -3,8 +3,8 @@
 //   PI_VIEWER_URL=http://127.0.0.1:<own port>/ node scripts/row-menu-gate.mjs [screenshot-dir]
 //
 // Read-only: it right-clicks, presses Shift+F10 and the ContextMenu key, long-presses on touch, and hovers.
-// The P1 menus hold only copy items, fold controls and disabled create items, so nothing it clicks can
-// change tmux. The gate never clicks an enabled item. Requires at least one session with a multi-pane window.
+// The menus hold copy items, fold controls, New session (which only opens the draft) and disabled create
+// items, so nothing it clicks can change tmux. The gate never clicks an enabled item. Requires at least one session with a multi-pane window.
 //
 // The menu code is a lazy chunk (RowMenu-*.js). Each context holds that chunk back until its first gesture
 // is made, then releases it: the first right-click (1440), long press (390) and Shift+F10 (an extra pass)
@@ -25,7 +25,8 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail ? ` -- ${detail}` : ""}`)
 }
 
-const CHUNK = /\/assets\/RowMenu-[^/]+\.js$/
+// The chunk, with or without the ?retry=N a retried import adds (MenuRow.tsx).
+const CHUNK = /\/assets\/RowMenu-[^/?]+\.js(\?.*)?$/
 
 /** Holds the menu chunk until `release()`; `requested()` says whether the page asked for it yet. */
 async function holdChunk(ctx) {
@@ -62,10 +63,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     // Desktop shots are cropped to the sidebar and its menus, so no transcript text lands in a PR.
     const shot = async (name) => out && (await p.screenshot({ path: `${out}/xtrm-1160-${name}-${tag}.png`, ...(narrow ? {} : { clip: { x: 0, y: 0, width: 640, height: 480 } }) }))
 
-    // The Sessions header "+": always visible, disabled with its reason, out of the tab order.
+    // The Sessions header "+": always visible, live since P2 (XTRM-1163), out of the tab order.
     const hp = p.locator('[data-testid="sessions-header"] [data-plus]')
     check(`${tag} Sessions header + visible`, await hp.isVisible())
-    check(`${tag} Sessions header + disabled, tabindex -1, labelled`, (await hp.getAttribute("aria-disabled")) === "true" && (await hp.getAttribute("tabindex")) === "-1" && /coming with launch \(P2\)/.test((await hp.getAttribute("aria-label")) ?? ""))
+    check(`${tag} Sessions header + live, tabindex -1, labelled`, (await hp.getAttribute("aria-disabled")) === null && (await hp.getAttribute("tabindex")) === "-1" && (await hp.getAttribute("aria-label")) === "New thread in new session")
 
     // No "+" on agent rows; one per session and window row.
     const kinds = await p.evaluate(() =>
@@ -109,7 +110,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
       const sbox = await session.boundingBox()
       check(`${tag} the replayed menu opens at the right-click point`, !!anchor && Math.abs(anchor.x - (sbox.x + sbox.width / 2)) <= 24 && anchor.y >= sbox.y && anchor.y <= sbox.y + sbox.height + 24, JSON.stringify([anchor, sbox]))
       const create = sm.locator('[data-menu-item="new-window"]')
-      check(`${tag} New window disabled with the P2 reason`, (await create.getAttribute("data-disabled")) !== null && /coming with launch \(P2\)/.test(await create.innerText()))
+      check(`${tag} New window disabled with the CORE-2826 reason`, (await create.getAttribute("data-disabled")) !== null && /needs CORE-2826/.test(await create.innerText()))
       await shot("menu-session")
       await p.keyboard.press("Escape")
       await sm.waitFor({ state: "hidden" })
@@ -166,6 +167,17 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
         const item = await pm.locator('[role="menuitem"]').first().boundingBox()
         check(`${tag} sheet rows are 44px`, Math.round(item.height) === 44, JSON.stringify(item))
         await shot("sheet-pane")
+        // XTRM-1162 item 1: once the chunk is in, a long press goes through Base UI's own path.
+        await p.keyboard.press("Escape")
+        await pm.waitFor({ state: "hidden" }).catch(() => undefined)
+        const again = await pane.boundingBox()
+        const at = [{ x: again.x + 40, y: again.y + again.height / 2 }]
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at })
+        await p.waitForTimeout(750)
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+        await pm.waitFor({ timeout: 3000 }).catch(() => undefined)
+        check(`${tag} a long press after the chunk loaded opens the menu (Base UI path)`, await pm.isVisible())
+        check(`${tag} and the sidebar overlay stays open`, await p.locator('[role="treeitem"]').first().isVisible())
       }
     }
 
@@ -202,6 +214,50 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   const focused = await p.evaluate(() => document.activeElement?.getAttribute("data-key") ?? document.activeElement?.tagName)
   check(`${tag}: focus returns to the agent row after Escape`, focused === key, String(focused))
   check(`${tag}: no page errors`, errors.length === 0, JSON.stringify(errors))
+  await ctx.close()
+}
+
+// XTRM-1162 item 3: a failed chunk load is said, and the next gesture loads it again.
+{
+  const tag = "1440-dark chunk-failure"
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+  let fail = true
+  await ctx.route(CHUNK, (route) => (fail ? route.abort("failed") : route.continue()))
+  const p = await ctx.newPage()
+  await p.goto(URL)
+  await p.waitForSelector('[role="treeitem"]')
+  const session = p.locator('[role="treeitem"][data-key^="s:"]').first()
+  await session.click({ button: "right" })
+  const notice = p.getByTestId("notice")
+  await notice.waitFor({ timeout: 5000 }).catch(() => undefined)
+  check(`${tag}: the failure is said to the user`, (await notice.count()) > 0 && /could not load/.test(await notice.innerText()))
+  fail = false
+  await session.click({ button: "right" })
+  const sm = p.locator('[data-row-menu="session"]')
+  await sm.waitFor({ timeout: 5000 }).catch(() => undefined)
+  check(`${tag}: the next right-click loads the chunk and opens the menu`, await sm.isVisible())
+  await ctx.close()
+}
+
+// XTRM-1162 item 4: a row focused by the keyboard, with no menu gesture, keeps focus across the chunk swap.
+{
+  const tag = "1440-dark focus-swap"
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+  const hold = await holdChunk(ctx)
+  const p = await ctx.newPage()
+  await p.goto(URL)
+  await p.waitForSelector('[role="treeitem"]')
+  const pane = p.locator('[role="treeitem"][data-key^="p:"]').first()
+  const key = await pane.getAttribute("data-key")
+  await pane.focus()
+  await p.keyboard.press("ArrowDown")
+  await p.keyboard.press("ArrowUp")
+  const before = await p.evaluate(() => document.activeElement?.getAttribute("data-key"))
+  hold.release()
+  await p.waitForFunction(() => document.querySelector('[data-menu-anchor]')?.matches('[data-popup-open], *'), null, { timeout: 5000 })
+  await p.waitForTimeout(800)
+  const after = await p.evaluate(() => document.activeElement?.getAttribute("data-key"))
+  check(`${tag}: the focused row keeps focus when the chunk lands`, before === key && after === key, JSON.stringify({ key, before, after }))
   await ctx.close()
 }
 

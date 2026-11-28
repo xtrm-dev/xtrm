@@ -16,7 +16,9 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
-import { fetchSessions, fetchThread, invalidateDetails, sendPrompt, stopAgent } from "@/lib/api"
+import { fetchSessions, fetchThread, invalidateDetails, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
+import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
+import type { LaunchPlacement } from "@/shared/launch"
 
 import { matchEchoes, type OptimisticMessage } from "@/lib/optimistic"
 import { splitPresence } from "@/lib/presence"
@@ -75,6 +77,10 @@ function mergePayload(previous: ThreadPayload | null, incoming: ThreadPayload): 
   }
 }
 
+// The draft is its own chunk, fetched when a draft first opens: the cold load stays the thread view's
+// (lead ruling on the P1 bundle, 2026-11-28). Its pickers use the composer's menu anatomy, not Base UI.
+const NewThreadDraft = lazy(() => import("@/components/NewThreadDraft").then((module) => ({ default: module.NewThreadDraft })))
+
 export default function App() {
   const shell = useSidebarLayout()
   const [sessions, setSessions] = useState<ViewerSession[]>([])
@@ -96,6 +102,10 @@ export default function App() {
     document.documentElement.dataset.theme === "light" ? "light" : "dark",
   )
   const [chatWidth, setChatWidth] = useState(loadWidth)
+  // The New-thread draft (XTRM-1163): null while the main pane shows a thread.
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [prefs, setPrefs] = useState<DraftPrefs>(() => readPrefs(localStorage.getItem(PREFS_KEY)))
+  const [notice, setNotice] = useState<string | null>(null)
   // One root variable carries the lane width to the thread, the composer and the presence line.
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--chat-lane", laneValue(chatWidth))
@@ -407,6 +417,58 @@ export default function App() {
     setOptimistic((previous) => previous.filter((entry) => entry.id !== id))
   }, [])
 
+  useEffect(() => {
+    if (!notice) return
+    const id = window.setTimeout(() => setNotice(null), 3500)
+    return () => window.clearTimeout(id)
+  }, [notice])
+
+  const openDraft = useCallback(
+    (placement: LaunchPlacement) => {
+      const here = sessionsRef.current.flatMap((session) => session.agents)[0]
+      setDraft(newDraft(placement, prefs, here?.worktree || here?.cwd || ""))
+      if (shell.narrow) shell.setOpen(false)
+    },
+    [prefs, shell],
+  )
+
+  // The shortcut reads the scope through a ref: a key pressed right after a click must see that click's
+  // scope, not the one the listener was bound with.
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
+
+  // (d): Ctrl+Alt+N on Linux and Windows, Control+Option+N on macOS, matched on the physical key so a
+  // layout that types a letter with AltGr still has it; a single N outside a text field is the fallback
+  // (design note §5.1 "Shortcut check"). Never inside an editable field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "KeyN" || event.metaKey || event.shiftKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return
+      const chord = event.ctrlKey && event.altKey
+      const plain = !event.ctrlKey && !event.altKey
+      if (!chord && !plain) return
+      event.preventDefault()
+      openDraft(defaultPlacement(scopeRef.current))
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [openDraft])
+
+  function launched(answer: LaunchAnswer, from: Draft) {
+    const next = rememberLaunch(prefs, from)
+    setPrefs(next)
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next))
+    } catch {
+      // the next draft starts from the defaults
+    }
+    setDraft(null)
+    setNotice(`Started ${answer.branch ?? answer.paneId ?? "a thread"}${answer.session ? ` in ${answer.session}` : ""}`)
+    // The new pane becomes the scope; discovery lists it within a poll, and the scope waits for it.
+    if (answer.session && answer.paneId) select({ kind: "pane", session: answer.session, window: null, paneId: answer.paneId })
+  }
+
   function select(next: Scope) {
     if (sameScope(next, scope)) {
       // The same target: no history entry. A pane opened without its window learns it quietly.
@@ -469,6 +531,10 @@ export default function App() {
             if (shell.narrow) shell.setOpen(false)
           }}
           onCollapse={() => shell.setOpen(false)}
+          onNewSession={() => openDraft({ kind: "session" })}
+          draft={draft?.placement.kind === "session"}
+          onNotice={setNotice}
+          emptyText={discoveryError}
         />
       }
     >
@@ -482,7 +548,14 @@ export default function App() {
         onChatWidthChange={setChatWidth}
         sidebarOpen={shell.open}
         onOpenSidebar={() => shell.setOpen(true)}
+        onNewThread={() => openDraft(defaultPlacement(scope))}
       />
+
+      {notice ? (
+        <div role="status" data-testid="notice" className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-md bg-raised px-3 py-1.5 text-xs text-ink shadow-float">
+          {notice}
+        </div>
+      ) : null}
 
       {threadError ? (
         <div className="flex shrink-0 items-center gap-2 bg-danger/5 px-4 py-1.5 text-2xs text-danger sm:px-5">
@@ -497,9 +570,16 @@ export default function App() {
         </div>
       ) : null}
 
-      {!sessionName ? (
+      {draft ? (
+        <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
+          <NewThreadDraft draft={draft} onChange={setDraft} prefs={prefs} onClose={() => setDraft(null)} onLaunched={launched} />
+        </Suspense>
+      ) : !sessionName ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="text-sm text-ink-muted">{discoveryError ?? "Looking for tmux sessions…"}</div>
+          <div data-testid="empty-hint" className="text-xs text-ink-muted">
+            Press Ctrl Alt N or use + on Sessions to start a thread
+          </div>
           <div className="max-w-md text-xs text-ink-muted">
             The viewer reads pi session files from ~/.pi/agent/sessions and injects prompts with
             tmux send-keys. It never attaches to a pane.

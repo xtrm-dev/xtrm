@@ -662,7 +662,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
 
   // The draft's pickers (XTRM-1163, design note §6): reads, so no requireWrite and no audit line.
   if (url.pathname === "/api/topology" && method === "GET") {
-    await sendJson(req, res, 200, await topology())
+    const cwds = (await currentDiscovery()).sessions.flatMap((session) => session.agents.map((agent) => agent.worktree || agent.cwd))
+    await sendJson(req, res, 200, await topology(cwds))
     return true
   }
   if (url.pathname === "/api/projects" && method === "GET") {

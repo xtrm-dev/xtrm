@@ -156,8 +156,22 @@ export interface PickerRole {
 export interface Topology {
   windows: TopologyWindow[]
   roles: PickerRole[]
+  /** Main-checkout roots of the live panes' working directories, for the Repo picker (§5.3). */
+  repos: string[]
   /** Set when a source failed, so the picker can say why a list is empty. */
   errors: string[]
+}
+
+/** `<root>/.git` → `<root>`; a bare or unusual common dir is returned as is. */
+export function rootOfCommonDir(commonDir: string): string {
+  return commonDir.endsWith("/.git") ? commonDir.slice(0, -"/.git".length) : commonDir
+}
+
+/** A directory's main checkout (a worktree resolves to its main repository), cached per directory. */
+function repoRoot(cwd: string): Promise<string | null> {
+  return cached(`root:${cwd}`, 10 * 60_000, async () =>
+    rootOfCommonDir((await run("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim()),
+  ).catch(() => null)
 }
 
 const WINDOW_FORMAT = ["#{session_name}", "#{window_index}", "#{window_name}", "#{window_id}", "#{window_panes}"].join("\t")
@@ -185,8 +199,8 @@ export function mapRoles(data: unknown): PickerRole[] {
     }))
 }
 
-/** Windows on the viewer's own tmux server (fresh) and the specialist roles (cached 60 s). */
-export async function topology(): Promise<Topology> {
+/** Windows on the viewer's own tmux server (fresh), the specialist roles (cached 60 s) and the live repos. */
+export async function topology(cwds: readonly string[] = []): Promise<Topology> {
   const errors: string[] = []
   const [windows, roles] = await Promise.all([
     run("tmux", tmuxArgs(["list-windows", "-a", "-F", WINDOW_FORMAT]))
@@ -200,5 +214,7 @@ export async function topology(): Promise<Topology> {
       return [] as PickerRole[]
     }),
   ])
-  return { windows, roles, errors }
+  const roots = await Promise.all([...new Set(cwds.filter((cwd) => cwd.startsWith("/")))].map(repoRoot))
+  const repos = [...new Set(roots.filter((root): root is string => !!root))].sort()
+  return { windows, roles, repos, errors }
 }

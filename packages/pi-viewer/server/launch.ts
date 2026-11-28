@@ -12,26 +12,9 @@
 // --pane and refuses --window (§3.4), so the route refuses them instead of reporting a wrong placement.
 import { createHash } from "node:crypto"
 
-export type Runtime = "claude" | "pi" | "codex"
-export const RUNTIMES: readonly Runtime[] = ["claude", "pi", "codex"]
+import { ANTHROPIC_MODEL, launchArgv, PLACEMENT_REASON, RUNTIMES, type LaunchRequest, type Runtime } from "../src/shared/launch.ts"
 
-/** The console's rule (agent-host-ssh.ts ANTHROPIC_MODEL): no Anthropic model is launched with pi. */
-export const ANTHROPIC_MODEL = /(^|\/)(anthropic|claude)|claude-/i
-
-/** The reason the window and pane placements are refused until the launcher can place them. */
-export const PLACEMENT_REASON = "needs CORE-2826: xt cannot place a window or pane under --json yet"
-
-export interface LaunchRequest {
-  runtime: Runtime
-  cwd: string
-  name?: string
-  prompt?: string
-  role?: string
-  issue?: string
-  model?: string
-  base?: string
-  placement: { kind: "session" }
-}
+export { ANTHROPIC_MODEL, PLACEMENT_REASON, RUNTIMES, type LaunchRequest, type Runtime }
 
 export type LaunchPlan =
   | { ok: true; request: LaunchRequest; argv: string[]; env: Record<string, string> }
@@ -55,6 +38,10 @@ export function launchEnv(parent: Readonly<Record<string, string | undefined>>, 
     const value = parent[key]
     if (value) env[key] = value
   }
+  // npm and npx put every node_modules/.bin up the tree first on PATH. xt would then resolve the repo's own
+  // dev copies (verified 2026-11-28: the checkout's @jaggerxtrm/specialists 4.0.2 made xt refuse with
+  // "Incompatible runtime combination"), so the child gets the PATH the operator's shell had.
+  if (env.PATH) env.PATH = env.PATH.split(":").filter((dir) => dir && !/(^|\/)node_modules\/\.bin\/?$/.test(dir)).join(":")
   env.XTRM_SESSION_SOCKET = socket
   return env
 }
@@ -105,21 +92,9 @@ export function launchPlan(
   // With a role and an issue, xt renders the issue as the prompt and refuses --prompt (§3.7).
   if (options.role && options.issue && options.prompt) return fail(400, "with a role and an issue, the issue is the prompt")
 
-  const argv = ["xt", runtime]
-  if (options.name) argv.push(options.name)
-  argv.push("--no-attach", "--json")
-  // pi and claude take --new-session; codex has no such flag and starts a new session when no tmux
-  // client is present, which is always the case here (§3.3).
-  if (runtime !== "codex") argv.push("--new-session")
-  if (options.role) argv.push("--role", options.role)
-  if (options.issue) argv.push("--issue", options.issue)
-  if (options.model) argv.push("--model", options.model)
-  if (options.base) argv.push("--base", options.base)
-  // The prompt goes last and after "--prompt" as its own argv element; a leading "-" is xt's to read.
-  if (options.prompt) argv.push("--prompt", options.prompt)
-
   const request: LaunchRequest = { runtime: runtime as Runtime, cwd, placement: { kind: "session" }, ...options }
-  return { ok: true, request, argv, env: launchEnv(deps.env, deps.socket) }
+  // The prompt is its own argv element after "--prompt"; a leading "-" is xt's to read (shared/launch.ts).
+  return { ok: true, request, argv: launchArgv(request), env: launchEnv(deps.env, deps.socket) }
 }
 
 export interface LaunchOutcome {
@@ -165,11 +140,13 @@ export function readOutcome(stdout: string, stderr: string, exit: number | null)
     }
   }
   const text = `${stdout}\n${stderr}`.split("\n").map((line) => stripAnsi(line).trim()).filter(Boolean)
-  const cross = [...text].reverse().find((line) => line.startsWith("✗"))
+  const at = text.findLastIndex((line) => line.startsWith("✗"))
+  // A "✗ …:" line introduces its detail on the next lines; keep up to three of them.
+  const summary = at < 0 ? text.at(-1) : text[at]!.endsWith(":") ? [text[at], ...text.slice(at + 1, at + 4)].join(" ") : text[at]
   return {
     status: "failed",
     reason_code: null,
-    summary: cross ?? text.at(-1) ?? "xt printed nothing",
+    summary: summary ?? "xt printed nothing",
     session: null,
     paneId: null,
     worktree: null,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { menuFor, P2_REASON, plusLabel, type MenuEntry, type MenuItem } from "../src/lib/menus.ts"
+import { menuFor, PLACEMENT_REASON_SHORT, plusLabel, type MenuEntry, type MenuItem } from "../src/lib/menus.ts"
 
 const items = (entries: MenuEntry[]) => entries.filter((e): e is MenuItem => e.type === "item")
 const labels = (entries: MenuEntry[]) => entries.map((e) => (e.type === "separator" ? "--" : e.label))
@@ -17,12 +17,12 @@ const pane = {
   branch: "xt/x",
 }
 
-test("Sessions header: New session disabled with the P2 reason, then fold controls", () => {
+test("Sessions header: New session is live (P2), then fold controls", () => {
   const m = menuFor({ kind: "sessions" })
   assert.deepEqual(labels(m), ["New session", "--", "Collapse all", "Expand all"])
   const first = items(m)[0]!
-  assert.equal(first.disabled, true)
-  assert.equal(first.detail, P2_REASON)
+  assert.equal(first.disabled, undefined)
+  assert.deepEqual(first.action, { kind: "create", placement: "session" })
   assert.deepEqual(items(m).slice(1).map((i) => i.action.kind), ["collapse-all", "expand-all"])
 })
 
@@ -62,15 +62,19 @@ test("agent row without @agent_worktree copies the cwd as Path and omits Branch"
   assert.deepEqual(sub.items[1]!.action, { kind: "copy", text: pane.cwd })
 })
 
-test("P1 menus carry no launch, move or close action that could run", () => {
-  for (const m of [menuFor({ kind: "sessions" }), menuFor({ kind: "session", session: "s" }), menuFor({ kind: "window", session: "s", windowIndex: 1, windowName: "w" }), menuFor(pane)]) {
-    for (const i of items(m)) if (i.action.kind === "create") assert.equal(i.disabled, true)
+test("window and pane create items stay disabled with the CORE-2826 reason; no move or close yet", () => {
+  for (const m of [menuFor({ kind: "session", session: "s" }), menuFor({ kind: "window", session: "s", windowIndex: 1, windowName: "w" }), menuFor(pane)]) {
+    for (const i of items(m)) {
+      if (i.action.kind !== "create") continue
+      assert.equal(i.disabled, true)
+      assert.equal(i.detail, PLACEMENT_REASON_SHORT)
+    }
     assert.ok(!labels(m).some((l) => /move|close/i.test(l)))
   }
 })
 
-test("the + tooltips name the structure and the P1 reason", () => {
-  assert.equal(plusLabel("sessions"), `New thread in new session · ${P2_REASON}`)
-  assert.equal(plusLabel("session"), `New thread in new window · ${P2_REASON}`)
-  assert.equal(plusLabel("window"), `New thread in this window · ${P2_REASON}`)
+test("the + tooltips name the structure; the window and pane ones carry their reason", () => {
+  assert.equal(plusLabel("sessions"), "New thread in new session")
+  assert.equal(plusLabel("session"), `New thread in new window · ${PLACEMENT_REASON_SHORT}`)
+  assert.equal(plusLabel("window"), `New thread in this window · ${PLACEMENT_REASON_SHORT}`)
 })

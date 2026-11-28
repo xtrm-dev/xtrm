@@ -1,17 +1,19 @@
 // Row context menus as data (XTRM-1160; design note XTRM-1078 §5.2, after t3code's
 // threadActionMenu.logic.ts). One pure builder per row kind feeds the Base UI menu and the tests.
 //
-// P1 ships the copy items and, per the lead's ruling A of 2026-11-28, each row's create item
-// disabled with the reason "coming with launch (P2)". Move and close items arrive in P3 and P4.
+// P1 shipped the copy items and each row's create item disabled (lead ruling A, 2026-11-28). P2 (XTRM-1163)
+// enables New session on the Sessions header; the window and pane create items stay disabled with the
+// CORE-2826 reason until the launcher can place them. Move and close items arrive in P3 and P4.
 import type { IconName } from "@/shell/icon"
 
-export const P2_REASON = "coming with launch (P2)"
+/** Why a create item that places a window or pane is disabled (contract XTRM-1163). */
+export const PLACEMENT_REASON_SHORT = "needs CORE-2826"
 
 export type MenuAction =
   | { kind: "copy"; text: string }
   | { kind: "collapse-all" }
   | { kind: "expand-all" }
-  | { kind: "create" }
+  | { kind: "create"; placement: "session" }
 
 export interface MenuItem {
   type: "item"
@@ -51,8 +53,9 @@ export type MenuTarget =
 
 const sep = { type: "separator" } as const
 
-function create(id: string, label: string, icon: IconName): MenuItem {
-  return { type: "item", id, label, icon, detail: P2_REASON, disabled: true, action: { kind: "create" } }
+/** A create item that waits for CORE-2826: shown, disabled, with its reason. */
+function waiting(id: string, label: string, icon: IconName): MenuItem {
+  return { type: "item", id, label, icon, detail: PLACEMENT_REASON_SHORT, disabled: true, action: { kind: "create", placement: "session" } }
 }
 
 function copy(id: string, label: string, text: string): MenuItem {
@@ -64,20 +67,20 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
   switch (target.kind) {
     case "sessions":
       return [
-        create("new-session", "New session", "session"),
+        { type: "item", id: "new-session", label: "New session", icon: "session", action: { kind: "create", placement: "session" } },
         sep,
         { type: "item", id: "collapse-all", label: "Collapse all", icon: "foldAll", action: { kind: "collapse-all" } },
         { type: "item", id: "expand-all", label: "Expand all", icon: "unfoldAll", action: { kind: "expand-all" } },
       ]
     case "session":
       return [
-        create("new-window", `New window in ${target.session}`, "window"),
+        waiting("new-window", `New window in ${target.session}`, "window"),
         sep,
         { ...copy("copy-session", "Copy session name", target.session), icon: "copy", detail: undefined },
       ]
     case "window": {
       const ref = `${target.session}:${target.windowIndex}`
-      return [create("add-pane", "Add pane to this window", "split"), sep, { ...copy("copy-target", "Copy target", ref), icon: "copy" }]
+      return [waiting("add-pane", "Add pane to this window", "split"), sep, { ...copy("copy-target", "Copy target", ref), icon: "copy" }]
     }
     case "pane": {
       // The worktree is the pane's path; the cwd stands in only when @agent_worktree is unset (lead, 2026-11-28).
@@ -87,7 +90,7 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
       ]
       if (target.branch) items.push(copy("copy-branch", "Branch", target.branch))
       return [
-        create("add-pane-beside", "Add pane beside", "split"),
+        waiting("add-pane-beside", "Add pane beside", "split"),
         sep,
         { type: "submenu", id: "copy", label: "Copy", icon: "copy", items },
       ]
@@ -95,8 +98,8 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
   }
 }
 
-/** The tooltip of each row's "+" (design note §5.1), with the P1 reason while launch is absent. */
+/** The tooltip of each row's "+" (design note §5.1); the window and pane ones carry their reason. */
 export function plusLabel(kind: "sessions" | "session" | "window"): string {
-  const base = kind === "sessions" ? "New thread in new session" : kind === "session" ? "New thread in new window" : "New thread in this window"
-  return `${base} · ${P2_REASON}`
+  if (kind === "sessions") return "New thread in new session"
+  return `${kind === "session" ? "New thread in new window" : "New thread in this window"} · ${PLACEMENT_REASON_SHORT}`
 }
