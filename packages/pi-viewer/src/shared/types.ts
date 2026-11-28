@@ -26,6 +26,10 @@ export interface ViewerAgent {
   name: string
   /** Role assigned by the launcher (@agent_role), e.g. lead, worker, debugger. */
   role: string | null
+  /** @agent_worktree, the worktree the launcher bound to the pane (XTRM-1160); null when unset. */
+  worktree?: string | null
+  /** @agent_branch (XTRM-1160); null when unset. */
+  branch?: string | null
   title: string
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */

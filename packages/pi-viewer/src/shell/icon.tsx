@@ -1,4 +1,4 @@
-import { Check, CheckCheck, ChevronDown, ChevronUp, CircleX, Copy, Folder, Layers, LoaderCircle, Reply, MousePointer2, Moon, MoveHorizontal, PanelLeft, Sun, type LucideIcon } from "lucide-react"
+import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, CircleX, Columns2, Copy, Monitor, Plus, Folder, Layers, LoaderCircle, Reply, MousePointer2, Moon, MoveHorizontal, PanelLeft, Sun, type LucideIcon } from "lucide-react"
 
 /**
  * The console's icon component, copied from packages/xtrm-app/src/ui/icon.tsx (XTRM-1044).
@@ -25,6 +25,14 @@ const registry = {
   sidebar: PanelLeft,
   agents: MousePointer2,
   work: Layers,
+  /** Row menus and the "+" affordances (XTRM-1160): lucide, as the design note XTRM-1078 §5.2 draws them. */
+  plus: Plus,
+  chevronRight: ChevronRight,
+  window: AppWindow,
+  split: Columns2,
+  session: Monitor,
+  foldAll: ChevronsDownUp,
+  unfoldAll: ChevronsUpDown,
 } as const satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof registry

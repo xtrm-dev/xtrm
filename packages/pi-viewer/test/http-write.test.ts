@@ -15,6 +15,7 @@ import { Readable } from "node:stream"
 import test from "node:test"
 
 import { handleApi, overrideWriteDiscovery, resetDiscovery, seedDiscovery } from "../server/api.ts"
+import { TMUX_SOCKET } from "../server/tmux.ts"
 import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
 
 const PANE = "%12"
@@ -61,15 +62,24 @@ chmodSync(join(fakeDir, "tmux"), 0o755)
 const previousPath = process.env.PATH
 process.env.PATH = `${fakeDir}:${previousPath ?? ""}`
 
+/**
+ * The recorded tmux calls, each checked to name the viewer's own server first (`-S <socket>`,
+ * XTRM-1160) and returned without that prefix, so the assertions below read the command itself.
+ */
 function calls(): string[][] {
+  let blocks: string[][]
   try {
-    return readFileSync(logFile, "utf8")
+    blocks = readFileSync(logFile, "utf8")
       .split("<<end>>\n")
       .filter((block) => block.trim().length > 0)
       .map((block) => block.split("\n").filter((line) => line.length > 0))
   } catch {
     return []
   }
+  return blocks.map((argv) => {
+    assert.deepEqual(argv.slice(0, 2), ["-S", TMUX_SOCKET], `tmux call without the viewer's socket: ${JSON.stringify(argv)}`)
+    return argv.slice(2)
+  })
 }
 
 interface Answer {

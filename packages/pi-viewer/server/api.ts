@@ -19,6 +19,7 @@ import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
 import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
+import { tmuxArgs } from "./tmux.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
@@ -616,8 +617,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!flat.trim()) throw new ApiError(400, "empty message")
     try {
       // Async, so a slow or wedged tmux cannot block the event loop that serves every other reader.
-      await execFileAsync("tmux", ["send-keys", "-t", paneId, "-l", "--", flat], { timeout: 5_000 })
-      await execFileAsync("tmux", ["send-keys", "-t", paneId, "Enter"], { timeout: 5_000 })
+      await execFileAsync("tmux", tmuxArgs(["send-keys", "-t", paneId, "-l", "--", flat]), { timeout: 5_000 })
+      await execFileAsync("tmux", tmuxArgs(["send-keys", "-t", paneId, "Enter"]), { timeout: 5_000 })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new ApiError(502, `tmux send-keys failed: ${message}`)
@@ -646,7 +647,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     )
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     try {
-      await execFileAsync("tmux", plan.argv, { timeout: 5_000 })
+      await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new ApiError(502, `tmux stop failed: ${message}`)
