@@ -7,13 +7,15 @@ import type { Scope } from "@/lib/scope"
 import { fetchTopology, type TopologyPayload } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
 import { plusLabel, type MenuAction } from "@/lib/menus"
-import { buildTree } from "@/lib/tree"
+import { draftSlot, type DraftRowState } from "@/lib/draft-row"
+import { buildTree, flatten } from "@/lib/tree"
 import type { LaunchPlacement } from "@/shared/launch"
 import type { MoveRequest } from "@/shared/move"
 import type { ViewerSession } from "@/shared/types"
 
 import { openMenuFromKeyboard } from "./menu-keys"
 import { loadRowMenu, MenuRow, onRowMenuFailure, useRowMenuIdlePreload } from "./MenuRow"
+import { DraftRow } from "./DraftRow"
 import { PlusAffordance } from "./PlusAffordance"
 import { SessionTree } from "./SessionTree"
 
@@ -46,7 +48,7 @@ export function Sidebar({
   onNewThread,
   onMove,
   flashKey = null,
-  draft = false,
+  draftRow = null,
   onNotice,
   emptyText,
 }: {
@@ -60,8 +62,8 @@ export function Sidebar({
   onMove?: (request: MoveRequest, to: string) => void
   /** The row that just arrived by a move, which fades in once. */
   flashKey?: string | null
-  /** A draft is open for a new session: the tree shows its dashed draft row (design note §5.3). */
-  draft?: boolean
+  /** The open draft's placement and state: the tree shows its dashed draft row there (design note §5.3). */
+  draftRow?: { placement: LaunchPlacement; state: DraftRowState } | null
   /** Shows a short result line to the user (a failed copy, XTRM-1162 item 5). */
   onNotice?: (text: string) => void
   /** Why the tree is empty, when the server knows (no tmux server, and on which socket: XTRM-1162 item 2). */
@@ -152,16 +154,10 @@ export function Sidebar({
         }
       />
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-1 pb-2">
-        {draft ? (
-          // The draft row at its placement (design note §5.3): a dashed row border and a static hollow dot;
-          // the dot never spins here, so it cannot read as a loader.
-          <div data-testid="draft-row" aria-hidden="true" className="mx-1 mb-0.5 flex h-8 items-center gap-2 rounded-md border border-dashed border-border-strong pl-3 text-sm text-ink-muted">
-            <span className="size-[7px] shrink-0 rounded-full border border-ink-muted" />
-            New thread
-          </div>
-        ) : null}
+        {/* A draft whose place is the top of the tree: a new session, or a session the tree does not show. */}
+        {draftRow && draftSlot(flatten(tree, closed), draftRow.placement).at === "top" ? <DraftRow state={draftRow.state} /> : null}
         {tree.length ? (
-          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} flashKey={flashKey} tmuxWindows={tmuxWindows} />
+          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} flashKey={flashKey} tmuxWindows={tmuxWindows} draftRow={draftRow} />
         ) : (
           <p data-testid="sidebar-empty" className="px-3 py-2 text-xs text-ink-faint">
             {emptyText ?? "No pi or claude agent in tmux."} Start one with New session (+ above).

@@ -56,7 +56,8 @@ PI_VIEWER_TMUX_SOCKET=$SOCK PI_VIEWER_AUDIT_FILE=$AUDIT npx vite preview --port 
 PREVIEW_PID=$!
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.2; done
 
-PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_SOCKET=$SOCK GATE_REPO=$REPO GATE_AUDIT=$AUDIT node scripts/launch-gate.mjs $OUT
+# GATE_SCRIPT picks another browser driver on the same fixture (scripts/draft-row-gate.mjs, XTRM-1168).
+PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_SOCKET=$SOCK GATE_REPO=$REPO GATE_AUDIT=$AUDIT node "${GATE_SCRIPT:-scripts/launch-gate.mjs}" $OUT
 STATUS=$?
 grep -m1 'tmux socket' "$TMUX_TMPDIR/preview.log"
 exit $STATUS

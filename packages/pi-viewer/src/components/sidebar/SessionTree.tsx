@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
 import {
   flatten,
@@ -9,6 +9,8 @@ import {
   type SessionNode,
   type WindowNode,
 } from "@/lib/tree"
+import { draftSlot, type DraftRowState } from "@/lib/draft-row"
+import type { LaunchPlacement } from "@/shared/launch"
 import { plusLabel, type MenuAction, type MenuTarget, type MovePlace } from "@/lib/menus"
 import { scopeRowKey, type Scope } from "@/lib/scope"
 import { sidebarDotLabel } from "@/lib/status-dot"
@@ -23,6 +25,7 @@ import {
   ROW_SELECTED,
   ROW_TWO_LINE,
 } from "./geometry"
+import { DraftRow } from "./DraftRow"
 import { openMenuFromKeyboard } from "./menu-keys"
 import { MenuRow } from "./MenuRow"
 import { PlusAffordance } from "./PlusAffordance"
@@ -133,6 +136,7 @@ export function SessionTree({
   onMenuAction,
   flashKey = null,
   tmuxWindows = null,
+  draftRow = null,
 }: {
   tree: SessionNode[]
   scope: Scope | null
@@ -144,6 +148,8 @@ export function SessionTree({
   flashKey?: string | null
   /** Every window on the viewer's tmux server (/api/topology); null until read, then the tree stands in. */
   tmuxWindows?: readonly { session: string; index: number; name: string; id: string; panes: number }[] | null
+  /** The open draft: its dashed row is drawn after the row its placement names (src/lib/draft-row.ts). */
+  draftRow?: { placement: LaunchPlacement; state: DraftRowState } | null
 }) {
   const rows = useMemo(() => flatten(tree, collapsed), [tree, collapsed])
   // The places a Move submenu lists: every session and its agent windows, as the tree knows them.
@@ -239,6 +245,8 @@ export function SessionTree({
     else activate(row)
   }
 
+  const slot = draftRow ? draftSlot(rows, draftRow.placement) : null
+
   return (
     <div role="tree" aria-label="tmux sessions" className="flex flex-col">
       {rows.map((row) => {
@@ -316,7 +324,16 @@ export function SessionTree({
             )}
           </div>
         )
-        return <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
+        const menuRow = <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
+        if (slot?.at === "after" && slot.key === row.key) {
+          return (
+            <Fragment key={row.key}>
+              {menuRow}
+              <DraftRow level={slot.level} state={draftRow!.state} />
+            </Fragment>
+          )
+        }
+        return menuRow
       })}
     </div>
   )
