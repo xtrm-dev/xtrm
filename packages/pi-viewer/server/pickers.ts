@@ -1,0 +1,204 @@
+// Read routes that feed the new-thread draft's pickers (XTRM-1163; design note XTRM-1078 §5.3, §6):
+// GET /api/topology, /api/projects and /api/issues. Each runs a CLI through execFile (argv only) with a
+// short cache, and maps its JSON to the few fields the pickers need.
+//
+// `sb` runs from the viewer's own checkout: with a remote Substrate, `sb project list` refuses to run
+// outside a git checkout (verified 2026-11-28).
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+
+import { tmuxArgs } from "./tmux.ts"
+
+const execFileAsync = promisify(execFile)
+
+export type Run = (file: string, args: string[], cwd?: string) => Promise<string>
+
+const defaultRun: Run = async (file, args, cwd) =>
+  (await execFileAsync(file, args, { cwd, timeout: 15_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" })).stdout
+
+let run: Run = defaultRun
+/** Tests swap the CLI runner; `null` restores the real one and clears every cache. */
+export function overridePickerRun(next: Run | null): void {
+  run = next ?? defaultRun
+  caches.clear()
+}
+
+const caches = new Map<string, { at: number; value: Promise<unknown> }>()
+function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
+  const hit = caches.get(key)
+  if (hit && Date.now() - hit.at < ttl) return hit.value as Promise<T>
+  const value = load()
+  caches.set(key, { at: Date.now(), value })
+  // A failure is not cached: the next picker open asks again.
+  value.catch(() => caches.delete(key))
+  return value
+}
+
+const SB_CWD = process.cwd()
+
+/** Unwraps the substrate-cli/v1 envelope (the console's live.ts `unwrap`). */
+export function unwrap<T>(text: string): T {
+  const envelope = JSON.parse(text) as { schema?: string; ok?: boolean; data?: T; error?: string; command?: string }
+  if (envelope.schema !== "substrate-cli/v1") throw new Error(`unexpected sb envelope: ${envelope.schema}`)
+  if (!envelope.ok || envelope.data === undefined) throw new Error(envelope.error ?? `${envelope.command} failed`)
+  return envelope.data
+}
+
+export interface PickerProject {
+  id: string
+  prefix: string
+  name: string
+  gitRoots: string[]
+}
+
+/** The console's mapProjects (packages/xtrm-app/src/adapters/substrate/live.ts:124). */
+export function mapProjects(
+  projects: { id: string; prefix: string; name: string }[],
+  links: { links: { gitRoot: string; projectId: string }[] },
+): PickerProject[] {
+  return projects.map((p) => ({
+    id: p.id,
+    prefix: p.prefix,
+    name: p.name,
+    gitRoots: links.links.filter((l) => l.projectId === p.id).map((l) => l.gitRoot),
+  }))
+}
+
+export function projects(): Promise<PickerProject[]> {
+  return cached("projects", 60_000, async () => {
+    const [list, links] = await Promise.all([
+      run("sb", ["project", "list", "--json"], SB_CWD),
+      run("sb", ["project", "links", "--json"], SB_CWD),
+    ])
+    return mapProjects(unwrap(list), unwrap(links))
+  })
+}
+
+/** The projection fields the picker shows (`sb issue query --json`, verified 2026-11-28). */
+export interface PickerIssue {
+  ref: string
+  title: string
+  lifecycle: string
+  readiness: string
+  dispatchable: boolean
+  claim: string
+  blockedBy: string[]
+  parentRef: string | null
+}
+
+export function mapIssue(row: Record<string, any>): PickerIssue {
+  return {
+    ref: String(row.humanRef ?? row.locator ?? row.ref ?? ""),
+    title: String(row.title ?? ""),
+    lifecycle: String(row.lifecycleState ?? row.lifecycle ?? "open"),
+    readiness: String(row.readinessState ?? row.readiness ?? ""),
+    dispatchable: row.dispatchable === true,
+    claim: String(row.claimState ?? "none"),
+    blockedBy: Array.isArray(row.blockedBy) ? row.blockedBy.map(String) : [],
+    parentRef: typeof row.parentRef === "string" ? row.parentRef : null,
+  }
+}
+
+const PROJECT_ID = /^prj_[a-z0-9_]{1,64}$/
+const REF = /^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/
+/** The console's board page (BOARD_PAGE_LIMIT, live.ts:442) and a hard stop against a runaway cursor. */
+const PAGE = 500
+const MAX_PAGES = 40
+
+export function isProjectId(value: string): boolean {
+  return PROJECT_ID.test(value)
+}
+export function isIssueRef(value: string): boolean {
+  return REF.test(value)
+}
+
+/** Walks `sb issue query` 500 rows a page until hasMore is false (the console's listIssues, live.ts:467-481). */
+export function issues(project: string): Promise<PickerIssue[]> {
+  return cached(`issues:${project}`, 30_000, async () => {
+    const out: PickerIssue[] = []
+    let cursor: string | null = null
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const argv = ["issue", "query", "--project", project, "--limit", String(PAGE), "--json"]
+      if (cursor) argv.push("--cursor", cursor)
+      const data = unwrap<{ rows: Record<string, any>[]; hasMore?: boolean; nextCursor?: string | null; cursor?: string | null }>(
+        await run("sb", argv, SB_CWD),
+      )
+      out.push(...data.rows.map(mapIssue))
+      cursor = data.nextCursor ?? data.cursor ?? null
+      if (!data.hasMore || !cursor) break
+    }
+    return out
+  })
+}
+
+/**
+ * One key, for a key typed from another project or a repo with no project (§5.3 Issue picker 3, 4).
+ * `sb issue show --json` carries no project id; the client compares the key's prefix with the project's.
+ */
+export async function issueByRef(ref: string): Promise<PickerIssue> {
+  const row = unwrap<Record<string, any>>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD))
+  return mapIssue({ ...row, humanRef: row.humanRef ?? ref, claimState: row.claim ? "held" : "none" })
+}
+
+export interface TopologyWindow {
+  session: string
+  index: number
+  name: string
+  id: string
+  panes: number
+}
+export interface PickerRole {
+  name: string
+  description: string
+  category: string
+  model: string | null
+}
+export interface Topology {
+  windows: TopologyWindow[]
+  roles: PickerRole[]
+  /** Set when a source failed, so the picker can say why a list is empty. */
+  errors: string[]
+}
+
+const WINDOW_FORMAT = ["#{session_name}", "#{window_index}", "#{window_name}", "#{window_id}", "#{window_panes}"].join("\t")
+
+export function parseWindows(text: string): TopologyWindow[] {
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [session, index, name, id, panes] = line.split("\t")
+      return { session: session ?? "", index: Number(index), name: name ?? "", id: id ?? "", panes: Number(panes) }
+    })
+    .filter((w) => w.session && Number.isFinite(w.index))
+}
+
+export function mapRoles(data: unknown): PickerRole[] {
+  const list = Array.isArray(data) ? data : Array.isArray((data as any)?.specialists) ? (data as any).specialists : []
+  return list
+    .filter((r: any) => typeof r?.name === "string")
+    .map((r: any) => ({
+      name: r.name,
+      description: typeof r.description === "string" ? r.description : "",
+      category: typeof r.category === "string" ? r.category : "other",
+      model: typeof r.model === "string" ? r.model : null,
+    }))
+}
+
+/** Windows on the viewer's own tmux server (fresh) and the specialist roles (cached 60 s). */
+export async function topology(): Promise<Topology> {
+  const errors: string[] = []
+  const [windows, roles] = await Promise.all([
+    run("tmux", tmuxArgs(["list-windows", "-a", "-F", WINDOW_FORMAT]))
+      .then(parseWindows)
+      .catch(() => {
+        errors.push("tmux is not running on the viewer's socket")
+        return [] as TopologyWindow[]
+      }),
+    cached("roles", 60_000, async () => mapRoles(JSON.parse(await run("specialists", ["list", "--json"])))).catch(() => {
+      errors.push("specialists list failed")
+      return [] as PickerRole[]
+    }),
+  ])
+  return { windows, roles, errors }
+}
