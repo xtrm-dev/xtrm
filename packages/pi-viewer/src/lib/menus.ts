@@ -6,6 +6,12 @@
 // CORE-2826 reason until the launcher can place them. Move and close items arrive in P3 and P4.
 import type { IconName } from "@/shell/icon"
 
+/**
+ * The long press that opens a row menu on touch. Base UI's ContextMenu.Trigger has the same delay as an
+ * internal constant with no prop; test/menus.test.ts pins the two together (#529 review).
+ */
+export const LONG_PRESS_MS = 500
+
 /** Why a create item that places a window or pane is disabled (contract XTRM-1163). */
 export const PLACEMENT_REASON_SHORT = "needs CORE-2826"
 

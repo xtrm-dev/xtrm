@@ -54,7 +54,13 @@ const fail = (code: number, reason: string): LaunchPlan => ({ ok: false, code, r
  */
 export function launchPlan(
   body: unknown,
-  deps: { isDir: (path: string) => boolean; socket: string; env: Readonly<Record<string, string | undefined>> },
+  deps: {
+    isDir: (path: string) => boolean
+    /** The main checkout of the cwd's repository, or null when the cwd is not inside a git repository. */
+    repoRoot: (path: string) => string | null
+    socket: string
+    env: Readonly<Record<string, string | undefined>>
+  },
 ): LaunchPlan {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return fail(400, "invalid body")
   const b = body as Record<string, unknown>
@@ -66,6 +72,8 @@ export function launchPlan(
   const cwd = b.cwd
   if (typeof cwd !== "string" || !cwd.startsWith("/") || cwd.length > 4096 || CONTROL.test(cwd)) return fail(400, "cwd must be an absolute path")
   if (!deps.isDir(cwd)) return fail(400, `cwd ${cwd} is not a directory`)
+  // The note's rule (§5.3 Repo picker): a directory in a git repo. xt would refuse later; the route refuses first.
+  if (!deps.repoRoot(cwd)) return fail(400, `cwd ${cwd} is not inside a git repository`)
 
   const placement = b.placement
   if (typeof placement !== "object" || placement === null || Array.isArray(placement)) return fail(400, "placement must be an object")
@@ -131,7 +139,7 @@ export function readOutcome(stdout: string, stderr: string, exit: number | null)
     return {
       status: ok ? "ok" : "failed",
       reason_code: typeof o.reason_code === "string" ? o.reason_code : null,
-      summary: typeof o.summary === "string" ? o.summary : ok ? "started" : "launch failed",
+      summary: cap(typeof o.summary === "string" ? o.summary : ok ? "started" : "launch failed"),
       session: typeof o.identity?.session_name === "string" ? o.identity.session_name : null,
       paneId: typeof o.identity?.pane_id === "string" ? o.identity.pane_id : null,
       worktree: typeof o.worktree?.path === "string" ? o.worktree.path : null,
@@ -146,13 +154,20 @@ export function readOutcome(stdout: string, stderr: string, exit: number | null)
   return {
     status: "failed",
     reason_code: null,
-    summary: summary ?? "xt printed nothing",
+    summary: cap(summary ?? "xt printed nothing"),
     session: null,
     paneId: null,
     worktree: null,
     branch: null,
     exit: exit ?? -1,
   }
+}
+
+/** The summary bound, as the outcome schema's: the audit line and the response never carry xt's whole output. */
+export const SUMMARY_MAX = 240
+
+function cap(text: string): string {
+  return text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX - 1)}…` : text
 }
 
 function stripAnsi(text: string): string {

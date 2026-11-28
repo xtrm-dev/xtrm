@@ -1,6 +1,6 @@
 import { cloneElement, lazy, Suspense, useEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactElement, type TouchEvent } from "react"
 
-import type { MenuAction, MenuTarget } from "@/lib/menus"
+import { LONG_PRESS_MS, type MenuAction, type MenuTarget } from "@/lib/menus"
 
 // The row menus load lazily (lead ruling 2026-11-28, XTRM-1160; design note XTRM-1078 §5.2 and §8).
 // RowMenu.tsx and Base UI form their own chunk, so the cold load keeps the app chunk at its old size.
@@ -119,7 +119,6 @@ function record(anchor: string, x: number, y: number, focused: boolean) {
   else void loadRowMenu().catch(() => undefined)
 }
 
-const LONG_PRESS_MS = 500
 const MOVE_SLOP = 10
 
 type RowProps = {

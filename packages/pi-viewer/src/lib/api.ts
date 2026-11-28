@@ -123,6 +123,11 @@ export function fetchTopology(): Promise<TopologyPayload> {
   return request<TopologyPayload>("/api/topology")
 }
 
+/** The main checkout of the repository a path belongs to; rejects when the path is not in a git repo. */
+export function fetchRepo(path: string): Promise<{ root: string }> {
+  return request(`/api/repo?path=${encodeURIComponent(path)}`)
+}
+
 export function fetchProjects(): Promise<{ projects: import("@/lib/issue-search").IssueProject[] }> {
   return request("/api/projects")
 }

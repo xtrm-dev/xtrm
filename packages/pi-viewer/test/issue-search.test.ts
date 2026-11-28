@@ -3,7 +3,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { issueKeyFromQuery, issueStatusId, keyPrefix, pickIssues, projectForRepo, rankSearch, type IssueRow } from "../src/lib/issue-search.ts"
+import { issueKeyFromQuery, issueStatusId, keyPrefix, pickIssues, projectForRepo, projectForRoot, rankSearch, type IssueRow } from "../src/lib/issue-search.ts"
+import { rootOfCommonDir } from "../server/pickers.ts"
 
 const issue = (ref: string, label: string) => ({ label, keys: [ref] })
 
@@ -84,4 +85,18 @@ test("projectForRepo: exact git root first, then basename, then project name", (
 
 test("keyPrefix reads a key's project prefix", () => {
   assert.equal(keyPrefix("xtrm-1078"), "XTRM")
+})
+
+test("a worktree cwd resolves to its main checkout, and so to its project (#529 review finding 3)", () => {
+  const projects = [{ id: "prj_xtrm", prefix: "XTRM", name: "xtrm", gitRoots: ["/home/u/dev/xtrm"] }, { id: "prj_other", prefix: "O", name: "other", gitRoots: ["/home/u/dev/other"] }]
+  // git -C /home/u/dev/xtrm/.xtrm/worktrees/xtrm-xt-claude-x rev-parse --git-common-dir prints the main .git.
+  const root = rootOfCommonDir("/home/u/dev/xtrm/.git")
+  assert.equal(root, "/home/u/dev/xtrm")
+  assert.equal(projectForRoot(projects, root)?.id, "prj_xtrm")
+  // The worktree path itself never matches: that is why the draft resolves the root first.
+  assert.equal(projectForRepo(projects, { name: "xtrm-xt-claude-x", root: "/home/u/dev/xtrm/.xtrm/worktrees/xtrm-xt-claude-x" }), null)
+})
+
+test("projectForRepo keeps the console's rule when no root is given", () => {
+  assert.equal(projectForRepo([{ id: "prj_a", prefix: "A", name: "alpha", gitRoots: ["/x/alpha"] }], { name: "alpha" })?.id, "prj_a")
 })

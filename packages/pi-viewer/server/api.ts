@@ -22,7 +22,7 @@ import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchPlan, readOutcome } from "./launch.ts"
-import { isIssueRef, isProjectId, issueByRef, issues, projects, topology } from "./pickers.ts"
+import { isIssueRef, isProjectId, issueByRef, issues, mainRootOf, projects, topology } from "./pickers.ts"
 import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
 
 const MAX_TEXT = 20_000
@@ -666,6 +666,17 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     await sendJson(req, res, 200, await topology(cwds))
     return true
   }
+  // The repository a path belongs to (design note §5.3: the Repo picker's "Other path…" and the issue
+  // picker's project both need the main checkout, not a worktree or a subdirectory).
+  if (url.pathname === "/api/repo" && method === "GET") {
+    const path = url.searchParams.get("path") ?? ""
+    if (!path.startsWith("/") || path.length > 4096 || /[\u0000-\u001f\u007f]/.test(path)) throw new ApiError(400, "path must be an absolute path")
+    if (!isDir(path)) throw new ApiError(404, `${path} is not a directory`)
+    const root = await mainRootOf(path)
+    if (!root) throw new ApiError(404, `${path} is not inside a git repository`)
+    await sendJson(req, res, 200, { root })
+    return true
+  }
   if (url.pathname === "/api/projects" && method === "GET") {
     await sendJson(req, res, 200, { projects: await readSource(projects) })
     return true
@@ -693,7 +704,10 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     } catch {
       throw new ApiError(400, "invalid JSON body")
     }
-    const plan = launchPlan(body, { isDir, socket: TMUX_SOCKET, env: process.env })
+    // The git probe is async; it runs once for the requested cwd, before the pure planner reads it.
+    const cwd = typeof (body as { cwd?: unknown } | null)?.cwd === "string" ? ((body as { cwd: string }).cwd) : ""
+    const root = cwd.startsWith("/") && isDir(cwd) ? await mainRootOf(cwd) : null
+    const plan = launchPlan(body, { isDir, repoRoot: (path) => (path === cwd ? root : null), socket: TMUX_SOCKET, env: process.env })
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     const started = Date.now()
     const { stdout, stderr, exit } = await runLaunch(plan.argv, plan.request.cwd, plan.env)

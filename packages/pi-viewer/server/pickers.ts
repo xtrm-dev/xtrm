@@ -168,7 +168,7 @@ export function rootOfCommonDir(commonDir: string): string {
 }
 
 /** A directory's main checkout (a worktree resolves to its main repository), cached per directory. */
-function repoRoot(cwd: string): Promise<string | null> {
+export function mainRootOf(cwd: string): Promise<string | null> {
   return cached(`root:${cwd}`, 10 * 60_000, async () =>
     rootOfCommonDir((await run("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim()),
   ).catch(() => null)
@@ -214,7 +214,7 @@ export async function topology(cwds: readonly string[] = []): Promise<Topology> 
       return [] as PickerRole[]
     }),
   ])
-  const roots = await Promise.all([...new Set(cwds.filter((cwd) => cwd.startsWith("/")))].map(repoRoot))
+  const roots = await Promise.all([...new Set(cwds.filter((cwd) => cwd.startsWith("/")))].map(mainRootOf))
   const repos = [...new Set(roots.filter((root): root is string => !!root))].sort()
   return { windows, roles, repos, errors }
 }

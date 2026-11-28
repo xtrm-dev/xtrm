@@ -4,6 +4,7 @@ import { HalfSwitch } from "@/shell/HalfSwitch"
 import { IconButton } from "@/shell/IconButton"
 import { modShortcut } from "@/shell/layout"
 import type { Scope } from "@/lib/scope"
+import { copyText } from "@/lib/clipboard"
 import { plusLabel, type MenuAction } from "@/lib/menus"
 import { buildTree } from "@/lib/tree"
 import type { ViewerSession } from "@/shared/types"
@@ -86,12 +87,9 @@ export function Sidebar({
 
   const onMenuAction = useCallback(
     (action: MenuAction) => {
-      if (action.kind === "copy") {
-        // A refused clipboard (no permission, an insecure origin) is said, not swallowed (XTRM-1162 item 5).
-        const write = navigator.clipboard?.writeText(action.text)
-        if (!write) onNotice?.("Copy failed: the clipboard is not available here")
-        else void write.then(() => onNotice?.(`Copied ${action.text}`), () => onNotice?.("Copy failed: the browser refused the clipboard"))
-      } else if (action.kind === "create") onNewSession?.()
+      // A refused clipboard (no permission, an insecure origin) is said, not swallowed (XTRM-1162 item 5).
+      if (action.kind === "copy") void copyText(action.text, onNotice)
+      else if (action.kind === "create") onNewSession?.()
       else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
       else if (action.kind === "expand-all") setClosed(new Set())
     },

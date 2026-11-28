@@ -572,7 +572,7 @@ export default function App() {
 
       {draft ? (
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
-          <NewThreadDraft draft={draft} onChange={setDraft} prefs={prefs} onClose={() => setDraft(null)} onLaunched={launched} />
+          <NewThreadDraft draft={draft} onChange={setDraft} prefs={prefs} onClose={() => setDraft(null)} onLaunched={launched} onNotice={setNotice} />
         </Suspense>
       ) : !sessionName ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">

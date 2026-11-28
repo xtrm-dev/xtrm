@@ -90,6 +90,14 @@ export function projectForRepo(projects: readonly IssueProject[] | undefined, re
   )
 }
 
+/**
+ * The project of a repository's main checkout (the root GET /api/repo resolves, so a worktree or a
+ * subdirectory finds its repository's project): the exact root, then the console's basename-and-name rule.
+ */
+export function projectForRoot(projects: readonly IssueProject[] | undefined, root: string): IssueProject | null {
+  return projectForRepo(projects, { name: root.split("/").filter(Boolean).pop() ?? "", root })
+}
+
 // --- packages/xtrm-app/src/issues/issue-table.ts:46 issueStatusId --------------------------------
 
 export type IssueStatusId = "open" | "ready" | "in_progress" | "blocked" | "deferred" | "done" | "cancelled" | "archived"

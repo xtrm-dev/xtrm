@@ -78,6 +78,11 @@ const shot = async (p, name, tag) => out && (await p.screenshot({ path: `${out}/
   await p.locator("body").click({ position: { x: 1300, y: 60 } })
 
   await p.locator("[data-draft-command] > button").click()
+  // A directory outside any git repository is named on the Repo picker and cannot launch (#529 review 1).
+  const plain = REPO.replace(/\/repo$/, "")
+  await setField(p, "Repo", "Other path", plain)
+  await p.waitForFunction(() => /not a git repository/.test(document.querySelector('[data-picker="Repo"] > button')?.textContent ?? ""), null, { timeout: 5_000 }).catch(() => undefined)
+  check("a non-git path is named on the Repo picker and the launch button is off", /not a git repository/.test(await picker(p, "Repo").innerText()) && (await p.locator("[data-draft-launch]").isDisabled()))
   await setField(p, "Repo", "Other path", REPO)
   await setField(p, "Name", "Thread name", "g1163c")
   await picker(p, "Runtime").click()

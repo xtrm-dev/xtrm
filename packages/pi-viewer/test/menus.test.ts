@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { menuFor, PLACEMENT_REASON_SHORT, plusLabel, type MenuEntry, type MenuItem } from "../src/lib/menus.ts"
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+
+import { LONG_PRESS_MS, menuFor, PLACEMENT_REASON_SHORT, plusLabel, type MenuEntry, type MenuItem } from "../src/lib/menus.ts"
 
 const items = (entries: MenuEntry[]) => entries.filter((e): e is MenuItem => e.type === "item")
 const labels = (entries: MenuEntry[]) => entries.map((e) => (e.type === "separator" ? "--" : e.label))
@@ -77,4 +80,13 @@ test("the + tooltips name the structure; the window and pane ones carry their re
   assert.equal(plusLabel("sessions"), "New thread in new session")
   assert.equal(plusLabel("session"), `New thread in new window · ${PLACEMENT_REASON_SHORT}`)
   assert.equal(plusLabel("window"), `New thread in this window · ${PLACEMENT_REASON_SHORT}`)
+})
+
+test("the viewer's long press before the chunk equals Base UI's own after it (pinned, #529 review)", () => {
+  const require = createRequire(import.meta.url)
+  const entry = require.resolve("@base-ui/react/context-menu")
+  const trigger = readFileSync(entry.replace(/context-menu[\\/].*$/, "context-menu/trigger/ContextMenuTrigger.js"), "utf8")
+  const match = /LONG_PRESS_DELAY = (\d+)/.exec(trigger)
+  assert.ok(match, "Base UI's ContextMenuTrigger no longer declares LONG_PRESS_DELAY: re-check the long press")
+  assert.equal(Number(match[1]), LONG_PRESS_MS)
 })

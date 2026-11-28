@@ -1,7 +1,8 @@
 import { CheckIcon, ChevronDownIcon, CopyIcon, CornerDownLeftIcon, LoaderCircleIcon, XIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
-import { fetchIssue, fetchIssues, fetchProjects, fetchTopology, launchThread, type LaunchAnswer, type TopologyPayload } from "@/lib/api"
+import { fetchIssue, fetchIssues, fetchProjects, fetchRepo, fetchTopology, launchThread, type LaunchAnswer, type TopologyPayload } from "@/lib/api"
+import { copyText } from "@/lib/clipboard"
 import {
   argvOf,
   launchBlocked,
@@ -21,7 +22,7 @@ import {
   type Draft,
   type DraftPrefs,
 } from "@/lib/draft"
-import { issueKeyFromQuery, issueStatusId, keyPrefix, pickIssues, projectForRepo, STATUS_LABEL, type IssueProject, type IssueRow } from "@/lib/issue-search"
+import { issueKeyFromQuery, issueStatusId, keyPrefix, pickIssues, projectForRoot, STATUS_LABEL, type IssueProject, type IssueRow } from "@/lib/issue-search"
 import { cn } from "@/lib/utils"
 import { PLACEMENT_REASON, RUNTIMES, shellLine } from "@/shared/launch"
 
@@ -200,18 +201,26 @@ export function NewThreadDraft({
   prefs,
   onClose,
   onLaunched,
+  onNotice,
 }: {
   draft: Draft
   onChange: (next: Draft) => void
   prefs: DraftPrefs
   onClose: () => void
   onLaunched: (answer: LaunchAnswer, draft: Draft) => void
+  /** Short results for the user: a copy that worked or failed (the XTRM-1162 copy path). */
+  onNotice?: (message: string) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [topology, setTopology] = useState<TopologyPayload | null>(null)
   const [projects, setProjects] = useState<IssueProject[] | null>(null)
   const [projectsError, setProjectsError] = useState<string | null>(null)
   const [issues, setIssues] = useState<IssueRow[] | null>(null)
+  // A failed board read is an error with Retry, never an empty board (#529 review finding 2).
+  const [issuesError, setIssuesError] = useState<string | null>(null)
+  const [issuesTick, setIssuesTick] = useState(0)
+  // The repo the cwd belongs to: its main checkout, so a worktree finds its project (§5.3 Issue picker 1).
+  const [repo, setRepo] = useState<{ cwd: string; root: string | null; error: string | null } | null>(null)
   const [issueQuery, setIssueQuery] = useState("")
   const [typedIssue, setTypedIssue] = useState<{ ref: string; row: IssueRow | null; error: string | null } | null>(null)
   const [query, setQuery] = useState("")
@@ -237,18 +246,39 @@ export function NewThreadDraft({
     return () => window.clearInterval(id)
   }, [phase.kind])
 
-  const repoName = draft.cwd.split("/").filter(Boolean).pop() ?? ""
-  const project = useMemo(() => projectForRepo(projects ?? undefined, { name: repoName, root: draft.cwd }), [projects, repoName, draft.cwd])
-
   useEffect(() => {
-    setIssues(null)
-    if (!project) return
+    if (!draft.cwd) {
+      setRepo(null)
+      return
+    }
     let live = true
-    void fetchIssues(project.id).then((answer) => live && setIssues(answer.issues), () => live && setIssues([]))
+    void fetchRepo(draft.cwd).then(
+      (answer) => live && setRepo({ cwd: draft.cwd, root: answer.root, error: null }),
+      (error: unknown) => live && setRepo({ cwd: draft.cwd, root: null, error: error instanceof Error ? error.message : String(error) }),
+    )
     return () => {
       live = false
     }
-  }, [project])
+  }, [draft.cwd])
+
+  const root = repo?.cwd === draft.cwd ? repo.root : null
+  const repoError = repo?.cwd === draft.cwd ? repo.error : null
+  const repoName = (root ?? draft.cwd).split("/").filter(Boolean).pop() ?? ""
+  const project = useMemo(() => (root ? projectForRoot(projects ?? undefined, root) : null), [projects, root])
+
+  useEffect(() => {
+    setIssues(null)
+    setIssuesError(null)
+    if (!project) return
+    let live = true
+    void fetchIssues(project.id).then(
+      (answer) => live && setIssues(answer.issues),
+      (error: unknown) => live && setIssuesError(error instanceof Error ? error.message : String(error)),
+    )
+    return () => {
+      live = false
+    }
+  }, [project, issuesTick])
 
   // A typed key from another project, or with no project, resolves through `sb issue show` (§5.3 items 3, 4).
   const typedKey = issueKeyFromQuery(issueQuery)
@@ -275,7 +305,7 @@ export function NewThreadDraft({
   const set = (next: Draft) => {
     if (!locked) onChange(next)
   }
-  const blocked = launchBlocked(draft)
+  const blocked = launchBlocked(draft) ?? (repoError ? `Not a git repository: ${draft.cwd}` : null)
   const argv = argvOf(draft)
   const windowName = (session: string, index: number) => topology?.windows.find((w) => w.session === session && w.index === index)?.name
   const currentWindowName = draft.placement.kind === "pane" ? windowName(draft.placement.session, draft.placement.window) : undefined
@@ -295,8 +325,12 @@ export function NewThreadDraft({
   }
   // --- Picker rows ------------------------------------------------------------------------------
 
+  /** A failed source is said in the picker it feeds (#529 review finding 2). */
+  const sourceErrors: Row[] = (topology?.errors ?? []).map((error, i) => ({ id: `err:${i}`, label: "", heading: `Unavailable: ${error}` }))
+
   const placementRows: Row[] = (() => {
     const rows: Row[] = [
+      ...sourceErrors,
       {
         id: "session",
         label: "New session",
@@ -341,7 +375,7 @@ export function NewThreadDraft({
   const roleRows: Row[] = (() => {
     const q = query.trim().toLowerCase()
     const match = (r: { name: string; description: string }) => !q || r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)
-    const rows: Row[] = [{ id: "none", label: "None", detail: "A plain session", selected: !draft.role, onSelect: () => set(withRole(draft, "")) }]
+    const rows: Row[] = [...sourceErrors, { id: "none", label: "None", detail: "A plain session", selected: !draft.role, onSelect: () => set(withRole(draft, "")) }]
     const byCategory = new Map<string, typeof roles>()
     for (const role of roles.filter(match)) byCategory.set(role.category, [...(byCategory.get(role.category) ?? []), role])
     for (const [category, list] of [...byCategory].sort(([a], [b]) => a.localeCompare(b))) {
@@ -364,6 +398,7 @@ export function NewThreadDraft({
 
   const issueRows: Row[] = (() => {
     const rows: Row[] = [{ id: "none", label: "No issue", selected: !draft.issue, onSelect: () => set(withIssue(draft, "")) }]
+    if (issuesError) rows.push({ id: "retry", label: "Retry reading the board", detail: issuesError, onSelect: () => setIssuesTick((n) => n + 1) })
     const line2 = (row: IssueRow) => [STATUS_LABEL[issueStatusId(row)], row.parentRef ? `in ${row.parentRef}` : null].filter(Boolean).join(" · ")
     if (typedIssue) {
       const other = project && keyPrefix(typedIssue.ref) !== project.prefix ? `belongs to ${keyPrefix(typedIssue.ref)}, not this repo's project` : null
@@ -383,8 +418,10 @@ export function NewThreadDraft({
   })()
 
   const issueHeader = project
-    ? `${project.name} · ${project.id}${issues ? ` · type to search ${issues.length} issues` : " · loading…"}`
-    : projects
+    ? `${project.name} · ${project.id}${issuesError ? ` · the board could not be read: ${issuesError}` : issues ? ` · type to search ${issues.length} issues` : " · loading…"}`
+    : repoError
+      ? "Not a git repository: type a key"
+      : projects
       ? "No Substrate project for this repo: type a key"
       : projectsError
         ? `Projects unavailable: ${projectsError}`
@@ -427,8 +464,8 @@ export function NewThreadDraft({
           <Picker name="Placement" value={placementLabel(draft.placement, currentWindowName)} changed={draft.placement.kind !== "session"} rows={placementRows} {...picker("placement")} wide />
           <Picker
             name="Repo"
-            value={repoName || "Choose a repository"}
-            changed={false}
+            value={repoError ? `${repoName}: not a git repository` : repoName || "Choose a repository"}
+            changed={Boolean(repoError)}
             rows={repoRows}
             wide
             footer={<FieldFooter label="Other path…" placeholder="/absolute/path/in/a/git/repo" initial="" mono onApply={(value) => value.startsWith("/") && (set(withRepo(draft, value)), setOpen(null))} />}
@@ -543,7 +580,7 @@ export function NewThreadDraft({
               <button
                 type="button"
                 aria-label="Copy command"
-                onClick={() => void navigator.clipboard?.writeText(shellLine(argv)).then(() => (setCopied(true), window.setTimeout(() => setCopied(false), 1500)))}
+                onClick={() => void copyText(shellLine(argv), onNotice).then((ok) => ok && (setCopied(true), window.setTimeout(() => setCopied(false), 1500)))}
                 className="shrink-0 rounded-sm p-0.5 text-ink-muted hover:bg-hover hover:text-ink"
               >
                 {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
@@ -573,7 +610,7 @@ export function NewThreadDraft({
               <button type="button" onClick={() => void launch()} className="text-ink-muted underline-offset-2 hover:text-ink hover:underline">
                 Retry
               </button>
-              <button type="button" onClick={() => void navigator.clipboard?.writeText(shellLine(argv))} className="text-ink-muted underline-offset-2 hover:text-ink hover:underline">
+              <button type="button" onClick={() => void copyText(shellLine(argv), onNotice)} className="text-ink-muted underline-offset-2 hover:text-ink hover:underline">
                 Copy command
               </button>
             </div>
