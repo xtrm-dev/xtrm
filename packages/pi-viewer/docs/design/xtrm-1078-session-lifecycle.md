@@ -275,7 +275,7 @@ Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as e
 
 ## 7. Audit and visibility
 
-- Every mutating route appends one JSONL line to `~/.xtrm/state/pi-viewer/actions.jsonl` (proposal): `{at, route, argv, cwd, paneId, outcome, ms}`. Message text is not stored; only its length and hash are kept for send.
+- Every mutating route appends one JSONL line to `~/.xtrm/state/pi-viewer/actions.jsonl` (proposal): `{at, route, argv, cwd, requestedCwd?, paneId, outcome, ms}`. `cwd` is the directory the command ran in; for `/api/launch` that is the main checkout of the requested cwd, and `requestedCwd` is the path the request named (XTRM-1173). Message text is not stored; only its length and hash are kept for send.
 - The UI shows each action three times: before (the command preview or the dialog), during (the launch card or the button spinner), and after (a toast with Undo where an undo exists, and the result in the dialog).
 - **Open (lead):** whether launch also writes a Substrate journal line on `--issue`. I propose no; the xt launcher already records the issue binding.
 

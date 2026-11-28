@@ -39,6 +39,9 @@ const LINKED = `${REPO}/.xtrm/worktrees/linked`
 execFileSync("git", ["-C", REPO, "worktree", "add", "-q", "-b", "xt/linked", LINKED], { stdio: "inherit" })
 check("fixture: the linked worktree is registered by git", execFileSync("git", ["-C", REPO, "worktree", "list"], { encoding: "utf8" }).includes(LINKED))
 
+// A remembered repo that is no longer a git repository: it stays listed, with its reason (#533 review).
+const PLAIN = REPO.replace(/\/repo$/, "")
+
 const browser = await chromium.launch()
 const picker = (p, name) => p.locator(`[data-picker="${name}"] > button`)
 const menu = (p, name) => p.locator(`[data-picker-menu="${name}"]`)
@@ -51,13 +54,13 @@ for (const [width, height, theme] of [
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: width < 768, isMobile: width < 768 })
   // A remembered repo from before the fix: the linked worktree is the last repo the operator launched from.
   await ctx.addInitScript(
-    ([t, linked]) => {
+    ([t, linked, plain]) => {
       if (sessionStorage.getItem("g")) return
       sessionStorage.setItem("g", "1")
       localStorage.setItem("pi-viewer-theme", t)
-      localStorage.setItem("xtrm.viewer.launch.v1", JSON.stringify({ repos: [linked], models: [], runtime: "pi", role: "", model: "" }))
+      localStorage.setItem("xtrm.viewer.launch.v1", JSON.stringify({ repos: [linked, plain], models: [], runtime: "pi", role: "", model: "" }))
     },
-    [theme, LINKED],
+    [theme, LINKED, PLAIN],
   )
   const p = await ctx.newPage()
   const errors = []
@@ -77,6 +80,9 @@ for (const [width, height, theme] of [
   const rows = await repoMenu.locator("[data-row]").evaluateAll((els) => els.map((el) => ({ id: el.getAttribute("data-row"), selected: el.getAttribute("aria-checked") ?? el.getAttribute("aria-selected") ?? el.getAttribute("data-selected") })))
   const ids = rows.map((r) => r.id).filter((id) => id.startsWith("/"))
   check(`[${tag}] the repo picker lists main checkouts only: the linked worktree reads as ${REPO}`, ids.includes(REPO) && !ids.some((id) => id.includes("/.xtrm/worktrees/")), JSON.stringify(rows))
+  const plainRow = repoMenu.locator(`[data-row="${PLAIN}"]`)
+  await plainRow.waitFor({ timeout: 5_000 }).catch(() => undefined)
+  check(`[${tag}] a remembered non-git path stays listed with its reason`, (await plainRow.count()) === 1 && /not inside a git repository/.test(await plainRow.innerText()), (await plainRow.count()) ? await plainRow.innerText() : "missing")
   if (out) await p.screenshot({ path: `${out}/xtrm-1173-repo-picker-${tag}.png` })
   await p.keyboard.press("Escape")
 

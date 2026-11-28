@@ -242,6 +242,18 @@ export function NewThreadDraft({
   // Every path the picker may list, read to its main checkout (null: not in git). XTRM-1173: the picker offers
   // main checkouts only, and remembered repos from before the fix may be linked worktrees.
   const [roots, setRoots] = useState<Record<string, string | null>>({})
+  // Why a path's read failed, shown on its row; and one read per path, shared by the cwd and the remembered
+  // repos, so the current cwd is read once on mount (#533 review).
+  const [rootErrors, setRootErrors] = useState<Record<string, string>>({})
+  const rootReads = useRef(new Map<string, Promise<{ root: string }>>())
+  const readRoot = (path: string) => {
+    let read = rootReads.current.get(path)
+    if (!read) {
+      read = fetchRepo(path)
+      rootReads.current.set(path, read)
+    }
+    return read
+  }
   const [issueQuery, setIssueQuery] = useState("")
   const [typedIssue, setTypedIssue] = useState<{ ref: string; row: IssueRow | null; error: string | null } | null>(null)
   const [query, setQuery] = useState("")
@@ -274,7 +286,7 @@ export function NewThreadDraft({
     }
     let live = true
     const asked = draft.cwd
-    void fetchRepo(asked).then(
+    void readRoot(asked).then(
       (answer) => {
         setRoots((known) => ({ ...known, [asked]: answer.root }))
         if (!live) return
@@ -283,8 +295,10 @@ export function NewThreadDraft({
         if (answer.root !== asked) onChange((current) => atMainCheckout(current, asked, answer.root))
       },
       (error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error)
         setRoots((known) => ({ ...known, [asked]: null }))
-        if (live) setRepo({ cwd: asked, root: null, error: error instanceof Error ? error.message : String(error) })
+        setRootErrors((known) => ({ ...known, [asked]: reason }))
+        if (live) setRepo({ cwd: asked, root: null, error: reason })
       },
     )
     return () => {
@@ -298,9 +312,13 @@ export function NewThreadDraft({
     let live = true
     for (const path of prefs.repos) {
       if (path in roots) continue
-      void fetchRepo(path).then(
+      void readRoot(path).then(
         (answer) => live && setRoots((known) => ({ ...known, [path]: answer.root })),
-        () => live && setRoots((known) => ({ ...known, [path]: null })),
+        (error: unknown) => {
+          if (!live) return
+          setRoots((known) => ({ ...known, [path]: null }))
+          setRootErrors((known) => ({ ...known, [path]: error instanceof Error ? error.message : String(error) }))
+        },
       )
     }
     return () => {
@@ -431,7 +449,8 @@ export function NewThreadDraft({
   const repoRows: Row[] = repos.map((path) => ({
     id: path,
     label: path.split("/").filter(Boolean).pop() ?? path,
-    detail: path,
+    // A remembered path that is no longer a git repository keeps its row, with the reason (#533 review).
+    detail: rootErrors[path] ? `${path}: ${rootErrors[path]}` : path,
     mono: true,
     selected: path === draft.cwd,
     onSelect: () => set(withRepo(draft, path)),

@@ -101,7 +101,7 @@ test("XTRM-1173: a linked-worktree cwd moves to its main checkout, unless the cw
   assert.equal(atMainCheckout(main, main.cwd, "/home/u/dev/xtrm"), main, "a main checkout is unchanged")
 })
 
-test("XTRM-1173: the repo picker lists main checkouts only, each once", () => {
+test("XTRM-1173: the repo picker lists main checkouts, each once; a failed read stays listed as itself", () => {
   const roots: Record<string, string | null> = {
     "/d/xtrm/.xtrm/worktrees/a": "/d/xtrm",
     "/d/xtrm": "/d/xtrm",
@@ -110,6 +110,6 @@ test("XTRM-1173: the repo picker lists main checkouts only, each once", () => {
   }
   assert.deepEqual(
     mainCheckouts(["/d/xtrm/.xtrm/worktrees/a", "/d/xtrm", "/tmp/plain", "/d/core/.xtrm/worktrees/b", "/unread"], (p) => roots[p]),
-    ["/d/xtrm", "/d/core"],
+    ["/d/xtrm", "/tmp/plain", "/d/core"],
   )
 })

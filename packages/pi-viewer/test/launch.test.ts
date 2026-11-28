@@ -3,6 +3,7 @@
  * pure; the route runs with a recording launch runner, so no xt and no tmux are ever started here.
  */
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
@@ -248,6 +249,9 @@ test("the route: a launch runs xt in the cwd with the allowlisted env and writes
   assert.equal(answer.body.status, "ok")
   assert.equal(answer.body.paneId, "%1")
   assert.equal(runs.length, 1)
+  // xt runs in the main checkout of the cwd: process.cwd() is packages/pi-viewer, so its repository root.
+  const main = execFileSync("git", ["-C", process.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim().replace(/\/\.git$/, "")
+  assert.equal(runs[0]!.cwd, main)
   assert.equal("TMUX" in runs[0]!.env, false)
   assert.ok(runs[0]!.env.XTRM_SESSION_SOCKET)
   const lines = readFileSync(process.env.PI_VIEWER_AUDIT_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l))

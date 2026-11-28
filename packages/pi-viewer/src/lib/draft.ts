@@ -93,15 +93,17 @@ export function atMainCheckout(draft: Draft, asked: string, root: string | null)
 }
 
 /**
- * The repo picker's rows: main checkouts only, each once, in the order given (XTRM-1173). `rootOf` answers a
- * path's main checkout, null for a path outside git, undefined while it is not read yet; a path is shown as
- * its root, and a path without one is left out.
+ * The repo picker's rows: main checkouts, each once, in the order given (XTRM-1173). `rootOf` answers a path's
+ * main checkout, null when the read failed (not a git repository, gone), undefined while it is not read yet.
+ * A path is shown as its root. A path whose read failed stays listed as itself, so choosing it refuses
+ * visibly on the Repo picker (#533 review); a path not read yet is left out until it is.
  */
 export function mainCheckouts(paths: readonly string[], rootOf: (path: string) => string | null | undefined): string[] {
   const out: string[] = []
   for (const path of paths) {
     const root = rootOf(path)
-    if (root && !out.includes(root)) out.push(root)
+    const shown = root === null ? path : root
+    if (shown && !out.includes(shown)) out.push(shown)
   }
   return out
 }
