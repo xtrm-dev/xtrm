@@ -8,13 +8,29 @@
 // inherited env would stamp the launch with the viewer shell's issue and role (§3.4 conclusions 1 and 4).
 // Identity is passed only as flags.
 //
-// P2 launches New session only. Window and pane placements wait for CORE-2826: under --json, xt ignores
-// --pane and refuses --window (§3.4), so the route refuses them instead of reporting a wrong placement.
+// Window and pane placements (XTRM-1165, after CORE-2826): the placement must name a session and window
+// that a fresh read of the viewer's tmux server still lists (§6), and codex takes none of them (§3.3).
 import { createHash } from "node:crypto"
 
-import { ANTHROPIC_MODEL, launchArgv, PLACEMENT_REASON, RUNTIMES, type LaunchRequest, type Runtime } from "../src/shared/launch.ts"
+import {
+  ANTHROPIC_MODEL,
+  CODEX_PLACEMENT_REASON,
+  LAYOUTS,
+  launchArgv,
+  placementRefusal,
+  RUNTIMES,
+  type LaunchPlacement,
+  type LaunchRequest,
+  type Runtime,
+} from "../src/shared/launch.ts"
 
-export { ANTHROPIC_MODEL, PLACEMENT_REASON, RUNTIMES, type LaunchRequest, type Runtime }
+export { ANTHROPIC_MODEL, CODEX_PLACEMENT_REASON, RUNTIMES, type LaunchRequest, type Runtime }
+
+/** A window the viewer's tmux server lists now: the target check of a window or pane placement. */
+export interface LiveWindow {
+  session: string
+  index: number
+}
 
 export type LaunchPlan =
   | { ok: true; request: LaunchRequest; argv: string[]; env: Record<string, string> }
@@ -28,6 +44,13 @@ const CONTROL = /[\u0000-\u001f\u007f]/
 const OPTION_KEYS = ["name", "prompt", "role", "issue", "model", "base"] as const
 const BODY_KEYS = new Set<string>(["runtime", "cwd", "placement", ...OPTION_KEYS])
 const MAX_PROMPT = 20_000
+/**
+ * A tmux session or window name as a placement target: tmux itself refuses ":" and "." in a session name,
+ * and a leading "=", "+", "%", "@" or "$" would make xt's tmux target an exact-match prefix, an offset or an
+ * id instead of a name (#530 review). A leading "-" would read as a flag.
+ */
+const SESSION = /^[^\u0000-\u001f\u007f:.=+%@$-][^\u0000-\u001f\u007f:.]{0,127}$/
+const WINDOW_NAME = /^[^\u0000-\u001f\u007f=+%@$-][^\u0000-\u001f\u007f]{0,127}$/
 
 /** Env names the child may inherit from the viewer (§3.4 conclusion 4). Nothing else crosses over. */
 export const ENV_ALLOWLIST = ["HOME", "PATH", "USER", "LANG", "TMUX_TMPDIR"] as const
@@ -60,6 +83,11 @@ export function launchPlan(
     repoRoot: (path: string) => string | null
     socket: string
     env: Readonly<Record<string, string | undefined>>
+    /**
+     * The windows of the viewer's tmux server, read fresh for this request; the route reads them only for a
+     * window or pane placement. Null when the read failed.
+     */
+    windows?: readonly LiveWindow[] | null
   },
 ): LaunchPlan {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return fail(400, "invalid body")
@@ -75,11 +103,12 @@ export function launchPlan(
   // The note's rule (§5.3 Repo picker): a directory in a git repo. xt would refuse later; the route refuses first.
   if (!deps.repoRoot(cwd)) return fail(400, `cwd ${cwd} is not inside a git repository`)
 
-  const placement = b.placement
-  if (typeof placement !== "object" || placement === null || Array.isArray(placement)) return fail(400, "placement must be an object")
-  const kind = (placement as Record<string, unknown>).kind
-  if (kind === "window" || kind === "pane") return fail(409, PLACEMENT_REASON)
-  if (kind !== "session" || Object.keys(placement).length !== 1) return fail(400, "placement must be {kind: \"session\"}")
+  const parsed = parsePlacement(b.placement)
+  if (typeof parsed === "string") return fail(400, parsed)
+  const refusal = placementRefusal(runtime as Runtime, parsed)
+  if (refusal) return fail(409, refusal)
+  const gone = targetGone(parsed, deps.windows)
+  if (gone) return fail(409, gone)
 
   const options: Partial<Record<(typeof OPTION_KEYS)[number], string>> = {}
   for (const key of OPTION_KEYS) {
@@ -100,9 +129,52 @@ export function launchPlan(
   // With a role and an issue, xt renders the issue as the prompt and refuses --prompt (§3.7).
   if (options.role && options.issue && options.prompt) return fail(400, "with a role and an issue, the issue is the prompt")
 
-  const request: LaunchRequest = { runtime: runtime as Runtime, cwd, placement: { kind: "session" }, ...options }
+  const request: LaunchRequest = { runtime: runtime as Runtime, cwd, placement: parsed, ...options }
   // The prompt is its own argv element after "--prompt"; a leading "-" is xt's to read (shared/launch.ts).
   return { ok: true, request, argv: launchArgv(request), env: launchEnv(deps.env, deps.socket) }
+}
+
+/** A placement body, or why it is invalid. Only the keys of its kind are accepted. */
+export function parsePlacement(raw: unknown): LaunchPlacement | string {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "placement must be an object"
+  const p = raw as Record<string, unknown>
+  const only = (keys: readonly string[]) => Object.keys(p).every((key) => keys.includes(key))
+  const session = (): string | null => (typeof p.session === "string" && SESSION.test(p.session) ? p.session : null)
+  if (p.kind === "session") return only(["kind"]) ? { kind: "session" } : "a session placement takes no other field"
+  if (p.kind === "window") {
+    if (!only(["kind", "session", "windowName"])) return "a window placement takes session and windowName only"
+    const s = session()
+    if (!s) return "placement.session must be a tmux session name"
+    if (p.windowName === undefined || p.windowName === "") return { kind: "window", session: s }
+    if (typeof p.windowName !== "string" || !WINDOW_NAME.test(p.windowName)) {
+      return "placement.windowName must be one line and must not start with - = + % @ or $"
+    }
+    return { kind: "window", session: s, windowName: p.windowName }
+  }
+  if (p.kind === "pane") {
+    if (!only(["kind", "session", "window", "layout"])) return "a pane placement takes session, window and layout only"
+    const s = session()
+    if (!s) return "placement.session must be a tmux session name"
+    if (typeof p.window !== "number" || !Number.isInteger(p.window) || p.window < 0 || p.window > 99_999) return "placement.window must be a window index"
+    if (p.layout === undefined) return { kind: "pane", session: s, window: p.window }
+    if (typeof p.layout !== "string" || !(LAYOUTS as readonly string[]).includes(p.layout)) return `placement.layout must be one of ${LAYOUTS.join(", ")}`
+    return { kind: "pane", session: s, window: p.window, layout: p.layout }
+  }
+  return "placement.kind must be session, window or pane"
+}
+
+/**
+ * Why a placement's target is no longer on the viewer's tmux server, or null when it is (§6: the route
+ * validates its target against a fresh read). A window or pane is never launched somewhere else instead.
+ */
+function targetGone(placement: LaunchPlacement, windows: readonly LiveWindow[] | null | undefined): string | null {
+  if (placement.kind === "session") return null
+  if (!windows) return "the tmux server could not be read, so the placement target cannot be checked"
+  if (!windows.some((w) => w.session === placement.session)) return `session ${placement.session} is gone; choose another placement`
+  if (placement.kind === "pane" && !windows.some((w) => w.session === placement.session && w.index === placement.window)) {
+    return `window ${placement.session}:${placement.window} is gone; choose another placement`
+  }
+  return null
 }
 
 export interface LaunchOutcome {

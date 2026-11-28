@@ -24,11 +24,12 @@ import {
 } from "@/lib/draft"
 import { issueKeyFromQuery, issueStatusId, keyPrefix, pickIssues, projectForRoot, STATUS_LABEL, type IssueProject, type IssueRow } from "@/lib/issue-search"
 import { cn } from "@/lib/utils"
-import { PLACEMENT_REASON, RUNTIMES, shellLine } from "@/shared/launch"
+import { placementRefusal, refusalText, RUNTIMES, shellLine, type LaunchPlacement } from "@/shared/launch"
 
 // The new-thread draft (XTRM-1163; design note XTRM-1078 §5.3): hero, where-row, the composer box,
-// who-row, Command disclosure, then the launch card, as one block centred in the main pane. P2 launches
-// New session only; every other placement is listed disabled with its reason (contract XTRM-1163).
+// who-row, Command disclosure, then the launch card, as one block centred in the main pane. It launches in a
+// new session, a new window or a pane (XTRM-1165, after CORE-2826); codex takes a new session only, and a
+// choice it cannot take is listed disabled with the reason (§3.3, CORE-2829).
 
 /** xt attach cannot return an outcome object yet (lead ruling 2026-11-28, CORE-2833). */
 const ATTACH_REASON = "needs xt attach --json (CORE-2833)"
@@ -195,6 +196,17 @@ function FieldFooter({ label, placeholder, initial, onApply, mono }: { label: st
 
 type Phase = { kind: "idle" } | { kind: "starting"; at: number } | { kind: "failed"; answer: LaunchAnswer | null; error: string | null }
 
+/**
+ * The launch card's reason for a failure that is not a placement refusal: xt's outcome code and summary;
+ * without an outcome object (CORE-2828), the exit status and xt's own line; else the request error.
+ */
+function failureText(failure: { answer: LaunchAnswer | null; error: string | null }): string {
+  const answer = failure.answer
+  if (!answer) return failure.error ?? "launch failed"
+  if (answer.reason_code) return `${answer.reason_code}: ${answer.summary}`
+  return `exit ${answer.exit}, no outcome: ${answer.summary}`
+}
+
 export function NewThreadDraft({
   draft,
   onChange,
@@ -339,12 +351,34 @@ export function NewThreadDraft({
         onSelect: () => set({ ...draft, placement: { kind: "session" } }),
       },
     ]
+    // Windows come from tmux itself, so windows without an agent are listed too (§3.1).
+    // Each row asks the same rule the route applies (placementRefusal), so the picker and the route agree.
+    const choose = (placement: LaunchPlacement) => () => set({ ...draft, placement })
     const sessions = [...new Set((topology?.windows ?? []).map((w) => w.session))]
     for (const session of sessions) {
       rows.push({ id: `h:${session}`, label: "", heading: session })
-      rows.push({ id: `w:${session}`, label: `New window in ${session}`, detail: PLACEMENT_REASON, disabled: true })
+      const window: LaunchPlacement = { kind: "window", session }
+      const windowRefusal = placementRefusal(draft.runtime, window)
+      rows.push({
+        id: `w:${session}`,
+        label: `New window in ${session}`,
+        detail: windowRefusal ?? undefined,
+        disabled: Boolean(windowRefusal),
+        selected: draft.placement.kind === "window" && draft.placement.session === session,
+        onSelect: choose(window),
+      })
       for (const w of topology!.windows.filter((x) => x.session === session)) {
-        rows.push({ id: `p:${session}:${w.index}`, label: `Add pane to ${w.name || `window ${w.index}`}`, detail: PLACEMENT_REASON, disabled: true })
+        const pane: LaunchPlacement = { kind: "pane", session, window: w.index }
+        const paneRefusal = placementRefusal(draft.runtime, pane)
+        rows.push({
+          id: `p:${session}:${w.index}`,
+          label: `Add pane to ${w.name || `window ${w.index}`}`,
+          detail: paneRefusal ?? `${session}:${w.index} · ${w.panes} ${w.panes === 1 ? "pane" : "panes"}`,
+          mono: !paneRefusal,
+          disabled: Boolean(paneRefusal),
+          selected: draft.placement.kind === "pane" && draft.placement.session === session && draft.placement.window === w.index,
+          onSelect: choose(pane),
+        })
       }
     }
     return rows
@@ -365,12 +399,17 @@ export function NewThreadDraft({
     { id: "existing", label: "Existing worktree", detail: ATTACH_REASON, disabled: true },
   ]
 
-  const runtimeRows: Row[] = RUNTIMES.map((runtime) => ({
-    id: runtime,
-    label: RUNTIME_LABEL[runtime],
-    selected: runtime === draft.runtime,
-    onSelect: () => set(withRuntime(draft, runtime)),
-  }))
+  const runtimeRows: Row[] = RUNTIMES.map((runtime) => {
+    const reason = placementBlocked(draft.placement, runtime)
+    return {
+      id: runtime,
+      label: RUNTIME_LABEL[runtime],
+      detail: reason ?? undefined,
+      disabled: Boolean(reason) && runtime !== draft.runtime,
+      selected: runtime === draft.runtime,
+      onSelect: () => set(withRuntime(draft, runtime)),
+    }
+  })
 
   const roleRows: Row[] = (() => {
     const q = query.trim().toLowerCase()
@@ -438,6 +477,8 @@ export function NewThreadDraft({
 
   const elapsed = phase.kind === "starting" ? Math.max(0, Math.round((now - phase.at) / 1000)) : 0
   const failure = phase.kind === "failed" ? phase : null
+  // A placement xt refused (CORE-2826) reads in plain words; the code follows, for the record.
+  const refusal = refusalText(failure?.answer?.reason_code)
 
   return (
     <div data-testid="new-thread-draft" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -461,7 +502,25 @@ export function NewThreadDraft({
         </div>
 
         <div data-draft-where="" className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3">
-          <Picker name="Placement" value={placementLabel(draft.placement, currentWindowName)} changed={draft.placement.kind !== "session"} rows={placementRows} {...picker("placement")} wide />
+          <Picker
+            name="Placement"
+            value={placementLabel(draft.placement, currentWindowName)}
+            changed={draft.placement.kind !== "session"}
+            rows={placementRows}
+            wide
+            footer={
+              draft.placement.kind === "window" ? (
+                <FieldFooter
+                  key={draft.placement.session}
+                  label="Window name (--window-name)"
+                  placeholder="xt names it"
+                  initial={draft.placement.windowName ?? ""}
+                  onApply={(value) => draft.placement.kind === "window" && (set({ ...draft, placement: { ...draft.placement, windowName: value || undefined } }), setOpen(null))}
+                />
+              ) : undefined
+            }
+            {...picker("placement")}
+          />
           <Picker
             name="Repo"
             value={repoError ? `${repoName}: not a git repository` : repoName || "Choose a repository"}
@@ -524,9 +583,9 @@ export function NewThreadDraft({
             </button>
           </div>
         </div>
-        {blocked && placementBlocked(draft.placement) ? (
+        {blocked && placementBlocked(draft.placement, draft.runtime) ? (
           <p data-draft-blocked="" className="px-3 text-xs text-ink-muted">
-            {placementLabel(draft.placement, currentWindowName)} is disabled: {blocked}. Choose New session.
+            {placementLabel(draft.placement, currentWindowName)} is disabled: {blocked}. Choose New session or another runtime.
           </p>
         ) : null}
 
@@ -570,7 +629,6 @@ export function NewThreadDraft({
           >
             <ChevronDownIcon className={cn("size-3 transition-transform", !showCommand && "-rotate-90")} />
             Command
-            {placementBlocked(draft.placement) ? <span className="text-ink-faint">· needs CORE-2826</span> : null}
           </button>
           {showCommand ? (
             <div className="mt-1.5 flex items-start gap-2 rounded-md bg-control px-2.5 py-2">
@@ -598,13 +656,15 @@ export function NewThreadDraft({
         ) : null}
         {failure ? (
           <div data-launch-card="failed" role="alert" className="mx-3 flex flex-col gap-1.5 rounded-lg bg-danger/5 px-3 py-2.5">
-            <div className="text-sm font-medium text-danger">Launch failed</div>
+            <div className="text-sm font-medium text-danger">{refusal ? "Launch refused" : "Launch failed"}</div>
             <div data-launch-reason="" className="text-xs text-ink">
-              {failure.answer
-                ? failure.answer.reason_code
-                  ? `${failure.answer.reason_code}: ${failure.answer.summary}`
-                  : `exit ${failure.answer.exit}, no outcome: ${failure.answer.summary}`
-                : failure.error}
+              {refusal ? (
+                <>
+                  {refusal} <span className="font-mono text-ink-muted">{failure.answer!.reason_code}</span>
+                </>
+              ) : (
+                failureText(failure)
+              )}
             </div>
             <div className="flex items-center gap-3 text-xs">
               <button type="button" onClick={() => void launch()} className="text-ink-muted underline-offset-2 hover:text-ink hover:underline">

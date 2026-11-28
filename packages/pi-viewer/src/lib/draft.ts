@@ -2,7 +2,7 @@
 // entry point; the pickers change it through these pure functions, and the tests read them directly.
 import type { Scope } from "@/lib/scope"
 // A relative value import, so node --test can load this module without the @ alias.
-import { ANTHROPIC_MODEL, launchArgv, PLACEMENT_REASON, type LaunchPlacement, type LaunchRequest, type Runtime } from "../shared/launch.ts"
+import { ANTHROPIC_MODEL, launchArgv, placementRefusal, type LaunchPlacement, type LaunchRequest, type Runtime } from "../shared/launch.ts"
 
 export interface DraftRole {
   name: string
@@ -28,9 +28,12 @@ export interface Draft {
 
 export const RUNTIME_LABEL: Record<Runtime, string> = { claude: "Claude", pi: "Pi", codex: "Codex" }
 
-/** Why a placement cannot be launched in P2, or null when it can (contract XTRM-1163: disabled with the reason). */
-export function placementBlocked(placement: LaunchPlacement): string | null {
-  return placement.kind === "session" ? null : PLACEMENT_REASON
+/**
+ * Why a runtime cannot launch at a placement, or null when it can. Since CORE-2826 only codex is limited, to
+ * a new session (CORE-2829); a limited choice is shown disabled with this reason, never hidden.
+ */
+export function placementBlocked(placement: LaunchPlacement, runtime: Runtime): string | null {
+  return placementRefusal(runtime, placement)
 }
 
 /** The placement picker's label: "New session", "New window in xx", "Add pane to xx › workers". */
@@ -125,7 +128,7 @@ export function argvOf(draft: Draft): string[] {
 
 /** Why Enter cannot launch yet, or null. */
 export function launchBlocked(draft: Draft): string | null {
-  const placement = placementBlocked(draft.placement)
+  const placement = placementBlocked(draft.placement, draft.runtime)
   if (placement) return placement
   if (!draft.cwd.startsWith("/")) return "Choose a repository"
   if (draft.name.trim() && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(draft.name.trim())) return "The name takes letters, digits, dot, dash or underscore"

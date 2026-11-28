@@ -14,10 +14,17 @@ const auditDir = mkdtempSync(join(tmpdir(), "pi-viewer-audit-"))
 process.env.PI_VIEWER_AUDIT_FILE = join(auditDir, "actions.jsonl")
 
 const { handleApi, overrideLaunchRunner } = await import("../server/api.ts")
-const { auditArgv, launchEnv, launchPlan, PLACEMENT_REASON, readOutcome, SUMMARY_MAX } = await import("../server/launch.ts")
+const { auditArgv, CODEX_PLACEMENT_REASON, launchEnv, launchPlan, readOutcome, SUMMARY_MAX } = await import("../server/launch.ts")
+const { refusalText, REFUSAL_TEXT } = await import("../src/shared/launch.ts")
 const { mapIssue, mapProjects, mapRoles, overridePickerRun, parseWindows } = await import("../server/pickers.ts")
 
-const deps = { isDir: (p: string) => p === "/repo" || p === "/plain", repoRoot: (p: string) => (p === "/repo" ? "/repo" : null), socket: "/tmp/pv/s.sock", env: { HOME: "/h", PATH: "/bin", USER: "u", LANG: "C.UTF-8", TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%3", XTMUX_AGENT_ISSUE: "XTRM-1", XTMUX_AGENT_ROLE: "lead", SUBSTRATE_HOLDER: "x" } }
+const deps = {
+  isDir: (p: string) => p === "/repo" || p === "/plain",
+  repoRoot: (p: string) => (p === "/repo" ? "/repo" : null),
+  socket: "/tmp/pv/s.sock",
+  env: { HOME: "/h", PATH: "/bin", USER: "u", LANG: "C.UTF-8", TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%3", XTMUX_AGENT_ISSUE: "XTRM-1", XTMUX_AGENT_ROLE: "lead", SUBSTRATE_HOLDER: "x" },
+  windows: [{ session: "xx", index: 1 }, { session: "xx", index: 2 }, { session: "probe", index: 0 }],
+}
 const base = { runtime: "claude", cwd: "/repo", placement: { kind: "session" } }
 const plan = (body: unknown) => launchPlan(body, deps)
 
@@ -64,6 +71,17 @@ test("validation refuses what the console endpoint refuses", () => {
     [{ ...base, role: "worker", issue: "XTRM-1", prompt: "also this" }, 400, /issue is the prompt/],
     [{ ...base, placement: { kind: "nowhere" } }, 400, /placement/],
     [{ ...base, placement: { kind: "session", session: "x" } }, 400, /placement/],
+    [{ ...base, placement: { kind: "window" } }, 400, /placement.session/],
+    [{ ...base, placement: { kind: "window", session: "-t" } }, 400, /placement.session/],
+    [{ ...base, placement: { kind: "window", session: "xx:1" } }, 400, /placement.session/],
+    [{ ...base, placement: { kind: "window", session: "xx", windowName: "-x" } }, 400, /windowName/],
+    [{ ...base, placement: { kind: "window", session: "xx", windowName: "a\nb" } }, 400, /windowName/],
+    [{ ...base, placement: { kind: "window", session: "xx", window: 1 } }, 400, /session and windowName only/],
+    [{ ...base, placement: { kind: "pane", session: "xx" } }, 400, /window index/],
+    [{ ...base, placement: { kind: "pane", session: "xx", window: "1" } }, 400, /window index/],
+    [{ ...base, placement: { kind: "pane", session: "xx", window: -1 } }, 400, /window index/],
+    [{ ...base, placement: { kind: "pane", session: "xx", window: 1, layout: "--x" } }, 400, /layout/],
+    [{ ...base, placement: { kind: "pane", session: "xx", window: 1, windowName: "w" } }, 400, /session, window and layout only/],
   ]
   for (const [body, code, reason] of cases) {
     const p = plan(body)
@@ -73,13 +91,87 @@ test("validation refuses what the console endpoint refuses", () => {
   }
 })
 
-test("window and pane placements are refused with the CORE-2826 reason, never launched elsewhere", () => {
-  for (const kind of ["window", "pane"]) {
-    const p = plan({ ...base, placement: { kind, session: "xx" } })
+test("a leading tmux target sigil (= + % @ $) or dash on a session or window name is refused (#530 review)", () => {
+  for (const sigil of ["=", "+", "%", "@", "$", "-"]) {
+    for (const placement of [
+      { kind: "window", session: `${sigil}xx` },
+      { kind: "pane", session: `${sigil}xx`, window: 1 },
+      { kind: "window", session: "xx", windowName: `${sigil}w` },
+    ]) {
+      const p = plan({ ...base, placement })
+      assert.ok(!p.ok, JSON.stringify(placement))
+      assert.equal(p.code, 400, JSON.stringify(placement))
+      assert.match(p.reason, placement.windowName ? /windowName/ : /placement.session/)
+    }
+  }
+  // The sigils are allowed after the first character, as tmux allows them in a name.
+  const inner = plan({ ...base, placement: { kind: "window", session: "xx", windowName: "w=1+2" } })
+  assert.ok(inner.ok, JSON.stringify(inner))
+})
+
+test("a: a pane placement names its session:window and the layout (CORE-2826)", () => {
+  for (const runtime of ["claude", "pi"]) {
+    const p = plan({ ...base, runtime, placement: { kind: "pane", session: "xx", window: 2 } })
+    assert.ok(p.ok, JSON.stringify(p))
+    assert.deepEqual(p.argv, ["xt", runtime, "--no-attach", "--json", "--pane", "xx:2", "--layout", "tiled"])
+    assert.deepEqual(p.request.placement, { kind: "pane", session: "xx", window: 2 })
+  }
+  const even = plan({ ...base, name: "t1", placement: { kind: "pane", session: "xx", window: 1, layout: "even-horizontal" } })
+  assert.ok(even.ok)
+  assert.deepEqual(even.argv, ["xt", "claude", "t1", "--no-attach", "--json", "--pane", "xx:1", "--layout", "even-horizontal"])
+})
+
+test("b: a window placement names its session, and the window name when one is given", () => {
+  const p = plan({ ...base, runtime: "pi", role: "worker", placement: { kind: "window", session: "probe", windowName: "w 2" } })
+  assert.ok(p.ok, JSON.stringify(p))
+  assert.deepEqual(p.argv, ["xt", "pi", "--no-attach", "--json", "--window", "--session", "probe", "--window-name", "w 2", "--role", "worker"])
+  const bare = plan({ ...base, placement: { kind: "window", session: "probe", windowName: "" } })
+  assert.ok(bare.ok)
+  assert.deepEqual(bare.argv, ["xt", "claude", "--no-attach", "--json", "--window", "--session", "probe"])
+})
+
+test("a window or pane target that tmux no longer lists is refused (409), never launched elsewhere", () => {
+  const cases: [unknown, RegExp][] = [
+    [{ kind: "window", session: "gone" }, /session gone is gone/],
+    [{ kind: "pane", session: "gone", window: 1 }, /session gone is gone/],
+    [{ kind: "pane", session: "xx", window: 7 }, /window xx:7 is gone/],
+  ]
+  for (const [placement, reason] of cases) {
+    const p = plan({ ...base, placement })
+    assert.ok(!p.ok, JSON.stringify(placement))
+    assert.equal(p.code, 409)
+    assert.match(p.reason, reason)
+  }
+  const unread = launchPlan({ ...base, placement: { kind: "window", session: "xx" } }, { ...deps, windows: null })
+  assert.ok(!unread.ok)
+  assert.equal(unread.code, 409)
+  assert.match(unread.reason, /could not be read/)
+  // A new session needs no target: no tmux read at all.
+  assert.ok(launchPlan(base, { ...deps, windows: undefined }).ok)
+})
+
+test("codex takes a new session only: a window or pane is refused with its reason (CORE-2829)", () => {
+  for (const placement of [{ kind: "window", session: "xx" }, { kind: "pane", session: "xx", window: 1 }]) {
+    const p = plan({ ...base, runtime: "codex", placement })
     assert.ok(!p.ok)
     assert.equal(p.code, 409)
-    assert.equal(p.reason, PLACEMENT_REASON)
+    assert.equal(p.reason, CODEX_PLACEMENT_REASON)
   }
+})
+
+test("xt's placement refusal is read as a failure with its code, and the code has plain words", () => {
+  const refused = JSON.stringify({ schema_version: "xtrm.command-outcome.v1", status: "rejected", reason_code: "pane_target_requires_session", summary: "--pane requires a tmux session: pass <session>:<window>, or set \"session\" in the launch config", side_effects: [] })
+  const o = readOutcome(refused, "", 1)
+  assert.equal(o.status, "failed")
+  assert.equal(o.reason_code, "pane_target_requires_session")
+  assert.equal(o.exit, null)
+  for (const code of ["pane_target_requires_session", "window_requires_session", "workers_requires_session"]) {
+    assert.ok(REFUSAL_TEXT[code], code)
+    assert.equal(refusalText(code), REFUSAL_TEXT[code])
+    assert.ok(!refusalText(code)!.includes("_"), "plain words, not the code")
+  }
+  assert.equal(refusalText("session_created_readiness_unverified"), null)
+  assert.equal(refusalText(null), null)
 })
 
 const OUTCOME = JSON.stringify({ schema_version: "xtrm.command-outcome.v1", status: "ok", reason_code: "session_created_readiness_unverified", summary: "Detached pi session created", identity: { session_name: "pi-x", pane_id: "%1" }, worktree: { path: "/r/.xtrm/worktrees/r-x", branch: "xt/x" } })
@@ -191,12 +283,40 @@ test("GET /api/repo resolves a worktree to its main checkout", async () => {
   overridePickerRun(null)
 })
 
-test("the route: a refused placement is a 409 and starts nothing", async () => {
+test("the route: a malformed placement is refused before any tmux read (#530 review)", async () => {
+  const reads: string[][] = []
+  overridePickerRun(async (file, args) => {
+    if (file === "git") return `${process.cwd()}/.git\n`
+    reads.push(args)
+    return "xx\t1\tthreads\t@3\t2\n"
+  })
+  for (const placement of [{ kind: "pane", session: "xx" }, { kind: "window", session: "@1" }, { kind: "pane", session: "xx", window: 1, extra: 1 }]) {
+    const answer = await call("/api/launch", { body: { ...base, cwd: process.cwd(), placement }, headers: SAME_ORIGIN })
+    assert.equal(answer.status, 400, JSON.stringify(placement))
+  }
+  assert.deepEqual(reads, [], "no list-windows for a body the planner refuses on its shape")
+  overridePickerRun(null)
+})
+
+test("the route: a pane target is checked against a fresh tmux read; a gone window is a 409 and starts nothing", async () => {
   const runs: string[][] = []
+  const reads: string[][] = []
   overrideLaunchRunner(async (argv) => (runs.push(argv), { stdout: OUTCOME, stderr: "", exit: 0 }))
-  const answer = await call("/api/launch", { body: { ...base, cwd: process.cwd(), placement: { kind: "pane", session: "xx" } }, headers: SAME_ORIGIN })
-  assert.equal(answer.status, 409)
+  overridePickerRun(async (file, args) => {
+    if (file === "git") return `${process.cwd()}/.git\n`
+    reads.push(args)
+    return "xx\t1\tthreads\t@3\t2\n"
+  })
+  const gone = await call("/api/launch", { body: { ...base, cwd: process.cwd(), placement: { kind: "pane", session: "xx", window: 4 } }, headers: SAME_ORIGIN })
+  assert.equal(gone.status, 409)
+  assert.match(gone.body.error, /window xx:4 is gone/)
   assert.deepEqual(runs, [])
+  const live = await call("/api/launch", { body: { ...base, cwd: process.cwd(), placement: { kind: "pane", session: "xx", window: 1 } }, headers: SAME_ORIGIN })
+  assert.equal(live.status, 200, JSON.stringify(live.body))
+  assert.deepEqual((runs[0] as string[]).slice(4), ["--pane", "xx:1", "--layout", "tiled"])
+  assert.equal(reads.length, 2, "one fresh list-windows per window or pane launch")
+  assert.ok(reads.every((args) => args.includes("list-windows") && args.includes("-S")), JSON.stringify(reads))
+  overridePickerRun(null)
   overrideLaunchRunner(null)
 })
 

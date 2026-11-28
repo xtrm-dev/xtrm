@@ -5,8 +5,8 @@ import { Icon } from "@/shell/icon"
 
 /**
  * The "+" affordance (design note §5.1, operator ruling 2026-11-28): a pointer affordance only, out of the
- * tab order, labelled for its tooltip. With `onActivate` it opens the draft (the Sessions header's, P2);
- * without it, it is present but disabled and the label carries the reason (window and pane rows until CORE-2826).
+ * tab order, labelled for its tooltip. With `onActivate` it opens the draft at the row's placement; without
+ * it, it is present but disabled.
  */
 export function PlusAffordance({ label, className, onActivate }: { label: string; className?: string; onActivate?: () => void }) {
   return (

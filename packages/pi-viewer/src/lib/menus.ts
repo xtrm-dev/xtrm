@@ -2,9 +2,11 @@
 // threadActionMenu.logic.ts). One pure builder per row kind feeds the Base UI menu and the tests.
 //
 // P1 shipped the copy items and each row's create item disabled (lead ruling A, 2026-11-28). P2 (XTRM-1163)
-// enables New session on the Sessions header; the window and pane create items stay disabled with the
-// CORE-2826 reason until the launcher can place them. Move and close items arrive in P3 and P4.
+// enabled New session on the Sessions header; P2b (XTRM-1165, after CORE-2826) enables New window, Add pane
+// and Add pane beside. Each create item opens the draft prefilled with its placement (§5.1). Move and close
+// items arrive in P3 and P4.
 import type { IconName } from "@/shell/icon"
+import type { LaunchPlacement } from "../shared/launch.ts"
 
 /**
  * The long press that opens a row menu on touch. Base UI's ContextMenu.Trigger has the same delay as an
@@ -12,14 +14,11 @@ import type { IconName } from "@/shell/icon"
  */
 export const LONG_PRESS_MS = 500
 
-/** Why a create item that places a window or pane is disabled (contract XTRM-1163). */
-export const PLACEMENT_REASON_SHORT = "needs CORE-2826"
-
 export type MenuAction =
   | { kind: "copy"; text: string }
   | { kind: "collapse-all" }
   | { kind: "expand-all" }
-  | { kind: "create"; placement: "session" }
+  | { kind: "create"; placement: LaunchPlacement }
 
 export interface MenuItem {
   type: "item"
@@ -59,9 +58,9 @@ export type MenuTarget =
 
 const sep = { type: "separator" } as const
 
-/** A create item that waits for CORE-2826: shown, disabled, with its reason. */
-function waiting(id: string, label: string, icon: IconName): MenuItem {
-  return { type: "item", id, label, icon, detail: PLACEMENT_REASON_SHORT, disabled: true, action: { kind: "create", placement: "session" } }
+/** A create item: it opens the New-thread draft with this placement prefilled. */
+function create(id: string, label: string, icon: IconName, placement: LaunchPlacement): MenuItem {
+  return { type: "item", id, label, icon, action: { kind: "create", placement } }
 }
 
 function copy(id: string, label: string, text: string): MenuItem {
@@ -73,20 +72,24 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
   switch (target.kind) {
     case "sessions":
       return [
-        { type: "item", id: "new-session", label: "New session", icon: "session", action: { kind: "create", placement: "session" } },
+        create("new-session", "New session", "session", { kind: "session" }),
         sep,
         { type: "item", id: "collapse-all", label: "Collapse all", icon: "foldAll", action: { kind: "collapse-all" } },
         { type: "item", id: "expand-all", label: "Expand all", icon: "unfoldAll", action: { kind: "expand-all" } },
       ]
     case "session":
       return [
-        waiting("new-window", `New window in ${target.session}`, "window"),
+        create("new-window", `New window in ${target.session}`, "window", { kind: "window", session: target.session }),
         sep,
         { ...copy("copy-session", "Copy session name", target.session), icon: "copy", detail: undefined },
       ]
     case "window": {
       const ref = `${target.session}:${target.windowIndex}`
-      return [waiting("add-pane", "Add pane to this window", "split"), sep, { ...copy("copy-target", "Copy target", ref), icon: "copy" }]
+      return [
+        create("add-pane", "Add pane to this window", "split", { kind: "pane", session: target.session, window: target.windowIndex }),
+        sep,
+        { ...copy("copy-target", "Copy target", ref), icon: "copy" },
+      ]
     }
     case "pane": {
       // The worktree is the pane's path; the cwd stands in only when @agent_worktree is unset (lead, 2026-11-28).
@@ -96,7 +99,7 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
       ]
       if (target.branch) items.push(copy("copy-branch", "Branch", target.branch))
       return [
-        waiting("add-pane-beside", "Add pane beside", "split"),
+        create("add-pane-beside", "Add pane beside", "split", { kind: "pane", session: target.session, window: target.windowIndex }),
         sep,
         { type: "submenu", id: "copy", label: "Copy", icon: "copy", items },
       ]
@@ -104,8 +107,8 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
   }
 }
 
-/** The tooltip of each row's "+" (design note §5.1); the window and pane ones carry their reason. */
+/** The tooltip and aria-label of each row's "+" (design note §5.1). */
 export function plusLabel(kind: "sessions" | "session" | "window"): string {
   if (kind === "sessions") return "New thread in new session"
-  return `${kind === "session" ? "New thread in new window" : "New thread in this window"} · ${PLACEMENT_REASON_SHORT}`
+  return kind === "session" ? "New thread in new window" : "New thread in this window"
 }

@@ -7,6 +7,7 @@ import type { Scope } from "@/lib/scope"
 import { copyText } from "@/lib/clipboard"
 import { plusLabel, type MenuAction } from "@/lib/menus"
 import { buildTree } from "@/lib/tree"
+import type { LaunchPlacement } from "@/shared/launch"
 import type { ViewerSession } from "@/shared/types"
 
 import { openMenuFromKeyboard } from "./menu-keys"
@@ -40,7 +41,7 @@ export function Sidebar({
   scope,
   onSelect,
   onCollapse,
-  onNewSession,
+  onNewThread,
   draft = false,
   onNotice,
   emptyText,
@@ -49,8 +50,8 @@ export function Sidebar({
   scope: Scope | null
   onSelect: (scope: Scope) => void
   onCollapse: () => void
-  /** Opens the New-thread draft with a New session placement (entry point c, XTRM-1163). */
-  onNewSession?: () => void
+  /** Opens the New-thread draft prefilled with a placement: entry points c, b, a and a' (design note §5.1). */
+  onNewThread?: (placement: LaunchPlacement) => void
   /** A draft is open for a new session: the tree shows its dashed draft row (design note §5.3). */
   draft?: boolean
   /** Shows a short result line to the user (a failed copy, XTRM-1162 item 5). */
@@ -81,7 +82,7 @@ export function Sidebar({
   }, [])
 
   // Menu actions that act inside the viewer. Copy writes the clipboard; collapse and expand fold every
-  // session and window group. Create items are disabled until launch lands (P2).
+  // session and window group. A create item, or a row's "+", opens the draft at its placement.
   useRowMenuIdlePreload()
   useEffect(() => (onNotice ? onRowMenuFailure(onNotice) : undefined), [onNotice])
 
@@ -89,11 +90,11 @@ export function Sidebar({
     (action: MenuAction) => {
       // A refused clipboard (no permission, an insecure origin) is said, not swallowed (XTRM-1162 item 5).
       if (action.kind === "copy") void copyText(action.text, onNotice)
-      else if (action.kind === "create") onNewSession?.()
+      else if (action.kind === "create") onNewThread?.(action.placement)
       else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
       else if (action.kind === "expand-all") setClosed(new Set())
     },
-    [tree, onNewSession, onNotice],
+    [tree, onNewThread, onNotice],
   )
 
   return (
@@ -124,7 +125,7 @@ export function Sidebar({
             <h2 className="text-sm font-medium text-ink">Sessions</h2>
             <span className="text-xs text-ink-faint tabular">{total || ""}</span>
             {/* Always visible (operator ruling 2026-11-28): the "+" on the fixed header adds a session. */}
-            <PlusAffordance label={plusLabel("sessions")} className="ml-auto" onActivate={onNewSession} />
+            <PlusAffordance label={plusLabel("sessions")} className="ml-auto" onActivate={onNewThread && (() => onNewThread({ kind: "session" }))} />
           </div>
         }
       />
