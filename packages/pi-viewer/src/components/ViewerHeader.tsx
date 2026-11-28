@@ -2,6 +2,7 @@ import { CheckIcon } from "lucide-react"
 import { Popover } from "radix-ui"
 import { useState } from "react"
 
+import { Breadcrumbs, type Crumb } from "@/components/Breadcrumbs"
 import { PaletteControl } from "@/components/PaletteControl"
 import { RoleChip } from "@/components/RoleChip"
 import {
@@ -13,7 +14,7 @@ import {
   widthLabel,
   type ChatWidth,
 } from "@/lib/chat-width"
-import type { ScopeLabel } from "@/lib/scope"
+import type { Scope, TrailCrumb } from "@/lib/scope"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
 import { IconButton } from "@/shell/IconButton"
@@ -41,7 +42,7 @@ function Segmented({
           aria-selected={view === value}
           onClick={() => onChange(value)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-xs whitespace-nowrap transition-colors",
+            "rounded-md px-2.5 py-1 text-sm whitespace-nowrap transition-colors",
             view === value
               ? "bg-segment text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08)] in-data-[palette=console]:bg-surface"
               : "text-ink-muted hover:text-ink in-data-[palette=console]:text-ink-faint in-data-[palette=console]:hover:text-ink-muted",
@@ -90,7 +91,7 @@ function ChatWidthControl({
           // Below 640px the lane is already the full column.
           className="hidden size-7 items-center justify-center rounded-md text-icon-ink transition-colors outline-none hover:bg-hover hover:text-ink focus-visible:bg-hover active:bg-pressed data-[state=open]:bg-hover data-[state=open]:text-ink sm:flex"
         >
-          <Icon name="width" size="sm" />
+          <Icon name="width" size="xs" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -152,7 +153,9 @@ function ChatWidthControl({
 }
 
 export function ViewerHeader({
-  label,
+  trail,
+  role,
+  onScopeSelect,
   view,
   onViewChange,
   theme,
@@ -163,7 +166,9 @@ export function ViewerHeader({
   onOpenSidebar,
   onNewThread,
 }: {
-  label: ScopeLabel | null
+  trail: TrailCrumb[]
+  role: string | null
+  onScopeSelect: (scope: Scope) => void
   view: "channel" | "all"
   onViewChange: (view: "channel" | "all") => void
   theme: "light" | "dark"
@@ -175,6 +180,14 @@ export function ViewerHeader({
   /** The phone's top-bar "+": the sidebar is a drawer there, so the draft keeps a visible entry (design note §5.1, M2). */
   onNewThread?: () => void
 }) {
+  const crumbs: Crumb[] = trail.map((step, index) => ({
+    key: step.key,
+    label: step.label,
+    icon: step.icon,
+    title: step.title,
+    testId: index === trail.length - 1 ? "scope-title" : undefined,
+    onClick: step.scope ? () => onScopeSelect(step.scope as Scope) : undefined,
+  }))
   return (
     // The console's top bar is 44px (h-11) and carries the sidebar reopen button while the sidebar is closed.
     <header className="flex h-11 shrink-0 items-center gap-3 px-3 sm:px-4" data-testid="top-bar">
@@ -182,14 +195,15 @@ export function ViewerHeader({
         <IconButton data-testid="sidebar-reopen" icon="sidebar" label="Open sidebar" shortcut={modShortcut("B")} aria-expanded={false} onClick={onOpenSidebar} />
       )}
       {onNewThread ? <IconButton data-testid="top-bar-new-thread" className="md:hidden" icon="plus" label="New thread" onClick={onNewThread} /> : null}
-      <div className="flex min-w-0 items-baseline gap-2.5">
-        <span className="min-w-0 truncate text-sm font-semibold text-ink" data-testid="scope-title">
-          {label?.title ?? "No agent"}
-        </span>
-        {label?.role ? <RoleChip role={label.role} className="self-center" /> : null}
-        <span className="hidden truncate text-2xs text-ink-faint sm:inline" data-testid="scope-detail">
-          {label?.detail ?? ""}
-        </span>
+      <div className="flex min-w-0 items-center gap-2">
+        {trail.length ? (
+          <Breadcrumbs items={crumbs} className="text-sm" />
+        ) : (
+          <span className="truncate text-sm font-semibold text-ink" data-testid="scope-title">
+            No agent
+          </span>
+        )}
+        {role ? <RoleChip role={role} /> : null}
       </div>
 
       <div className="ml-auto flex items-center gap-2">

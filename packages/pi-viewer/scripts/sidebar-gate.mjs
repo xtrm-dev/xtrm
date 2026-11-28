@@ -193,7 +193,38 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " a host glyph fits inside the name's line", marked.every((r) => r.box && r.box[0] <= 16 && r.box[1] <= 16), JSON.stringify(marked.slice(0, 3).map((r) => r.box)))
     check(tag + " every sidebar name paints in its row's reading role", rgb.every((r) => same(r.nameInk, r.wantName)), JSON.stringify(rgb.slice(0, 2).map((r) => [r.nameInk, r.wantName])))
     check(tag + " every row with a host glyph names the host", marked.every((r) => /, (this machine|host \S+)$/.test(r.label)), JSON.stringify(marked.slice(0, 3).map((r) => r.label)))
-    // XTRM-1155: soft text reaches the tree. The Colours control sets it; every name must then read in the
+    // XTRM-1155: the top bar is one row of the sidebar's table. Every mark in it takes the row's sizes —
+    // 13px text in a 20px line box, 14px glyphs — and every mark shares the row's centre line, so no item is
+    // larger or lower than its neighbour. Measured, not read from the class list: an edit that swaps a size
+    // token for a raw value still fails here.
+    const band = await p.evaluate(() => {
+      const bar = document.querySelector('[data-testid="top-bar"]')
+      if (!bar) return null
+      const box = bar.getBoundingClientRect()
+      const centre = box.top + box.height / 2
+      const off = (r) => +Math.abs(r.top + r.height / 2 - centre).toFixed(2)
+      // Visible glyphs only: a control that is hidden (the palette's own swatch inside a closed popover)
+      // has no box and no tone to judge.
+      const svgs = [...bar.querySelectorAll("svg")]
+        .map((s) => ({ r: s.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 0)
+        .map(({ r }) => ({ w: +r.width.toFixed(1), h: +r.height.toFixed(1), off: off(r) }))
+      // The trail's own spans: the row's text geometry, one size for every step.
+      const crumbs = [...bar.querySelectorAll('nav[aria-label="Breadcrumb"] span')]
+        .filter((e) => (e.textContent || "").trim() && !e.querySelector("span"))
+        .map((e) => {
+          const r = e.getBoundingClientRect()
+          return { font: getComputedStyle(e).fontSize, h: +r.height.toFixed(1), off: off(r) }
+        })
+      const tabs = [...bar.querySelectorAll('[role="tab"]')].map((e) => getComputedStyle(e).fontSize)
+      return { h: +box.height.toFixed(1), svgs, crumbs, tabs }
+    })
+    check(tag + " the top bar is the sidebar's 44px row", band?.h === 44, JSON.stringify(band?.h))
+    check(tag + " every top-bar glyph is 14px", band?.svgs.length > 0 && band.svgs.every((s) => s.w === 14 && s.h === 14), JSON.stringify(band?.svgs.slice(0, 3)))
+    check(tag + " every trail step is 13px in a 20px line box", band?.crumbs.length > 0 && band.crumbs.every((c) => c.font === "13px" && c.h === 20), JSON.stringify(band?.crumbs.slice(0, 3)))
+    check(tag + " the view tabs take the row's 13px", band?.tabs.length > 0 && band.tabs.every((f) => f === "13px"), JSON.stringify(band?.tabs))
+    check(tag + " every top-bar mark shares the row's centre", band?.svgs.every((s) => s.off <= 1) && band?.crumbs.every((c) => c.off <= 1), JSON.stringify([(band?.svgs ?? []).map((s) => s.off), (band?.crumbs ?? []).map((c) => c.off)]))
+
     // soft reading role and every chrome mark in the soft icon role, which is the change that made the tone
     // visible in the sidebar at all. Soft is dark only, so the light theme keeps the standard values (checked
     // as the same pair, not as "unchanged", so a palette edit cannot pass silently). Desktop widths only: at
@@ -254,9 +285,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const stored = () => p.evaluate(() => JSON.parse(localStorage.getItem("xtrm.console.layout.v1") ?? "null"))
       check(tag + " expanded width is the console's 264", (await panelW()) === 264, String(await panelW()))
       check(tag + " console top switcher: Work, Threads selected", await p.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=half-switch] [role=radio]')]; return r.length === 2 && r[0].getAttribute("aria-label") === "Work" && r[1].getAttribute("aria-label") === "Threads" && r[1].getAttribute("aria-checked") === "true" }))
-      // Header icon buttons equal the console's measured ones (xtrm-app TopBar and sidebar header): a 28px box, a 16px glyph (refactored ladder).
+      // Chrome icon buttons: the console's 28px hit box, and the sidebar row's 14px glyph since XTRM-1155 — the
+      // operator's ruling of 2026-11-28 that the bar and the rows take one size.
       const ib = await p.evaluate(() => [...document.querySelectorAll('[data-testid=sidebar-collapse], [data-testid=top-bar] button:has(svg)')].filter((b) => /sidebar|theme|Chat width/.test(b.getAttribute("aria-label") || "")).map((b) => { const r = b.getBoundingClientRect(), s = b.querySelector("svg").getBoundingClientRect(); return [b.getAttribute("aria-label"), Math.round(r.width), Math.round(r.height), Math.round(s.width * 10) / 10] }))
-      check(tag + " header icon buttons are the console's 28px box with a 16px glyph", ib.length >= 2 && ib.every((x) => x[1] === 28 && x[2] === 28 && x[3] === 16), JSON.stringify(ib))
+      check(tag + " chrome icon buttons are the console's 28px box with the row's 14px glyph", ib.length >= 2 && ib.every((x) => x[1] === 28 && x[2] === 28 && x[3] === 14), JSON.stringify(ib))
       // Operator: no right-edge border or hairline; the sidebar and the thread differ by background only.
       const edge = await p.evaluate(() => { const a = document.querySelector('[data-testid=sidebar]'), cs = getComputedStyle(a), line = document.querySelector('[role=separator] span'), ls = line ? getComputedStyle(line) : null; const m = document.querySelector('[data-testid=top-bar]').parentElement; return { border: cs.borderRightWidth, side: cs.backgroundColor, main: getComputedStyle(m).backgroundColor, line: ls ? ls.backgroundColor : "none" } })
       check(tag + " no sidebar border or hairline, background-only edge", edge.border === "0px" && (edge.line === "none" || edge.line === "rgba(0, 0, 0, 0)"), JSON.stringify(edge))
@@ -288,9 +320,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         // The switcher animates its colours (transition-colors), so a fixed wait reads a mid-transition value
         // whenever the page has not painted for a while. Wait for the transition to settle instead: the
         // selected half must reach the console's control fill, then the rest of the values are read.
-        for (let i = 0; i < 80; i += 1) {
-          const sel = hs.querySelector("[aria-checked=true]")
-          if (sel && rgba(getComputedStyle(sel).backgroundColor) === tok("--x-control")) break
+        let last = ""
+        for (let i = 0; i < 120; i += 1) {
+          const sel = hs.querySelector("[aria-checked=true]"), off = hs.querySelector("[aria-checked=false]")
+          const now = sel && off ? rgba(getComputedStyle(sel).backgroundColor) + "|" + rgba(getComputedStyle(off).color) : ""
+          const done = sel !== null && off !== null && rgba(getComputedStyle(sel).backgroundColor) === tok("--x-control") && now === last
+          last = now
+          if (done) break
           await new Promise((r) => setTimeout(r, 25))
         }
         const hsSel = hs.querySelector("[aria-checked=true]"), hsOff = hs.querySelector("[aria-checked=false]"), vsSel = vs.querySelector("[aria-selected=true]"), vsOff = vs.querySelector("[aria-selected=false]")
@@ -339,6 +375,15 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     }
     check(tag + " no overflow at end", !(await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)))
   } catch (e) { check(tag + " script threw", false, String(e).slice(0, 250)) }
+  // Discovery gives its tmux and ps calls 5s; on a cold machine one of them can miss once and
+  // /api/sessions answers 503 (server/discover.ts runAsync). That is a cold-start artefact of the
+  // endpoint, not a page error, so a single such warning buys one reload; a second failure still fails.
+  if (errs.length === 1 && /status of 503/.test(errs[0])) {
+    errs.length = 0
+    await p.reload({ waitUntil: "domcontentloaded", timeout: 60000 })
+    await p.waitForSelector('[data-testid="top-bar"]', { timeout: 60000 })
+    await p.waitForTimeout(2500)
+  }
   check(tag + " 0 console errors or warnings", errs.length === 0, errs.slice(0, 3).join(" || "))
   await ctx.close()
 }

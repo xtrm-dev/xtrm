@@ -8,8 +8,9 @@ import { Icon, type IconName } from "./icon"
 
 /**
  * Console `IconButton` (packages/xtrm-app/src/ui/primitives.tsx, XTRM-1044): a 28px square, glyph at the
- * `sm` size (16px, the refactored console; main still uses `text`, 13px), `text-ink-muted` with the hover and pressed fills. The tooltip is the console's label
- * plus a keyboard hint; it uses the viewer's Radix tooltip because the console's base-ui one is not a dependency here.
+ * `xs` size (14px, the sidebar row's glyph, XTRM-1155), `text-icon-ink` with the hover and pressed fills.
+ * The tooltip is the console's label plus a keyboard hint; it uses the viewer's Radix tooltip because the
+ * console's base-ui one is not a dependency here.
  */
 export function IconButton({
   icon,
@@ -51,7 +52,7 @@ export function IconButton({
             className,
           )}
         >
-          <Icon name={icon} size="sm" />
+          <Icon name={icon} size="xs" />
         </button>
       </Tooltip.Trigger>
       <Tooltip.Portal>

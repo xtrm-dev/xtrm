@@ -1,4 +1,4 @@
-import {AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, type LucideIcon, Monitor, Moon, MousePointer2, MoveHorizontal, PanelLeft, Plus, Reply, Server, Sun} from "lucide-react"
+import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Monitor, Moon, MousePointer2, MoveHorizontal, PanelLeft, Plus, Reply, Server, Sun, type LucideIcon } from "lucide-react"
 
 /**
  * The console's icon component, copied from packages/xtrm-app/src/ui/icon.tsx (XTRM-1044).
@@ -13,6 +13,8 @@ const registry = {
   circleX: CircleX,
   loader: LoaderCircle,
   chevronDown: ChevronDown,
+  /** The breadcrumb separator (top bar, XTRM-1155). */
+  chevronRight: ChevronRight,
   copy: Copy,
   /** The console registers lucide Folder too (xtrm-app src/ui/icon.tsx). */
   folder: Folder,
@@ -30,7 +32,6 @@ const registry = {
   work: Layers,
   /** Row menus and the "+" affordances (XTRM-1160): lucide, as the design note XTRM-1078 §5.2 draws them. */
   plus: Plus,
-  chevronRight: ChevronRight,
   window: AppWindow,
   split: Columns2,
   session: Monitor,
