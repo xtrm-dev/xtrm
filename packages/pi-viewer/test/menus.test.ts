@@ -31,10 +31,12 @@ test("Sessions header: New session is live (P2), then fold controls", () => {
 
 test("b, session row: New window in <s> opens a window placement in that session; copy the session name", () => {
   const m = menuFor({ kind: "session", session: "xx" })
-  assert.deepEqual(labels(m), ["New window in xx", "--", "Copy session name"])
+  assert.deepEqual(labels(m), ["New window in xx", "--", "Move window here", "--", "Copy session name"])
   assert.equal(items(m)[0]!.disabled, undefined)
   assert.deepEqual(items(m)[0]!.action, { kind: "create", placement: { kind: "window", session: "xx" } })
-  assert.deepEqual(items(m)[1]!.action, { kind: "copy", text: "xx" })
+  assert.equal(items(m)[1]!.disabled, true, "no other session: Move window here is off with its reason")
+  assert.equal(items(m)[1]!.detail, "no window in another session")
+  assert.deepEqual(items(m)[2]!.action, { kind: "copy", text: "xx" })
 })
 
 test("a, window row: Add pane to this window opens a pane placement in session:index; copy the target", () => {
@@ -51,7 +53,7 @@ test("a', agent row: Add pane beside opens a pane placement in the pane's window
   const sub = m[2]
   assert.ok(sub && sub.type === "submenu")
   assert.deepEqual(
-    sub.items.map((i) => [i.label, i.action]),
+    items(sub.items).map((i) => [i.label, i.action]),
     [
       ["Pane id", { kind: "copy", text: "%16" }],
       ["Worktree path", { kind: "copy", text: "/home/u/dev/xtrm/.xtrm/worktrees/x" }],
@@ -64,18 +66,71 @@ test("agent row without @agent_worktree copies the cwd as Path and omits Branch"
   const m = menuFor({ ...pane, worktree: null, branch: null })
   const sub = m[2]
   assert.ok(sub && sub.type === "submenu")
-  assert.deepEqual(sub.items.map((i) => i.label), ["Pane id", "Path"])
-  assert.deepEqual(sub.items[1]!.action, { kind: "copy", text: pane.cwd })
+  assert.deepEqual(items(sub.items).map((i) => i.label), ["Pane id", "Path"])
+  assert.deepEqual(items(sub.items)[1]!.action, { kind: "copy", text: pane.cwd })
 })
 
-test("every create item is enabled with no reason (CORE-2826 merged); no move or close yet", () => {
+test("every create item is enabled with no reason (CORE-2826 merged); no close yet", () => {
   for (const m of [menuFor({ kind: "sessions" }), menuFor({ kind: "session", session: "s" }), menuFor({ kind: "window", session: "s", windowIndex: 1, windowName: "w" }), menuFor(pane)]) {
     const create = items(m).filter((i) => i.action.kind === "create")
     assert.equal(create.length, 1)
     assert.equal(create[0]!.disabled, undefined)
     assert.equal(create[0]!.detail, undefined)
-    assert.ok(!labels(m).some((l) => /move|close/i.test(l)))
+    assert.ok(!labels(m).some((l) => /close/i.test(l)))
   }
+})
+
+const places = [
+  { session: "xx", windows: [{ id: "@1", index: 1, name: "threads" }, { id: "@2", index: 2, name: "workers" }] },
+  { session: "yy", windows: [{ id: "@5", index: 1, name: "" }] },
+]
+const sub = (m: MenuEntry[], id: string) => {
+  const entry = m.find((e) => e.type === "submenu" && e.id === id)
+  assert.ok(entry && entry.type === "submenu", `submenu ${id}`)
+  return entry
+}
+const subLabels = (s: { items: (MenuItem | { type: "separator" })[] }) => s.items.map((e) => (e.type === "separator" ? "--" : e.label))
+
+test("pane row: Move to lists windows grouped by session, each with New window in <s>, then New session", () => {
+  const m = menuFor({ ...pane, windowId: "@2", alone: false, places })
+  assert.deepEqual(labels(m), ["Add pane beside", "Move to", "--", "Copy"])
+  const move = sub(m, "move")
+  assert.deepEqual(subLabels(move), ["xx › threads", "New window in xx", "--", "yy › window 1", "New window in yy", "--", "New session"])
+  const acts = items(move.items).map((i) => i.action)
+  assert.deepEqual(acts[0], { kind: "move", request: { paneId: "%16", to: { kind: "window", windowId: "@1" } }, to: "xx › threads" })
+  assert.deepEqual(acts[1], { kind: "move", request: { paneId: "%16", to: { kind: "new-window", session: "xx" } }, to: "a new window in xx" })
+  assert.deepEqual(acts.at(-1), { kind: "move", request: { paneId: "%16", to: { kind: "new-session" } }, to: "a new session" })
+})
+
+test("pane row: a pane alone in its window gets no New window in its own session", () => {
+  const move = sub(menuFor({ ...pane, windowId: "@2", alone: true, places }), "move")
+  assert.ok(!subLabels(move).includes("New window in xx"))
+  assert.ok(subLabels(move).includes("New window in yy"))
+})
+
+test("window row: Move window to lists the other sessions, then New session", () => {
+  const m = menuFor({ kind: "window", session: "xx", windowIndex: 2, windowName: "workers", windowId: "@2", places })
+  assert.deepEqual(labels(m), ["Add pane to this window", "Move window to", "--", "Copy target"])
+  const move = sub(m, "move")
+  assert.deepEqual(subLabels(move), ["yy", "--", "New session"])
+  assert.deepEqual(items(move.items)[0]!.action, { kind: "move", request: { windowId: "@2", to: { kind: "session", session: "yy" } }, to: "yy" })
+})
+
+test("session row: Move window here lists the windows of the other sessions", () => {
+  const move = sub(menuFor({ kind: "session", session: "yy", places }), "move-here")
+  assert.deepEqual(subLabels(move), ["xx › threads", "xx › workers"])
+  assert.deepEqual(items(move.items)[1]!.action, { kind: "move", request: { windowId: "@2", to: { kind: "session", session: "yy" } }, to: "yy" })
+})
+
+test("a window without an agent is a Move destination, but is not offered as a window to move", () => {
+  const withProbe = [...places, { session: "probe", windows: [{ id: "@0", index: 1, name: "sleep", agent: false }] }]
+  const paneMove = sub(menuFor({ ...pane, windowId: "@2", alone: false, places: withProbe }), "move")
+  assert.ok(subLabels(paneMove).includes("probe › sleep"))
+  assert.deepEqual(items(paneMove.items).find((i) => i.label === "probe › sleep")!.action, { kind: "move", request: { paneId: "%16", to: { kind: "window", windowId: "@0" } }, to: "probe › sleep" })
+  const here = sub(menuFor({ kind: "session", session: "yy", places: withProbe }), "move-here")
+  assert.ok(!subLabels(here).some((l) => l.startsWith("probe")), JSON.stringify(subLabels(here)))
+  const windowMove = sub(menuFor({ kind: "window", session: "xx", windowIndex: 2, windowName: "workers", windowId: "@2", places: withProbe }), "move")
+  assert.ok(subLabels(windowMove).includes("probe"), "a session with no agent is a destination for a window")
 })
 
 test("the + tooltips name the structure they add", () => {

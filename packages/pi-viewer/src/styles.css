@@ -828,3 +828,19 @@
     font-size: var(--text-base);
   }
 }
+
+/* A row that arrived by a move fades in once (design note XTRM-1078 §5.5): 150 ms from the pressed fill.
+   Under reduced motion there is no fade. */
+@keyframes xtrm-row-flash {
+  from {
+    background-color: var(--x-pressed);
+  }
+}
+.xtrm-row-flash {
+  animation: xtrm-row-flash 150ms ease-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .xtrm-row-flash {
+    animation: none;
+  }
+}

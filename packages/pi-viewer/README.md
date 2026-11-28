@@ -111,6 +111,16 @@ path's main checkout `{root}`, or 404 outside a git repo, for the Repo picker an
 functions (`src/lib/issue-search.ts`).
 Gate, on a private tmux server only: `scripts/launch-gate.sh <own port> [screenshot-dir]`.
 
+### Move (XTRM-1166)
+
+Agent, window and session rows carry Move submenus (`src/lib/menus.ts`): Move to (a window, a new window in a
+session, a new session), Move window to (a session, a new session) and Move window here. The destinations are
+tmux's own windows from `/api/topology`. `POST /api/move` (`server/move.ts`) takes `{paneId | windowId, to}`,
+re-reads tmux and the agents first, and runs `join-pane`, `break-pane` or `move-window`, each with `-S`. A new
+session uses a placeholder window, which is addressed by `$id:@id` only. The route checks where the pane or
+window landed, writes one audit line and answers with an undo body. The Undo toast shows for 5 s; Undo or
+mod+z (outside text fields) moves it back. Gate, on a private tmux server only: `scripts/move-gate.sh <own port> [screenshot-dir]`.
+
 ### Browser gate
 
 `scripts/sidebar-gate.mjs` checks the sidebar against a running viewer at 1440 and 390 wide, dark and light

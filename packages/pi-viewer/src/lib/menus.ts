@@ -3,10 +3,12 @@
 //
 // P1 shipped the copy items and each row's create item disabled (lead ruling A, 2026-11-28). P2 (XTRM-1163)
 // enabled New session on the Sessions header; P2b (XTRM-1165, after CORE-2826) enables New window, Add pane
-// and Add pane beside. Each create item opens the draft prefilled with its placement (§5.1). Move and close
-// items arrive in P3 and P4.
+// and Add pane beside. Each create item opens the draft prefilled with its placement (§5.1). P4 (XTRM-1166)
+// adds the Move submenus on agent, window and session rows (§5.2, §5.5); each item carries the exact
+// /api/move body. Close arrives in P3.
 import type { IconName } from "@/shell/icon"
 import type { LaunchPlacement } from "../shared/launch.ts"
+import type { MoveRequest } from "../shared/move.ts"
 
 /**
  * The long press that opens a row menu on touch. Base UI's ContextMenu.Trigger has the same delay as an
@@ -19,6 +21,10 @@ export type MenuAction =
   | { kind: "collapse-all" }
   | { kind: "expand-all" }
   | { kind: "create"; placement: LaunchPlacement }
+  /** A disabled item that only states why it is off. */
+  | { kind: "none" }
+  /** A move (§5.5): the /api/move body, and the destination in words for the Undo toast. */
+  | { kind: "move"; request: MoveRequest; to: string }
 
 export interface MenuItem {
   type: "item"
@@ -36,20 +42,34 @@ export interface MenuSubmenu {
   id: string
   label: string
   icon?: IconName
-  items: MenuItem[]
+  items: (MenuItem | { type: "separator" })[]
 }
 
 export type MenuEntry = MenuItem | MenuSubmenu | { type: "separator" }
 
+/**
+ * A session and its windows: the places a Move submenu lists. They come from tmux itself (/api/topology, the
+ * Placement picker's source), so windows without an agent are offered too (lead ruling on XTRM-1166).
+ * `agent` is false for a window that holds no agent: it is a destination, but it cannot be moved itself.
+ */
+export interface MovePlace {
+  session: string
+  windows: { id: string; index: number; name: string; agent?: boolean }[]
+}
+
 export type MenuTarget =
   | { kind: "sessions" }
-  | { kind: "session"; session: string }
-  | { kind: "window"; session: string; windowIndex: number; windowName: string }
+  | { kind: "session"; session: string; places?: MovePlace[] }
+  | { kind: "window"; session: string; windowIndex: number; windowName: string; windowId?: string; places?: MovePlace[] }
   | {
       kind: "pane"
       session: string
       windowIndex: number
       windowName: string
+      windowId?: string
+      /** The pane is the only agent in its window (the tree's count). */
+      alone?: boolean
+      places?: MovePlace[]
       paneId: string
       cwd: string
       worktree: string | null
@@ -67,6 +87,59 @@ function copy(id: string, label: string, text: string): MenuItem {
   return { type: "item", id, label, detail: text, action: { kind: "copy", text } }
 }
 
+const windowLabel = (w: { index: number; name: string }) => w.name || `window ${w.index}`
+
+function move(id: string, label: string, request: MoveRequest, to: string): MenuItem {
+  return { type: "item", id, label, action: { kind: "move", request, to } }
+}
+
+/**
+ * Pane ▸ Move to ▸ (§5.2): the windows grouped by session, each group ending with "New window in <s>", then
+ * "New session". The pane's own window is left out, and so is a new window in its own session when it
+ * already has one to itself.
+ */
+function movePaneTo(paneId: string, session: string, windowId: string, alone: boolean, places: readonly MovePlace[]): MenuSubmenu {
+  const items: MenuSubmenu["items"] = []
+  for (const place of places) {
+    const group: MenuItem[] = []
+    for (const w of place.windows) {
+      if (w.id === windowId) continue
+      const to = `${place.session} › ${windowLabel(w)}`
+      group.push(move(`move-to:${w.id}`, to, { paneId, to: { kind: "window", windowId: w.id } }, to))
+    }
+    if (!(alone && place.session === session)) {
+      group.push(move(`move-new-window:${place.session}`, `New window in ${place.session}`, { paneId, to: { kind: "new-window", session: place.session } }, `a new window in ${place.session}`))
+    }
+    if (!group.length) continue
+    if (items.length) items.push(sep)
+    items.push(...group)
+  }
+  if (items.length) items.push(sep)
+  items.push(move("move-new-session", "New session", { paneId, to: { kind: "new-session" } }, "a new session"))
+  return { type: "submenu", id: "move", label: "Move to", icon: "window", items }
+}
+
+/** Window ▸ Move window to ▸ (§5.2): every other session, then "New session". */
+function moveWindowTo(windowId: string, session: string, places: readonly MovePlace[]): MenuSubmenu {
+  const items: MenuSubmenu["items"] = places
+    .filter((place) => place.session !== session)
+    .map((place) => move(`move-to:${place.session}`, place.session, { windowId, to: { kind: "session", session: place.session } }, place.session))
+  if (items.length) items.push(sep)
+  items.push(move("move-new-session", "New session", { windowId, to: { kind: "new-session" } }, "a new session"))
+  return { type: "submenu", id: "move", label: "Move window to", icon: "session", items }
+}
+
+/** Session ▸ Move window here ▸ (§5.2): the windows of every other session. */
+function moveWindowHere(session: string, places: readonly MovePlace[]): MenuEntry {
+  const items: MenuItem[] = places
+    .filter((place) => place.session !== session)
+    .flatMap((place) =>
+      place.windows.filter((w) => w.agent !== false).map((w) => move(`move-here:${w.id}`, `${place.session} › ${windowLabel(w)}`, { windowId: w.id, to: { kind: "session", session } }, session)),
+    )
+  if (!items.length) return { type: "item", id: "move-here", label: "Move window here", icon: "window", detail: "no window in another session", disabled: true, action: { kind: "none" } }
+  return { type: "submenu", id: "move-here", label: "Move window here", icon: "window", items }
+}
+
 /** The menu for one row. Items name the structure they create (operator ruling, 2026-11-28). */
 export function menuFor(target: MenuTarget): MenuEntry[] {
   switch (target.kind) {
@@ -81,15 +154,15 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
       return [
         create("new-window", `New window in ${target.session}`, "window", { kind: "window", session: target.session }),
         sep,
+        moveWindowHere(target.session, target.places ?? []),
+        sep,
         { ...copy("copy-session", "Copy session name", target.session), icon: "copy", detail: undefined },
       ]
     case "window": {
       const ref = `${target.session}:${target.windowIndex}`
-      return [
-        create("add-pane", "Add pane to this window", "split", { kind: "pane", session: target.session, window: target.windowIndex }),
-        sep,
-        { ...copy("copy-target", "Copy target", ref), icon: "copy" },
-      ]
+      const entries: MenuEntry[] = [create("add-pane", "Add pane to this window", "split", { kind: "pane", session: target.session, window: target.windowIndex })]
+      if (target.windowId) entries.push(moveWindowTo(target.windowId, target.session, target.places ?? []))
+      return [...entries, sep, { ...copy("copy-target", "Copy target", ref), icon: "copy" }]
     }
     case "pane": {
       // The worktree is the pane's path; the cwd stands in only when @agent_worktree is unset (lead, 2026-11-28).
@@ -98,11 +171,9 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
         copy("copy-path", target.worktree ? "Worktree path" : "Path", target.worktree ?? target.cwd),
       ]
       if (target.branch) items.push(copy("copy-branch", "Branch", target.branch))
-      return [
-        create("add-pane-beside", "Add pane beside", "split", { kind: "pane", session: target.session, window: target.windowIndex }),
-        sep,
-        { type: "submenu", id: "copy", label: "Copy", icon: "copy", items },
-      ]
+      const entries: MenuEntry[] = [create("add-pane-beside", "Add pane beside", "split", { kind: "pane", session: target.session, window: target.windowIndex })]
+      if (target.windowId) entries.push(movePaneTo(target.paneId, target.session, target.windowId, target.alone ?? false, target.places ?? []))
+      return [...entries, sep, { type: "submenu", id: "copy", label: "Copy", icon: "copy", items }]
     }
   }
 }
