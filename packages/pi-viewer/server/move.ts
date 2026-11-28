@@ -285,7 +285,9 @@ export function landed(request: MoveRequest, after: TmuxPane | undefined, before
   if (!after) return false
   const to = request.to
   if (to.kind === "window") return after.windowId === to.windowId
-  if (to.kind === "new-window") return after.session === to.session && after.windowId !== before.windowId
+  // break-pane relinks the same window (same @N) when the pane is alone in it (tmux cmd-break-pane.c,
+  // server_link_window), so a sole pane moved to another session keeps its window id (#531 delta review).
+  if (to.kind === "new-window") return after.session === to.session && (after.windowId !== before.windowId || after.session !== before.session)
   if (to.kind === "session") return after.session === to.session
   return after.session !== before.session && (!to.name || after.session === to.name)
 }

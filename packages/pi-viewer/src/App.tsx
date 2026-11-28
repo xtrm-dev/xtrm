@@ -502,7 +502,9 @@ export default function App() {
       setMoveToast(null)
       setNotice(`Moved ${what} back to ${where}`)
     } else {
-      setMoveToast({ id: Date.now(), text: `Moved ${what} to ${answer.paneId ? where : to}`, undo: answer.undo })
+      // A move that landed although tmux exited non-zero (a tmux.conf hook) says so (#531 delta review).
+      const warned = answer.warnings?.length ? `, but tmux reported: ${answer.warnings.join("; ")}` : ""
+      setMoveToast({ id: Date.now(), text: `Moved ${what} to ${answer.paneId ? where : to}${warned}`, undo: answer.undo })
     }
   }
 

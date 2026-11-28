@@ -244,6 +244,7 @@ Pane row ▸ **Close thread…** opens a console `DialogFrame` (`packages/xtrm-a
   - An existing destination session is targeted by its `$id` from the fresh read, never by its name.
   - Session and window names refuse a leading `=`, `+`, `%`, `@`, `$` or `-`, as #530 does for a launch. An undo never carries such a name; the session is then recreated unnamed.
   - The new session's references are typed fields in the step, not string sentinels, so no user-supplied name can be read as one.
+  - **Delta review.** `break-pane` relinks the same window (the same `@N`) when the pane is alone in it (tmux `cmd-break-pane.c`). A sole pane moved to a new window in another session therefore keeps its window id. It has landed when it is in the target session and its window id **or** its session changed; the move gate covers this case. The Undo toast shows any tmux warning ("Moved …, but tmux reported: …").
 - **After a move,** the route reads where the pane or window really is. Hooks in the operator's `tmux.conf` can make tmux exit non-zero after a command that did run. A move that did not land is a 502. The route then waits for a fresh discovery before it answers, so the next menu is built from the new state.
 
 - Moves are reversible, so there is no confirmation. A toast reads "Moved worker-a3 to xx › workers · Undo" (5 s, `mod+z` while it shows).

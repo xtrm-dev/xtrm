@@ -156,6 +156,18 @@ await undoBy("key")
 check("join undo (mod+z): the pane is back in a session named B, alone", await until(() => where()["xt/mvc"].session === B && where()["xt/mvc"].windowPanes === 1), JSON.stringify(where()))
 sameIdentity("join undo")
 
+// 2b. break-pane across sessions for a sole pane: tmux relinks the SAME window (same @N) into A. It must land
+// (#531 delta review), and its Undo recreates B, which ended with it.
+const soleBefore = where()["xt/mvc"].windowId
+await moveFrom(`p:${c.paneId}`, "pane", `move-new-window:${A}`, undefined, [`s:${A}`, `s:${B}`])
+text = await toast()
+check("sole pane to a new window in A: it lands in A (the move is not reported as failed)", await until(() => where()["xt/mvc"].session === A) && /^Moved /.test(text), `${text} ${JSON.stringify(where())}`)
+check("sole pane to a new window in A: tmux kept its window id", where()["xt/mvc"].windowId === soleBefore, JSON.stringify({ soleBefore, now: where() }))
+sameIdentity("sole-pane cross-session break")
+await undoBy("button")
+check("sole pane undo: back in a session named B, alone", await until(() => where()["xt/mvc"].session === B && where()["xt/mvc"].windowPanes === 1), JSON.stringify(where()))
+sameIdentity("sole-pane cross-session undo")
+
 // 3. break-pane: mvb leaves A's shared window for a new window in A; Undo joins it back.
 await moveFrom(`p:${b.paneId}`, "pane", `move-new-window:${A}`, undefined, [`s:${B}`, `w:${A}:${a.windowId}`])
 await toast()
@@ -178,7 +190,7 @@ sameIdentity("new session undo")
 
 // The audit file: one line per move, undos included, all ok.
 const audit = readFileSync(AUDIT, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.route === "/api/move")
-check("one audit line per move and undo, all ok (8)", audit.length === 8 && audit.every((l) => l.outcome.status === "ok"), JSON.stringify(audit.map((l) => l.outcome)))
+check("one audit line per move and undo, all ok (10)", audit.length === 10 && audit.every((l) => l.outcome.status === "ok"), JSON.stringify(audit.map((l) => l.outcome)))
 check("each audit line records the tmux calls it ran (argv starts with tmux)", audit.every((l) => l.argv[0] === "tmux"), JSON.stringify(audit.map((l) => l.argv.slice(0, 2))))
 check("no page errors", errors.length === 0, JSON.stringify(errors))
 await ctx.close()

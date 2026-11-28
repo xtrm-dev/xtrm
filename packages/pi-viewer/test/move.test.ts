@@ -250,6 +250,19 @@ test("the audit argv is one flat list with ';' between tmux calls", () => {
   assert.deepEqual(auditMoveArgv([["join-pane", "-d"], ["select-layout", "tiled"]]), ["tmux", "join-pane", "-d", ";", "tmux", "select-layout", "tiled"])
 })
 
+test("landed: a sole pane broken into another session keeps its window id and still lands (#531 delta review)", () => {
+  const before = { session: "yy", windowId: "@5" }
+  const at = (over: Partial<(typeof panes)[number]>) => ({ ...panes[3]!, ...over })
+  const toXx = { paneId: "%5", to: { kind: "new-window" as const, session: "xx" } }
+  assert.equal(landed(toXx, at({ session: "xx", windowId: "@5" }), before), true, "same @N, other session: landed")
+  assert.equal(landed(toXx, at({ session: "xx", windowId: "@9" }), before), true, "new @N: landed")
+  assert.equal(landed(toXx, at({}), before), false, "still in yy: not landed")
+  // The normal case: a pane that shared its window breaks out in the same session and gets a new @N.
+  const same = { paneId: "%1", to: { kind: "new-window" as const, session: "xx" } }
+  assert.equal(landed(same, { ...panes[0]!, windowId: "@9" }, { session: "xx", windowId: "@1" }), true)
+  assert.equal(landed(same, panes[0]!, { session: "xx", windowId: "@1" }), false, "same session and same @N: did not move")
+})
+
 test("landed reads where the pane or window really is", () => {
   const before = { session: "xx", windowId: "@1" }
   const at = (over: Partial<(typeof panes)[number]>) => ({ ...panes[0]!, ...over })
