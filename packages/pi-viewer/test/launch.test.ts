@@ -91,6 +91,24 @@ test("validation refuses what the console endpoint refuses", () => {
   }
 })
 
+test("a leading tmux target sigil (= + % @ $) or dash on a session or window name is refused (#530 review)", () => {
+  for (const sigil of ["=", "+", "%", "@", "$", "-"]) {
+    for (const placement of [
+      { kind: "window", session: `${sigil}xx` },
+      { kind: "pane", session: `${sigil}xx`, window: 1 },
+      { kind: "window", session: "xx", windowName: `${sigil}w` },
+    ]) {
+      const p = plan({ ...base, placement })
+      assert.ok(!p.ok, JSON.stringify(placement))
+      assert.equal(p.code, 400, JSON.stringify(placement))
+      assert.match(p.reason, placement.windowName ? /windowName/ : /placement.session/)
+    }
+  }
+  // The sigils are allowed after the first character, as tmux allows them in a name.
+  const inner = plan({ ...base, placement: { kind: "window", session: "xx", windowName: "w=1+2" } })
+  assert.ok(inner.ok, JSON.stringify(inner))
+})
+
 test("a: a pane placement names its session:window and the layout (CORE-2826)", () => {
   for (const runtime of ["claude", "pi"]) {
     const p = plan({ ...base, runtime, placement: { kind: "pane", session: "xx", window: 2 } })
@@ -262,6 +280,21 @@ test("GET /api/repo resolves a worktree to its main checkout", async () => {
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   assert.equal(answer.body.root, "/home/u/dev/xtrm")
   assert.equal((await call("/api/repo?path=relative", { method: "GET" })).status, 400)
+  overridePickerRun(null)
+})
+
+test("the route: a malformed placement is refused before any tmux read (#530 review)", async () => {
+  const reads: string[][] = []
+  overridePickerRun(async (file, args) => {
+    if (file === "git") return `${process.cwd()}/.git\n`
+    reads.push(args)
+    return "xx\t1\tthreads\t@3\t2\n"
+  })
+  for (const placement of [{ kind: "pane", session: "xx" }, { kind: "window", session: "@1" }, { kind: "pane", session: "xx", window: 1, extra: 1 }]) {
+    const answer = await call("/api/launch", { body: { ...base, cwd: process.cwd(), placement }, headers: SAME_ORIGIN })
+    assert.equal(answer.status, 400, JSON.stringify(placement))
+  }
+  assert.deepEqual(reads, [], "no list-windows for a body the planner refuses on its shape")
   overridePickerRun(null)
 })
 

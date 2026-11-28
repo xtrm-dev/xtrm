@@ -21,7 +21,7 @@ import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
-import { auditArgv, launchPlan, readOutcome } from "./launch.ts"
+import { auditArgv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
 import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, topology } from "./pickers.ts"
 import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
 
@@ -708,8 +708,9 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const cwd = typeof (body as { cwd?: unknown } | null)?.cwd === "string" ? ((body as { cwd: string }).cwd) : ""
     const root = cwd.startsWith("/") && isDir(cwd) ? await mainRootOf(cwd) : null
     // A window or pane target is checked against the tmux server as it is now, never the cached discovery.
-    const kind = (body as { placement?: { kind?: unknown } } | null)?.placement?.kind
-    const windows = kind === "window" || kind === "pane" ? await liveWindows().catch(() => null) : undefined
+    // The shape is validated first, so a malformed body never costs a tmux read (#530 review).
+    const placement = parsePlacement((body as { placement?: unknown } | null)?.placement)
+    const windows = typeof placement === "object" && placement.kind !== "session" ? await liveWindows().catch(() => null) : undefined
     const plan = launchPlan(body, { isDir, repoRoot: (path) => (path === cwd ? root : null), socket: TMUX_SOCKET, env: process.env, windows })
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     const started = Date.now()

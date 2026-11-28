@@ -53,7 +53,7 @@ The XTRM-557.9 / XTRM-601 launch path takes `command: "pi" | "xt pi"` only, with
 ### 3.3 `xt codex` cannot be placed (verified)
 
 `xt codex --help` offers `--window` but no `--pane`, `--session`, `--layout`, `--workers` or `--new-session`; `xt pi` and `xt claude` have all of them. Codex can therefore start only as a new session or as a window in the caller's session.
-**Proposal:** this is the case the contract allows for core cli: give `xt codex` the same placement flags as `xt pi` (core issue, owner 9hym). Until it lands, the runtime picker disables Codex for a pane placement, with the reason "Codex cannot add a pane to a window yet".
+**Proposal:** this is the case the contract allows for core cli: give `xt codex` the same placement flags as `xt pi` (core issue, owner 9hym; filed as **CORE-2829**). Until it lands, Codex is limited to a new session: without `--session`, a window placement has no session either (CORE-2826's `window_requires_session`). **Shipped in P2b (XTRM-1165):** the Runtime picker disables Codex for a window or pane placement, and the Placement picker disables the window and pane rows while Codex is selected, each with the reason "Codex starts only as a new session until CORE-2829" (`CODEX_PLACEMENT_REASON`, `packages/pi-viewer/src/shared/launch.ts`). The route refuses the same combination with 409.
 
 ### 3.4 Socket and placement: the private-socket test (verified, 2026-11-28)
 
@@ -157,7 +157,7 @@ Disabled items stay visible with their reason, for example "Close thread… · a
 
 ### 5.3 The new-thread draft (one component)
 
-The main pane switches to a **draft** scope. The sidebar shows a draft row at the target placement: a dashed row border and a static hollow dot, the size of the status dots. Every dashed or dotted ring tried at 7-10px read as a loader, so the dashes are on the row border, not on the dot. The dot becomes a spinner only after Enter, while the launch runs (F5). The draft has three parts, from top to bottom:
+The main pane switches to a **draft** scope. The sidebar shows a draft row at the target placement: a dashed row border and a static hollow dot, the size of the status dots. **Shipped so far for New session only** (P2): the draft row at a window or pane placement (a, a', b, d with a window) is deferred to **XTRM-1168** (lead ruling on the #530 review, 2026-11-28). Every dashed or dotted ring tried at 7-10px read as a loader, so the dashes are on the row border, not on the dot. The dot becomes a spinner only after Enter, while the launch runs (F5). The draft has three parts, from top to bottom:
 
 1. **Hero:** "New thread" (`text-base font-semibold`) and one plain sentence for the placement: "Adds a pane to **workers** in **xx**." The sentence updates as the pickers change.
 2. **Where row** (above the box, left-aligned, the same 13px muted step as the existing under-row): `Placement ▾` (for example "Add pane to xx › workers") · `Repo ▾ path` · `Worktree ▾`.

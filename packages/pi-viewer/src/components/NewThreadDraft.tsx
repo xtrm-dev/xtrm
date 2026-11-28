@@ -24,7 +24,7 @@ import {
 } from "@/lib/draft"
 import { issueKeyFromQuery, issueStatusId, keyPrefix, pickIssues, projectForRoot, STATUS_LABEL, type IssueProject, type IssueRow } from "@/lib/issue-search"
 import { cn } from "@/lib/utils"
-import { CODEX_PLACEMENT_REASON, refusalText, RUNTIMES, shellLine, type LaunchPlacement } from "@/shared/launch"
+import { placementRefusal, refusalText, RUNTIMES, shellLine, type LaunchPlacement } from "@/shared/launch"
 
 // The new-thread draft (XTRM-1163; design note XTRM-1078 §5.3): hero, where-row, the composer box,
 // who-row, Command disclosure, then the launch card, as one block centred in the main pane. It launches in a
@@ -196,6 +196,17 @@ function FieldFooter({ label, placeholder, initial, onApply, mono }: { label: st
 
 type Phase = { kind: "idle" } | { kind: "starting"; at: number } | { kind: "failed"; answer: LaunchAnswer | null; error: string | null }
 
+/**
+ * The launch card's reason for a failure that is not a placement refusal: xt's outcome code and summary;
+ * without an outcome object (CORE-2828), the exit status and xt's own line; else the request error.
+ */
+function failureText(failure: { answer: LaunchAnswer | null; error: string | null }): string {
+  const answer = failure.answer
+  if (!answer) return failure.error ?? "launch failed"
+  if (answer.reason_code) return `${answer.reason_code}: ${answer.summary}`
+  return `exit ${answer.exit}, no outcome: ${answer.summary}`
+}
+
 export function NewThreadDraft({
   draft,
   onChange,
@@ -341,28 +352,32 @@ export function NewThreadDraft({
       },
     ]
     // Windows come from tmux itself, so windows without an agent are listed too (§3.1).
-    const codex = draft.runtime === "codex"
+    // Each row asks the same rule the route applies (placementRefusal), so the picker and the route agree.
     const choose = (placement: LaunchPlacement) => () => set({ ...draft, placement })
     const sessions = [...new Set((topology?.windows ?? []).map((w) => w.session))]
     for (const session of sessions) {
       rows.push({ id: `h:${session}`, label: "", heading: session })
+      const window: LaunchPlacement = { kind: "window", session }
+      const windowRefusal = placementRefusal(draft.runtime, window)
       rows.push({
         id: `w:${session}`,
         label: `New window in ${session}`,
-        detail: codex ? CODEX_PLACEMENT_REASON : undefined,
-        disabled: codex,
+        detail: windowRefusal ?? undefined,
+        disabled: Boolean(windowRefusal),
         selected: draft.placement.kind === "window" && draft.placement.session === session,
-        onSelect: choose({ kind: "window", session }),
+        onSelect: choose(window),
       })
       for (const w of topology!.windows.filter((x) => x.session === session)) {
+        const pane: LaunchPlacement = { kind: "pane", session, window: w.index }
+        const paneRefusal = placementRefusal(draft.runtime, pane)
         rows.push({
           id: `p:${session}:${w.index}`,
           label: `Add pane to ${w.name || `window ${w.index}`}`,
-          detail: codex ? CODEX_PLACEMENT_REASON : `${session}:${w.index} · ${w.panes} ${w.panes === 1 ? "pane" : "panes"}`,
-          mono: !codex,
-          disabled: codex,
+          detail: paneRefusal ?? `${session}:${w.index} · ${w.panes} ${w.panes === 1 ? "pane" : "panes"}`,
+          mono: !paneRefusal,
+          disabled: Boolean(paneRefusal),
           selected: draft.placement.kind === "pane" && draft.placement.session === session && draft.placement.window === w.index,
-          onSelect: choose({ kind: "pane", session, window: w.index }),
+          onSelect: choose(pane),
         })
       }
     }
@@ -647,14 +662,8 @@ export function NewThreadDraft({
                 <>
                   {refusal} <span className="font-mono text-ink-muted">{failure.answer!.reason_code}</span>
                 </>
-              ) : failure.answer ? (
-                failure.answer.reason_code ? (
-                  `${failure.answer.reason_code}: ${failure.answer.summary}`
-                ) : (
-                  `exit ${failure.answer.exit}, no outcome: ${failure.answer.summary}`
-                )
               ) : (
-                failure.error
+                failureText(failure)
               )}
             </div>
             <div className="flex items-center gap-3 text-xs">

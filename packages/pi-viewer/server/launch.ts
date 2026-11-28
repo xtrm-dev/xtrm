@@ -44,9 +44,13 @@ const CONTROL = /[\u0000-\u001f\u007f]/
 const OPTION_KEYS = ["name", "prompt", "role", "issue", "model", "base"] as const
 const BODY_KEYS = new Set<string>(["runtime", "cwd", "placement", ...OPTION_KEYS])
 const MAX_PROMPT = 20_000
-/** A tmux session or window name as a placement target: tmux itself refuses ":" and "." in a session name. */
-const SESSION = /^[^\u0000-\u001f\u007f:.]{1,128}$/
-const WINDOW_NAME = /^[^\u0000-\u001f\u007f]{1,128}$/
+/**
+ * A tmux session or window name as a placement target: tmux itself refuses ":" and "." in a session name,
+ * and a leading "=", "+", "%", "@" or "$" would make xt's tmux target an exact-match prefix, an offset or an
+ * id instead of a name (#530 review). A leading "-" would read as a flag.
+ */
+const SESSION = /^[^\u0000-\u001f\u007f:.=+%@$-][^\u0000-\u001f\u007f:.]{0,127}$/
+const WINDOW_NAME = /^[^\u0000-\u001f\u007f=+%@$-][^\u0000-\u001f\u007f]{0,127}$/
 
 /** Env names the child may inherit from the viewer (§3.4 conclusion 4). Nothing else crosses over. */
 export const ENV_ALLOWLIST = ["HOME", "PATH", "USER", "LANG", "TMUX_TMPDIR"] as const
@@ -131,20 +135,19 @@ export function launchPlan(
 }
 
 /** A placement body, or why it is invalid. Only the keys of its kind are accepted. */
-function parsePlacement(raw: unknown): LaunchPlacement | string {
+export function parsePlacement(raw: unknown): LaunchPlacement | string {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "placement must be an object"
   const p = raw as Record<string, unknown>
   const only = (keys: readonly string[]) => Object.keys(p).every((key) => keys.includes(key))
-  const session = (): string | null =>
-    typeof p.session === "string" && SESSION.test(p.session) && !p.session.startsWith("-") ? p.session : null
+  const session = (): string | null => (typeof p.session === "string" && SESSION.test(p.session) ? p.session : null)
   if (p.kind === "session") return only(["kind"]) ? { kind: "session" } : "a session placement takes no other field"
   if (p.kind === "window") {
     if (!only(["kind", "session", "windowName"])) return "a window placement takes session and windowName only"
     const s = session()
     if (!s) return "placement.session must be a tmux session name"
     if (p.windowName === undefined || p.windowName === "") return { kind: "window", session: s }
-    if (typeof p.windowName !== "string" || !WINDOW_NAME.test(p.windowName) || p.windowName.startsWith("-")) {
-      return "placement.windowName must be one line and must not start with \"-\""
+    if (typeof p.windowName !== "string" || !WINDOW_NAME.test(p.windowName)) {
+      return "placement.windowName must be one line and must not start with - = + % @ or $"
     }
     return { kind: "window", session: s, windowName: p.windowName }
   }
