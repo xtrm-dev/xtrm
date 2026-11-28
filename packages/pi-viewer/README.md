@@ -107,11 +107,15 @@ plain words on the launch card (`REFUSAL_TEXT`, `src/shared/launch.ts`). Each la
 hash). The pickers read `GET /api/topology`, `/api/projects` and `/api/issues` (`server/pickers.ts`), and
 `GET /api/repo?path=` (a read behind `hostVerdict` only: no write check, no audit line), which returns the
 path's main checkout `{root}`, or 404 outside a git repo, for the Repo picker and the issue picker's project.
-`/api/launch` refuses a `cwd` outside a git repo the same way. The issue search copies the console's
+`/api/launch` refuses a `cwd` outside a git repo the same way, and runs xt in the `cwd`'s main checkout: xt
+refuses to create a worktree from inside a linked one (XTRM-1173). The audit line's `cwd` is where xt ran and
+`requestedCwd` the path the request named. The Repo picker lists and defaults to main checkouts only; a
+remembered or typed linked worktree reads as its main checkout. The issue search copies the console's
 functions (`src/lib/issue-search.ts`).
 Gate, on a private tmux server only: `scripts/launch-gate.sh <own port> [screenshot-dir]`.
 The sidebar draft row sits at the draft's placement (`src/lib/draft-row.ts`, XTRM-1168) and spins while the
 launch runs; gate: `GATE_SCRIPT=scripts/draft-row-gate.mjs scripts/launch-gate.sh <own port> [screenshot-dir]`.
+A launch from a linked worktree (XTRM-1173); gate: `GATE_SCRIPT=scripts/launch-cwd-gate.mjs scripts/launch-gate.sh <own port> [screenshot-dir]`.
 
 ### Move (XTRM-1166)
 

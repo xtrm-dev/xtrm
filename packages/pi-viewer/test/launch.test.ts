@@ -248,7 +248,6 @@ test("the route: a launch runs xt in the cwd with the allowlisted env and writes
   assert.equal(answer.body.status, "ok")
   assert.equal(answer.body.paneId, "%1")
   assert.equal(runs.length, 1)
-  assert.equal(runs[0]!.cwd, process.cwd())
   assert.equal("TMUX" in runs[0]!.env, false)
   assert.ok(runs[0]!.env.XTRM_SESSION_SOCKET)
   const lines = readFileSync(process.env.PI_VIEWER_AUDIT_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l))
@@ -256,8 +255,38 @@ test("the route: a launch runs xt in the cwd with the allowlisted env and writes
   assert.equal(last.route, "/api/launch")
   assert.equal(last.paneId, "%1")
   assert.equal(last.outcome.status, "ok")
+  assert.equal(last.cwd, runs[0]!.cwd, "the audit line records the cwd xt ran in")
+  assert.equal(last.requestedCwd, process.cwd())
   assert.equal(JSON.stringify(last).includes("hello"), false, "the prompt text never reaches the audit file")
   overrideLaunchRunner(null)
+})
+
+test("the route: a cwd inside a linked worktree runs xt in the main checkout (XTRM-1173)", async () => {
+  // A linked worktree's common dir is the main checkout's .git; xt refuses to nest a worktree under a linked one.
+  const linked = mkdtempSync(join(tmpdir(), "pi-viewer-linked-"))
+  overridePickerRun(async (file, args) => {
+    assert.equal(file, "git")
+    assert.deepEqual(args, ["-C", linked, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    return "/home/u/dev/xtrm/.git\n"
+  })
+  const runs: { argv: string[]; cwd: string }[] = []
+  overrideLaunchRunner(async (argv, cwd) => (runs.push({ argv, cwd }), { stdout: OUTCOME, stderr: "", exit: 0 }))
+  const answer = await call("/api/launch", { body: { ...base, cwd: linked }, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0]!.cwd, "/home/u/dev/xtrm", "runLaunch gets the main checkout, not the linked worktree")
+  const last = readFileSync(process.env.PI_VIEWER_AUDIT_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)
+  assert.equal(last.cwd, "/home/u/dev/xtrm")
+  assert.equal(last.requestedCwd, linked)
+  overrideLaunchRunner(null)
+  overridePickerRun(null)
+})
+
+test("launchPlan: the run cwd is the repository's main checkout; the request keeps the asked cwd", () => {
+  const p = launchPlan({ ...base, cwd: "/repo/.xtrm/worktrees/a" }, { ...deps, isDir: () => true, repoRoot: () => "/repo" })
+  assert.ok(p.ok)
+  assert.equal(p.runCwd, "/repo")
+  assert.equal(p.request.cwd, "/repo/.xtrm/worktrees/a")
 })
 
 test("the route: a directory outside any git repository is refused before xt", async () => {

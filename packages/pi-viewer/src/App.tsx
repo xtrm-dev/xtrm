@@ -693,7 +693,7 @@ export default function App() {
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
           <NewThreadDraft
             draft={draft}
-            onChange={setDraft}
+            onChange={(next) => setDraft((current) => (typeof next === "function" ? (current ? next(current) : current) : next))}
             prefs={prefs}
             onClose={() => {
               setDraft(null)

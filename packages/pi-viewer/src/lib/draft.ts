@@ -83,6 +83,29 @@ export function withRepo(draft: Draft, cwd: string): Draft {
   return { ...draft, cwd, issue: "" }
 }
 
+/**
+ * The draft moved to its repository's main checkout (XTRM-1173): xt refuses to create a worktree from inside a
+ * linked one, and the picker offers main checkouts only. `asked` is the cwd the root was read for; a draft
+ * whose cwd changed since is left as it is. The issue is kept: a worktree and its main checkout are one repo.
+ */
+export function atMainCheckout(draft: Draft, asked: string, root: string | null): Draft {
+  return root && draft.cwd === asked && root !== asked ? { ...draft, cwd: root } : draft
+}
+
+/**
+ * The repo picker's rows: main checkouts only, each once, in the order given (XTRM-1173). `rootOf` answers a
+ * path's main checkout, null for a path outside git, undefined while it is not read yet; a path is shown as
+ * its root, and a path without one is left out.
+ */
+export function mainCheckouts(paths: readonly string[], rootOf: (path: string) => string | null | undefined): string[] {
+  const out: string[] = []
+  for (const path of paths) {
+    const root = rootOf(path)
+    if (root && !out.includes(root)) out.push(root)
+  }
+  return out
+}
+
 /** The prompt box locks when xt renders the issue as the prompt. */
 export function promptLocked(draft: Draft): boolean {
   return Boolean(draft.role && draft.issue)

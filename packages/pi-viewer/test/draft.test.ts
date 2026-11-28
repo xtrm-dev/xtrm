@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
-  argvOf, defaultPlacement, EMPTY_PREFS, launchBlocked, modelPlaceholder, modelSuggestions, newDraft, placementBlocked,
+  argvOf, atMainCheckout, defaultPlacement, EMPTY_PREFS, mainCheckouts, launchBlocked, modelPlaceholder, modelSuggestions, newDraft, placementBlocked,
   placementLabel, promptLocked, readPrefs, rememberLaunch, requestOf, withIssue, withRepo, withRole, withRuntime,
 } from "../src/lib/draft.ts"
 import { CODEX_PLACEMENT_REASON } from "../src/shared/launch.ts"
@@ -88,4 +88,28 @@ test("prefs: tolerant read, the last five repos and models, the last choices as 
   assert.equal(next.cwd, "/r6")
   assert.equal(next.runtime, "pi")
   assert.equal(next.role, "worker")
+})
+
+test("XTRM-1173: a linked-worktree cwd moves to its main checkout, unless the cwd changed since the read", () => {
+  const linked = { ...draft, cwd: "/home/u/dev/xtrm/.xtrm/worktrees/xtrm-xt-claude-lead", issue: "XTRM-1" }
+  const moved = atMainCheckout(linked, linked.cwd, "/home/u/dev/xtrm")
+  assert.equal(moved.cwd, "/home/u/dev/xtrm")
+  assert.equal(moved.issue, "XTRM-1", "the issue stays: a worktree and its main checkout are one repo")
+  assert.equal(atMainCheckout({ ...linked, cwd: "/other" }, linked.cwd, "/home/u/dev/xtrm").cwd, "/other")
+  assert.equal(atMainCheckout(linked, linked.cwd, null), linked)
+  const main = { ...draft, cwd: "/home/u/dev/xtrm" }
+  assert.equal(atMainCheckout(main, main.cwd, "/home/u/dev/xtrm"), main, "a main checkout is unchanged")
+})
+
+test("XTRM-1173: the repo picker lists main checkouts only, each once", () => {
+  const roots: Record<string, string | null> = {
+    "/d/xtrm/.xtrm/worktrees/a": "/d/xtrm",
+    "/d/xtrm": "/d/xtrm",
+    "/d/core/.xtrm/worktrees/b": "/d/core",
+    "/tmp/plain": null,
+  }
+  assert.deepEqual(
+    mainCheckouts(["/d/xtrm/.xtrm/worktrees/a", "/d/xtrm", "/tmp/plain", "/d/core/.xtrm/worktrees/b", "/unread"], (p) => roots[p]),
+    ["/d/xtrm", "/d/core"],
+  )
 })
