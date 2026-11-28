@@ -98,8 +98,11 @@ through execFile, with a child env built from an allowlist (`HOME PATH USER LANG
 `node_modules/.bin` dropped from PATH) plus `XTRM_SESSION_SOCKET`, and never `TMUX`. Window and pane
 placements are disabled with "needs CORE-2826". Each launch appends one line to
 `~/.xtrm/state/pi-viewer/actions.jsonl` (`PI_VIEWER_AUDIT_FILE` overrides; the prompt is stored as length and
-hash). The pickers read `GET /api/topology`, `/api/projects` and `/api/issues` (`server/pickers.ts`); the
-issue search copies the console's functions (`src/lib/issue-search.ts`).
+hash). The pickers read `GET /api/topology`, `/api/projects` and `/api/issues` (`server/pickers.ts`), and
+`GET /api/repo?path=` (a read behind `hostVerdict` only: no write check, no audit line), which returns the
+path's main checkout `{root}`, or 404 outside a git repo, for the Repo picker and the issue picker's project.
+`/api/launch` refuses a `cwd` outside a git repo the same way. The issue search copies the console's
+functions (`src/lib/issue-search.ts`).
 Gate, on a private tmux server only: `scripts/launch-gate.sh <own port> [screenshot-dir]`.
 
 ### Browser gate
