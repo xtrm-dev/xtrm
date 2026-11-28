@@ -2,7 +2,7 @@
 
 Status: phase-1 draft 4, **design approved by the operator on 2026-11-28** with one change to the entry points (the "+" rule, §5.1), applied here. History: draft 3 (thread-lead reviews of #527 applied: round 1 rulings in §9, design fixes a-g, the socket test in §3.4; round 2 polish: draft dot, runtime/model rule, F6, F10, §8). For the operator after the lead. No application code changes in this phase.
 Contract: Substrate `XTRM-1078` rev 2; journal seq 2-5 (operator note, lead inventory, the native-tmux correction, the operator direction).
-Mockups: [`mockups/session-lifecycle.html`](mockups/session-lifecycle.html) (desktop 1440, `?w=390` for phone, `?theme=light|dark`). Screenshots: [`shots/XTRM-1078/`](shots/XTRM-1078/) (`xtrm-1078-<frame>-<theme>.png`, frames F1-F11 at 1440 and M1-M3 at 390).
+Mockups: [`mockups/session-lifecycle.html`](mockups/session-lifecycle.html) (desktop 1440, `?w=390` for phone, `?theme=light|dark`). Screenshots: [`shots/XTRM-1078/`](shots/XTRM-1078/) (`xtrm-1078-<frame>-<theme>.png`, frames F1-F13 at 1440 and M1-M3 at 390).
 Reference studied: `pingdotgg/t3code` at `17a44b5e5fb9548571a0e3016ec51f5d74b884c8` (2026-11-28), shallow clone, source read only. `T3/` means `apps/web/src/`.
 
 Every statement is marked when it matters: **verified** (read in source or observed in a command this session), **inferred** (derived, not observed), **proposal** (my design choice, open to the operator).
@@ -174,7 +174,22 @@ Pickers (all popovers that open upward from their trigger, like the current agen
 - **Role:** none (plain session) · grouped list from `specialists list --json` (`name`, `description`, `category`, `model`). Line 2 is the description, truncated.
 - **Model:** the role's default as the placeholder, then the models allowed for the runtime. Anthropic models are hidden for Pi (rule in `ANTHROPIC_MODEL`). Free text is allowed.
   **Runtime change rule:** when the runtime changes, the model resets to the role's default for that runtime, else to the runtime's own default (shown as "<Runtime> default", which sends no `--model`). The list then shows only the models that runtime can run. A free-text model that the new runtime cannot run is cleared. The same reset applies when the role changes (F6: Codex with "Codex default").
-- **Issue:** free text with a ref check (`sb issue show --json` through the host). It shows the title when the ref resolves.
+- **Issue:** a searchable combobox over the repo's Substrate project, built from the console's own mechanism (operator review, 2026-11-28). See "Issue picker" below.
+
+**Issue picker** (F12, F13). It reuses the console's code. It invents no new mapping, ranking or paging. Sources, verified in `packages/xtrm-app`:
+
+- *Project mapping.* Substrate projects carry `gitRoots` from the project-repo links (`src/adapters/substrate/live.ts:122-129` `mapProjects`; the bridge runs `sb project links`, `server/substrate-cli.ts:129-130`). `projectForRepo` (`src/app/queries.ts:255`) matches a git-root basename, then the project name.
+- *Issues.* `listIssues` walks the projection, `sb issue query --project <id> --limit 500 [--cursor <c>]` (`server/substrate-cli.ts:133-140`), 500 rows a page (`BOARD_PAGE_LIMIT`, `live.ts:442`) until `hasMore` is false (`live.ts:467-481`). Readiness comes from the row and is never reconstructed. `useIssues` caches it for 30 s (`queries.ts:282-291`).
+- *Search.* `issueKeyFromQuery` and `rankSearch` (`src/shell/search-rank.ts:4,20`). A typed key such as `XTRM-1078` is detected. The ranking is: exact key, key prefix, title prefix, words, any match. The cap applies **after** filtering, so a board of 500+ issues never hides a match. The call site to copy is `src/shell/GlobalSearch.tsx:58-64`.
+- *Status.* `issueStatusId` (`src/issues/issue-table.ts:46`) derives the status that line 2 shows: a settled lifecycle, then deferred, then claimed = in progress, then blocked, then ready, else open.
+
+Behaviour:
+
+1. **Project resolution follows the Repo picker.** The viewer has real paths. It resolves a worktree to its main checkout (`git rev-parse --git-common-dir`; `server/repo.ts` already does this), matches that path **exactly** against `gitRoots`, and falls back to `projectForRepo`'s basename-then-name rule. The resolved project is the picker's header ("xtrm · prj_xtrm"). When the repo changes, the issue resets.
+2. **Combobox.** Typing title words or a key ranks with `rankSearch`. On an empty query, the list shows the project's **ready** and **in-progress** issues first (readiness from the row), not the whole board, then "Type to search N issues". Line 1 holds the key (mono) and the title. Line 2 holds the status glyph and word from `issueStatusId`, the readiness, and the parent key when there is one. The cap is 50 rows after ranking; the list's height stays fixed while typing (t3code's frozen height).
+3. **A key from another project** (a different prefix) resolves through `sb issue show <ref> --json` and gets a quiet note: "belongs to prj_core, not this repo's project". It is allowed, because xt warns but launches.
+4. **A repo with no bound project:** the picker says "No Substrate project for this repo" and accepts only a typed key, which is validated the same way (F13).
+5. **Code reuse.** The viewer copies the four pure functions (`projectForRepo`, `issueKeyFromQuery`, `rankSearch`, `issueStatusId`) into `src/lib/issue-search.ts`. Each copy carries a source pointer, the way `src/components/sidebar/geometry.ts` copies the console today. This duplication is a **later extraction candidate** (a shared package); none is created now.
 
 **Default placement (d, `Ctrl+Alt+N`, and the phone top-bar `+`):** the window of the currently selected scope when one is selected, else a new session. The last-used repo, runtime, role and model persist in localStorage. As in t3code, a picker that is not at its default reads in `--x-ink`.
 
@@ -222,6 +237,8 @@ All endpoints are `POST`, pass `requireWrite` and `hostVerdict` (`server/guard.t
 | `/api/worktree-status` (GET) | `?paneId=` | `git -C <@agent_worktree> status --porcelain=v2 --branch`, `git log --oneline @{u}..` | `{worktree, branch, files[], ahead, upstream, agentStatus}` |
 | `/api/worktree-action` | `{paneId, action: "commit-push"\|"discard"\|"release", message?, files?}` | commit plus push / restore plus clean on `files` (each must be in the last status) / `xt worktree release --pane` | outcome plus a fresh status |
 | `/api/move` | `{paneId?, windowTarget?, to: {kind, session, window?}}` | `join-pane` / `break-pane` / `move-window` | `{paneId, session, window}` plus the undo body |
+| `/api/projects` (GET) | — | `sb project list` and `sb project links` (the bridge's argv, `server/substrate-cli.ts:127-130`; cached 60 s) | `[{id, prefix, name, gitRoots}]` |
+| `/api/issues` (GET) | `?project=` (or `?ref=` for one key) | `sb issue query --project <id> --limit 500 [--cursor]`, walked until `hasMore` is false, cached 30 s; `?ref=` runs `sb issue show <ref> --json` | projection rows as `sb issue query --json` emits them (`humanRef, title, lifecycleState, readinessState, dispatchable, claimState, blockedBy, parentRef`, verified 2026-11-28) |
 | `/api/topology` (GET) | — | `tmux -S list-windows -a`, `xt topology --json --no-github`, `specialists list --json` (cached 60 s) | picker data |
 
 ## 7. Audit and visibility
@@ -235,7 +252,7 @@ All endpoints are `POST`, pass `requireWrite` and `hostVerdict` (`server/guard.t
 | PR | Content | Gate |
 |---|---|---|
 | P1 | Socket resolution and `-S` on all existing viewer tmux calls; `menus.ts` builder plus the Base UI context menu on all four row kinds (copy items only); Shift+F10 and long press; the "+" affordances (always-visible on the Sessions header, hover in the count slot on session and multi-pane window rows, `tabindex=-1`, `aria-label` tooltips; they open the draft once P2 lands); the gzipped bundle delta for Base UI in the PR | unit tests for the builder; browser gate: menus on each row kind, keyboard open, `+` visible on hover/focus with no layout shift (row width and count position measured before and after), no `+` on agent rows |
-| P2 | `/api/topology`, `/api/launch` (child env from an allowlist, `XTRM_SESSION_SOCKET`, identity only as flags), the draft scope, pickers, Command disclosure, launch card, `Ctrl+Alt+N`. **Ships entry point (c) New session only; a, a', b and d stay hidden until CORE-2826 merges** | gate on a private socket: (c) starts a session, `@agent_*` match the identity doc with no inherited issue or role; failure card on a taken branch. **When CORE-2826 merges**, a follow-up PR enables a, a', b and d and extends the same gate to all of them |
+| P2 | `/api/topology`, `/api/launch` (child env from an allowlist, `XTRM_SESSION_SOCKET`, identity only as flags), `/api/projects`, `/api/issues`, `src/lib/issue-search.ts` (the four copied pure functions, with unit tests copied from the console's), the draft scope, pickers, Command disclosure, launch card, `Ctrl+Alt+N`. **Ships entry point (c) New session only; a, a', b and d stay hidden until CORE-2826 merges** | gate on a private socket: (c) starts a session, `@agent_*` match the identity doc with no inherited issue or role; failure card on a taken branch. **When CORE-2826 merges**, a follow-up PR enables a, a', b and d and extends the same gate to all of them |
 | P3 | `/api/worktree-status`, `/api/worktree-action`, close dialog, discard confirmation | browser gate: dirty → commit and push → close; dirty → discard → close; working agent disables actions |
 | P4 | `/api/move`, Move submenus, Undo toast | browser gate: join, break, move-window and undo; options unchanged after each |
 | core | C1, C2, C3, C4 (owner 9hym); CORE-2825 | core CI |

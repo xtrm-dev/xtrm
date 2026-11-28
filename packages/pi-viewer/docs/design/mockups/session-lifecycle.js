@@ -108,7 +108,7 @@ function draftComposer(o) {
     ${o.pop || ""}
     <div class="where">
       <span class="pick set" data-k="place">${i(o.place === "pane" ? "split" : o.place === "window" ? "window" : "session", 13)}${pk}${pv ? ` <span class="m">${pv}</span>` : ""} ${i("down", 12)}</span>
-      <span class="pick ${set("repo")}">${i("folder", 13)}xtrm <span class="mono txs faint">~/dev/xtrm</span> ${i("down", 12)}</span>
+      <span class="pick ${set("repo")}">${i("folder", 13)}${o.repo || "xtrm"} <span class="mono txs faint">${o.repoPath || "~/dev/xtrm"}</span> ${i("down", 12)}</span>
       <span class="pick ${set("wt")}">${i("branch", 13)}${o.wt || "New worktree"} <span class="txs faint">${o.branch ? `<span class="mono">${o.branch}</span> · ` : ""}from origin/main</span> ${i("down", 12)}</span>
     </div>
     <div class="box"><div class="ta ${o.text ? "" : locked ? "locked" : "ph"}">${o.text || (locked ? "The issue is the prompt: XTRM-1078 renders as the first turn." : "Describe the task, or leave it empty to start idle")}</div>
@@ -117,7 +117,7 @@ function draftComposer(o) {
       <span class="pick ${set("rt")}">${o.rt || "Claude"} ${i("down", 12)}</span>
       <span class="pick ${set("role")}">${o.role || "worker"} ${i("down", 12)}</span>
       <span class="pick ${set("model")}">${o.model || '<span class="faint">claude-opus-5-5</span>'} ${i("down", 12)}</span>
-      <span class="pick ${set("issue")}">${o.issue === false ? '<span class="faint">No issue</span>' : "XTRM-1078"} ${i("down", 12)}</span>
+      <span class="pick ${set("issue")}">${o.issue === false ? '<span class="faint">No issue</span>' : (o.issueLabel || "XTRM-1078")} ${i("down", 12)}</span>
     </div>
     ${o.cmdOpen
       ? `<div class="cmd open"><span class="cmdh">${i("down", 11)}Command<span class="copy">${i("copy", 11)}Copy</span></span><code class="mono">${argv}</code></div>`
@@ -262,6 +262,26 @@ F["F10"] = {
 F["F11"] = {
   t: "The \u201c+\u201d rule: hover \u201c+\u201d on a session row and a window row", why: "Operator ruling 2026-11-28. Every + adds a child to its row. Sessions header: always visible (new session). Session and multi-pane window rows: on hover or focus the + takes the count's slot (no layout shift). Agent rows: none. Two hover states shown together here for comparison; in the app only the hovered row shows its +.",
   html: () => desktop({ side: sidebar({ hover: ["sess", "win"], sel: "lead" }), title: "thread-lead", body: threadBody(), composer: messageComposer() }),
+}
+
+F["F12"] = {
+  t: "Issue picker: typed query on a large board", why: "Project resolved from the repo's main checkout against the project links (header). rankSearch over the whole projection (500+ rows, paged to exhaustion, 30 s cache); the cap applies after filtering. Line 2: status from issueStatusId, readiness, parent. Rows other than XTRM-1078 are illustrative.",
+  html: () => draftFrame({ place: "window", set: ["role", "issue"], role: "worker", text: "Pick up the pane identity work",
+    pop: `<div class="pop" style="bottom:58px;right:0;width:440px;overflow:hidden">
+      <div class="phd"><span class="ink m">xtrm</span><span class="mono faint">prj_xtrm</span><span class="faint" style="margin-left:auto">from ~/dev/xtrm</span></div>
+      <div class="search">${i("search", 13)}<span class="q">pane identity</span><span class="caret"></span><span class="faint txs" style="margin-left:auto">5 matches · 500+ issues</span></div>
+      <div class="mi two irow hi"><div class="tx"><span><span class="mono ikey">XTRM-1078</span> <span class="ink">Threads app: start, close and regroup agent sessions</span></span><span class="d2"><span class="sg prog"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 1.5a4.5 4.5 0 0 1 0 9z" fill="currentColor"/></svg></span>In progress · claimed by sessiondesign</span></div><span class="ck">${i("check", 13)}</span></div><div class="mi two irow "><div class="tx"><span><span class="mono ikey">XTRM-1077</span> <span class="ink">Pane identity sync across hosts</span></span><span class="d2"><span class="sg"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="6" r="1.8" fill="currentColor"/></svg></span>Ready · child of XTRM-1098</span></div></div><div class="mi two irow "><div class="tx"><span><span class="mono ikey">XTRM-1044</span> <span class="ink">Console shell: sidebar pane rows and scopes</span></span><span class="d2"><span class="sg"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>Open</span></div></div><div class="mi two irow "><div class="tx"><span><span class="mono ikey">XTRM-1028</span> <span class="ink">Sidebar pane row: role colours and identity line</span></span><span class="d2"><span class="sg ok"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m3.8 6.1 1.5 1.5 2.9-3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>Done</span></div></div><div class="mi two irow "><div class="tx"><span><span class="mono ikey">XTRM-957</span> <span class="ink">Pane identity options after xt attach</span></span><span class="d2"><span class="sg blk"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.8 9.2 9.2 2.8" stroke="currentColor" stroke-width="1.3"/></svg></span>Blocked · by CORE-2816</span></div></div>
+      ${sep}<div class="mi">${i("x", 13)}<span>No issue</span></div></div>` }),
+}
+F["F13"] = {
+  t: "Issue picker: repo with no Substrate project, key from another project", why: "No project link and no name match, so the picker accepts only a typed key, validated with sb issue show. A key from another project is allowed with a quiet note, because xt warns but launches.",
+  html: () => draftFrame({ place: "window", set: ["repo", "issue"], role: "worker", repo: "scratch-repo", repoPath: "~/src/scratch-repo", issueLabel: "CORE-2826", text: "Reproduce the placement bug in a clean repo",
+    pop: `<div class="pop" style="bottom:58px;right:0;width:440px;overflow:hidden">
+      <div class="phd"><span class="ink m">scratch-repo</span><span class="faint" style="margin-left:auto">No Substrate project for this repo</span></div>
+      <div class="search">${i("search", 13)}<span class="q mono">CORE-2826</span><span class="caret"></span></div>
+      <div class="mi two irow hi"><div class="tx"><span><span class="mono ikey">CORE-2826</span> <span class="ink">Launcher placement without a tmux client</span></span><span class="d2"><span class="sg"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="6" r="1.8" fill="currentColor"/></svg></span>Ready</span></div></div>
+      <div class="inote">${i("alert", 12)}belongs to prj_core, not this repo's project. xt warns and launches.</div>
+      <div class="hd" style="padding:6px 8px">Type an issue key. Search needs a project.</div></div>` }),
 }
 
 // ---- phone ------------------------------------------------------------------

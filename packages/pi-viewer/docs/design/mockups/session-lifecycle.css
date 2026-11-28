@@ -226,3 +226,11 @@ svg { display: block; }
 .tip-h { left: auto; right: -4px; top: calc(100% + 2px); transform: none; }
 .side { overflow: visible; position: relative; z-index: 2; }
 .row .slot { place-items: center end; width: 22px; margin-right: -2px; }
+/* round 4: issue picker */
+.phd { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px 2px; font-size: 0.72rem; }
+.irow .tx > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 380px; }
+.ikey { font-size: 0.72rem; color: var(--x-ink-muted); margin-right: 4px; }
+.irow .d2 { display: inline-flex; gap: 5px; align-items: center; }
+.sg { display: inline-flex; color: var(--x-ink-faint); }
+.sg.prog { color: var(--x-accent-ink); } .sg.blk { color: var(--x-danger); } .sg.ok { color: var(--x-success); }
+.inote { display: flex; gap: 6px; align-items: center; margin: 2px 8px 4px 8px; padding: 6px 8px; border-radius: 6px; font-size: 0.72rem; color: var(--x-ink-muted); background: var(--x-hover); }
