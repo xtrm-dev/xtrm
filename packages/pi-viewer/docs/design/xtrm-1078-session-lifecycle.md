@@ -116,7 +116,7 @@ Also observed: launched from this agent's pane, the child inherited `XTMUX_AGENT
 
 Filed: CORE-2825, CORE-2826, CORE-2827, CORE-2828. C1 and C3 are filed after operator approval (lead ruling).
 
-Until CORE-2826 lands, phase 2 ships entry point (c), New session, only. It works today (`--new-session --json` under `XTRM_SESSION_SOCKET`). The hover `+` on session and window rows, the agent-row menu item and `Ctrl+Alt+N` with a window selected stay hidden until then; `Ctrl+Alt+N` falls back to New session.
+Until CORE-2826 lands, phase 2 ships two entry points, both as New session: (c), the Sessions header `+`, and (d), `Ctrl+Alt+N`. New session works today (`--new-session --json` under `XTRM_SESSION_SOCKET`). The hover `+` on session and window rows, the agent-row menu item and the window default of `Ctrl+Alt+N` stay hidden until then (§8).
 
 No new verb for move or close (non-goal, journal seq 4).
 
@@ -229,7 +229,7 @@ Pane row ▸ **Close thread…** opens a console `DialogFrame` (`packages/xtrm-a
 
 ## 6. Host endpoints (phase 2)
 
-Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as every `/api/` request does today. The three **POST** routes (`/api/launch`, `/api/worktree-action`, `/api/move`) also pass `requireWrite` (`packages/pi-viewer/server/api.ts:56`), re-check their pane against a fresh discovery, and write one audit line (§7). The four **GET** routes (`/api/worktree-status`, `/api/projects`, `/api/issues`, `/api/topology`) are reads: no `requireWrite`, no audit line. All routes use `execFile` with argv only and `-S <sock>` on every tmux call.
+Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as every `/api/` request does today. The three **POST** routes (`/api/launch`, `/api/worktree-action`, `/api/move`) also pass `requireWrite` (`packages/pi-viewer/server/api.ts:56`) and write one audit line (§7). `/api/worktree-action` and `/api/move` re-check their pane against a fresh discovery. `/api/launch` has no pane before the launch; it validates its placement target (session, window) against a fresh read of the tmux topology instead. The four **GET** routes (`/api/worktree-status`, `/api/projects`, `/api/issues`, `/api/topology`) are reads: no `requireWrite`, no audit line. All routes use `execFile` with argv only and `-S <sock>` on every tmux call.
 
 | Route | Body | Runs | Returns |
 |---|---|---|---|
