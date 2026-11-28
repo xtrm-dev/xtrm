@@ -485,6 +485,11 @@ export default function App() {
     if (answer.session && answer.paneId) select({ kind: "pane", session: answer.session, window: null, paneId: answer.paneId })
   }
 
+  // A new draft replaces the previous launch's pending row, so the old one cannot come back when it closes.
+  useEffect(() => {
+    if (draft) setPendingRow(null)
+  }, [draft])
+
   // The pending draft row goes once discovery lists the launched pane, or after 30 s if it never does.
   useEffect(() => {
     if (!pendingRow) return
@@ -492,7 +497,10 @@ export default function App() {
       setPendingRow(null)
       return
     }
-    const id = window.setTimeout(() => setPendingRow(null), Math.max(0, 30_000 - (Date.now() - pendingRow.at)))
+    const id = window.setTimeout(() => {
+      setPendingRow(null)
+      setNotice(`${pendingRow.paneId} is still starting; check its session in tmux`)
+    }, Math.max(0, 30_000 - (Date.now() - pendingRow.at)))
     return () => window.clearTimeout(id)
   }, [pendingRow, sessions])
 

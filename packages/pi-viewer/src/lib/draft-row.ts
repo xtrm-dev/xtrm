@@ -26,13 +26,13 @@ export function draftSlot(rows: readonly FlatRow[], placement: LaunchPlacement):
   const inSession = rows.filter((row) => sessionOf(row) === placement.session)
   const sessionRow = inSession.find((row) => row.node.kind === "session")
   if (!sessionRow) return { at: "top" }
-  if (!sessionRow.expanded) return { at: "after", key: sessionRow.key, level: 2 }
+  // A collapsed session shows only its own row, so `last` is that row; a collapsed window shows no panes, so
+  // the slot falls back to the window row. Both keep the draft right under the collapsed group.
   const last = inSession.at(-1)!
   if (placement.kind === "window") return { at: "after", key: last.key, level: 2 }
 
   const windowRow = inSession.find((row) => row.node.kind === "window" && row.node.index === placement.window)
   if (windowRow) {
-    if (!windowRow.expanded) return { at: "after", key: windowRow.key, level: 3 }
     const inWindow = inSession.filter((row) => row.level === 3 && windowOf(row) === placement.window)
     return { at: "after", key: (inWindow.at(-1) ?? windowRow).key, level: 3 }
   }
