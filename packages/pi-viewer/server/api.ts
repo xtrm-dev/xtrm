@@ -735,9 +735,16 @@ async function readSource<T>(load: () => Promise<T>, missing = 502): Promise<T> 
 type LaunchRunner = (argv: string[], cwd: string, env: Record<string, string>) => Promise<{ stdout: string; stderr: string; exit: number | null }>
 
 /** xt takes seconds to create a worktree and a session; two minutes is the console host's own limit. */
+/** The only program the launch route runs; request data only ever becomes xt's arguments (argv, no shell). */
+const LAUNCHER = "xt"
+
 const defaultLaunch: LaunchRunner = (argv, cwd, env) =>
   new Promise((resolve) => {
-    execFile(argv[0]!, argv.slice(1), { cwd, env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+    if (argv[0] !== LAUNCHER) {
+      resolve({ stdout: "", stderr: `✗ refused: the launch argv must start with ${LAUNCHER}`, exit: -1 })
+      return
+    }
+    execFile(LAUNCHER, argv.slice(1), { cwd, env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
       const code = error && typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : error ? -1 : 0
       resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? (error instanceof Error ? error.message : "")), exit: code })
     })
