@@ -5,7 +5,7 @@ import {
   argvOf, defaultPlacement, EMPTY_PREFS, launchBlocked, modelPlaceholder, modelSuggestions, newDraft, placementBlocked,
   placementLabel, promptLocked, readPrefs, rememberLaunch, requestOf, withIssue, withRepo, withRole, withRuntime,
 } from "../src/lib/draft.ts"
-import { PLACEMENT_REASON } from "../src/shared/launch.ts"
+import { CODEX_PLACEMENT_REASON } from "../src/shared/launch.ts"
 
 const draft = newDraft({ kind: "session" }, EMPTY_PREFS, "/home/u/dev/xtrm")
 const roles = [{ name: "worker", description: "", category: "build", model: "openai/gpt-5" }, { name: "advisor", description: "", category: "analysis", model: "claude-bridge/claude-opus-5-5" }]
@@ -16,18 +16,29 @@ test("a fresh draft launches a plain claude New session in the fallback repo", (
   assert.equal(launchBlocked(draft), null)
 })
 
-test("(d) opens on the selected window; window and pane placements are disabled with the CORE-2826 reason", () => {
+test("(d) opens on the selected window's pane placement, which claude and pi launch (CORE-2826)", () => {
   assert.deepEqual(defaultPlacement(null), { kind: "session" })
   assert.deepEqual(defaultPlacement({ kind: "session", session: "xx" }), { kind: "session" })
   const pane = defaultPlacement({ kind: "window", session: "xx", window: 2 })
   assert.deepEqual(pane, { kind: "pane", session: "xx", window: 2 })
-  assert.equal(placementBlocked(pane), PLACEMENT_REASON)
-  assert.equal(launchBlocked({ ...draft, placement: pane }), PLACEMENT_REASON)
-  assert.equal(placementBlocked({ kind: "window", session: "xx" }), PLACEMENT_REASON)
+  assert.deepEqual(defaultPlacement({ kind: "pane", session: "xx", window: 3, paneId: "%9" }), { kind: "pane", session: "xx", window: 3 })
+  for (const runtime of ["claude", "pi"] as const) {
+    for (const placement of [pane, { kind: "window", session: "xx" } as const]) {
+      assert.equal(placementBlocked(placement, runtime), null, `${runtime} ${placement.kind}`)
+      assert.equal(launchBlocked({ ...draft, runtime, placement }), null, `${runtime} ${placement.kind}`)
+    }
+  }
   assert.equal(placementLabel(pane, "workers"), "Add pane to xx › workers")
 })
 
-test("the window and pane argv keep --json, as the Command disclosure shows them", () => {
+test("codex stays limited to a new session, with its reason (CORE-2829)", () => {
+  assert.equal(placementBlocked({ kind: "session" }, "codex"), null)
+  assert.equal(placementBlocked({ kind: "window", session: "xx" }, "codex"), CODEX_PLACEMENT_REASON)
+  assert.equal(placementBlocked({ kind: "pane", session: "xx", window: 2 }, "codex"), CODEX_PLACEMENT_REASON)
+  assert.equal(launchBlocked({ ...draft, runtime: "codex", placement: { kind: "pane", session: "xx", window: 2 } }), CODEX_PLACEMENT_REASON)
+})
+
+test("the window and pane argv keep --json and always name the session, as the Command disclosure shows them", () => {
   assert.deepEqual(argvOf({ ...draft, placement: { kind: "pane", session: "xx", window: 2 } }).slice(4), ["--pane", "xx:2", "--layout", "tiled"])
   assert.deepEqual(argvOf({ ...draft, placement: { kind: "window", session: "xx", windowName: "w2" } }).slice(4), ["--window", "--session", "xx", "--window-name", "w2"])
 })

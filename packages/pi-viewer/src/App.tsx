@@ -531,7 +531,7 @@ export default function App() {
             if (shell.narrow) shell.setOpen(false)
           }}
           onCollapse={() => shell.setOpen(false)}
-          onNewSession={() => openDraft({ kind: "session" })}
+          onNewThread={openDraft}
           draft={draft?.placement.kind === "session"}
           onNotice={setNotice}
           emptyText={discoveryError}

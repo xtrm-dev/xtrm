@@ -3,8 +3,8 @@
 //   PI_VIEWER_URL=http://127.0.0.1:<own port>/ node scripts/row-menu-gate.mjs [screenshot-dir]
 //
 // Read-only: it right-clicks, presses Shift+F10 and the ContextMenu key, long-presses on touch, and hovers.
-// The menus hold copy items, fold controls, New session (which only opens the draft) and disabled create
-// items, so nothing it clicks can change tmux. The gate never clicks an enabled item. Requires at least one session with a multi-pane window.
+// The menus hold copy items, fold controls and create items (which only open the draft; since XTRM-1165 all
+// are enabled), so nothing it clicks can change tmux. The gate never clicks an enabled item. Requires at least one session with a multi-pane window.
 //
 // The menu code is a lazy chunk (RowMenu-*.js). Each context holds that chunk back until its first gesture
 // is made, then releases it: the first right-click (1440), long press (390) and Shift+F10 (an extra pass)
@@ -110,7 +110,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
       const sbox = await session.boundingBox()
       check(`${tag} the replayed menu opens at the right-click point`, !!anchor && Math.abs(anchor.x - (sbox.x + sbox.width / 2)) <= 24 && anchor.y >= sbox.y && anchor.y <= sbox.y + sbox.height + 24, JSON.stringify([anchor, sbox]))
       const create = sm.locator('[data-menu-item="new-window"]')
-      check(`${tag} New window disabled with the CORE-2826 reason`, (await create.getAttribute("data-disabled")) !== null && /needs CORE-2826/.test(await create.innerText()))
+      check(`${tag} New window is enabled (CORE-2826 merged)`, (await create.getAttribute("data-disabled")) === null && !/CORE-2826/.test(await create.innerText()))
       await shot("menu-session")
       await p.keyboard.press("Escape")
       await sm.waitFor({ state: "hidden" })

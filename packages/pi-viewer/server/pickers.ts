@@ -199,12 +199,16 @@ export function mapRoles(data: unknown): PickerRole[] {
     }))
 }
 
+/** Every window on the viewer's own tmux server, read now (no cache). Rejects when tmux cannot be read. */
+export async function liveWindows(): Promise<TopologyWindow[]> {
+  return parseWindows(await run("tmux", tmuxArgs(["list-windows", "-a", "-F", WINDOW_FORMAT])))
+}
+
 /** Windows on the viewer's own tmux server (fresh), the specialist roles (cached 60 s) and the live repos. */
 export async function topology(cwds: readonly string[] = []): Promise<Topology> {
   const errors: string[] = []
   const [windows, roles] = await Promise.all([
-    run("tmux", tmuxArgs(["list-windows", "-a", "-F", WINDOW_FORMAT]))
-      .then(parseWindows)
+    liveWindows()
       .catch(() => {
         errors.push("tmux is not running on the viewer's socket")
         return [] as TopologyWindow[]

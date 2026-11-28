@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch gate for the New-thread draft (XTRM-1163, design note XTRM-1078 §8 P2) on a PRIVATE tmux server.
+# Launch gate for the New-thread draft (XTRM-1163, XTRM-1165; design note XTRM-1078 §8 P2) on a PRIVATE tmux server.
 #
 #   scripts/launch-gate.sh <port> [screenshot-dir]
 #
@@ -7,8 +7,10 @@
 #   1. unset TMUX TMUX_PANE; a fresh TMUX_TMPDIR; a private server on $TMUX_TMPDIR/g.sock with one
 #      non-agent pane (session "probe"); a scratch repo with a local bare origin.
 #   2. vite preview on <port> with PI_VIEWER_TMUX_SOCKET=<private socket> and a private audit file.
-#   3. scripts/launch-gate.mjs drives the browser: (c) and (d) launch New sessions, a taken branch shows
-#      the failure card, window and pane placements show their reason.
+#   3. scripts/launch-gate.mjs drives the browser: (c) launches a New session and a taken branch shows the
+#      failure card; b (session +), a' (Add pane beside), a (window +) and (d) Ctrl+Alt+N with a window
+#      selected launch at their placement with clean @agent_* options; codex is limited with its reason; a
+#      target that is gone at Enter is refused with its reason.
 #   4. Cleanup, always: stop the preview, `tmux -S <private> kill-server`, remove every worktree and xt/*
 #      branch the gate created in the scratch repo, then check that no pi process runs in them.
 # The scratch directory is kept and printed; nothing is deleted outside it.

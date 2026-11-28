@@ -47,10 +47,12 @@ function GroupRow({
   row,
   node,
   onToggle,
+  onMenuAction,
 }: {
   row: FlatRow
   node: SessionNode | WindowNode
   onToggle: (key: string, open: boolean) => void
+  onMenuAction: (action: MenuAction) => void
 }) {
   const isSession = node.kind === "session"
   const count = node.kind === "session" ? node.count : node.panes.length
@@ -81,8 +83,15 @@ function GroupRow({
         <span data-count="" className="text-xs text-ink-faint tabular group-hover/row:invisible group-focus-visible/row:invisible">
           {count}
         </span>
+        {/* b: a session's "+" adds a window; a: a window's "+" adds a pane to it (design note §5.1). */}
         <PlusAffordance
           label={plusLabel(isSession ? "session" : "window")}
+          onActivate={() =>
+            onMenuAction({
+              kind: "create",
+              placement: node.kind === "session" ? { kind: "window", session: node.name } : { kind: "pane", session: node.session, window: node.index },
+            })
+          }
           className="invisible absolute top-0 right-0 group-hover/row:visible group-focus-visible/row:visible"
         />
       </span>
@@ -267,7 +276,7 @@ export function SessionTree({
             {row.node.kind === "pane" ? (
               <PaneRowBody pane={row.node} selected={selected} />
             ) : (
-              <GroupRow row={row} node={row.node} onToggle={onToggle} />
+              <GroupRow row={row} node={row.node} onToggle={onToggle} onMenuAction={onMenuAction} />
             )}
           </div>
         )

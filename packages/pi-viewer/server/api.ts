@@ -22,7 +22,7 @@ import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchPlan, readOutcome } from "./launch.ts"
-import { isIssueRef, isProjectId, issueByRef, issues, mainRootOf, projects, topology } from "./pickers.ts"
+import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, topology } from "./pickers.ts"
 import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
 
 const MAX_TEXT = 20_000
@@ -694,8 +694,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     return true
   }
 
-  // A launch starts `xt <runtime>` for a New session (XTRM-1163, design note §3.2, §3.4, §6). It is a
-  // write: same-origin JSON only, one audit line per attempt that reached xt.
+  // A launch starts `xt <runtime>` in a new session, a new window or a pane (XTRM-1163, XTRM-1165; design
+  // note §3.2, §3.4, §6). It is a write: same-origin JSON only, one audit line per attempt that reached xt.
   if (url.pathname === "/api/launch" && method === "POST") {
     requireWrite(req)
     let body: unknown
@@ -707,7 +707,10 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     // The git probe is async; it runs once for the requested cwd, before the pure planner reads it.
     const cwd = typeof (body as { cwd?: unknown } | null)?.cwd === "string" ? ((body as { cwd: string }).cwd) : ""
     const root = cwd.startsWith("/") && isDir(cwd) ? await mainRootOf(cwd) : null
-    const plan = launchPlan(body, { isDir, repoRoot: (path) => (path === cwd ? root : null), socket: TMUX_SOCKET, env: process.env })
+    // A window or pane target is checked against the tmux server as it is now, never the cached discovery.
+    const kind = (body as { placement?: { kind?: unknown } } | null)?.placement?.kind
+    const windows = kind === "window" || kind === "pane" ? await liveWindows().catch(() => null) : undefined
+    const plan = launchPlan(body, { isDir, repoRoot: (path) => (path === cwd ? root : null), socket: TMUX_SOCKET, env: process.env, windows })
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     const started = Date.now()
     const { stdout, stderr, exit } = await runLaunch(plan.argv, plan.request.cwd, plan.env)
