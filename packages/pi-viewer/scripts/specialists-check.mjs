@@ -291,7 +291,10 @@ for (const [width, height] of [
     // The disclosure and the count ride the dispatcher row.
     const disclosure = pane.getByTestId("specialists-disclosure")
     check(`${tag} the dispatcher row carries the disclosure`, (await disclosure.count()) === 1)
-    check(`${tag} the count matches the rows`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(children.length))
+    // The circle reports the activations the runtime has not settled: two of the three fixture rows.
+    const activeCount = children.filter((c) => c.phase !== "settled" && c.phase !== "stopped").length
+    check(`${tag} the count reports the unsettled activations only`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(activeCount), `${await pane.getByTestId("specialists-count").innerText()} vs ${activeCount} of ${children.length}`)
+    check(`${tag} the count title names the finished ones`, /1 finished/.test(await pane.getByTestId("specialists-count").getAttribute("title")))
     const chevronAfterName = await page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const name = row.querySelector("span.truncate").getBoundingClientRect()
@@ -369,7 +372,7 @@ for (const [width, height] of [
     // Fold and unfold from the chevron.
     await tap(page, disclosure, `${tag} fold`)
     check(`${tag} the chevron folds the nest`, (await rows.count()) === 0, String(await rows.count()))
-    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(children.length))
+    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(activeCount))
     await tap(page, disclosure, `${tag} unfold`)
     check(`${tag} the chevron unfolds it again`, (await rows.count()) === 3, String(await rows.count()))
 

@@ -114,6 +114,19 @@ function idleS(activation: SpecialistActivation, now: number): number | null {
   return Math.max(0, Math.floor((now - activation.lastActivityAt) / 1000))
 }
 
+/** How a nest counts itself: `active` is what still wants watching (everything the runtime has not
+ * settled), `finished` is the resumable history behind the same fold. The circle shows `active` only —
+ * a dispatcher with fourteen finished activations and nothing running has nothing to report. */
+export function nestCounts(rows: readonly { phase: ActivationPhase }[]): { active: number; finished: number } {
+  let active = 0
+  let finished = 0
+  for (const row of rows) {
+    if (row.phase === "settled" || row.phase === "stopped") finished += 1
+    else active += 1
+  }
+  return { active, finished }
+}
+
 /** `blocked` outranks the activation's state; an active activation silent past 30 s is `idle`
  * (specialist-display.ts:229-239). */
 export function activationVerb(activation: SpecialistActivation, now: number = Date.now()): string {

@@ -347,8 +347,16 @@ why the pane's dot and every child's dot share one x column again — the earlie
 the pane's dot left of the column the agent rows use (measured before the change: pane dot centre
 238 → 245 with the count, child dot centre 245).
 
-The count reflects the rows this view keeps — live plus every activation that is unsettled (§3.8) —
-so it never drifts from what the chevron opens.
+**The count is the unfinished work, not the history.** The circle reports the activations the runtime
+has not settled; a settled (or stopped) activation keeps its row behind the same fold, but never
+inflates the number. The operator found the alternative misleading on the live preview: `corefix`
+showed `14` while every one of the fourteen had already finished at 11:15–14:06 and only two were
+still live when they were stopped (`%31`, 2026-11-29). Fourteen `done` rows from the morning are
+history a reader should find by opening the fold, not a badge that claims the pane is busy. The
+row's tooltip states both numbers (`N active specialist(s), M finished`) and a dispatcher whose
+activations have all finished draws no circle at all, only the chevron. Verified against the runtime's
+own terminal view (`sp ps --json --include-terminal`: all fourteen `done`, none `stopped`), which is
+the reason they are rows at all and not deleted edges.
 
 **Folded by default, always.** The operator: "the dropdown of the specialists has to be folded by
 default." No nest opens itself, a live child included: the count circle and the dispatcher's own dot

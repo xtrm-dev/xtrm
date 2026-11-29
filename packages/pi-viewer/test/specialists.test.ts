@@ -9,6 +9,7 @@ import type { ViewerAgent } from "../src/shared/types.ts"
 import {
   ACTIVATION_QUIET_MS,
   activationMarker,
+  nestCounts,
   activationMetrics,
   activationStatus,
   activationVerb,
@@ -464,4 +465,18 @@ test("a rejected dispatch is not an activation", () => {
     },
   ]
   assert.deepEqual(scanTranscript(entries, "pi"), [])
+})
+
+test("the nest counts what still wants watching, not the finished history", () => {
+  const rows = [
+    { phase: "running" as const },
+    { phase: "needs_reply" as const },
+    { phase: "settled" as const },
+    { phase: "settled" as const },
+    { phase: "failed" as const },
+    { phase: "stopped" as const },
+  ]
+  assert.deepEqual(nestCounts(rows), { active: 3, finished: 3 })
+  assert.deepEqual(nestCounts([{ phase: "settled" as const }]), { active: 0, finished: 1 })
+  assert.deepEqual(nestCounts([]), { active: 0, finished: 0 })
 })

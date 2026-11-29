@@ -10,7 +10,7 @@ import {
   type SpecialistNode,
   type WindowNode,
 } from "@/lib/tree"
-import { activationId, activationLabel, activationMetrics, activationStatus, activationVerb } from "@/shared/specialists"
+import { activationId, activationLabel, activationMetrics, activationStatus, activationVerb, nestCounts } from "@/shared/specialists"
 
 /** No nest opened explicitly: every nest follows its default (§5.1). */
 const NO_KEYS: ReadonlySet<string> = new Set()
@@ -142,6 +142,7 @@ function PaneRowBody({
   expandable,
   expanded,
   count,
+  finished,
   onToggle,
 }: {
   pane: PaneNode
@@ -149,7 +150,10 @@ function PaneRowBody({
   host: { glyph: HostGlyphName; label: string } | null
   expandable: boolean
   expanded: boolean
+  /** Activations the runtime has not settled: the only number the circle reports. */
   count: number
+  /** Settled activations, still resumable and still behind the same fold. */
+  finished: number
   onToggle: () => void
 }) {
   const { agent } = pane
@@ -190,12 +194,13 @@ function PaneRowBody({
               <span className="min-w-0 truncate">{agent.repo}</span>
             </span>
           ) : null}
-          {/* How many activations the row holds (design note §5.1): a circle no larger than the folder
-              icon beside it, so the dot keeps the column it shares with every other row. */}
-          {expandable ? (
+          {/* What the nest still wants watching (design note §5.1): a circle no larger than the folder
+              icon beside it, so the dot keeps the column it shares with every other row. Finished
+              activations keep their rows but never inflate the number. */}
+          {expandable && count > 0 ? (
             <span
               data-testid="specialists-count"
-              title={`${count} specialist${count === 1 ? "" : "s"}`}
+              title={`${count} active specialist${count === 1 ? "" : "s"}${finished ? `, ${finished} finished` : ""}`}
               className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
             >
               {/* Twelve pixels is the folder icon's own size, so a two-digit count is set down to fit
@@ -518,7 +523,8 @@ export function SessionTree({
                 host={paneRowHost}
                 expandable={row.expandable}
                 expanded={row.expanded}
-                count={node.agent.specialists?.length ?? 0}
+                count={nestCounts(node.agent.specialists ?? []).active}
+                finished={nestCounts(node.agent.specialists ?? []).finished}
                 onToggle={() => onToggle(row.key, !row.expanded)}
               />
             ) : (
