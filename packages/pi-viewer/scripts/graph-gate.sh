@@ -4,7 +4,8 @@
 #   scripts/graph-gate.sh <port> [screenshot-dir]
 #
 # It never touches the default tmux server, session xx or the 5199/5200 viewers:
-#   1. Refuses to start when load1 > 15 or MemAvailable < 4 GB.
+#   1. Refuses to start when load1 > 15, MemAvailable < 4 GB or the CPU pressure (PSI some avg10) > 10. A
+#      watchdog aborts the run (stops the driver, then the normal cleanup) when MemAvailable drops below 3 GB.
 #   2. unset TMUX TMUX_PANE; a fresh TMUX_TMPDIR; HOME under it; a private server on $TMUX_TMPDIR/g.sock; a
 #      scratch repo with a local bare origin; four pi agents launched with xt on that socket:
 #        gate:   lead (new session), worker (a pane beside the lead)
@@ -25,10 +26,13 @@ if [ -n "$OUT" ]; then mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd); fi
 
 LOAD=$(cut -d' ' -f1 /proc/loadavg)
 MEM_KB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-if awk -v l="$LOAD" 'BEGIN{exit !(l > 15)}' || [ "$MEM_KB" -lt 4194304 ]; then
-  echo "refusing to start: load1=$LOAD MemAvailable=${MEM_KB}kB (need load1 <= 15 and >= 4 GB)" >&2
+PSI=$(awk '/^some/{split($2,a,"=");print a[2]}' /proc/pressure/cpu 2>/dev/null || echo 0)
+if awk -v l="$LOAD" -v p="$PSI" 'BEGIN{exit !(l > 15 || p > 10)}' || [ "$MEM_KB" -lt 4000000 ]; then
+  echo "refusing to start: load1=$LOAD MemAvailable=${MEM_KB}kB cpu-psi-avg10=$PSI (need load1 <= 15, >= 4 GB, psi <= 10)" >&2
   exit 3
 fi
+echo "start: load1=$LOAD MemAvailable=${MEM_KB}kB cpu-psi-avg10=$PSI"
+
 
 unset TMUX TMUX_PANE
 export TMUX_TMPDIR=$(mktemp -d /tmp/pvgraph.XXXX)
@@ -37,8 +41,12 @@ REPO=$TMUX_TMPDIR/repo
 GATE_HOME=$TMUX_TMPDIR/home
 mkdir -p "$GATE_HOME"
 PREVIEW_PID=""
+WATCH_PID=""
+DRIVER_PID=""
 
 cleanup() {
+  [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
+  [ -n "$DRIVER_PID" ] && kill "$DRIVER_PID" 2>/dev/null
   [ -n "$PREVIEW_PID" ] && kill "$PREVIEW_PID" 2>/dev/null
   tmux -S "$SOCK" kill-server 2>/dev/null
   if [ -d "$REPO" ]; then
@@ -52,6 +60,19 @@ cleanup() {
   echo "cleanup: private server $(tmux -S "$SOCK" ls >/dev/null 2>&1 && echo STILL RUNNING || echo stopped); scratch kept at $TMUX_TMPDIR"
 }
 trap cleanup EXIT
+
+# The watchdog: below 3 GB available, stop the run; the EXIT trap then stops the private server only.
+(
+  while sleep 2; do
+    if [ "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -lt 3000000 ]; then
+      echo "ABORT: MemAvailable below 3 GB; stopping the gate" >&2
+      kill -TERM $$ 2>/dev/null
+      exit 0
+    fi
+  done
+) &
+WATCH_PID=$!
+trap 'echo "gate aborted" >&2; exit 4' TERM
 
 git init -q --bare "$TMUX_TMPDIR/origin.git"
 git init -q -b main "$REPO"
@@ -117,7 +138,10 @@ PREVIEW_PID=$!
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.2; done
 
 PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_SOCKET=$SOCK GATE_LEAD=$LEAD GATE_WORKER=$WORKER GATE_CHILD=$CHILD GATE_STRAY=$STRAY GATE_SHELL=$SHELL_PANE \
-  node scripts/graph-gate.mjs $OUT
+  node scripts/graph-gate.mjs $OUT &
+DRIVER_PID=$!
+wait "$DRIVER_PID"
 STATUS=$?
+DRIVER_PID=""
 grep -m1 'tmux socket' "$TMUX_TMPDIR/preview.log"
 exit $STATUS
