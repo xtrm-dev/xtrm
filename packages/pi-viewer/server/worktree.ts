@@ -126,11 +126,11 @@ export function parseAction(body: unknown): WorktreeActionRequest | string {
     }
     return { paneId: b.paneId, action: "discard", files }
   }
-  if (b.action === "close") {
-    if (!only([])) return "close takes paneId only"
-    return { paneId: b.paneId, action: "close" }
+  if (b.action === "close" || b.action === "retry-close") {
+    if (!only([])) return `${b.action} takes paneId only`
+    return { paneId: b.paneId, action: b.action }
   }
-  return "action must be commit-push, discard or close"
+  return "action must be commit-push, discard, close or retry-close"
 }
 
 export type StepsPlan = { ok: true; steps: string[][] } | { ok: false; code: number; reason: string }
@@ -183,6 +183,28 @@ export function releaseArgv(paneId: string, actor: string): string[] {
   return ["xt", "worktree", "release", "--pane", paneId, "--confirmed-by", actor]
 }
 
+/**
+ * The Retry close argv (CORE-2841): release by path, the retry core names for a tree a failed release kept. The
+ * path is never the client's: it is the tree this server's own close recorded for the pane (api.ts keptTrees).
+ */
+/** `list-panes -a -F` format and reader for the pane ids and their process ids. */
+export const PANE_PIDS_FORMAT = "#{pane_id}\t#{pane_pid}"
+export function panePids(text: string): Map<string, number> {
+  const pids = new Map<string, number>()
+  for (const line of text.split("\n")) {
+    const [id, pid] = line.split("\t")
+    if (id && /^%\d+$/.test(id) && /^\d+$/.test(pid ?? "")) pids.set(id, Number(pid))
+  }
+  return pids
+}
+
+/** At most this many kept trees are remembered; the oldest is dropped first. */
+export const KEPT_TREES_MAX = 64
+
+export function retryArgv(worktree: string, actor: string): string[] {
+  return ["xt", "worktree", "release", "--worktree", worktree, "--confirmed-by", actor]
+}
+
 export interface ReleaseOutcome {
   action: string
   detail: string
@@ -221,19 +243,17 @@ export function readRelease(stdout: string, stderr: string, exit: number | null)
 }
 
 /**
- * What a close did, from release's answer (§5.4):
+ * What a close did, from release's typed action (§5.4, core CORE-2841). Release exits non-zero for every action
+ * but released and checked; an outcome it printed is a result whatever the exit code.
  *   released:     the tree is gone (the pane is then killed if it still exists);
- *   stopped-kept: release respawned the pane, which stops the agent, and then refused, so the tree is kept.
- *                 Release has no typed action for this yet (CORE-2841), so it is read from the two refusals core
- *                 returns after its respawn: "re-check after respawn failed" and "git worktree remove refused".
- *                 The pane is never killed in this state; the dialog offers Retry close;
- *   refused:      release refused before it touched the pane; the agent runs as before;
+ *   stopped-kept: `stopped-not-removed`: release stopped the agent (its respawn and the stop of the agent's
+ *                 process tree) and then could not remove the tree. The pane is never killed in this state; the
+ *                 dialog offers Retry close (release by path) and the copyable command;
+ *   refused:      `refused`, `not-a-worktree`, `nudged` or any other action: nothing was removed; the refusal and
+ *                 its blockers are shown verbatim;
  *   failed:       release printed no outcome.
  */
 export type CloseState = "released" | "stopped-kept" | "refused" | "failed"
-
-/** Fallback only: the two refusals core returns after its respawn (core cli/src/core/worktree-release-pane.ts). */
-const AFTER_RESPAWN = /^(?:re-check after respawn failed|git worktree remove refused)\b/
 
 /** A path as one shell word: single-quoted when it holds anything but safe characters. */
 function shellWord(text: string): string {
@@ -249,25 +269,14 @@ export function finishCommand(mainCheckout: string, worktree: string): string {
 }
 
 /**
- * `respawned` is the typed signal (#534 review): the pane's process id before and after release differ, because
- * release ran `respawn-pane -k`. Release's JSON has no field for it until CORE-2841, so the refusal text is
- * read only when the pid could not be compared (null).
+ * The pane-pid signal and the refusal-text fallback of XTRM-1172 are gone: release names this state itself since
+ * CORE-2841 (core 43940b90). A release older than that reports its post-respawn refusals as `refused`.
  */
-export function closeState(outcome: Pick<ReleaseOutcome, "action" | "detail">, respawned: boolean | null): CloseState {
+export function closeState(outcome: Pick<ReleaseOutcome, "action">): CloseState {
   if (outcome.action === "released") return "released"
+  if (outcome.action === "stopped-not-removed") return "stopped-kept"
   if (outcome.action === "failed") return "failed"
-  if (respawned !== null) return respawned ? "stopped-kept" : "refused"
-  return AFTER_RESPAWN.test(outcome.detail) ? "stopped-kept" : "refused"
-}
-
-/** The pane pids a close compares: `list-panes -a -F '#{pane_id}\t#{pane_pid}'`. */
-export const PANE_PID_FORMAT = "#{pane_id}\t#{pane_pid}"
-export function panePid(text: string, paneId: string): number | null {
-  for (const line of text.split("\n")) {
-    const [id, pid] = line.split("\t")
-    if (id === paneId && /^\d+$/.test(pid ?? "")) return Number(pid)
-  }
-  return null
+  return "refused"
 }
 
 /**

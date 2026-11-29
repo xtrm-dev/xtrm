@@ -32,12 +32,14 @@ export interface WorktreeStatus {
   issue: string | null
 }
 
-export type WorktreeAction = "commit-push" | "discard" | "close"
+/** retry-close: release by path the tree a stopped close kept (CORE-2841); the server holds the path. */
+export type WorktreeAction = "commit-push" | "discard" | "close" | "retry-close"
 
 export type WorktreeActionRequest =
   | { paneId: string; action: "commit-push"; message: string }
   | { paneId: string; action: "discard"; files: string[] }
   | { paneId: string; action: "close" }
+  | { paneId: string; action: "retry-close" }
 
 /** One blocker as `xt worktree release` prints it. */
 export interface ReleaseBlocker {
@@ -61,8 +63,8 @@ export interface WorktreeActionAnswer {
   /** Close only: the pane was killed after release removed its tree. */
   killed?: boolean
   /**
-   * Close only, when stopped: the non-forced command that removes the kept worktree by hand once nothing
-   * holds it. There is no Retry until CORE-2841: after its respawn the pane no longer names the tree.
+   * Close or Retry close, when stopped: the non-forced command that removes the kept worktree by hand once
+   * nothing holds it. Retry close is the first way (release by path, CORE-2841); this is the second.
    */
   finish?: string
   /** A fresh status after a commit, push or discard; absent after a close. */

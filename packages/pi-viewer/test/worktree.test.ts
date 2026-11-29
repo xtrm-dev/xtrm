@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, symlinkSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -18,7 +18,7 @@ process.env.PI_VIEWER_AUDIT_FILE = join(scratch, "actions.jsonl")
 process.env.PI_VIEWER_TMUX_SOCKET = join(scratch, "no-server.sock")
 
 const api = await import("../server/api.ts")
-const { handleApi, overrideMoveTmux, overrideReleaseRunner, overrideWorktreeGit, overrideWriteDiscovery, seedDiscovery } = api
+const { handleApi, overrideMoveTmux, overrideReleaseRunner, overrideWorktreeGit, overrideWriteDiscovery, resetKeptTrees, seedDiscovery } = api
 const { overridePickerRun } = await import("../server/pickers.ts")
 const wt = await import("../server/worktree.ts")
 const { closeBlocked, defaultCommitMessage, editsBlocked, notPushedText } = await import("../src/shared/worktree.ts")
@@ -156,34 +156,29 @@ test("finishCommand: the non-forced removal from the main checkout, each path on
   assert.ok(!wt.finishCommand("/r", "/r/w").includes("--force"))
 })
 
-test("closeState: the typed signal decides: a refusal with a changed pane pid is stopped-kept, with the same pid refused", () => {
-  // The real strings release prints (core cli/src/core/worktree-release-pane.ts at 75fd0a21; seen in the gate).
-  const afterRespawn = "re-check after respawn failed: held-by-process: pids 4040714 have a working directory inside; nothing removed"
-  assert.equal(wt.closeState({ action: "refused", detail: "held-by-process: pids 42 have a working directory inside" }, true), "stopped-kept", "the pid changed: the agent was stopped whatever the text says")
-  assert.equal(wt.closeState({ action: "refused", detail: afterRespawn }, false), "refused", "the same pid: nothing was respawned, whatever the text says")
-  assert.equal(wt.closeState({ action: "not-a-worktree", detail: "not a git worktree — nothing to release" }, false), "refused")
-  assert.equal(wt.closeState({ action: "released", detail: "removed" }, true), "released")
+test("closeState maps release's typed action (CORE-2841): released, stopped-not-removed, and every other action a refusal", () => {
+  assert.equal(wt.closeState({ action: "released" }), "released")
+  assert.equal(wt.closeState({ action: "stopped-not-removed" }), "stopped-kept")
+  for (const action of ["refused", "not-a-worktree", "nudged", "confirmed", "checked"]) assert.equal(wt.closeState({ action }), "refused", action)
+  assert.equal(wt.closeState({ action: "failed" }), "failed")
 })
 
-test("closeState fallback (pid unknown): a refusal after release's own respawn is read from release's text (CORE-2841)", () => {
-  const at = (action: string, detail: string) => wt.closeState({ action, detail }, null)
-  assert.equal(at("released", "removed /r/w; branch xt/a kept"), "released")
-  assert.equal(at("refused", "re-check after respawn failed: held-by-process: pids 42 have a working directory inside; nothing removed"), "stopped-kept")
-  assert.equal(at("refused", "git worktree remove refused: fatal: '/r/w' contains modified or untracked files, use --force to delete it"), "stopped-kept")
-  // Before the respawn: the agent runs as before.
-  assert.equal(at("refused", "held-by-process: pids 42 have a working directory inside"), "refused")
-  assert.equal(at("refused", "respawn-pane failed: no such pane; nothing removed"), "refused")
-  assert.equal(at("refused", "identity-mismatch: option=/a agent=/b"), "refused")
-  assert.equal(at("refused", "dirty: 2 changed path(s) hold work; re-check after respawn failed"), "refused", "matched at the start only")
-  assert.equal(at("failed", "xt exited 1 and printed nothing"), "failed")
-  // The real refusal from the close gate, byte for byte.
-  assert.equal(at("refused", "re-check after respawn failed: held-by-process: pids 4040714 have a working directory inside; nothing removed"), "stopped-kept")
-  assert.equal(at("refused", "git worktree remove refused: fatal: '/tmp/pvclose.XuaU/repo/.xtrm/worktrees/repo-xt-pi-clc' contains modified or untracked files, use --force to delete it"), "stopped-kept")
+test("readRelease: a non-zero exit with a printed outcome is that outcome, not a failure", () => {
+  const out = JSON.stringify({ action: "stopped-not-removed", detail: "agent stopped, tree kept: re-check after the stop failed (held-by-process: pids 9 have a working directory inside) — retry with xt worktree release --worktree /r/w --confirmed-by <actor>", worktree: "/r/w", branch: "xt/a", blockers: [{ kind: "held-by-process", detail: "pids 9 have a working directory inside", paths: [] }] }, null, 2)
+  const outcome = wt.readRelease(out, "", 1)
+  assert.equal(outcome.action, "stopped-not-removed")
+  assert.equal(outcome.blockers[0]!.kind, "held-by-process")
+  assert.equal(wt.readRelease(JSON.stringify({ action: "not-a-worktree", detail: "not a git worktree — nothing to release", blockers: [] }), "", 1).action, "not-a-worktree")
+  assert.equal(wt.readRelease("", "  ✗ --pane is required\n", 1).action, "failed")
 })
 
-test("panePid reads one pane's pid from list-panes; isLinkedWorktree compares git dir and common dir", () => {
-  assert.equal(wt.panePid("%1\t100\n%7\t4242\n", "%7"), 4242)
-  assert.equal(wt.panePid("%1\t100\n", "%7"), null)
+test("retryArgv releases by path with the confirming actor; parseAction takes retry-close with the pane id only", () => {
+  assert.deepEqual(wt.retryArgv("/r/.xtrm/worktrees/a", "pi-viewer:op"), ["xt", "worktree", "release", "--worktree", "/r/.xtrm/worktrees/a", "--confirmed-by", "pi-viewer:op"])
+  assert.deepEqual(wt.parseAction({ paneId: "%7", action: "retry-close" }), { paneId: "%7", action: "retry-close" })
+  assert.equal(wt.parseAction({ paneId: "%7", action: "retry-close", worktree: "/etc" }), "retry-close takes paneId only", "the client never names the path")
+})
+
+test("isLinkedWorktree compares git dir and common dir", () => {
   assert.equal(wt.isLinkedWorktree("/r/.git/worktrees/a\n/r/.git\n"), true)
   assert.equal(wt.isLinkedWorktree("/r/.git\n/r/.git\n"), false)
   assert.equal(wt.isLinkedWorktree("/r/.git/\n/r/.git\n"), false, "a trailing slash is the same dir")
@@ -249,9 +244,13 @@ const discoveryWith = (agent: object) => ({ sessions: [{ name: "xx", agents: [ag
 
 type Call = { kind: string; args: string[]; cwd?: string; env?: Record<string, string> }
 const guardReads: string[][] = []
-/** `panes` are the successive list-panes answers (`%id\tpid` lines); the last one repeats. */
-function record(gitAnswers: (args: readonly string[]) => { stdout: string; stderr?: string; exit?: number }, release?: { stdout: string; exit: number }, panes: string[] = ["%7\t100\n"]) {
-  let listed = 0
+/** `release` answers xt in turn (the last one repeats); `panes` is the list-panes answer. */
+/** `removes`: the fake release removes this (empty) directory, as a removing release would. */
+type ReleaseAnswer = { stdout: string; exit: number; removes?: string }
+/** `panes` is the list-panes answer (`%id\tpid` lines), or a function for one that changes. */
+function record(gitAnswers: (args: readonly string[]) => { stdout: string; stderr?: string; exit?: number }, release?: ReleaseAnswer | ReleaseAnswer[], panes: string | (() => string) = "%7\t100\n") {
+  const releases = release === undefined ? [] : Array.isArray(release) ? release : [release]
+  let released = 0
   guardReads.length = 0
   const calls: Call[] = []
   overrideWorktreeGit(async (worktree, args) => {
@@ -263,18 +262,22 @@ function record(gitAnswers: (args: readonly string[]) => { stdout: string; stder
   })
   overrideMoveTmux(async (args) => {
     calls.push({ kind: "tmux", args })
-    if (args[0] === "list-panes") return panes[Math.min(listed++, panes.length - 1)]!
+    if (args[0] === "list-panes") return typeof panes === "function" ? panes() : panes
     if (args[0] === "show-options") return "XTRM-1078\n"
     return ""
   })
   overrideReleaseRunner(async (argv, cwd, env) => {
     calls.push({ kind: "xt", args: argv, cwd, env })
-    return { stdout: release?.stdout ?? "", stderr: "", exit: release?.exit ?? 0 }
+    const answer = releases[Math.min(released++, releases.length - 1)]
+    if (answer?.removes && existsSync(answer.removes)) rmdirSync(answer.removes)
+    return { stdout: answer?.stdout ?? "", stderr: "", exit: answer?.exit ?? 0 }
   })
   overridePickerRun(async () => `${join(scratch, "repo")}/.git\n`)
   return calls
 }
+/** Undoes every seam and forgets the kept trees, so no test sees another's state. */
 function restore() {
+  resetKeptTrees()
   overrideWorktreeGit(null)
   overrideMoveTmux(null)
   overrideReleaseRunner(null)
@@ -437,9 +440,7 @@ test("close runs in order: re-read git, release from the main checkout with the 
   const order = calls.map((c) => (c.kind === "git" ? `git ${c.args[1]}` : `${c.kind} ${c.args[0] === "xt" ? c.args.slice(1, 3).join(" ") : c.args[0]}`))
   const at = (name: string) => order.indexOf(name)
   assert.ok(at("git status") >= 0 && at("git status") < at("xt worktree release"), order.join(", "))
-  // The pane pid is read before and after release (the stopped signal); kill-pane comes last.
-  assert.ok(at("tmux list-panes") < at("xt worktree release"), order.join(", "))
-  assert.ok(at("xt worktree release") < order.lastIndexOf("tmux list-panes") && order.lastIndexOf("tmux list-panes") < at("tmux kill-pane"), order.join(", "))
+  assert.ok(at("xt worktree release") < at("tmux list-panes") && at("tmux list-panes") < at("tmux kill-pane"), order.join(", "))
   const xt = calls.find((c) => c.kind === "xt")!
   assert.deepEqual(xt.args.slice(0, 6), ["xt", "worktree", "release", "--pane", "%7", "--confirmed-by"])
   assert.match(xt.args[6]!, /^pi-viewer:[A-Za-z0-9_.-]+$/)
@@ -453,22 +454,169 @@ test("close runs in order: re-read git, release from the main checkout with the 
   restore()
 })
 
-test("close: a refusal after the respawn answers stopped, keeps the pane, and writes an audit line (CORE-2841)", async () => {
-  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
-  // Text the regex fallback cannot match: only the pid change (100 → 200, release respawned it) makes this stopped.
-  const out = JSON.stringify({ action: "refused", detail: "held-by-process: pids 4242 have a working directory inside", worktree: GONE, branch: "xt/a3", blockers: [] }, null, 2)
-  const calls = record(gitClean, { stdout: out, exit: 1 }, ["%7\t100\n", "%7\t200\n"])
+/** A kept tree that exists on disk (Retry close checks it), and release's stopped answer for it. */
+function keptTree(): string {
+  const tree = join(mkdtempSync(join(scratch, "kept-tree-")), "a3")
+  mkdirSync(tree)
+  return tree
+}
+const stoppedFor = (tree: string) =>
+  JSON.stringify({
+    action: "stopped-not-removed",
+    detail: `agent stopped, tree kept: re-check after the stop failed (held-by-process: pids 4242 have a working directory inside) — retry with xt worktree release --worktree ${tree} --confirmed-by <actor>`,
+    worktree: tree,
+    branch: "xt/a3",
+    blockers: [{ kind: "held-by-process", detail: "pids 4242 have a working directory inside", paths: [] }],
+  }, null, 2)
+const releasedFor = (tree: string) => JSON.stringify({ action: "released", detail: `removed ${tree}; branch xt/a3 kept`, worktree: tree, branch: "xt/a3", blockers: [] }, null, 2)
+const MAIN = join(scratch, "repo")
+/** After the stop the pane holds a fresh agent in the main checkout. */
+const respawned = (status = "waiting") => discoveryWith(agentOf(status, MAIN))
+
+/** Close stops with `tree` kept (exit 1); the pane's pid is then 200. */
+async function stopClose(tree: string) {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle", tree)))
   const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
-  assert.equal(answer.status, 200, JSON.stringify(answer.body))
-  assert.equal(answer.body.status, "stopped")
+  assert.equal(answer.body.status, "stopped", JSON.stringify(answer.body))
+  return answer
+}
+
+test("close: stopped-not-removed (exit 1) answers stopped, keeps the pane, records the tree; Retry close releases it by path", async () => {
+  const tree = keptTree()
+  const calls = record(gitClean, [{ stdout: stoppedFor(tree), exit: 1 }, { stdout: releasedFor(tree), exit: 0, removes: tree }], "%7\t200\n")
+  const answer = await stopClose(tree)
+  assert.equal(answer.body.release, "stopped-not-removed", "a non-zero exit with an outcome is a result")
   assert.equal(answer.body.killed, false)
-  assert.match(answer.body.summary, /^stopped-kept: held-by-process: pids 4242/)
-  assert.equal(answer.body.finish, `git -C ${join(scratch, "repo")} worktree remove ${GONE}`, "the exact non-forced command, from the main checkout")
+  assert.match(answer.body.summary, /^stopped-not-removed: agent stopped, tree kept/)
+  assert.ok(answer.body.summary.endsWith("--confirmed-by <actor>"), "release's reason is shown whole, not cut at the audit length")
+  assert.ok(lastAudit().outcome.summary.length <= 240)
+  assert.deepEqual(answer.body.blockers.map((b: { kind: string }) => b.kind), ["held-by-process"])
+  assert.equal(answer.body.finish, `git -C ${MAIN} worktree remove ${tree}`, "the copyable command stays, from the main checkout")
   assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false, "the pane is never killed when the tree is kept")
+  assert.equal(lastAudit().outcome.status, "stopped")
+
+  // Retry close: the pane now names the main checkout, so the server's own record names the tree.
+  overrideWriteDiscovery(async () => respawned())
+  calls.length = 0
+  const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(retry.status, 200, JSON.stringify(retry.body))
+  assert.equal(retry.body.status, "ok")
+  assert.equal(retry.body.action, "retry-close")
+  assert.equal(retry.body.killed, true, "the pane's idle new agent is closed")
+  const xt = calls.find((c) => c.kind === "xt")!
+  assert.deepEqual(xt.args.slice(0, 6), ["xt", "worktree", "release", "--worktree", tree, "--confirmed-by"])
+  assert.match(xt.args[6]!, /^pi-viewer:[A-Za-z0-9_.-]+$/)
+  assert.equal(xt.cwd, MAIN, "the retry runs from the main checkout")
+  assert.equal("TMUX" in xt.env!, false)
+  assert.deepEqual(calls.find((c) => c.args[0] === "kill-pane")!.args, ["kill-pane", "-t", "%7"])
+  assert.ok(guardReads.some((r) => r[0] === tree && r[1] === "rev-parse"), "the tree is checked to be a linked worktree before the release")
   const line = lastAudit()
-  assert.equal(line.outcome.status, "stopped")
-  assert.equal(line.argv.includes("kill-pane"), false)
+  assert.equal(line.outcome.reason_code, "released")
+  assert.equal(line.argv[3], "--worktree")
+
+  // The record is spent: a second retry has nothing to release, and its 409 carries the hand command.
+  calls.length = 0
+  const again = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(again.status, 409)
+  assert.match(again.body.error, /git -C <main checkout> worktree remove <tree>/)
+  assert.equal(calls.some((c) => c.kind === "xt"), false)
   restore()
+})
+
+test("Retry close: refused while the pane's new agent works, with the command; the record stays", async () => {
+  const tree = keptTree()
+  const calls = record(gitClean, [{ stdout: stoppedFor(tree), exit: 1 }, { stdout: releasedFor(tree), exit: 0, removes: tree }], "%7\t200\n")
+  await stopClose(tree)
+  overrideWriteDiscovery(async () => respawned("working"))
+  const busy = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(busy.status, 409)
+  assert.match(busy.body.error, /new agent is working/)
+  assert.equal(busy.body.finish, `git -C ${MAIN} worktree remove ${tree}`)
+  assert.equal(calls.filter((c) => c.kind === "xt").length, 1, "only the close ran release")
+  overrideWriteDiscovery(async () => respawned())
+  assert.equal((await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })).body.status, "ok", "the record outlived the refusal")
+  restore()
+})
+
+test("Retry close: a released retry keeps the pane when its new agent started working meanwhile", async () => {
+  const tree = keptTree()
+  const calls = record(gitClean, [{ stdout: stoppedFor(tree), exit: 1 }, { stdout: releasedFor(tree), exit: 0, removes: tree }], "%7\t200\n")
+  await stopClose(tree)
+  let reads = 0
+  overrideWriteDiscovery(async () => respawned(reads++ === 0 ? "waiting" : "working"))
+  const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(retry.body.status, "ok")
+  assert.equal(retry.body.killed, false)
+  assert.match(retry.body.summary, /pane kept: its new agent is working/)
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  restore()
+})
+
+test("Retry close drops the record (409 with the command) when the pane is gone, runs another process, or the tree is gone", async () => {
+  for (const [label, panes, change] of [
+    ["pane gone", "%1\t5\n", ""],
+    ["pid changed", "%7\t300\n", ""],
+    ["tree gone", "%7\t200\n", "remove"],
+    ["tree no longer a linked worktree", "%7\t200\n", "unlink"],
+  ] as const) {
+    const tree = keptTree()
+    let current = "%7\t200\n"
+    let linked = true
+    // After "unlink", git answers one directory for the tree: a main checkout or a plain repository.
+    const git = (args: readonly string[]) => (args[0] === "rev-parse" && !linked ? { stdout: `${tree}/.git\n${tree}/.git\n` } : gitClean(args))
+    const calls = record(git, { stdout: stoppedFor(tree), exit: 1 }, () => current)
+    await stopClose(tree)
+    current = panes
+    if (change === "remove") rmdirSync(tree)
+    if (change === "unlink") linked = false
+    overrideWriteDiscovery(async () => respawned())
+    const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+    assert.equal(retry.status, 409, label)
+    assert.match(retry.body.error, /record is dropped/, label)
+    assert.equal(retry.body.finish, `git -C ${MAIN} worktree remove ${tree}`, label)
+    assert.equal(calls.filter((c) => c.kind === "xt").length, 1, `${label}: no retry release ran`)
+    current = "%7\t200\n"
+    const again = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+    assert.match(again.body.error, /no kept worktree/, `${label}: the record is gone`)
+    restore()
+  }
+})
+
+test("Retry close: refused without a recorded tree; a retry that stops again keeps the record", async () => {
+  let calls = record(gitClean)
+  const none = await call("/api/worktree-action", { body: { paneId: "%9", action: "retry-close" } })
+  assert.equal(none.status, 409)
+  assert.match(none.body.error, /no kept worktree/)
+  assert.equal(calls.some((c) => c.kind === "xt"), false)
+  restore()
+
+  const tree = keptTree()
+  calls = record(gitClean, { stdout: stoppedFor(tree), exit: 1 }, "%7\t200\n")
+  await stopClose(tree)
+  overrideWriteDiscovery(async () => respawned())
+  assert.equal((await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })).body.status, "stopped")
+  assert.equal((await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })).body.status, "stopped", "still recorded")
+  assert.equal(calls.filter((c) => c.kind === "xt").length, 3)
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  restore()
+})
+
+test("close: refused, not-a-worktree and nudged (each exit 1) are answered verbatim as refusals; nothing is killed", async () => {
+  for (const action of ["refused", "not-a-worktree", "nudged"]) {
+    overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+    const out = JSON.stringify({ action, detail: `${action} detail`, worktree: GONE, branch: "xt/a3", blockers: [{ kind: "dirty", detail: "1 changed path", paths: ["x"] }] }, null, 2)
+    const calls = record(gitClean, { stdout: out, exit: 1 })
+    const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+    assert.equal(answer.status, 200, action)
+    assert.equal(answer.body.status, "refused", action)
+    assert.equal(answer.body.summary, `${action}: ${action} detail`)
+    assert.deepEqual(answer.body.blockers, [{ kind: "dirty", detail: "1 changed path", paths: ["x"] }])
+    assert.equal(answer.body.finish, undefined)
+    assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+    // A refusal records nothing to retry.
+    assert.equal((await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })).status, 409)
+    restore()
+  }
 })
 
 test("close: no kill-pane when release refused (its blockers verbatim), kept the tree, or the pane is already gone", async () => {
@@ -491,7 +639,7 @@ test("close: no kill-pane when release refused (its blockers verbatim), kept the
   restore()
 
   overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
-  calls = record(gitClean, { stdout: JSON.stringify({ action: "released", detail: "removed", blockers: [] }), exit: 0 }, ["%7\t100\n%1\t5\n", "%1\t5\n%2\t6\n"])
+  calls = record(gitClean, { stdout: JSON.stringify({ action: "released", detail: "removed", blockers: [] }), exit: 0 }, "%1\t5\n%2\t6\n")
   answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
   assert.equal(answer.body.status, "ok")
   assert.equal(answer.body.killed, false)
