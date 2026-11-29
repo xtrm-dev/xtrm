@@ -78,6 +78,22 @@ export interface KeptWorktreeStatus {
 /** The read's two answers: ordinary git state, or a tree a stopped close kept. */
 export type WorktreeStatusAnswer = WorktreeStatus | KeptWorktreeStatus
 
+/**
+ * The stopped state's note above the hand command (#537 review). `closesPane` is what the kept record knows about the
+ * pane's process: a record whose stop could not read it releases the tree but leaves the pane open, and the dialog
+ * must say that rather than promise a close it will not do.
+ */
+export function stoppedPaneNote(closesPane: boolean): string {
+  return closesPane
+    ? "When nothing holds the worktree any more, Retry close removes it; the pane's new agent will be closed too (never while it works). Or run this yourself (never forced):"
+    : "When nothing holds the worktree any more, Retry close removes it; the pane stays open, because the stop could not read its process id. Or run this yourself (never forced):"
+}
+
+/** The note's `data-close-closes-pane` value, so the gate can see which branch rendered. */
+export function closesPaneFlag(closesPane: boolean): "no" | "yes" {
+  return closesPane ? "yes" : "no"
+}
+
 /** The kept-tree answer, narrowed. */
 export function isKeptStatus(answer: WorktreeStatusAnswer): answer is KeptWorktreeStatus {
   return "stopped" in answer

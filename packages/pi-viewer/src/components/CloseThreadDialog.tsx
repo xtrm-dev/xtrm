@@ -20,10 +20,12 @@ import { Icon } from "@/shell/icon"
 import type { ViewerAgent } from "@/shared/types"
 import {
   closeBlocked,
+  closesPaneFlag,
   defaultCommitMessage,
   editsBlocked,
   isKeptStatus,
   notPushedText,
+  stoppedPaneNote,
   type KeptWorktreeStatus,
   type ReleaseBlocker,
   type WorktreeAction,
@@ -306,10 +308,8 @@ export function CloseThreadDialog({
                 <div className="font-mono text-xs break-words text-ink">{blockers.detail}</div>
                 {stopped && finish ? (
                   <div className="mt-2" data-close-finish="">
-                    <div className="text-xs text-ink-muted" data-close-closes-pane={kept?.stopped.closesPane === false ? "no" : "yes"}>
-                      {kept?.stopped.closesPane === false
-                        ? "When nothing holds the worktree any more, Retry close removes it; the pane stays open, because the stop could not read its process id. Or run this yourself (never forced):"
-                        : "When nothing holds the worktree any more, Retry close removes it; the pane's new agent will be closed too (never while it works). Or run this yourself (never forced):"}
+                    <div className="text-xs text-ink-muted" data-close-closes-pane={closesPaneFlag(kept?.stopped.closesPane !== false)}>
+                      {stoppedPaneNote(kept?.stopped.closesPane !== false)}
                     </div>
                     <div className="mt-1">
                       <CommandLine command={finish} onNotice={onNotice} />

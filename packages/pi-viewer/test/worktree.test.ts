@@ -24,7 +24,7 @@ const { handleApi, overrideMoveTmux, overrideReleaseRunner, overrideWorktreeGit,
 const { clearKeptTreeCache, overrideLinkedTree, recordKeptTree } = await import("../server/kept-trees.ts")
 const { overridePickerRun } = await import("../server/pickers.ts")
 const wt = await import("../server/worktree.ts")
-const { closeBlocked, defaultCommitMessage, editsBlocked, notPushedText } = await import("../src/shared/worktree.ts")
+const { closeBlocked, closesPaneFlag, defaultCommitMessage, editsBlocked, notPushedText, stoppedPaneNote } = await import("../src/shared/worktree.ts")
 
 const Z = (...records: string[]) => records.join("\0") + "\0"
 const DIRTY = Z(
@@ -628,6 +628,7 @@ test("a stopped close is remembered on disk: the status read answers the kept st
   assert.equal(read.body.stopped.worktree, tree)
   assert.equal(read.body.stopped.root, MAIN)
   assert.equal(read.body.stopped.finish, `git -C ${MAIN} worktree remove ${tree}`)
+  assert.equal(read.body.stopped.closesPane, true, "the record knows the pane's process, so Retry close closes it")
   assert.match(read.body.stopped.detail, /^agent stopped, tree kept/)
   assert.deepEqual(read.body.stopped.blockers.map((b: { kind: string }) => b.kind), ["held-by-process"])
   assert.equal(read.body.files, undefined, "the dialog does not read git state for a kept tree")
@@ -661,6 +662,83 @@ test("Retry close: a record whose stop could not read the pane never closes the 
   restore()
 })
 
+test("worktree-status: a kept record whose stop could not read the pane answers closesPane false (#537 review)", async () => {
+  const tree = keptTree()
+  resetKeptTrees()
+  recordKeptTree("%7", { worktree: tree, root: MAIN, pid: null, detail: "agent stopped, tree kept", blockers: [], at: new Date().toISOString() })
+  record(gitClean, undefined, "%7\t200\n")
+  seedDiscovery(respawned())
+  const read = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+  assert.equal(read.status, 200, JSON.stringify(read.body))
+  assert.equal(read.body.stopped.worktree, tree)
+  assert.equal(read.body.stopped.closesPane, false, "the dialog must promise no close it cannot do")
+  restore()
+})
+
+test("Retry close: a retry that stops again with pid null keeps the record null, so the next retry never closes the pane (#537 review)", async () => {
+  const tree = keptTree()
+  resetKeptTrees()
+  recordKeptTree("%7", { worktree: tree, root: MAIN, pid: null, detail: "agent stopped, tree kept", blockers: [], at: new Date().toISOString() })
+  const file = process.env.PI_VIEWER_KEPT_TREES_FILE!
+  const calls = record(gitClean, [{ stdout: stoppedFor(tree), exit: 1 }, { stdout: releasedFor(tree), exit: 0, removes: tree }], "%7\t200\n")
+  overrideWriteDiscovery(async () => respawned())
+
+  const again = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(again.status, 200, JSON.stringify(again.body))
+  assert.equal(again.body.status, "stopped")
+  const kept = JSON.parse(readFileSync(file, "utf8")).trees["%7"]
+  assert.equal(kept.pid, null, "the fresh pane pid is never written into a record that had none")
+
+  const released = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(released.status, 200, JSON.stringify(released.body))
+  assert.equal(released.body.status, "ok")
+  assert.equal(released.body.killed, false)
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false, "the upgraded pid would have been killed here")
+  restore()
+})
+
+test("Retry close: a pane that runs another process by the time release runs is left open, and the answer says so (#537 review)", async () => {
+  const tree = keptTree()
+  resetKeptTrees()
+  recordKeptTree("%7", { worktree: tree, root: MAIN, pid: 200, detail: "agent stopped, tree kept", blockers: [], at: new Date().toISOString() })
+  let reads = 0
+  const calls = record(gitClean, { stdout: releasedFor(tree), exit: 0, removes: tree }, () => (reads++ === 0 ? "%7\t200\n" : "%7\t300\n"))
+  overrideWriteDiscovery(async () => respawned())
+
+  const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(retry.status, 200, JSON.stringify(retry.body))
+  assert.equal(retry.body.status, "ok")
+  assert.equal(retry.body.killed, false, "a pane that changed process is not closed")
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  assert.match(retry.body.summary, /pane left open: it runs another process now \(pid 300\)/, "the answer names the pane it left open")
+  restore()
+})
+
+test("Retry close: the record's root is compared by real path, so a symlinked main checkout is not dropped (#537 review)", async () => {
+  const tree = keptTree()
+  resetKeptTrees()
+  mkdirSync(MAIN, { recursive: true })
+  const link = join(scratch, "main-link")
+  if (!existsSync(link)) symlinkSync(MAIN, link)
+  recordKeptTree("%7", { worktree: tree, root: link, pid: 200, detail: "agent stopped, tree kept", blockers: [], at: new Date().toISOString() })
+  record(gitClean, { stdout: releasedFor(tree), exit: 0, removes: tree }, "%7\t200\n")
+  overrideWriteDiscovery(async () => respawned())
+
+  const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(retry.status, 200, JSON.stringify(retry.body))
+  assert.equal(retry.body.status, "ok")
+  restore()
+})
+
+test("the stopped note names the pane's fate in both cases, and the flag says which branch rendered (#537 review)", () => {
+  assert.match(stoppedPaneNote(true), /the pane's new agent will be closed too/)
+  assert.doesNotMatch(stoppedPaneNote(true), /pane stays open/)
+  assert.match(stoppedPaneNote(false), /the pane stays open, because the stop could not read its process id/)
+  assert.doesNotMatch(stoppedPaneNote(false), /will be closed too/)
+  assert.equal(closesPaneFlag(true), "yes")
+  assert.equal(closesPaneFlag(false), "no")
+})
+
 test("Retry close: a record whose tree belongs to another main checkout is dropped (#537 review)", async () => {
   const tree = keptTree()
   resetKeptTrees()
@@ -671,7 +749,7 @@ test("Retry close: a record whose tree belongs to another main checkout is dropp
   const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
   assert.equal(retry.status, 409, JSON.stringify(retry.body))
   assert.match(retry.body.error, /belongs to .*repo.*, not the recorded/)
-  assert.equal(retry.body.finish, `git -C ${other} worktree remove ${tree}`)
+  assert.equal(retry.body.finish, `git -C ${MAIN} worktree remove ${tree}`, "the command runs in the checkout the tree really belongs to")
   assert.equal(calls.some((c) => c.kind === "xt"), false, "nothing is released when the root does not match")
   const again = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
   assert.equal(again.status, 409)

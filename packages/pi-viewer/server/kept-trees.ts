@@ -94,10 +94,10 @@ function readRows(file: string): Map<string, KeptTree> {
  * Whether the record can still be acted on: the tree exists and git reports it as a linked worktree. `null`
  * means git could not run, so the record is kept (a missing git binary is not a dead tree). Tests replace it.
  */
-function defaultLinkedTree(worktree: string): boolean | null {
+function defaultLinkedTree(worktree: string, timeoutMs: number): boolean | null {
   if (!existsSync(worktree)) return false
   try {
-    const out = execFileSync("git", ["-C", worktree, ...GIT_DIRS_ARGV], { encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "ignore"] })
+    const out = execFileSync("git", ["-C", worktree, ...GIT_DIRS_ARGV], { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "pipe", "ignore"] })
     return isLinkedWorktree(out)
   } catch (error) {
     const failed = error as { status?: unknown; stdout?: unknown }
@@ -106,10 +106,19 @@ function defaultLinkedTree(worktree: string): boolean | null {
   }
 }
 
-let linkedTree = defaultLinkedTree
+let linkedTree: (worktree: string, timeoutMs: number) => boolean | null = defaultLinkedTree
+
+/**
+ * How long the load may spend on the tree check, in total (#537 review): git runs synchronously here, so a slow or
+ * missing git must not block the viewer's event loop. Records it could not reach are kept unjudged; a later retry
+ * or status read checks them again (keptVerdict).
+ */
+const LOAD_CHECK_BUDGET_MS = 250
+/** How long one tree check may take, within the load's budget. */
+const LOAD_CHECK_ONE_MS = 750
 
 /** Tests replace the load-time tree check (their trees are directories, not git repositories); null restores git. */
-export function overrideLinkedTree(next: ((worktree: string) => boolean | null) | null): void {
+export function overrideLinkedTree(next: ((worktree: string, timeoutMs: number) => boolean | null) | null): void {
   linkedTree = next ?? defaultLinkedTree
 }
 
@@ -118,7 +127,7 @@ export function overrideLinkedTree(next: ((worktree: string) => boolean | null) 
  * every row it has, forget the panes this process dropped, and let this process's rows win. Bounded to
  * KEPT_TREES_MAX, oldest `at` first. A sibling temp file with mode 0600, then a rename (XTRM-1179 review).
  */
-function flush(map: Map<string, KeptTree>, forget: ReadonlySet<string> = dropped): void {
+function flush(map: Map<string, KeptTree>, forget: ReadonlySet<string> = dropped): boolean {
   const file = keptTreesFile()
   try {
     const merged = readRows(file)
@@ -137,8 +146,10 @@ function flush(map: Map<string, KeptTree>, forget: ReadonlySet<string> = dropped
     writeFileSync(tmp, `${JSON.stringify({ version: VERSION, trees: Object.fromEntries(entries) }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })
     renameSync(tmp, file)
     chmodSync(file, 0o600)
+    return true
   } catch (error) {
     console.warn(`[pi-viewer] kept trees write failed (${file}):`, error instanceof Error ? error.message : error)
+    return false
   }
 }
 
@@ -146,8 +157,12 @@ function flush(map: Map<string, KeptTree>, forget: ReadonlySet<string> = dropped
 function read(file: string): Map<string, KeptTree> {
   const map = readRows(file)
   const dead = new Set<string>()
+  const deadline = Date.now() + LOAD_CHECK_BUDGET_MS
   for (const [paneId, record] of map) {
-    if (linkedTree(record.worktree) === false) {
+    const left = deadline - Date.now()
+    // The budget is spent: the rest stay unjudged, and the next retry or read of each decides (#537 review).
+    if (left <= 0) break
+    if (linkedTree(record.worktree, Math.max(1, Math.min(left, LOAD_CHECK_ONE_MS))) === false) {
       map.delete(paneId)
       dead.add(paneId)
     }
@@ -177,16 +192,16 @@ export function recordKeptTree(paneId: string, record: KeptTree): void {
     if (oldest === undefined) break
     map.delete(oldest)
   }
-  flush(map)
-  dropped.clear()
+  // Pending drops are forgotten only once the file holds them too (#537 review).
+  if (flush(map)) dropped.clear()
 }
 
 export function dropKeptTree(paneId: string): void {
   const map = load()
   if (!map.delete(paneId)) return
   dropped.add(paneId)
-  flush(map)
-  dropped.clear()
+  // The drop is forgotten only once the file holds it: a failed write must not let it come back (#537 review).
+  if (flush(map)) dropped.clear()
 }
 
 /** Test seam: forget the in-memory copy, so the next read comes from the file (a viewer restart). */

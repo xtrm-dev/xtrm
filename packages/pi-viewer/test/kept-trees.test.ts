@@ -112,6 +112,43 @@ test("a write re-reads the file: another viewer's records are kept, and this pro
   assert.equal(store.keptTree("%7"), null)
 })
 
+test("a failed write keeps the drop pending, so the record cannot come back", () => {
+  store.resetKeptTrees()
+  store.recordKeptTree("%7", record("kept"))
+  const file = process.env.PI_VIEWER_KEPT_TREES_FILE!
+  // A file where the store wants its directory makes the write fail.
+  const blocked = join(scratch, "blocked")
+  writeFileSync(blocked, "not a directory")
+  process.env.PI_VIEWER_KEPT_TREES_FILE = join(blocked, "kept-trees.json")
+  store.dropKeptTree("%7")
+  assert.equal(store.keptTree("%7"), null, "the memory has forgotten it")
+  process.env.PI_VIEWER_KEPT_TREES_FILE = file
+  // The next successful write still removes it from the file, because the drop stays pending.
+  store.recordKeptTree("%8", record("b"))
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).trees["%7"], undefined, "the failed drop is retried on the next write")
+})
+
+test("the load's tree check is bounded: once its budget is spent, later records stay unjudged", () => {
+  store.resetKeptTrees()
+  store.overrideLinkedTree(() => true)
+  store.recordKeptTree("%1", record("a"))
+  store.recordKeptTree("%2", record("b"))
+  const seen: string[] = []
+  store.overrideLinkedTree((path) => {
+    seen.push(path)
+    const end = Date.now() + 300
+    while (Date.now() < end) {
+      // spend the whole load budget on the first record
+    }
+    return true
+  })
+  store.clearKeptTreeCache()
+  assert.equal(store.keptTree("%1")?.worktree, join(scratch, "a"))
+  assert.equal(seen.length, 1, "the second record is not checked: the budget is spent")
+  assert.ok(store.keptTree("%2"), "an unjudged record is kept for the next retry or read to check")
+  store.overrideLinkedTree((path) => existsSync(path))
+})
+
 test("an unreadable file starts empty, and the next write replaces it", () => {
   store.resetKeptTrees()
   writeFileSync(process.env.PI_VIEWER_KEPT_TREES_FILE!, "{not json")
