@@ -1,14 +1,17 @@
 // Specialists in the sidebar mockups (XTRM-1062). Static frames; frame ids match
 // docs/design/specialists.md. No application code.
 //
-// Every string below is copied from the specialists runtime, not invented:
+// The row carries no runtime wording (operator ruling R2, 2026-11-29): a specialist child is
+// drawn like an agent pane row — name, work ref, and the viewer's own status dot. Strings below
+// are the runtime's, used only in the row tooltip, its accessible label and the activation header:
 //   marker   src/tools/specialist/specialist-display.ts:207-220  (◐◓◑◒ spinner, ● idle, ! ask, ✓ settled, ✕ failed)
 //   verb     src/tools/specialist/specialist-display.ts:185-196  (starting running waiting "needs reply" escalated
 //                                                                settled failed stopped idle blocked)
 //   metrics  src/tools/specialist/specialist-display.ts:248-266  (`<elapsed> <n> turn(s) <spend>`, `asked 19s`, `idle 42s`)
 //   work     src/tools/specialist/specialist-display.ts:98-100   (issue_ref ?? bead_id ?? issue_id)
 //   identity `<specialist>:<shortId>`  plugins/specialists/hooks/register.tsx:244
-//   header   `Specialists · <display header>`  plugins/specialists/hooks/register.tsx:270
+//   dot      src/lib/status-dot.ts  (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, STATUS_WORD) + src/styles.css:636-670
+// The dot is the viewer's agent dot, in the same slot, with the same colours and animations.
 const P = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -35,9 +38,9 @@ const TREES = [
           {
             id: "%31", name: "corefix", role: "work", rt: "Pi", repo: "core", status: "run", dot: "run",
             specialists: [
-              { id: "9a61d0c4", sp: "executor", verb: "running", mark: "◑", cls: "run", work: "CORE-2834", metrics: "1m29s 19 turns 452k" },
-              { id: "b6f7e7e6", sp: "explorer", verb: "blocked", mark: "!", cls: "blk", work: "CORE-2831", metrics: "asked 19s" },
-              { id: "cc9ad0a6", sp: "pr-reviewer", verb: "settled", mark: "✓", cls: "ok", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
+              { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "1m29s 19 turns 452k" },
+              { id: "b6f7e7e6", sp: "explorer", st: "attention", verb: "blocked", work: "CORE-2831", metrics: "asked 19s" },
+              { id: "cc9ad0a6", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
             ],
           },
         ],
@@ -53,15 +56,15 @@ const TREES = [
           {
             id: "%33", name: "xtrm-xt-claude-threadlead2", role: "lead", rt: "Claude", repo: "xtrm", status: "run", dot: "run",
             specialists: [
-              { id: "7a49c472", sp: "pr-reviewer", verb: "failed", mark: "✕", cls: "err", work: "XTRM-1187", metrics: "4m12s 9 turns 96k" },
-              { id: "389f7f32", sp: "pr-reviewer", verb: "settled", mark: "✓", cls: "ok", work: "XTRM-1190", metrics: "22m40s 31 turns 1.4M" },
+              { id: "7a49c472", sp: "pr-reviewer", st: "error", verb: "failed", work: "XTRM-1187", metrics: "4m12s 9 turns 96k" },
+              { id: "389f7f32", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "XTRM-1190", metrics: "22m40s 31 turns 1.4M" },
             ],
           },
           {
             id: "%0", name: "thread-lead", role: "lead", rt: "Claude", repo: "xtrm", status: "att", dot: "att",
             specialists: [
-              { id: "0320ec83", sp: "pr-reviewer", verb: "failed", mark: "✕", cls: "err", work: "XTRM-901", metrics: "12m20s 14 turns 310k" },
-              { id: "af2b075c", sp: "executor", verb: "settled", mark: "✓", cls: "ok", work: "XTRM-1098", metrics: "1h02m 44 turns 2.8M" },
+              { id: "0320ec83", sp: "pr-reviewer", st: "error", verb: "failed", work: "XTRM-901", metrics: "12m20s 14 turns 310k" },
+              { id: "af2b075c", sp: "executor", st: "waiting", verb: "settled", work: "XTRM-1098", metrics: "1h02m 44 turns 2.8M" },
             ],
           },
         ],
@@ -71,16 +74,18 @@ const TREES = [
 ]
 
 // T3: a dispatcher with many activations, in the plugin's order (blocked, live, then the rest).
+// The states are the ones a live row can show; `waiting` and `stopped` never reach a row
+// (a stopped activation leaves the runtime's registry, so its row goes away).
 const MANY = [
-  { id: "1f4d0c33", sp: "reviewer", verb: "blocked", mark: "!", cls: "blk", work: "XTRM-1201", metrics: "asked 2m41s" },
-  { id: "9a61d0c4", sp: "executor", verb: "running", mark: "◓", cls: "run", work: "CORE-2834", metrics: "3m02s 6 turns 88k" },
-  { id: "4b0c9d21", sp: "executor", verb: "idle", mark: "●", cls: "idle", work: "CORE-2836", metrics: "idle 42s" },
-  { id: "77ae2105", sp: "debugger", verb: "running", mark: "◑", cls: "run", work: "XTRM-1199", metrics: "11m40s 22 turns 610k" },
-  { id: "cc9ad0a6", sp: "pr-reviewer", verb: "settled", mark: "✓", cls: "ok", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
-  { id: "389f7f32", sp: "explorer", verb: "settled", mark: "✓", cls: "ok", work: "XTRM-1190", metrics: "6m10s 8 turns 140k" },
-  { id: "5c2b8e71", sp: "planner", verb: "settled", mark: "✓", cls: "ok", work: "XTRM-1184", metrics: "9m44s 12 turns 260k" },
-  { id: "6d1a9406", sp: "quant-ops", verb: "failed", mark: "✕", cls: "err", work: "XTRM-1177", metrics: "3m55s 7 turns 71k" },
-  { id: "8e0f3b12", sp: "seconder", verb: "stopped", mark: "●", cls: "stop", work: "XTRM-1171", metrics: "41s 1 turn 12k" },
+  { id: "1f4d0c33", sp: "reviewer", st: "attention", verb: "blocked", work: "XTRM-1201", metrics: "asked 2m41s" },
+  { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "3m02s 6 turns 88k" },
+  { id: "5b7ce104", sp: "executor", st: "working", verb: "starting", work: "CORE-2839", metrics: "0s 0 turns 0" },
+  { id: "77ae2105", sp: "debugger", st: "working", verb: "running", work: "XTRM-1199", metrics: "11m40s 22 turns 610k" },
+  { id: "4b0c9d21", sp: "executor", st: "quiet", verb: "idle", work: "CORE-2836", metrics: "idle 42s" },
+  { id: "cc9ad0a6", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
+  { id: "389f7f32", sp: "explorer", st: "waiting", verb: "settled", work: "XTRM-1190", metrics: "6m10s 8 turns 140k" },
+  { id: "5c2b8e71", sp: "planner", st: "waiting", verb: "settled", work: "XTRM-1184", metrics: "9m44s 12 turns 260k" },
+  { id: "6d1a9406", sp: "quant-ops", st: "error", verb: "failed", work: "XTRM-1177", metrics: "3m55s 7 turns 71k" },
 ]
 
 const pane = ({ id, name, role, rt, repo, status, dot, specialists, open = false, hov = false }) => {
@@ -92,59 +97,50 @@ const pane = ({ id, name, role, rt, repo, status, dot, specialists, open = false
       </div>
       <div class="l2"><span class="${role === "lead" ? "lead" : "role"}">${role}</span><span>·</span><span>${rt}</span><span>${i("folder", 11)}</span><span>${repo}</span></div>
     </div>
-    <div class="rc">${n ? `<span class="cnt">${n}</span>` : ""}<span class="dot ${dot}"></span></div>
+    <div class="rc">${n ? `<span class="cnt">${n}</span>` : ""}<span class="dotslot"><i class="dot ${dot}"></i></span></div>
   </div>`
 }
 
-const specialRow = ({ id, sp, verb, mark, cls, work, metrics, last, sel }) => `<div class="sprow ${last ? "last" : ""} ${sel ? "sel" : ""}">
-  <span class="mark ${cls}">${mark}</span>
-  <span class="who"><span class="nm2">${sp}</span></span>
-  <span class="verb ${cls === "blk" ? "blk" : cls === "err" ? "err" : ""}">${verb}</span>
+// One child row: the viewer's own agent dot (same slot, colours, animations), no runtime wording.
+const DOT_WORD = { working: "Working", attention: "Needs you", quiet: "Quiet", waiting: "Waiting", error: "Failed", idle: "Idle", unknown: "Unknown" }
+const dotSlot = (st) => st === "waiting" || st === "idle"
+  ? `<span class="dotslot" aria-hidden></span>`
+  : `<span class="dotslot" aria-hidden><i class="dot ${st}"></i></span>`
+
+const specialRow = ({ id, sp, st, verb, work, metrics, last, sel }) => {
+  const label = `${sp}${work ? `, ${work}` : ""}, ${DOT_WORD[st] ?? st}, specialists ${verb}${metrics ? ` ${metrics}` : ""}, act:${id}`
+  return `<div class="sprow ${last ? "last" : ""} ${sel ? "sel" : ""}" role="treeitem" aria-level="4" aria-label="${label}" title="${sp} · ${work} · ${verb} ${metrics} · act:${id} · click to read the transcript">
+  <span class="nm2">${sp}</span>
   <span class="work">${work}</span>
+  ${dotSlot(st)}
 </div>`
+}
 
 const spBlock = (list, { sel } = {}) =>
   `<div class="spblock" style="--sp-indent:16px">${list
     .map((s, k) => specialRow({ ...s, last: k === list.length - 1, sel: sel === s.id })).join("")}</div>`
 
-// The group header reuses the runtime's fleet-header rule over the group's own rows:
-// exclusive counts, blocked = a row with an ask, live = running/starting.
-const fleetHeader = (list) => {
-  const blocked = list.filter((s) => s.cls === "blk").length
-  const running = list.filter((s) => s.cls === "run").length
-  const parts = []
-  if (running) parts.push(`${running} running`)
-  if (list.some((s) => s.verb === "waiting")) parts.push(`${list.filter((s) => s.verb === "waiting").length} waiting`)
-  if (blocked) parts.push(`${blocked} blocked`)
-  return parts.length ? parts.join(" ") : "idle"
-}
-
-const orphanGroup = (list) => `<div class="sph">
-  <span class="t">Specialists<span class="d"> · </span></span><span class="verb">${fleetHeader(list)}</span>
-  <div class="rc"><span class="cnt">${list.length}</span>${i("down", 14)}</div>
-</div>${spBlock(list)}`
-
-const tree = ({ expanded = [], sel, orphan = false, many = false }) => {
+const tree = ({ expanded = [], sel, many = false }) => {
   const rows = []
   TREES.forEach((session) => {
     rows.push(`<div class="row g hov"><div class="ind" style="--indent:0">${i("folder", 14)}<span class="nm">${session.session}</span><span class="cnt" style="margin-left:auto">${session.windows.length}</span></div></div>`)
     session.windows.forEach((w) => {
       rows.push(`<div class="row g"><div class="ind" style="--indent:8px"><span class="nm">${w.name}</span>${chev(true) }</div></div>`)
-      w.panes.forEach((p, index) => {
+      w.panes.forEach((p) => {
         const open = expanded.includes(p.id)
-        rows.push(pane({ ...p, open, specialists: many && index === 0 ? MANY : p.specialists }))
-        if (open) rows.push(spBlock(many && index === 0 ? MANY : p.specialists, { sel }))
+        const list = many && p.id === "%31" ? MANY : p.specialists
+        rows.push(pane({ ...p, open, specialists: list }))
+        if (open) rows.push(spBlock(list, { sel }))
       })
     })
   })
-  if (orphan) rows.push(orphanGroup([{ id: "5b7ce104", sp: "executor", verb: "running", mark: "◐", cls: "run", work: "CORE-2798", metrics: "48m12s 61 turns 3.1M" }]))
   return rows.join("")
 }
 
-const sidebar = ({ expanded = [], sel, orphan = false, many = false }) => `<div class="side">
+const sidebar = ({ expanded = [], sel, many = false }) => `<div class="side">
   <div class="hdr"><span class="ib">${i("menu")}</span><div class="seg"><span class="on">Work</span><span>Agent</span></div><span class="sp"></span><span class="ib">${i("network")}</span><span class="ib">${i("sidebar")}</span></div>
   <div class="sh"><span class="txs muted">Sessions</span><span class="plus">${i("plus", 14)}</span></div>
-  <div class="tree">${tree({ expanded, sel, orphan, many })}</div>
+  <div class="tree">${tree({ expanded, sel, many })}</div>
 </div>`
 
 const mainThread = (title) => `<div class="main">
@@ -189,39 +185,38 @@ const geo = () => `<div class="main" style="background:var(--x-deep)">
           <div class="rc"><span class="cnt">3</span><span class="dot run"></span></div>
         </div>
         ${spBlock([
-          { id: "9a61d0c4", sp: "executor", verb: "running", mark: "◑", cls: "run", work: "CORE-2834", metrics: "" },
-          { id: "b6f7e7e6", sp: "explorer", verb: "blocked", mark: "!", cls: "blk", work: "CORE-2831", metrics: "" },
-          { id: "cc9ad0a6", sp: "pr-reviewer", verb: "settled", mark: "✓", cls: "ok", work: "CORE-2829", metrics: "" },
+          { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "" },
+          { id: "b6f7e7e6", sp: "explorer", st: "attention", verb: "blocked", work: "CORE-2831", metrics: "" },
+          { id: "cc9ad0a6", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "CORE-2829", metrics: "" },
         ])}
       </div>
       <div class="guide" style="left:8px"></div>
       <div class="guide" style="left:16px"></div>
       <div class="guide" style="left:24px"></div>
-      <div class="guide" style="left:30px"></div>
-      <div class="guide" style="left:42px"></div>
-      <div class="cap">8 · 16 · 24 · 30 · 42 px</div>
+      <div class="cap">8 · 16 · 24 px · dot slot at the right edge</div>
     </div>
     <div class="rules">
       <h3>Geometry, measured from the row box</h3>
       <table>
-        <tr><th></th><th>level</th><th>indent</th><th>x</th><th>text x</th></tr>
-        <tr><td>1</td><td>row padding</td><td><code>px-2</code></td><td>8</td><td>—</td></tr>
-        <tr><td>2</td><td>window</td><td><code>8</code></td><td>16</td><td>16 · connector</td></tr>
-        <tr><td>3</td><td>pane</td><td><code>16</code></td><td>24</td><td>24 · dispatcher text = child content</td></tr>
-        <tr><td>4</td><td>specialist</td><td><code>16</code> + elbow</td><td>30</td><td>30 · marker slot, 12 wide</td></tr>
-        <tr><td>5</td><td>specialist</td><td>—</td><td>42</td><td>42 · child text</td></tr>
+        <tr><th></th><th>part</th><th>value</th><th>x</th><th>what sits there</th></tr>
+        <tr><td>1</td><td>row box padding</td><td><code>px-2</code></td><td>8</td><td>row edge</td></tr>
+        <tr><td>2</td><td>indent edge</td><td><code>16</code> = (3−1)×8</td><td>16</td><td>the connector's 1px vertical</td></tr>
+        <tr><td>3</td><td>pane text</td><td><code>16 + 8</code></td><td>24</td><td>dispatcher name · child name (same column)</td></tr>
+        <tr><td>4</td><td>child text</td><td>no marker slot</td><td>24</td><td>specialist name starts here (R5)</td></tr>
+        <tr><td>5</td><td>dot slot</td><td><code>14</code> = size-3.5</td><td>right − 8 − 14</td><td>6px dot centred, the agent rows' slot</td></tr>
       </table>
       <p><code>--row-indent: (level - 1) × 8px</code> (<code>INDENT_REM = 0.5</code>). Row box padding <code>8px</code> (<code>px-2</code>). A pane at level 2 (single-pane window, <code>flatten()</code>) puts its text at 16; its children follow: connector on 8, content on 16.</p>
-      <p>Connector: <code>1px</code> <code>--x-border</code> on the indent edge, an <code>8px</code> elbow with a <code>4px</code> bottom-left radius that lands on the child's content start. The vertical starts at the dispatcher row's bottom edge and stops at the last child's centre (<code>y = 12</code> of a <code>24px</code> row); it is a single element on the block, so nine children cost one hairline, not nine.</p>
-      <p>Child row: <code>24px</code> high, <code>gap 6px</code>, markdown slot <code>12px</code>, text <code>12/16</code>. No child row has its own disclosure or status dot; its state is the marker and the verb.</p>
-      <p>Disclosure: the chevron sits immediately after the pane name (<code>14px</code>, <code>ink-faint</code> — the group rows' position and rule: chevron click toggles only). The count sits in the right cluster before the status dot, in the slot the timestamps use.</p>
+      <p>Connector: <code>1px</code> <code>--x-border</code> on the indent edge, an <code>8px</code> elbow with a <code>4px</code> bottom-left radius that lands on the child's text start. The vertical starts at the dispatcher row's bottom edge and stops at the last child's centre (<code>y = 12</code> of a <code>24px</code> row); it is a single element on the block, so nine children cost one hairline, not nine.</p>
+      <p>Child row: <code>24px</code> high, <code>gap 6px</code>, text <code>12/16</code>: name at <code>24</code> (truncating), work ref right-aligned, then the <code>14px</code> dot slot. No marker glyph, no verb text, no metrics on the row — that is the operator's R2, and the runtime's wording lives in the tooltip, the accessible label and the activation header.</p>
+      <p>Dot: <code>StatusDot</code> at <code>size-1.5</code> (6px) inside the sidebar's <code>size-3.5</code> (14px) slot, classes from <code>SIDEBAR_DOT</code>: working <code>bg-accent viewer-pulse</code> (1.6s), attention <code>bg-accent viewer-fade</code> (1.8s), quiet <code>bg-ink-muted</code>, error <code>bg-danger</code>, unknown a hollow <code>ink-muted</code> ring. <code>waiting</code> and <code>idle</code> draw nothing (<code>SIDEBAR_DOT_SHOWN</code>, operator 2026-11-26, XTRM-1058) and keep the empty slot, so a state change moves nothing.</p>
+      <p>Disclosure: the chevron sits immediately after the pane name (<code>14px</code>, <code>ink-faint</code> — the group rows' position and rule: chevron click toggles only). The count sits in the right cluster before the pane's own dot.</p>
     </div>
   </div>
 </div>`
 
 const FRAMES = [
   {
-    id: "T1", t: "A dispatcher, its specialists nested", why: "Pane %31 corefix (Pi dispatcher) expanded: two live children and one settled. The child rows start at the pane's text column with a rounded elbow that attaches to the row above; the disclosure chevron sits after the name and the count before the status dot.",
+    id: "T1", t: "A dispatcher, its specialists nested", why: "Pane %31 corefix (Pi dispatcher) expanded: one running, one blocked, one settled. Each child is drawn like an agent row — name, work ref, the viewer's own status dot in the right cluster — starting at the pane's text column, under a rounded elbow that attaches to the row above. The blocked child pulses (attention), the running one pulses (working), the settled one has no dot because a finished agent draws none.",
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], orphan: false })}${mainThread("corefix")}</div>`,
   },
   {
@@ -229,15 +224,15 @@ const FRAMES = [
     d: () => `<div class="frame desktop">${sidebar({ expanded: [] })}${mainThread("xtrm-xt-claude-threadlead2")}</div>`,
   },
   {
-    id: "T3", t: "Many activations, and a dispatcher that is not a live pane", why: "Nine under one dispatcher, ordered as the plugin orders them (blocked, then live, then the rest), every row 24px. The two `executor` rows show how duplicates stay readable: the work ref distinguishes them, and the activation id stays in the row's tooltip, its accessible label and the header. Nine rows fit without a scrollbar at 1440x820. The bottom group holds an activation whose dispatcher pane is gone: it has no row to nest under, so it is listed under a group header that applies the plugin's own fleet header to the group's rows, `Specialists · 1 running`.",
-    d: () => `<div class="frame desktop tall">${sidebar({ expanded: ["%31"], many: true, orphan: true })}${mainThread("corefix")}</div>`,
+    id: "T3", t: "Nine activations under one dispatcher", why: "Blocked first, then live, then the rest — the plugin's own order. The dot carries every state that reaches a row: attention (blocked), working (running, starting), quiet (silent 42s), nothing (settled), error (failed). Two `executor` rows stay apart by work ref; the activation id and the runtime wording are in the tooltip and the label. A stopped activation has left the runtime's registry, so no row shows `stopped` and there is no group for dispatcher-less activations: a native dispatch always has one.",
+    d: () => `<div class="frame desktop tall">${sidebar({ expanded: ["%31"], many: true })}${mainThread("corefix")}</div>`,
   },
   {
-    id: "T4", t: "Selecting a child: the activation, read-only", why: "A child row selects; the main pane replays the activation's own Pi session transcript. The header carries the same marker, identity, verb, work and metrics as the row, plus the dispatcher, activation id, session id and worktree read from the transcripts.",
+    id: "T4", t: "Selecting a child: the activation, read-only", why: "A child row selects; the main pane replays the activation's own Pi session transcript. Here the runtime's own wording lives: marker, identity, verb, work and metrics in the header, plus the dispatcher, activation id, session id and worktree read from the transcripts.",
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], sel: "cc9ad0a6" })}${activationThread()}</div>`,
   },
   {
-    id: "T5", t: "The indent geometry", why: "Guides at 8/16/24/30/42 px from the row box: row padding, indent edge (connector), dispatcher text = child content, marker, child text. The elbow is 8px wide with a 4px radius; the vertical is 1px on the indent edge.",
+    id: "T5", t: "The indent geometry", why: "Guides at 8/16/24 px from the row box: row padding, the indent edge where the connector runs, and the text column the dispatcher name and the child name share. There is no marker slot: the child's name starts on the dispatcher's text column, and the dot sits in the agent rows' own 14px slot at the right edge.",
     d: () => `<div class="frame desktop wide">${geo()}</div>`,
   },
 ]
@@ -245,7 +240,7 @@ const FRAMES = [
 const mtop = (t) => `<div class="top" style="padding:0 12px"><span class="ib">${i("menu")}</span><span class="t ink tsm">${t}</span><div class="r"><span class="ib">${i("x")}</span></div></div>`
 const MFRAMES = [
   {
-    id: "M1", t: "Phone: the same nest", why: "390 wide: the sidebar is the screen. The nest, the elbow and the 24px child rows are unchanged; the identity column truncates at the specialist name and keeps the short id.",
+    id: "M1", t: "Phone: the same nest", why: "390 wide: the sidebar is the screen. The nest, the elbow, the 24px child rows and the dot are unchanged; the name truncates and the work ref keeps its column.",
     d: () => `<div class="frame mobile">${mtop("Sessions")}<div class="side" style="flex:1">${sidebar({ expanded: ["%31"] }).replace(/^<div class="side">|<\/div>$/g, "")}</div></div>`,
   },
   {

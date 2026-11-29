@@ -3,10 +3,11 @@
    2026-11-29. Sidebar row anatomy copied from src/components/sidebar/geometry.ts
    (ROW_BASE, ROW_ONE_LINE h-7 = 28px, ROW_TWO_LINE 48px, DISCLOSURE size-3.5 = 14px,
    INDENT_REM 0.5rem = 8px) and SessionTree.tsx (aria treeitem rows, `--row-indent` margin,
-   label then chevron then right cluster). Specialist strings copied from
-   ~/dev/specialists src/tools/specialist/specialist-display.ts and the Pi extension
-   (config/pi-extensions/native-specialists/index.mjs) and the Claude plugin
-   (plugins/specialists/hooks/register.tsx); see docs/design/specialists.md §3. */
+   label then chevron then right cluster). The child row is an agent row: the status dot comes
+   from src/lib/status-dot.ts (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN) and src/styles.css:636-670
+   (viewer-pulse 1.6s, viewer-fade 1.8s, both stopped by prefers-reduced-motion). The runtime's
+   own strings (~/dev/specialists src/tools/specialist/specialist-display.ts) never reach a row
+   after operator ruling R2; they stay in the header (T4). See docs/design/specialists.md §4. */
 :root {
   --x-deep: #f4f4f5; --x-sidebar: #f4f4f5; --x-surface: #ffffff; --x-raised: #ffffff; --x-control: #efeff1;
   --x-hover: rgb(15 15 20 / 0.045); --x-pressed: rgb(15 15 20 / 0.08); --x-selected: rgb(15 15 20 / 0.045);
@@ -92,12 +93,22 @@ svg { display: block; }
 .row .chev { color: var(--x-ink-faint); display: inline-flex; flex: none; }
 .row .rc { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
 .row.p .rc { margin-top: 3px; }
-.row .dot { width: 7px; height: 7px; border-radius: 99px; flex: none; }
-.dot.run { background: var(--x-accent); }
-.dot.att { background: var(--x-accent); }
-.dot.err { background: var(--x-danger); }
+/* the status dot: StatusDot at size-1.5 (6px) inside the sidebar's size-3.5 (14px) slot.
+   Colours and animations are SIDEBAR_DOT / viewer-pulse / viewer-fade from src/lib/status-dot.ts
+   and src/styles.css:636-670. An idle or waiting agent draws no dot; the slot stays empty. */
+.dotslot { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.dot { width: 6px; height: 6px; border-radius: 99px; flex: none; }
+.dot.run, .dot.working { background: var(--x-accent); animation: sp-pulse 1.6s ease-in-out infinite; }
+.dot.att, .dot.attention { background: var(--x-accent); animation: sp-fade 1.8s ease-in-out infinite; }
+.dot.err, .dot.error { background: var(--x-danger); }
 .dot.quiet { background: var(--x-ink-muted); }
+.dot.unknown { background: transparent; border: 1px solid var(--x-ink-muted); }
 .dot.slot { background: transparent; }
+@keyframes sp-pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes sp-fade { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dot.working, .dot.attention { animation: none; opacity: 1; transform: none; }
+}
 .role { color: var(--x-ink); font-weight: 600; }
 .lead { color: var(--x-success); font-weight: 600; }
 
@@ -119,25 +130,14 @@ svg { display: block; }
 .sprow.last::before {
   bottom: auto; height: 12px; border-bottom: 1px solid var(--x-border); border-bottom-left-radius: 4px;
 }
-.sprow .mark { width: 12px; flex: none; text-align: center; font-size: 0.75rem; line-height: 1; }
+/* the runtime's marker and verb stay for the activation header only (T4), never on a row */
 .mark.run { color: var(--x-ink); font-weight: 600; }
 .mark.blk { color: var(--x-accent-ink); }
 .mark.err { color: var(--x-danger); }
 .mark.ok, .mark.idle, .mark.stop { color: var(--x-ink-faint); }
-.sprow .who { display: flex; flex: 1 1 auto; min-width: 0; color: var(--x-ink); }
-.sprow .who .nm2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sprow .who .sid { flex: none; color: var(--x-ink-faint); font-family: ui-monospace, "Geist Mono", monospace; font-size: 0.625rem; letter-spacing: 0.01em; align-self: center; }
-.sprow .verb { flex: none; color: var(--x-ink-muted); }
-.sprow .verb.blk { color: var(--x-accent-ink); }
-.sprow .verb.err { color: var(--x-danger); }
+/* the child row is drawn like an agent row: name at the text column, work ref, the dot slot */
+.sprow .nm2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); }
 .sprow .work { margin-left: auto; flex: none; color: var(--x-ink-faint); padding-left: 6px; }
-.sprow .metrics { flex: none; color: var(--x-ink-faint); }
-
-/* the orphan group: activations whose dispatcher pane is gone */
-.sph { display: flex; align-items: center; gap: 6px; height: 28px; border-radius: 6px; padding: 0 8px; }
-.sph .t { color: var(--x-ink-muted); }
-.sph .rc { margin-left: auto; display: flex; gap: 6px; align-items: center; color: var(--x-ink-faint); }
-.sph .verb { color: var(--x-accent-ink); }
 
 /* main pane */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--x-deep); position: relative; }
