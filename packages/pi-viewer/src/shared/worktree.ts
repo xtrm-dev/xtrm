@@ -1,0 +1,95 @@
+// Shared by the close dialog and the worktree routes (XTRM-1172; design note XTRM-1078 §3.5, §5.4, §6).
+import type { AgentStatus } from "./types.ts"
+
+/** The glyphs the Changes list shows (§5.4), from `git status --porcelain=v2`. */
+export type ChangeGlyph = "M" | "A" | "D" | "R" | "??"
+
+export interface WorktreeFile {
+  path: string
+  glyph: ChangeGlyph
+  /** A rename's source path; a discard restores both. */
+  origPath?: string
+  /** False for an untracked file: discard removes it with `git clean -f`, never `git restore`. */
+  tracked: boolean
+}
+
+/** GET /api/worktree-status: the pane's tree as git reads it now, plus the agent's state. */
+export interface WorktreeStatus {
+  paneId: string
+  name: string
+  worktree: string
+  branch: string | null
+  /** The upstream ref (`origin/xt/foo`), or null when the branch has none. */
+  upstream: string | null
+  /**
+   * Commits not pushed: ahead of the upstream, or with no upstream, not on origin's default branch (the
+   * rule `xt worktree release` applies).
+   */
+  ahead: number
+  files: WorktreeFile[]
+  agentStatus: AgentStatus
+  /** @agent_issue, for the commit message's prefill; null when the pane has none. */
+  issue: string | null
+}
+
+export type WorktreeAction = "commit-push" | "discard" | "close"
+
+export type WorktreeActionRequest =
+  | { paneId: string; action: "commit-push"; message: string }
+  | { paneId: string; action: "discard"; files: string[] }
+  | { paneId: string; action: "close" }
+
+/** One blocker as `xt worktree release` prints it. */
+export interface ReleaseBlocker {
+  kind: string
+  detail: string
+  paths: string[]
+}
+
+export interface WorktreeActionAnswer {
+  /**
+   * ok: closed. stopped: release stopped the agent (its respawn) and then refused, so the worktree is kept and
+   * the pane stays (CORE-2841). refused: nothing changed. failed: the action did not run to an outcome.
+   */
+  status: "ok" | "stopped" | "refused" | "failed"
+  action: WorktreeAction
+  summary: string
+  /** Release's own blockers, verbatim, when it refused (§5.4). */
+  blockers?: ReleaseBlocker[]
+  /** Close only: release's action word (`released`, `refused`, …). */
+  release?: string
+  /** Close only: the pane was killed after release removed its tree. */
+  killed?: boolean
+  /**
+   * Close only, when stopped: the non-forced command that removes the kept worktree by hand once nothing
+   * holds it. There is no Retry until CORE-2841: after its respawn the pane no longer names the tree.
+   */
+  finish?: string
+  /** A fresh status after a commit, push or discard; absent after a close. */
+  status_after?: WorktreeStatus | null
+}
+
+/** Why Commit and push and Discard are off, or null when they are on (§3.6, F10). */
+export function editsBlocked(agentStatus: AgentStatus): string | null {
+  return agentStatus === "working" ? "Commit and push and Discard are off while the agent works. Stop it with Esc in the composer." : null
+}
+
+/** Why Close thread is off, or null when it is on (§5.4, F7). */
+export function closeBlocked(status: Pick<WorktreeStatus, "files" | "ahead" | "agentStatus">): string | null {
+  if (status.agentStatus === "working") return "the agent is working"
+  if (status.files.length || status.ahead > 0) return "commit and push first"
+  return null
+}
+
+/** The Not pushed line (§5.4). */
+export function notPushedText(status: Pick<WorktreeStatus, "ahead" | "upstream">): string {
+  const n = status.ahead
+  const commits = `${n} commit${n === 1 ? "" : "s"}`
+  if (status.upstream) return n ? `${commits} ahead of ${status.upstream}` : `Up to date with ${status.upstream}`
+  return n ? `${commits} not on origin · no upstream` : "No upstream; nothing to push"
+}
+
+/** The prefilled commit message (§5.4): `<issue>: <name>`, or the name alone. */
+export function defaultCommitMessage(status: Pick<WorktreeStatus, "issue" | "name">): string {
+  return status.issue ? `${status.issue}: ${status.name}` : status.name
+}

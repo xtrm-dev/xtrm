@@ -120,6 +120,20 @@ The sidebar draft row sits at the draft's placement (`src/lib/draft-row.ts`, XTR
 launch runs; gate: `GATE_SCRIPT=scripts/draft-row-gate.mjs scripts/launch-gate.sh <own port> [screenshot-dir]`.
 A launch from a linked worktree (XTRM-1173); gate: `GATE_SCRIPT=scripts/launch-cwd-gate.mjs scripts/launch-gate.sh <own port> [screenshot-dir]`.
 
+### Close a thread (XTRM-1172)
+
+Agent row ▸ Close thread… opens the close dialog (design note XTRM-1078 §5.4). `GET /api/worktree-status`
+reads git state itself (`git status --porcelain=v2 --branch -z`), never through `xt worktree release
+--dry-run`, which nudges the agent (CORE-2825). `POST /api/worktree-action` runs Commit and push (`add -A`,
+`commit -m`, `push -u origin <branch>`), Discard (`restore --staged --worktree` and `clean -f` on exactly the
+listed files, every call with `--literal-pathspecs`) and Close (`xt worktree release --pane <id>
+--confirmed-by pi-viewer:<operator>` from the main checkout, then `kill-pane` only after a release that
+removed the tree). Every action is refused while the agent works. A release that refuses after its own
+respawn reads "Agent stopped; worktree kept" with the exact non-forced `git -C <main> worktree remove <tree>`
+to finish by hand; there is no Retry until CORE-2841, and close fails often until then (the agent itself can
+outlive release's 5 s wait). A pane whose worktree is a main checkout is refused. One audit line per action.
+Gate, on a private tmux server only: `scripts/close-gate.sh <own port> [screenshot-dir]`.
+
 ### Move (XTRM-1166)
 
 Agent, window and session rows carry Move submenus (`src/lib/menus.ts`): Move to (a window, a new window in a

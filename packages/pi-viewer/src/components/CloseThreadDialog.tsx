@@ -1,0 +1,398 @@
+// The close dialog (XTRM-1172; design note XTRM-1078 §5.4, shots F7, F8, F10).
+//
+// Loaded lazily from App: this module and Base UI's dialog are their own chunk, fetched when Close thread… is
+// chosen. The frame is the console's DialogFrame anatomy (packages/xtrm-app/src/ui/dialog.tsx: one scrim,
+// rounded-lg bg-raised shadow-float), 32rem wide, with the mockup's two-line header.
+//
+// The dialog reads git state from GET /api/worktree-status, never from release (CORE-2825). The agent's state
+// comes live from the sessions poll, so the actions turn off as soon as the agent starts working (F10).
+import { AlertDialog } from "@base-ui/react/alert-dialog"
+import { Dialog } from "@base-ui/react/dialog"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+
+import { StatusDot, statusWord } from "@/components/StatusDot"
+import { fetchWorktreeStatus, worktreeAction } from "@/lib/api"
+import { copyText } from "@/lib/clipboard"
+import { cn } from "@/lib/utils"
+import { Icon } from "@/shell/icon"
+import type { ViewerAgent } from "@/shared/types"
+import {
+  closeBlocked,
+  defaultCommitMessage,
+  editsBlocked,
+  notPushedText,
+  type ReleaseBlocker,
+  type WorktreeAction,
+  type WorktreeFile,
+  type WorktreeStatus,
+} from "@/shared/worktree"
+
+const BUTTON = "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[0.8125rem] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40"
+const SECONDARY = `${BUTTON} text-ink-muted shadow-[inset_0_0_0_1px_var(--x-border)] enabled:hover:bg-hover enabled:hover:text-ink`
+const PRIMARY = `${BUTTON} bg-github text-github-ink enabled:hover:bg-github-hover`
+const DANGER_GHOST = `${BUTTON} text-danger shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--x-danger)_35%,transparent)] enabled:hover:bg-danger/10`
+const DANGER = `${BUTTON} bg-danger text-white enabled:hover:opacity-90`
+const SECTION = "border-t border-border-muted px-4 py-2"
+const SECTION_TITLE = "mb-1 flex gap-2 text-xs text-ink-faint"
+
+const GLYPH_CLASS: Record<WorktreeFile["glyph"], string> = {
+  M: "text-accent-ink",
+  A: "text-diff-add",
+  "??": "text-diff-add",
+  D: "text-diff-del",
+  R: "text-accent-ink",
+}
+
+function FileRow({ file }: { file: WorktreeFile }) {
+  return (
+    <li className="flex h-6 min-w-0 items-center gap-2.5 text-xs" data-file={file.path}>
+      <span className={cn("w-[1.125rem] shrink-0 font-mono font-semibold", GLYPH_CLASS[file.glyph])}>{file.glyph}</span>
+      <span className="truncate font-mono text-ink" title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}>
+        {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+      </span>
+    </li>
+  )
+}
+
+/** The path on one line, truncated from the left, with the whole path in the tooltip (§5.4). */
+function LeftTruncated({ text }: { text: string }) {
+  return (
+    <span className="min-w-0 overflow-hidden text-left font-mono text-ellipsis whitespace-nowrap [direction:rtl]" title={text} data-close-path="">
+      <bdi>{text}</bdi>
+    </span>
+  )
+}
+
+type Busy = WorktreeAction | null
+
+export function CloseThreadDialog({
+  paneId,
+  agent,
+  onDismiss,
+  onNotice,
+  onChanged,
+}: {
+  paneId: string
+  /** The live agent from the sessions poll; null once its pane is gone. */
+  agent: ViewerAgent | null
+  onDismiss: () => void
+  onNotice: (message: string) => void
+  /** Something changed in tmux or git: the sidebar reloads. */
+  onChanged: () => void
+}) {
+  const [status, setStatus] = useState<WorktreeStatus | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<Busy>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [blockers, setBlockers] = useState<{ detail: string; list: ReleaseBlocker[] } | null>(null)
+  // Release stopped the agent (its respawn) and then refused: the worktree is kept and the pane stays. After
+  // its respawn the pane no longer names the tree, so there is no Retry until CORE-2841; the dialog gives the
+  // exact non-forced command that finishes the removal by hand (lead ruling).
+  const [stopped, setStopped] = useState(false)
+  const [finish, setFinish] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const messageRef = useRef<HTMLTextAreaElement>(null)
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await fetchWorktreeStatus(paneId))
+      setLoadError(null)
+    } catch (caught) {
+      setLoadError(caught instanceof Error ? caught.message : String(caught))
+    }
+  }, [paneId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  // The message field takes focus when Commit and push opens it.
+  const editing = message !== null
+  useEffect(() => {
+    if (editing) messageRef.current?.focus()
+  }, [editing])
+
+  // The live state wins over the state the status read saw.
+  const agentStatus = agent?.status ?? status?.agentStatus ?? "unknown"
+  const live = status ? { ...status, agentStatus } : null
+  const name = agent?.name ?? status?.name ?? paneId
+  const editsOff = editsBlocked(agentStatus)
+  const closeOff = live ? closeBlocked(live) : "reading git state"
+  const nothingToPush = live ? live.files.length === 0 && live.ahead === 0 : true
+  const gone = !agent
+
+  async function run(action: WorktreeAction) {
+    if (!live) return
+    setBusy(action)
+    setError(null)
+    if (action === "close") setBlockers(null)
+    try {
+      const body =
+        action === "commit-push"
+          ? { paneId, action, message: (message ?? "").trim() }
+          : action === "discard"
+            ? { paneId, action, files: live.files.map((file) => file.path) }
+            : { paneId, action }
+      const answer = await worktreeAction(body as Parameters<typeof worktreeAction>[0])
+      if (answer.status_after) setStatus(answer.status_after)
+      if (action === "close") {
+        if (answer.status === "ok") {
+          onNotice(`Closed ${name}: ${answer.summary.replace(/^released: /, "")}`)
+          onChanged()
+          onDismiss()
+          return
+        }
+        // Release's blockers, verbatim (§5.4); the dialog stays open on them.
+        setBlockers({ detail: answer.summary, list: answer.blockers ?? [] })
+        if (answer.status === "stopped") {
+          setStopped(true)
+          setFinish(answer.finish ?? null)
+          onNotice(`${name}: agent stopped; worktree kept`)
+          onChanged()
+        } else {
+          onNotice(`Close refused for ${name}`)
+        }
+        return
+      }
+      if (answer.status !== "ok") {
+        setError(answer.summary)
+        if (!answer.status_after) void load()
+        return
+      }
+      onNotice(`${name}: ${answer.summary}`)
+      if (action === "commit-push") setMessage(null)
+      onChanged()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      void load()
+    } finally {
+      setBusy(null)
+      setConfirmDiscard(false)
+    }
+  }
+
+  function commitAndPush() {
+    if (!live) return
+    // A clean tree that is ahead only pushes; a dirty one opens the message field first (§5.4, F7).
+    if (live.files.length && message === null) {
+      setMessage(defaultCommitMessage({ issue: live.issue, name: live.name }))
+      return
+    }
+    if (live.files.length && !(message ?? "").trim()) return
+    void run("commit-push")
+  }
+
+  const files = live?.files ?? []
+  const spinner = (action: WorktreeAction) => (busy === action ? <Icon name="loader" size="xs" className="animate-spin" /> : null)
+
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && !busy && onDismiss()}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/30 dark:bg-black/50" />
+        <Dialog.Popup
+          data-testid="close-dialog"
+          data-agent-status={agentStatus}
+          style={{ top: "11vh", width: "min(32rem, calc(100vw - 32px))", maxHeight: "80vh" }}
+          className="fixed left-1/2 z-50 flex -translate-x-1/2 flex-col overflow-hidden rounded-lg bg-raised text-sm text-ink shadow-float outline-none"
+        >
+          <div className="shrink-0 px-4 pt-3.5 pb-2.5">
+            <Dialog.Title className="text-sm font-medium text-ink">Close {name}</Dialog.Title>
+            <Dialog.Description className="mt-0.5 flex min-w-0 gap-1.5 text-xs whitespace-nowrap text-ink-faint">
+              {live?.branch ? <span className="shrink-0 font-mono">{live.branch}</span> : null}
+              {live?.branch ? <span aria-hidden>·</span> : null}
+              <LeftTruncated text={live?.worktree ?? agent?.worktree ?? ""} />
+            </Dialog.Description>
+          </div>
+
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto">
+            <div className={cn(SECTION, "flex items-center gap-2")} data-close-agent="">
+              <StatusDot status={agentStatus} decorative />
+              <span className="text-xs">{gone ? "The pane is gone" : `Agent ${statusWord(agentStatus)}`}</span>
+            </div>
+            {editsOff ? (
+              <div role="note" data-close-note="" className="flex items-center gap-2 bg-note/8 px-4 py-2 text-xs text-note">
+                <Icon name="alert" size="micro" className="shrink-0" />
+                {editsOff}
+              </div>
+            ) : null}
+
+            {loadError ? (
+              <div className={cn(SECTION, "text-xs text-danger")} data-close-error="">
+                Could not read git state: {loadError}
+              </div>
+            ) : null}
+
+            <div className={SECTION} data-close-changes="">
+              <div className={SECTION_TITLE}>
+                <span>Changes</span>
+                {live ? <span>{files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "none"}</span> : null}
+              </div>
+              {!live && !loadError ? <div className="text-xs text-ink-faint">Reading git status…</div> : null}
+              {live && !files.length ? <div className="text-xs text-ink-muted">The worktree is clean.</div> : null}
+              {files.length ? <ul className="max-h-48 overflow-y-auto">{files.map((file) => <FileRow key={file.path} file={file} />)}</ul> : null}
+              {message !== null && files.length ? (
+                <label className="mt-2.5 block">
+                  <span className="text-xs font-medium text-ink-muted">Commit message</span>
+                  <textarea
+                    ref={messageRef}
+                    data-close-message=""
+                    rows={1}
+                    value={message}
+                    disabled={Boolean(busy) || Boolean(editsOff)}
+                    onChange={(event) => setMessage(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault()
+                        commitAndPush()
+                      }
+                    }}
+                    className="mt-1.5 block w-full resize-none rounded-md bg-control px-2.5 py-1.5 text-[0.8125rem] text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                </label>
+              ) : null}
+            </div>
+
+            <div className={SECTION} data-close-pushed="">
+              <div className={SECTION_TITLE}>Not pushed</div>
+              <div className="text-xs text-ink-muted">{live ? notPushedText(live) : "…"}</div>
+            </div>
+
+            {blockers ? (
+              <div className={SECTION} data-close-blockers="" data-close-stopped={stopped ? "" : undefined}>
+                <div className={cn(SECTION_TITLE, "text-danger")}>{stopped ? "Agent stopped; worktree kept" : "Release refused"}</div>
+                <div className="font-mono text-xs break-words text-ink">{blockers.detail}</div>
+                {stopped && finish ? (
+                  <div className="mt-2" data-close-finish="">
+                    <div className="text-xs text-ink-muted">When nothing holds the worktree any more, this removes it (never forced):</div>
+                    <div className="mt-1 flex items-start gap-2 rounded-md bg-control px-2.5 py-1.5">
+                      <code className="min-w-0 flex-1 font-mono text-xs break-all text-ink" data-close-finish-command="">
+                        {finish}
+                      </code>
+                      <button type="button" className="shrink-0 text-ink-muted hover:text-ink" aria-label="Copy the command" onClick={() => void copyText(finish, onNotice)}>
+                        <Icon name="copy" size="xs" />
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {blockers.list.length ? (
+                  <ul className="mt-1 space-y-0.5">
+                    {blockers.list.map((blocker, index) => (
+                      <li key={index} className="font-mono text-xs break-words text-ink-muted" data-blocker={blocker.kind}>
+                        {blocker.kind}: {blocker.detail}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+
+            {error ? (
+              <div className={cn(SECTION, "font-mono text-xs break-words text-danger")} role="alert" data-close-error="">
+                {error}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-muted px-4 py-3">
+            <button
+              type="button"
+              data-close-discard=""
+              className={DANGER_GHOST}
+              disabled={Boolean(busy) || Boolean(editsOff) || gone || stopped || !files.length}
+              onClick={() => setConfirmDiscard(true)}
+            >
+              {spinner("discard")}
+              Discard changes…
+            </button>
+            <span className="flex-1" />
+            <button type="button" data-close-commit="" className={SECONDARY} disabled={Boolean(busy) || Boolean(editsOff) || gone || stopped || nothingToPush} onClick={commitAndPush}>
+              {spinner("commit-push")}
+              Commit and push
+            </button>
+            <button
+              type="button"
+              data-close-confirm=""
+              className={PRIMARY}
+              disabled={stopped ? false : Boolean(busy) || Boolean(closeOff) || gone}
+              title={closeOff ? `Close thread · ${closeOff}` : undefined}
+              onClick={() => (stopped ? onDismiss() : void run("close"))}
+            >
+              {spinner("close")}
+              {stopped ? "Done" : "Close thread"}
+            </button>
+          </div>
+          {closeOff && live && !stopped ? (
+            <div data-close-reason="" className="-mt-1.5 px-4 pb-3 text-right text-xs text-ink-faint">
+              Close thread · {closeOff}
+            </div>
+          ) : null}
+        </Dialog.Popup>
+      </Dialog.Portal>
+
+      <DiscardConfirm
+        open={confirmDiscard}
+        name={name}
+        files={files}
+        busy={busy === "discard"}
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => void run("discard")}
+      />
+    </Dialog.Root>
+  )
+}
+
+/** The second confirmation (§5.4, F8): every file listed, one explicit button, no type-to-confirm. */
+function DiscardConfirm({
+  open,
+  name,
+  files,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean
+  name: string
+  files: WorktreeFile[]
+  busy: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}): ReactNode {
+  const n = files.length
+  const untracked = files.some((file) => !file.tracked)
+  return (
+    <AlertDialog.Root open={open} onOpenChange={(next) => !next && !busy && onCancel()}>
+      <AlertDialog.Portal>
+        <AlertDialog.Backdrop className="fixed inset-0 z-[60] bg-black/30 dark:bg-black/50" />
+        <AlertDialog.Popup
+          data-testid="discard-confirm"
+          style={{ top: "18vh", width: "min(27.5rem, calc(100vw - 32px))", maxHeight: "70vh" }}
+          className="fixed left-1/2 z-[61] flex -translate-x-1/2 flex-col overflow-hidden rounded-lg bg-raised text-sm text-ink shadow-float outline-none"
+        >
+          <div className="shrink-0 px-4 pt-3.5 pb-2.5">
+            <AlertDialog.Title className="text-sm font-medium">
+              Discard {n} change{n === 1 ? "" : "s"} in {name}?
+            </AlertDialog.Title>
+            <AlertDialog.Description className="mt-1 text-xs text-ink-muted">
+              These files go back to the last commit{untracked ? "; untracked ones are deleted" : ""}. This cannot be undone. Commits are kept.
+            </AlertDialog.Description>
+          </div>
+          <ul className="thin-scrollbar min-h-0 flex-1 overflow-y-auto border-t border-border-muted px-4 py-2" data-discard-files="">
+            {files.map((file) => (
+              <FileRow key={file.path} file={file} />
+            ))}
+          </ul>
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border-muted px-4 py-3">
+            <AlertDialog.Close className={SECONDARY} disabled={busy}>
+              Cancel
+            </AlertDialog.Close>
+            <button type="button" data-discard-confirm="" className={DANGER} disabled={busy} onClick={onConfirm}>
+              {busy ? <Icon name="loader" size="xs" className="animate-spin" /> : null}
+              Discard {n} file{n === 1 ? "" : "s"}
+            </button>
+          </div>
+        </AlertDialog.Popup>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  )
+}

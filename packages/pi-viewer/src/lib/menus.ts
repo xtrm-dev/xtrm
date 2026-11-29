@@ -5,8 +5,10 @@
 // enabled New session on the Sessions header; P2b (XTRM-1165, after CORE-2826) enables New window, Add pane
 // and Add pane beside. Each create item opens the draft prefilled with its placement (§5.1). P4 (XTRM-1166)
 // adds the Move submenus on agent, window and session rows (§5.2, §5.5); each item carries the exact
-// /api/move body. Close arrives in P3.
+// /api/move body. P3 (XTRM-1172) adds Close thread… on agent rows (§5.2, §5.4): a danger item, last, after a
+// separator; it opens the close dialog.
 import type { IconName } from "@/shell/icon"
+import type { AgentStatus } from "../shared/types.ts"
 import type { LaunchPlacement } from "../shared/launch.ts"
 import type { MoveRequest } from "../shared/move.ts"
 
@@ -25,6 +27,8 @@ export type MenuAction =
   | { kind: "none" }
   /** A move (§5.5): the /api/move body, and the destination in words for the Undo toast. */
   | { kind: "move"; request: MoveRequest; to: string }
+  /** Close thread… (§5.4): opens the close dialog for this pane. */
+  | { kind: "close"; paneId: string }
 
 export interface MenuItem {
   type: "item"
@@ -34,6 +38,8 @@ export interface MenuItem {
   /** Right-aligned quiet text: a value, a shortcut, or why the item is disabled. */
   detail?: string
   disabled?: boolean
+  /** A destructive item: danger ink, always last after a separator (§5.2). */
+  danger?: boolean
   action: MenuAction
 }
 
@@ -74,6 +80,8 @@ export type MenuTarget =
       cwd: string
       worktree: string | null
       branch: string | null
+      /** The agent's state: Close thread… is off while it works (§5.2). */
+      status?: AgentStatus
     }
 
 const sep = { type: "separator" } as const
@@ -173,7 +181,18 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
       if (target.branch) items.push(copy("copy-branch", "Branch", target.branch))
       const entries: MenuEntry[] = [create("add-pane-beside", "Add pane beside", "split", { kind: "pane", session: target.session, window: target.windowIndex })]
       if (target.windowId) entries.push(movePaneTo(target.paneId, target.session, target.windowId, target.alone ?? false, target.places ?? []))
-      return [...entries, sep, { type: "submenu", id: "copy", label: "Copy", icon: "copy", items }]
+      // Close thread… (§5.2, §5.4): danger, last, after a separator; a disabled item keeps its reason.
+      const reason = !target.worktree ? "no worktree" : target.status === "working" ? "agent is working" : undefined
+      const close: MenuItem = {
+        type: "item",
+        id: "close-thread",
+        label: "Close thread…",
+        icon: "trash",
+        danger: true,
+        ...(reason ? { disabled: true, detail: reason } : {}),
+        action: { kind: "close", paneId: target.paneId },
+      }
+      return [...entries, sep, { type: "submenu", id: "copy", label: "Copy", icon: "copy", items }, sep, close]
     }
   }
 }
