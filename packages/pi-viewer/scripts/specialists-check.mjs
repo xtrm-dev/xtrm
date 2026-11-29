@@ -11,8 +11,10 @@
 // - the connector's vertical rides the dispatcher's text column and its 4 px arm keeps 4 px clear of
 //   the child's name (R7), with a 4 px rounded corner (R6);
 // - the child's dot sits in the pane's own dot column;
-// - keyboard: ArrowRight/ArrowDown reach a child, Enter opens it read-only, Back returns;
+// - keyboard: ArrowUp/ArrowDown reach a child, Enter opens it, Back returns;
 // - aria: a child is one level below its dispatcher, named with the runtime's words;
+// - actions (XTRM-1062 §9.1): a blocked child answers, a live child stops, and each posts the verb the
+//   host expects with the id the row carried;
 // - nothing overflows the page.
 //
 //   node scripts/specialists-check.mjs [screenshot-dir]
@@ -35,6 +37,8 @@ const children = [
     lastActivityAt: NOW - 30_000,
     askedAt: NOW - 25_000,
     askKind: "question",
+    askBody: "Which base should the review target: origin/main or the merged stack?",
+    askMessageId: "msg:612982c6-5b7",
     sessionFile: null,
     sessionId: "01a22704-31c1-7060-8b3e-33fe80d8405a",
     worktree: "/home/u/dev/core/.xtrm/worktrees/core-sp-executor-core-2829",
@@ -228,9 +232,15 @@ async function open(width, height, theme) {
   const errors = []
   page.on("console", (message) => message.type() === "error" && errors.push(message.text().slice(0, 200)))
   page.on("pageerror", (error) => errors.push(String(error)))
+  const actions = []
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
+    if (url.pathname === "/api/activation/action" && route.request().method() === "POST") {
+      const posted = JSON.parse(route.request().postData() ?? "{}")
+      actions.push(posted)
+      return json({ ok: true, action: posted.action, activationId: posted.activationId, data: {}, at: NOW })
+    }
     if (url.pathname === "/api/sessions") return json({ sessions: [{ name: SESSION, agents, capturedAt: NOW }], capturedAt: NOW })
     if (url.pathname === "/api/activation") {
       const id = url.searchParams.get("id")
@@ -261,7 +271,7 @@ async function open(width, height, theme) {
   }
   await page.waitForSelector('[data-key="p:%31"]', { timeout: 30_000 })
   await page.waitForTimeout(300)
-  return { context, page, errors }
+  return { context, page, errors, actions }
 }
 
 for (const [width, height] of [
@@ -387,7 +397,28 @@ for (const [width, height] of [
       await page.waitForTimeout(300)
     }
     const head = await page.getByTestId("activation-head").innerText()
-    check(`${tag} Enter opens the activation read-only`, head === "pr-reviewer:act:b6f7e7e6-a29", head)
+    check(`${tag} Enter opens the activation`, head === "pr-reviewer:act:b6f7e7e6-a29", head)
+    // Actions (§9.1): the blocked child answers, and the row's own id travels with the verb.
+    check(`${tag} the blocked activation shows its actions`, (await page.getByTestId("activation-actions").count()) === 1)
+    const ask = await page.getByTestId("activation-ask").innerText().catch(() => "")
+    check(`${tag} the ask is shown before it is answered`, ask.startsWith("Which base"), ask.slice(0, 40))
+    const send = page.getByTestId("activation-send")
+    check(`${tag} Send waits for an answer`, await send.isDisabled())
+    await page.getByTestId("activation-answer").fill("origin/main")
+    check(`${tag} Send enables once answered`, await send.isEnabled())
+    await tap(page, send, `${tag} send answer`)
+    await page.waitForTimeout(250)
+    const reply = actions.at(-1)
+    check(
+      `${tag} reply carries the verb, the ask and the text`,
+      reply?.action === "reply" && reply?.messageId === "msg:612982c6-5b7" && reply?.body === "origin/main",
+      JSON.stringify(reply),
+    )
+    page.once("dialog", (dialog) => void dialog.accept())
+    await tap(page, page.getByTestId("activation-stop"), `${tag} stop`)
+    await page.waitForTimeout(250)
+    const stop = actions.at(-1)
+    check(`${tag} Stop posts the stop verb for this activation`, stop?.action === "stop" && stop?.activationId === children[0].id, JSON.stringify(stop))
     if (shots) await page.screenshot({ path: `${shots}/specialists-${tag}.png`, fullPage: false })
     const back = page.getByRole("button", { name: /Back/ })
     await back.evaluate((element) => element.click())

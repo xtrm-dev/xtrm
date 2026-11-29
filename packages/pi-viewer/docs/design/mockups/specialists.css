@@ -190,3 +190,13 @@ svg { display: block; }
 .geo .rules code { font-family: "Geist Mono", ui-monospace, monospace; color: var(--x-ink); }
 .guide { position: absolute; top: 0; bottom: 26px; width: 1px; background: var(--x-note); opacity: 0.45; }
 .callout { position: absolute; font-size: 0.5625rem; color: var(--x-note); white-space: nowrap; }
+
+/* The action bar (XTRM-1062 §5.6, §9.1): one row, only what the state allows. */
+.acts { display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--x-border-muted); padding-bottom: 12px; margin-bottom: 14px; }
+.acts .ask { font-size: 0.78rem; color: var(--x-ink); }
+.acts .row { display: flex; align-items: flex-end; gap: 6px; }
+.acts .row.end { align-items: center; }
+.acts .box { flex: 1; min-width: 0; border: 1px solid var(--x-border); border-radius: 6px; background: var(--x-raised); color: var(--x-ink-muted); padding: 5px 8px; font-size: 0.75rem; }
+.acts .btn { flex: none; border: 1px solid var(--x-border); border-radius: 6px; padding: 5px 9px; font-size: 0.75rem; color: var(--x-ink); background: transparent; }
+.acts .btn.primary { border-color: var(--x-accent); color: var(--x-accent-ink); }
+.acts .btn.muted { color: var(--x-ink-muted); margin-left: auto; }

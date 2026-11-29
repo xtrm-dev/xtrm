@@ -31,9 +31,9 @@ session transcripts only.
 3. **Every native state has an existing dot.** Table in §4.3, specialists source for the state and
    `src/lib/status-dot.ts` for the dot. `settled` maps to the viewer's `waiting`, which draws
    nothing — the same as a finished agent row.
-4. **Visibility is the runtime's lifetime, not a time window** (operator R3): an activation stays
-   under its dispatcher until it is stopped/disposed. A stopped activation has left the runtime's
-   registry, so its row goes away with it.
+4. **Visibility is live and blocked only** (operator R9, superseding R3): a row exists while the
+   activation is unfinished or waits for an answer. A settled activation keeps no row, and a stopped
+   one has left the runtime's registry, so neither is drawn.
 5. **There is no orphan group** (operator R4): a native dispatch always has a dispatcher, because
    the activation host runs inside the dispatcher's own Pi extension or Claude plugin. The
    dispatcher-less case was the deprecated `sp run` CLI path, out of scope (§9).
@@ -43,8 +43,9 @@ session transcripts only.
    the pane process's start time and cwd, verified on live data (§3.7).
 7. **The join is cheap on the 10 s poll** if it is incremental: 0.005 ms per poll over the newest
    entries, versus 8.84 ms for a full rescan of the cached events (§6).
-8. **Nothing here writes, controls or reasons about provenance.** Read-only; no `sp ps`, no
-   Substrate, no `observability.db`, no reply/steer/stop (§9).
+8. **The row is a control surface, through the runtime's own channel** (operator, 2026-11-30): the
+   activation view answers an ask, stops, retries and resumes, by calling the host's unix control
+   socket (§9.1). No `sp ps`, no Substrate, no `observability.db`; the 10 s poll stays a pure read.
 
 ## 2. What the live data holds
 
@@ -446,10 +447,21 @@ count circle on the row above is the number of children. The mockup shows the de
 
 ### 5.6 Selecting a child, `T4`
 
-A child row selects; the main pane replays the activation's transcript read-only, with a banner
-saying so. The header is the surface for the runtime's wording: marker, `specialist:shortId`,
-verb, work, metrics, then the dispatcher, the activation id, the child session id and the worktree
-read from the transcripts. No reply, steer or stop control (§9).
+A child row selects; the main pane replays the activation's transcript. The header is the surface
+for the runtime's wording: marker, `specialist:shortId`, verb, work, metrics, then the dispatcher,
+the activation id, the child session id and the worktree read from the transcripts.
+
+Below the header sits the action bar (§9.1), one row, only the controls the state allows:
+
+| state | controls |
+|---|---|
+| `needs_reply` / `escalated` | the ask's text, a textarea, **Send** (disabled until non-empty) |
+| `starting` / `running` / `stopping` | **Stop**, after a confirm that names the activation and says the session is disposed |
+| `failed` | **Retry** |
+| `settled` / `stopped` / `waiting` | a prompt field and **Resume** |
+
+A refusal keeps the host's own words ("activation is not running", "no pending ask") in a line under
+the buttons; the view re-reads the activation after every action rather than predicting the result.
 
 ### 5.7 Mobile, `M1`, `M2`
 
@@ -469,6 +481,7 @@ Measured on this host against the live viewer (read-only `GET /api/sessions`) an
 | incremental filter over the newest entries | 0.005 ms per poll (0.11 ms per 20 reps) | the shape Phase 2 must use |
 | activation-transcript discovery | 3.6–4.2 ms cold (511 dirs, 168 `-sp-`, 192 stats), ~0 warm | cache with a 60 s revalidate |
 | cold parse of the activation transcripts in the measured set | 51 files / 31.4 MB / 135 ms (≈2.6 ms median each) | paid once per file; settled files never change again |
+| host status read (one socket connect per pane with rows) | 0.3–0.9 ms, 300 ms deadline, 3 s cache, one in-flight call per pane | §9.1; an unreachable host leaves the transcript reading untouched |
 
 So the join adds **microseconds per poll** plus a one-off parse per new activation file, and the
 visibility rule of §3.8 does not add cost: the set is bounded by the dispatcher's own dispatch
@@ -507,9 +520,9 @@ calls (21 today), and every settled file is stat-only afterwards.
    dispatcher), and `localStorage` `{ closed, open }` — an explicit open is remembered as well as a
    close, because the default is phase-derived and would otherwise reopen a nest the operator
    closed.
-7. `src/components/ActivationView.tsx` (new) with `src/lib/api.ts#fetchActivation`: the read-only
-   thread of one activation, polling every 5 s while it is live, with no reply, steer, stop or
-   resume control (§3.5, §9).
+7. `src/components/ActivationView.tsx` (new) with `src/lib/api.ts#fetchActivation`: the thread of one
+   activation, polling every 5 s while it is live, with the action bar of §5.6 (reply, stop, retry,
+   resume) calling `activationAction`.
 8. Geometry: `.sp-row::before` draws the 4 px arm with the 4 px corner on the dispatcher's text
    column (`left: var(--row-indent)`); `.sp-row:not(.sp-last)::after` continues the hairline at
    `top: 12px`.
@@ -518,7 +531,15 @@ calls (21 today), and every settled file is stat-only afterwards.
    resume-lifts-stop, blocked) and `test/specialist-nest.test.ts` (levels, default, explicit close,
    ordering, promoted pane at level 3), and the two live defects found in the preview: the Claude
    `specialist_stop_activation` name (Pi and Claude transports) and the host-process rule of §3.9.
-10. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 538
+10. `server/specialists-control.ts` (new): host discovery, the `status` client (3 s cache, one
+    in-flight call per pane, 300 ms deadline), `overlayRows` and `finalizeHostStatus`, and
+    `actionForPid`. Wired into `server/discover.ts#discoverAsync` after the transcript projection.
+11. `POST /api/activation/action` in `server/api.ts`: the write guard, shape validation, the
+    404/409 guards of §9.1, and the host's refusal codes mapped onto HTTP.
+12. Tests — 8 new in `test/specialist-control.test.ts` (channel round trip, timeout, liveness by PID
+    and start tick, the overlay's precedence and ask attachment, the re-applied visibility rule, an
+    unreachable host leaving the projection untouched, action routing and refusal codes).
+13. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 548
     pass; `scripts/specialists-check.mjs` 100/100 checks at 1440 and 390 in both themes
     (128 checks = 32 per viewport/theme: disclosure, folded by default, the count circle's line and size, chevron position, three 24 px rows,
     aria level and label, name at +8 px, connector on the dispatcher's text column, arm gap ≥ 4 px,
@@ -577,37 +598,62 @@ calls (21 today), and every settled file is stat-only afterwards.
   dispatcher column, and the operator ruled the transcripts are the source.
 - **Non-goal:** `sp ps` on the poll path (6.2–10.8 s, no dispatcher field) and any Substrate
   provenance read (~1.0–1.5 s per call, remote).
-- **Non-goal:** any control — reply, steer, stop, dispatch. The surface is read-only, as the
-  sibling graph note (XTRM-1181) concluded for its own nodes.
+- **Non-goal:** dispatch (starting a new activation) and steer (redirect a running one). The action
+  bar covers the four verbs the host serves for an existing activation: reply, stop, retry, resume.
+- **Non-goal:** any control on the 10 s poll. The poll reads; actions are explicit requests.
 - **Known limitation, not introduced here:** `resolveSessionFile` picks the newest file in a cwd
   directory, so two panes sharing a cwd can resolve to the same transcript. The attribution rule of
   §3.7 refuses to nest across a shared cwd for the same reason.
 - **Follow-up:** XTRM-1183 (specialists in the agent graph) reuses the join of §3.1–§3.2; the dot
   mapping of §4.3 is the same table for any specialist surface.
 
-### 9.1 Managing a specialist's lifecycle (open, needs a runtime channel)
+### 9.1 Managing a specialist's lifecycle, as built (operator, 2026-11-30)
 
 The transcript join reads what the host wrote. It cannot act, and it cannot prove what the host did
 not write: a stop issued from the CLI or from the extension's own UI leaves no entry, so the row
-survives until the transcript happens to record one. Any real lifecycle control — stop, resume,
-reply, retry — needs a channel into the runtime, not a better parser.
+survived until the transcript happened to record one (the `%31` case of §3.9). Lifecycle control
+needs a channel into the runtime, not a better parser. The operator approved building it —
+*"yes please, we want it: build it, document it in specialists help surface and docs, then wire it
+here for us"* — and it now exists in both repositories.
 
-Three shapes, and why only the second is worth doing:
+**The channel (verified, `~/dev/specialists` PR #592).** Every native activation host serves one
+unix socket per process: `$XDG_STATE_HOME/specialists/control/<pid>.sock` (directory `0700`, socket
+`0600`, `$SPECIALISTS_CONTROL_DIR` overrides the directory), with a `<pid>.json` record carrying the
+process start tick, so a reused PID cannot hand a client a stranger's socket. One request per
+connection, newline-delimited JSON, `v: 1`; verbs `ping`, `status`, `stop`, `resume`, `retry`,
+`reply`; refusals carry `not_found`, `invalid_state`, `bad_request`, `unsupported_version`. `status`
+answers from the live registry, so it is authoritative rather than reconstructed. Reads answer while
+one mutation runs; mutations are serialized per host. The server is `unref`'d and unlinks its socket
+on close or process exit. `sp control status|stop|resume|retry|reply` is the operator surface, and
+the host is reachable from both frontends because the channel is started by the Pi extension, the
+MCP v2 server and `src/server.ts` after construction — never by the constructor, so tests write
+nothing into the home directory; `SPECIALISTS_CONTROL=0` disables it.
 
-1. **The runtime CLI as a subprocess** (`sp stop <activation>`), one call per operator action. It
-   keeps the viewer read-only in spirit but pays 6–10 s per call (measured for `sp ps --json`), needs
-   the CLI's own view of which host owns the activation, and gives no state stream back — the row
-   would have to be re-derived from transcripts afterwards, which is the weakness being fixed.
-2. **A control channel in the native host** (`~/dev/specialists`): a unix socket per host process
-   with four verbs (`stop`, `resume`, `reply`, `status`), the same shape `xt` gives tmux workers.
-   The viewer would call it on an explicit action only, never on the 10 s poll, and the runtime would
-   answer authoritative state — which also closes the read gaps this note documents: a settled
-   activation that was resumed, an ask body, a result the transcript truncated. This is a
-   specialists-side change, so it needs its own issue; the viewer's `GET /api/activation` stays the
-   read path either way.
-3. **Ask the dispatcher agent** to stop it (a wake message). Rejected: it turns a deterministic
-   operator action into a model turn with no ordering guarantee.
+**Why a socket and not the CLI as a subprocess** (rejected): `sp stop <activation>` costs 6–10 s per
+call (measured for `sp ps --json`), needs the CLI's own view of which host owns the activation, and
+gives no state back, so the row would still be re-derived from transcripts. Asking the dispatcher
+agent to stop it (rejected) turns a deterministic operator action into a model turn with no ordering
+guarantee.
 
-Until shape 2 exists, this surface stays read-only, which is what the operator approved: the tree
-shows what the runtime is doing, and stopping stays where it already works — the dispatcher's own
-tools.
+**The read overlay (verified in this tree).** `server/specialists-control.ts` asks the host that owns
+a pane's process (`piPid ?? panePid`, the same rule as §3.9) for `status` once per 3 s, one in-flight
+call per pane, 300 ms deadline. Where the host answers:
+
+- the host's `state`, `last_activity_at`, turns, spend, model, thinking level, session id and
+  worktree replace the transcript's reading;
+- an open ask is attached from the host (`asked_at`, `kind`, `body`, `message_id`) — the transcript
+  cannot see an ask the host raised after the last write, and cannot see one that was answered;
+- an activation the host no longer lists is dropped: the host disposed of it, which is exactly the
+  stop the transcript never records.
+
+Where the host does not answer — no socket, a timeout, a refusal — the transcript projection stands
+unchanged. A broken channel must never delete a live nest from the screen, so absence is evidence
+only when the host answered. The visibility rule of §3.8 runs again after the overlay, because the
+overlay can turn a transcript-live row into a settled one.
+
+**The action path (verified in this tree).** `POST /api/activation/action` takes
+`{ paneId, activationId, action, … }`, requires the write guard every mutating route uses, validates
+the pane and the id's shape, refuses an activation the discovery does not attribute to that pane
+(404) or a pane with no host (409), then forwards the verb and maps the host's refusal codes onto
+HTTP (404 `not_found`, 409 `invalid_state`, 502 transport). The viewer never speaks to a host it
+cannot address, and the UI never predicts an outcome: it re-reads the activation after the action.

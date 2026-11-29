@@ -20,6 +20,7 @@ import { discoverAsync, type Discovery } from "./discover.ts"
 import { applyIntercomResults, intercomPairKey } from "./intercom.ts"
 import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
 import { activationEvents, activationOf } from "./specialists.ts"
+import { actionForPid, hostPidOf } from "./specialists-control.ts"
 import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
@@ -716,6 +717,52 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       throw new ApiError(502, `tmux stop failed: ${message}`)
     }
     await sendJson(req, res, 200, { ok: true, paneId: plan.paneId, at: Date.now() })
+    return true
+  }
+
+  // An operator action on a specialist activation (XTRM-1062 §9.1). The viewer never speaks to a
+  // host it cannot address: the pane must hold an activation host, and the request body is
+  // validated before anything reaches the socket. A refusal from the host keeps its own code
+  // (404 not_found, 409 invalid_state) so the UI can say what happened rather than "failed".
+  if (url.pathname === "/api/activation/action" && method === "POST") {
+    requireWrite(req)
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      throw new ApiError(400, "invalid JSON body")
+    }
+    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body")
+    const record = body as Record<string, unknown>
+    const action = record.action
+    if (action !== "stop" && action !== "resume" && action !== "retry" && action !== "reply") {
+      throw new ApiError(400, "action must be stop, resume, retry or reply")
+    }
+    const paneId = typeof record.paneId === "string" ? record.paneId : ""
+    const activationId = typeof record.activationId === "string" ? record.activationId : ""
+    if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "paneId must look like %12")
+    if (!/^act:[0-9a-f-]{4,64}$/i.test(activationId)) throw new ApiError(400, "activationId must look like act:…")
+    const agent = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((entry) => entry.paneId === paneId)
+    if (!agent || !agent.specialists?.some((row) => row.id === activationId)) {
+      throw new ApiError(404, `no activation ${activationId} on ${paneId}`)
+    }
+    const pid = hostPidOf(agent)
+    if (pid === null) throw new ApiError(409, `${paneId} has no activation host`)
+    const response = await actionForPid(pid, {
+      action,
+      activationId,
+      reason: typeof record.reason === "string" ? record.reason.slice(0, 2_000) : undefined,
+      prompt: typeof record.prompt === "string" ? record.prompt.slice(0, 200_000) : undefined,
+      modelOverride: typeof record.modelOverride === "string" ? record.modelOverride.slice(0, 200) : undefined,
+      messageId: typeof record.messageId === "string" ? record.messageId : undefined,
+      body: typeof record.body === "string" ? record.body.slice(0, 200_000) : undefined,
+    })
+    if (!response.ok) {
+      const code = response.error?.code ?? "internal"
+      const status = code === "not_found" ? 404 : code === "invalid_state" ? 409 : code === "internal" ? 502 : 400
+      throw new ApiError(status, response.error?.message ?? "activation action refused")
+    }
+    await sendJson(req, res, 200, { ok: true, action, activationId, data: response.data ?? null, at: Date.now() })
     return true
   }
 

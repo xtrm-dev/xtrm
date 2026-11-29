@@ -48,6 +48,10 @@ export interface SpecialistActivation {
   /** Set while the activation waits for an answer (needs_reply or escalated). */
   askedAt: number | null
   askKind: AskKind | null
+  /** The ask's text, when the host supplied it (the transcript only has it once answered). */
+  askBody?: string | null
+  /** The ask's `message_id`, needed to answer it; only the host knows it while the ask is open. */
+  askMessageId?: string | null
   sessionFile: string | null
   sessionId: string | null
   worktree: string | null

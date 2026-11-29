@@ -44,6 +44,27 @@ export function fetchActivation(paneId: string, activationId: string): Promise<A
   return request<ActivationPayload>(`/api/activation?p=${encodeURIComponent(paneId)}&id=${encodeURIComponent(activationId)}`)
 }
 
+export type ActivationAction = "stop" | "resume" | "retry" | "reply"
+
+/**
+ * One operator action against the activation's host (XTRM-1062 §9.1).
+ *
+ * The route answers 404 when the activation is not on the pane, 409 when the host refuses the
+ * transition ("not running", "no pending ask") and 502 when the host is unreachable; `RequestError`
+ * carries that status so the view can word the refusal honestly.
+ */
+export function activationAction(
+  paneId: string,
+  activationId: string,
+  action: ActivationAction,
+  extra: { reason?: string; prompt?: string; modelOverride?: string; messageId?: string; body?: string } = {},
+): Promise<{ ok: true; action: ActivationAction; activationId: string; data: unknown }> {
+  return request(`/api/activation/action`, {
+    method: "POST",
+    body: JSON.stringify({ paneId, activationId, action, ...extra }),
+  })
+}
+
 export function fetchMeta(session: string): Promise<ThreadMeta> {
   return request<ThreadMeta>(`/api/thread?session=${encodeURIComponent(session)}&meta=1`)
 }

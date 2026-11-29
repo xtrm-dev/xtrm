@@ -20,6 +20,7 @@ import {
 } from "./claude.ts"
 import { repoNameOf } from "./repo.ts"
 import { refreshSpecialists } from "./specialists.ts"
+import { applyHostStatus, finalizeHostStatus } from "./specialists-control.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
 import { prunePaneReads, withPaneAttention } from "./attention.ts"
 import { lastWriteAt, parseSessionFile, readSessionName, sessionIdFromFile, statusOf, type AgentState } from "./session.ts"
@@ -572,7 +573,16 @@ export async function discoverAsync(): Promise<Discovery> {
   const [tmux, ps] = await Promise.all([runAsync("tmux", TMUX_ARGS), runAsync("ps", PS_ARGS)])
   const { panes, error } = parseTmuxPanes(tmux)
   if (error) return { sessions: [], error }
-  return build(panes, parseProcessTable(ps))
+  const found = build(panes, parseProcessTable(ps))
+  // The host's own answer beats the transcript reconstruction (docs/design/specialists.md §9.1).
+  // A pane whose host stays silent keeps the transcript projection untouched.
+  await applyHostStatus(found.sessions)
+  for (const session of found.sessions) {
+    for (const agent of session.agents) {
+      if (agent.specialists) agent.specialists = finalizeHostStatus(agent.specialists)
+    }
+  }
+  return found
 }
 
 export function findAgent(session: string, paneId: string): ViewerAgent | null {

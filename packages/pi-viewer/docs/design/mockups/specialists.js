@@ -152,7 +152,7 @@ const mainThread = (title) => `<div class="main">
   </div></div>
 </div>`
 
-// T4: the selected activation, read-only, with the canonical strings in its header.
+// T4: the selected activation, its canonical header, and the actions its state allows.
 const activationThread = () => `<div class="main">
   <div class="top"><span class="ib">${i("sidebar")}</span><span class="t ink">pr-reviewer:cc9ad0a6</span><div class="r">${i("network", 16)}</div></div>
   <div class="thread"><div class="lane">
@@ -166,7 +166,11 @@ const activationThread = () => `<div class="main">
         <div><span class="k">transcript</span><span class="v">~/.pi/agent/sessions/--home-dawid-dev-core-…--/2026-11-29T11-15-16-033Z_01a22704-….jsonl</span></div>
       </div>
     </div>
-    <div class="banner">read-only · the activation session is the specialists host's; this view replays its transcript</div>
+    <div class="acts">
+      <div class="ask">Which base should the review target: origin/main or the merged stack?</div>
+      <div class="row"><span class="box">origin/main — review the merged stack too</span><span class="btn primary">Send</span></div>
+      <div class="row end"><span class="faint">reply · stop — the host's own verbs, over its unix socket</span><span class="btn muted">Stop</span></div>
+    </div>
     <div class="ev"><div class="k">contract</div><div class="p">PROBLEM: the two commits on PR #526 need an independent review…</div></div>
     <div class="ev"><div class="k">tool call · bash</div><div class="tool">npm run typecheck --workspace packages/pi-viewer</div></div>
     <div class="ev"><div class="k">assistant</div><div class="p">Verdict: approve with nits. Four findings, one major.</div></div>
@@ -231,7 +235,7 @@ const FRAMES = [
     d: () => `<div class="frame desktop tall">${sidebar({ expanded: ["%31"], many: true })}${mainThread("corefix")}</div>`,
   },
   {
-    id: "T4", t: "Selecting a child: the activation, read-only", why: "A child row selects; the main pane replays the activation's own Pi session transcript. Here the runtime's own wording lives: marker, identity, verb, work and metrics in the header, plus the dispatcher, activation id, session id and worktree read from the transcripts.",
+    id: "T4", t: "Selecting a child: the activation, and what its state allows", why: "A child row selects; the main pane replays the activation's own Pi session transcript. Here the runtime's own wording lives: marker, identity, verb, work and metrics in the header, plus the dispatcher, activation id, session id and worktree read from the transcripts. Because it is blocked, the ask and a reply box sit above the transcript, with Stop beside them — a running activation shows Stop, a failed one Retry, a settled one Resume with a prompt. Every action goes to the host's unix socket and the view re-reads the activation afterwards.",
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], sel: "cc9ad0a6" })}${activationThread()}</div>`,
   },
   {
@@ -247,7 +251,7 @@ const MFRAMES = [
     d: () => `<div class="frame mobile">${mtop("Sessions")}<div class="side" style="flex:1">${sidebar({ expanded: [] }).replace(/^<div class="side">|<\/div>$/g, "")}</div></div>`,
   },
   {
-    id: "M2", t: "Phone: a selected activation", why: "Tap a child: the transcript replaces the tree, the header keeps the canonical strings. Back returns to the tree with the child selected.",
+    id: "M2", t: "Phone: a selected activation, with its actions", why: "Tap a child: the transcript replaces the tree, the header keeps the canonical strings, and the action bar of that state sits under it — the ask, the reply box, Send and Stop. Back returns to the tree with the child selected.",
     d: () => `<div class="frame mobile">${mtop("pr-reviewer:cc9ad0a6")}${activationThread().replace('class="main"', 'class="main" style="flex:1"')}</div>`,
   },
 ]
