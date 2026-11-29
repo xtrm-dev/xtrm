@@ -1,8 +1,10 @@
 # Specialists in the sidebar: a dispatcher holds its activations
 
-Status: **review pass 2, awaiting the operator.** Contract XTRM-1062 (epic XTRM-1078).
-Supersedes the review-pass-1 note (commit `cc3a811b`); five operator rulings of 2026-11-29
-change the row, the visibility rule, the groups and the rotation rule (§8).
+Status: **review pass 3, awaiting the operator.** Contract XTRM-1062 (epic XTRM-1078).
+Supersedes the review-pass-2 note (commit `e0565a3c`); the operator's rulings R1–R5 and R6
+(2026-11-29) change the row, the visibility rule, the groups, the rotation rule and the indent
+(§8.1). R6 is the geometry of §5.2: the children sit one full indent level below the dispatcher
+pane, on a per-child elbow drawn at the dispatcher's own text column.
 
 Mockups: [`specialists.html`](mockups/specialists.html) — `?theme=light|dark`, `?w=390`,
 `?f=T1…T5|M1|M2`. Shots: [`shots/XTRM-1062/`](shots/XTRM-1062/)
@@ -15,13 +17,15 @@ here). Line numbers are from the trees at `~/dev/specialists` and this worktree.
 ## 1. Summary of the proposal
 
 A specialist activation nests under the pane that dispatched it: a disclosure on the dispatcher
-row, 24 px children in a rounded tree indent, and the join read from session transcripts only.
+row, 24 px children one indent step below the dispatcher's own text column, and the join read from
+session transcripts only.
 
 1. **The edge is in the dispatcher's own transcript.** Every `specialist_dispatch` tool call has a
    result carrying `activation_id`; the activation's own Pi transcript then carries its state.
    Verified on a Pi dispatcher (15 calls) and a Claude dispatcher (6 calls), §3.1.
-2. **The child is an agent row, not a specialist widget.** Name at the dispatcher's text column,
-   work ref, and the viewer's own status dot in the agent rows' 14 px slot with the viewer's own
+2. **The child is an agent row, not a specialist widget.** Name one indent step below the
+   dispatcher's text column (a level-4 row at 32 px, on a connector drawn at the dispatcher's own
+   column, 24 px), work ref, and the viewer's own status dot in the agent rows' 14 px slot with the viewer's own
    colours and animations. No marker glyph, no state word, no metrics on the row (operator R2);
    the runtime's wording lives in the tooltip, the accessible label and the activation header, §4.
 3. **Every native state has an existing dot.** Table in §4.3, specialists source for the state and
@@ -316,24 +320,35 @@ localStorage preferences, keyed `sp:<paneId>`.
 
 A pane with no activations keeps no chevron and no count — the row is what it is today.
 
-### 5.2 Geometry: the child starts on the dispatcher's text column (R5)
+### 5.2 Geometry: one full level below the dispatcher, connector on its text column (R6)
+
+The operator rejected the first geometry: `C` (2026-11-29, §8.1). The children were drawn at the
+dispatcher's own text column, which put the connector on the window's indent edge (16 px) and read
+as if the nest hung off the window row, not off the agent row. The children must be **one full
+indent step deeper than the dispatcher pane**, and nothing of the nest may sit in the window's
+indent column.
 
 Measured from the row box (`T5`):
 
 | # | part | value | x | what sits there |
 |---|---|---|---|---|
 | 1 | row box padding | `px-2` | 8 | row edge |
-| 2 | indent edge | `(3−1) × 8` = 16 | 16 | the connector's 1 px vertical |
-| 3 | pane text | `16 + 8` | 24 | dispatcher name |
-| 4 | child text | no marker slot | 24 | specialist name starts here |
+| 2 | window text (level 2) | `8 + 8` | 16 | the window name — nothing of the nest sits here |
+| 3 | pane text (level 3) | `16 + 8` | 24 | dispatcher name · **the connector's 1 px vertical** |
+| 4 | child text (level 4) | `24 + 8` = `(4−1) × 8 + 8` | 32 | specialist name, one `INDENT_REM` right of the line |
 | 5 | dot slot | `size-3.5` = 14 | right − 8 − 14 | 6 px dot centred |
 
-- Connector: 1 px `--x-border` on the indent edge, an 8 px elbow with a 4 px bottom-left radius
-  landing on the child's text start. One element on the block, so nine children cost one hairline.
-  The vertical runs from the dispatcher row's bottom edge to the last child's centre (`y = 12` of
-  a 24 px row).
+- The child is a real level-4 row: `--row-indent` for level 4 is 24 px, plus the row's own 8 px
+  padding gives 32 px — the same arithmetic the session, window and pane rows already use, so the
+  child aligns with the tree's own indent ladder rather than with an ad-hoc inset.
+- Connector: 1 px `--x-border` down from the dispatcher row's bottom edge **on the dispatcher's
+  text column** (24 px), with **a rounded elbow per child** (`R6 D`): an 8 px arm with a 4 px
+  bottom-left radius that lands on the child's text start (32 px) at the row's centre (`y = 12` of
+  a 24 px row). Between two children a hairline carries on from one elbow into the next; the last
+  child ends on its own elbow, so no line continues below it. Each attachment therefore reads as a
+  corner at 1x in both themes, unlike a single bracket whose only corner is at the end.
 - A pane at level 2 (single-pane window, `flatten()` in `src/lib/tree.ts`) puts its text at 16, so
-  its connector sits on 8 and its children's text at 16: the rule is relative to the dispatcher's
+  its connector sits on 16 and its children's text at 24: the rule is relative to the dispatcher's
   own text column, never a fixed inset.
 - `--row-indent: (level − 1) × 8 px` (`INDENT_REM = 0.5`, `src/components/sidebar/geometry.ts`).
 
@@ -420,8 +435,10 @@ calls (21 today), and every settled file is stat-only afterwards.
    No `orphans` field (§3.6).
 3. `src/lib/tree.ts`: child rows at level 4, keys `a:<paneId>:<activationId>`, disclosure state
    and the default of §5.1.
-4. `src/components/sidebar/SessionTree.tsx`: child rows reuse `SidebarDot`; the elbow is one
-   pseudo-element on the block, not nine elements; `aria-level="4"` and the label of §5.5.
+4. `src/components/sidebar/SessionTree.tsx`: child rows reuse `SidebarDot`; each child carries its
+   own elbow (`::before`, 8 px arm, 4 px bottom-left radius on the dispatcher's text column) and,
+   unless last, the hairline that continues to the next child (`::after`); `aria-level="4"` and the
+   label of §5.5.
 5. `docs/design/mockups/specialists.*`: already the source of the geometry; keep them in step.
 6. Tests: the mapping table of §4.3 as a unit test over `(native state, silent age) → AgentStatus`;
    transcript fixtures from the payloads recorded in §3.1 (one Pi dispatcher, one Claude, one
@@ -443,7 +460,12 @@ calls (21 today), and every settled file is stat-only afterwards.
 - **R4** no orphan group; a native dispatch always has a dispatcher; the dispatcher-less case was
   the deprecated `sp run` path; rotation keeps the nest by process lineage (§3.7), and an
   unattributable activation after a restart is not shown.
-- **R5** child name at the dispatcher's text start; elbow stays on the indent edge (§5.2).
+- **R5** child name on the dispatcher's text column, elbow on the indent edge. Superseded by
+  `C`/`R6`: the first build read as a window-level indent.
+- **R6** the children take one full indent level below the dispatcher pane (`C`): connector's
+  vertical on the dispatcher's own text column (24 px), child text one `INDENT_REM` right of it
+  (32 px), nothing in the window's column (16 px). **A rounded elbow per child** (`D`), the last
+  child ending on its elbow with no line below, same 1 px `--x-border` and 4 px radius (§5.2).
 - **D1** dispatcher-side stop/result fact wins over an error-terminated child transcript;
   `failed` is the fallback.
 

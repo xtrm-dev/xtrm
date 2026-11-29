@@ -112,23 +112,29 @@ svg { display: block; }
 .role { color: var(--x-ink); font-weight: 600; }
 .lead { color: var(--x-success); font-weight: 600; }
 
-/* specialist children: content x = the dispatcher's text x (box padding 8 + indent),
-   connector vertical on the indent edge, 8px elbow with a 4px radius, rows 24px */
+/* specialist children are one full indent step below the dispatcher pane (operator R6):
+   the connector's vertical sits ON the dispatcher's text column (--sp-line), and the child's
+   content starts one INDENT_REM (8px) right of it. Nothing of the nest touches the window's
+   own column. Each child attaches with its own rounded elbow (4px), not one bracket. */
 .spblock { position: relative; }
 .sprow {
   position: relative; display: flex; align-items: center; gap: 6px;
   height: 24px; border-radius: 6px; padding-right: 8px;
-  padding-left: calc(var(--sp-indent, 16px) + 8px);
+  padding-left: calc(var(--sp-line, 24px) + 8px);
   font-size: 0.72rem; line-height: 1rem;
 }
 .sprow.sel { background: var(--x-selected); }
 .sprow.hov { background: var(--x-hover); }
+/* this child's own attachment: a 4px-radius elbow from the row's top edge into the arm */
 .sprow::before {
-  content: ""; position: absolute; left: var(--sp-indent, 16px); top: 0; bottom: 0; width: 8px;
-  border-left: 1px solid var(--x-border);
+  content: ""; position: absolute; left: var(--sp-line, 24px); top: 0; height: 12px; width: 8px;
+  border-left: 1px solid var(--x-border); border-bottom: 1px solid var(--x-border);
+  border-bottom-left-radius: 4px;
 }
-.sprow.last::before {
-  bottom: auto; height: 12px; border-bottom: 1px solid var(--x-border); border-bottom-left-radius: 4px;
+/* the hairline that carries on to the next child; the last child ends on its own elbow */
+.sprow:not(.last)::after {
+  content: ""; position: absolute; left: var(--sp-line, 24px); top: 12px; bottom: 0; width: 1px;
+  background: var(--x-border);
 }
 /* the runtime's marker and verb stay for the activation header only (T4), never on a row */
 .mark.run { color: var(--x-ink); font-weight: 600; }

@@ -116,8 +116,9 @@ const specialRow = ({ id, sp, st, verb, work, metrics, last, sel }) => {
 </div>`
 }
 
+// --sp-line is the dispatcher's own text column: children hang one indent step right of it.
 const spBlock = (list, { sel } = {}) =>
-  `<div class="spblock" style="--sp-indent:16px">${list
+  `<div class="spblock" style="--sp-line:24px">${list
     .map((s, k) => specialRow({ ...s, last: k === list.length - 1, sel: sel === s.id })).join("")}</div>`
 
 const tree = ({ expanded = [], sel, many = false }) => {
@@ -193,21 +194,22 @@ const geo = () => `<div class="main" style="background:var(--x-deep)">
       <div class="guide" style="left:8px"></div>
       <div class="guide" style="left:16px"></div>
       <div class="guide" style="left:24px"></div>
-      <div class="cap">8 · 16 · 24 px · dot slot at the right edge</div>
+      <div class="guide" style="left:32px"></div>
+      <div class="cap">8 · 16 · 24 · 32 px · dot slot at the right edge</div>
     </div>
     <div class="rules">
       <h3>Geometry, measured from the row box</h3>
       <table>
         <tr><th></th><th>part</th><th>value</th><th>x</th><th>what sits there</th></tr>
         <tr><td>1</td><td>row box padding</td><td><code>px-2</code></td><td>8</td><td>row edge</td></tr>
-        <tr><td>2</td><td>indent edge</td><td><code>16</code> = (3−1)×8</td><td>16</td><td>the connector's 1px vertical</td></tr>
-        <tr><td>3</td><td>pane text</td><td><code>16 + 8</code></td><td>24</td><td>dispatcher name · child name (same column)</td></tr>
-        <tr><td>4</td><td>child text</td><td>no marker slot</td><td>24</td><td>specialist name starts here (R5)</td></tr>
+        <tr><td>2</td><td>window text (level 2)</td><td><code>8 + 8</code></td><td>16</td><td>the window name — nothing of the nest sits here</td></tr>
+        <tr><td>3</td><td>pane text (level 3)</td><td><code>16 + 8</code></td><td>24</td><td>the dispatcher name · <b>the connector's 1px vertical</b></td></tr>
+        <tr><td>4</td><td>child text (level 4)</td><td><code>24 + 8</code> = (4−1)×8 + 8</td><td>32</td><td>specialist name, one <code>INDENT_REM</code> right of the line</td></tr>
         <tr><td>5</td><td>dot slot</td><td><code>14</code> = size-3.5</td><td>right − 8 − 14</td><td>6px dot centred, the agent rows' slot</td></tr>
       </table>
-      <p><code>--row-indent: (level - 1) × 8px</code> (<code>INDENT_REM = 0.5</code>). Row box padding <code>8px</code> (<code>px-2</code>). A pane at level 2 (single-pane window, <code>flatten()</code>) puts its text at 16; its children follow: connector on 8, content on 16.</p>
-      <p>Connector: <code>1px</code> <code>--x-border</code> on the indent edge, an <code>8px</code> elbow with a <code>4px</code> bottom-left radius that lands on the child's text start. The vertical starts at the dispatcher row's bottom edge and stops at the last child's centre (<code>y = 12</code> of a <code>24px</code> row); it is a single element on the block, so nine children cost one hairline, not nine.</p>
-      <p>Child row: <code>24px</code> high, <code>gap 6px</code>, text <code>12/16</code>: name at <code>24</code> (truncating), work ref right-aligned, then the <code>14px</code> dot slot. No marker glyph, no verb text, no metrics on the row — that is the operator's R2, and the runtime's wording lives in the tooltip, the accessible label and the activation header.</p>
+      <p><code>--row-indent: (level - 1) × 8px</code> (<code>INDENT_REM = 0.5</code>). Row box padding <code>8px</code> (<code>px-2</code>). A child is a real <b>level-4</b> row: <code>(4−1)×8 + 8 = 32</code>, exactly one indent step below its dispatcher pane. A pane at level 2 (single-pane window, <code>flatten()</code>) puts its text at 16; its children then follow: connector on 16, content on 24.</p>
+      <p>Connector: <code>1px</code> <code>--x-border</code> down from the dispatcher row on the dispatcher's text column (24), with a <b>rounded elbow per child</b> — an <code>8px</code> arm with a <code>4px</code> bottom-left radius landing on the child's text start (32) at the row's centre (<code>y = 12</code> of a <code>24px</code> row). Between two children a hairline carries on from one elbow to the next; the last child ends on its own elbow, so no line continues below it.</p>
+      <p>Child row: <code>24px</code> high, <code>gap 6px</code>, text <code>12/16</code>: name at <code>32</code> (truncating), work ref right-aligned, then the <code>14px</code> dot slot. No marker glyph, no verb text, no metrics on the row — that is the operator's R2, and the runtime's wording lives in the tooltip, the accessible label and the activation header.</p>
       <p>Dot: <code>StatusDot</code> at <code>size-1.5</code> (6px) inside the sidebar's <code>size-3.5</code> (14px) slot, classes from <code>SIDEBAR_DOT</code>: working <code>bg-accent viewer-pulse</code> (1.6s), attention <code>bg-accent viewer-fade</code> (1.8s), quiet <code>bg-ink-muted</code>, error <code>bg-danger</code>, unknown a hollow <code>ink-muted</code> ring. <code>waiting</code> and <code>idle</code> draw nothing (<code>SIDEBAR_DOT_SHOWN</code>, operator 2026-11-26, XTRM-1058) and keep the empty slot, so a state change moves nothing.</p>
       <p>Disclosure: the chevron sits immediately after the pane name (<code>14px</code>, <code>ink-faint</code> — the group rows' position and rule: chevron click toggles only). The count sits in the right cluster before the pane's own dot.</p>
     </div>
@@ -216,7 +218,7 @@ const geo = () => `<div class="main" style="background:var(--x-deep)">
 
 const FRAMES = [
   {
-    id: "T1", t: "A dispatcher, its specialists nested", why: "Pane %31 corefix (Pi dispatcher) expanded: one running, one blocked, one settled. Each child is drawn like an agent row — name, work ref, the viewer's own status dot in the right cluster — starting at the pane's text column, under a rounded elbow that attaches to the row above. The blocked child pulses (attention), the running one pulses (working), the settled one has no dot because a finished agent draws none.",
+    id: "T1", t: "A dispatcher, its specialists nested", why: "Pane %31 corefix (Pi dispatcher) expanded: one running, one blocked, one settled. Each child is drawn like an agent row — name, work ref, the viewer's own status dot in the right cluster — one indent step below the pane's text column, each under its own rounded elbow on that column. The blocked child pulses (attention), the running one pulses (working), the settled one has no dot because a finished agent draws none.",
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], orphan: false })}${mainThread("corefix")}</div>`,
   },
   {
@@ -232,7 +234,7 @@ const FRAMES = [
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], sel: "cc9ad0a6" })}${activationThread()}</div>`,
   },
   {
-    id: "T5", t: "The indent geometry", why: "Guides at 8/16/24 px from the row box: row padding, the indent edge where the connector runs, and the text column the dispatcher name and the child name share. There is no marker slot: the child's name starts on the dispatcher's text column, and the dot sits in the agent rows' own 14px slot at the right edge.",
+    id: "T5", t: "The indent geometry", why: "Guides at 8/16/24/32 px from the row box: row padding, the window's text column (the nest stays out of it), the dispatcher's text column where the connector runs, and the child's text one indent step right of it. There is no marker slot: the child's name starts at 32, and the dot sits in the agent rows' own 14px slot at the right edge.",
     d: () => `<div class="frame desktop wide">${geo()}</div>`,
   },
 ]
