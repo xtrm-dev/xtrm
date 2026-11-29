@@ -132,53 +132,65 @@ function watchHolders(worktree) {
 const toastText = (p) => p.evaluate(() => document.querySelector('[data-testid="notice"]')?.textContent ?? "")
 
 /**
- * The stopped-kept state (CORE-2841; lead ruling): "Agent stopped; worktree kept", the reason verbatim, the exact
- * non-forced command, no Retry, the pane kept. The gate then runs that command itself once nothing holds the
- * tree (the old agent takes about 6 s to exit) and checks that the tree is gone.
+ * The stopped state (release's `stopped-not-removed`, CORE-2841): "Agent stopped; worktree kept", release's
+ * reason verbatim, Retry close, Done and the exact non-forced command; the pane and the tree kept. `clear` runs
+ * before Retry (the gate removes what it put in the tree). Retry close releases the tree by path and the pane is
+ * then killed. Retry is clicked again while release still finds a holder, at most 10 times.
  */
-async function finishStopped(p, agent, label) {
+async function retryStopped(view, agent, label, clear = () => undefined) {
+  const { p } = view
   const text = await p.locator("[data-close-blockers]").innerText()
   const command = (await p.locator("[data-close-finish-command]").innerText().catch(() => "")).trim()
   const expected = `git -C ${REPO} worktree remove ${agent.worktree}`
-  check(`${label}: stopped reads "Agent stopped; worktree kept" with the reason verbatim`, /Agent stopped; worktree kept/.test(text) && /re-check after respawn failed|git worktree remove refused/.test(text), text)
-  check(`${label}: stopped gives the exact non-forced command`, command === expected, `${command} vs ${expected}`)
-  check(`${label}: stopped keeps the pane and the tree, offers no Retry, and Done`, paneExists(agent.paneId) && existsSync(agent.worktree) && (await p.locator("[data-close-confirm]").innerText()).trim() === "Done")
+  check(`${label}: stopped reads "Agent stopped; worktree kept" with release's reason verbatim`, /Agent stopped; worktree kept/.test(text) && /stopped-not-removed: agent stopped, tree kept/.test(text), text)
+  check(`${label}: stopped still gives the exact non-forced command`, command === expected, `${command} vs ${expected}`)
+  check(`${label}: stopped keeps the pane and the tree and offers Retry close and Done`, paneExists(agent.paneId) && existsSync(agent.worktree) && (await p.locator("[data-close-retry]").count()) === 1 && (await p.locator("[data-close-done]").count()) === 1 && (await p.locator("[data-close-commit]").count()) === 0)
   const line = auditLines().filter((l) => l.paneId === agent.paneId).at(-1)
-  check(`${label}: the stopped close has one "stopped" audit line and no kill-pane`, line?.outcome.status === "stopped" && !line.argv.includes("kill-pane"), JSON.stringify(line))
-  let removed = false
-  for (let i = 0; i < 40 && !removed; i += 1) {
-    try {
-      execFileSync("git", ["-C", REPO, "worktree", "remove", agent.worktree], { stdio: "ignore" })
-      removed = true
-    } catch {
-      await sleep(500)
-    }
+  check(`${label}: the stopped close has one "stopped" audit line and no kill-pane`, line?.outcome.status === "stopped" && line.outcome.reason_code === "stopped-not-removed" && !line.argv.includes("kill-pane"), JSON.stringify(line))
+  await clear()
+  const closed = new RegExp(`^Closed .+: removed .*repo-xt-pi-${label}; branch xt/${label} kept`)
+  let tries = 0
+  while (tries < 10 && (await p.getByTestId("close-dialog").count()) === 1) {
+    tries += 1
+    const lines = auditLines().length
+    await p.locator("[data-close-retry]").click()
+    await until(async () => auditLines().length > lines, 60_000)
+    await until(async () => closed.test(await toastText(p)) || (await p.getByTestId("close-dialog").count()) === 0, 3_000)
+    if ((await p.getByTestId("close-dialog").count()) === 1) await sleep(2_000)
   }
-  check(`${label}: the command removes the tree once nothing holds it; the branch and the pane are kept`, removed && !existsSync(agent.worktree) && git(REPO, "branch", "--list", `xt/${label}`).includes(`xt/${label}`) && paneExists(agent.paneId))
-  await p.locator("[data-close-confirm]").click()
+  if (tries > 1) console.log(`info ${label}: Retry close took ${tries} clicks`)
+  check(`${label}: Retry close removes the tree and closes the dialog`, (await until(async () => (await p.getByTestId("close-dialog").count()) === 0)) && !existsSync(agent.worktree))
+  check(`${label}: Retry close keeps the branch and kills the pane`, git(REPO, "branch", "--list", `xt/${label}`).includes(`xt/${label}`) && (await until(() => !paneExists(agent.paneId))))
+  const retry = auditLines().filter((l) => l.paneId === agent.paneId).at(-1)
+  check(`${label}: Retry close released by path from the main checkout, then kill-pane`, retry?.cwd === REPO && retry.argv.join(" ").startsWith(`xt worktree release --worktree ${agent.worktree} --confirmed-by pi-viewer:`) && retry.outcome.reason_code === "released" && retry.argv.includes("kill-pane"), JSON.stringify(retry))
+  return tries
 }
 
 /**
  * Clicks Close thread and waits for the result: "closed" (release removed the tree and the pane was killed) or
- * "stopped" (release refused after its respawn; finished by hand as above). Until CORE-2841 the agent itself can
- * outlive release's 5 s wait, so both happen in this gate.
+ * "stopped" (stopped-not-removed; then closed with Retry close as above). With CORE-2841 a natural close should
+ * not stop; the gate counts it if it does.
  */
+let naturalStopped = 0
+let naturalCloses = 0
 async function closeThread(view, agent, label) {
   const { p } = view
   const holders = watchHolders(agent.worktree)
   const closed = new RegExp(`^Closed .+: removed .*repo-xt-pi-${label}; branch xt/${label} kept`)
+  naturalCloses += 1
   await p.locator("[data-close-confirm]").click()
   await until(async () => closed.test(await toastText(p)) || (await p.locator("[data-close-stopped]").count()) > 0, 90_000)
   if (await p.locator("[data-close-stopped]").count()) {
+    naturalStopped += 1
     const seen = await holders()
-    console.log(`info ${label}: release refused after its respawn (CORE-2841); processes with a cwd in the tree:\n${seen || "  (none seen)"}`)
+    console.log(`info ${label}: release stopped the agent and kept the tree; processes with a cwd in the tree:\n${seen || "  (none seen)"}`)
     await shot(view, `stopped-${label}`)
-    await finishStopped(p, agent, label)
+    await retryStopped(view, agent, label)
     return "stopped"
   }
   return closed.test(await toastText(p)) || (await until(async () => closed.test(await toastText(p)), 5_000)) ? "closed" : "none"
 }
-const shot = async (view, name) => out && (await view.p.screenshot({ path: `${out}/xtrm-1172-${name}-${view.tag}.png` }))
+const shot = async (view, name) => out && (await view.p.screenshot({ path: `${out}/xtrm-1177-${name}-${view.tag}.png` }))
 const notice = async (p, pattern) =>
   until(async () => pattern.test(await p.evaluate(() => document.querySelector('[data-testid="notice"]')?.textContent ?? "")), 60_000)
 const disabled = async (locator) => locator.isDisabled()
@@ -211,17 +223,15 @@ const disabled = async (locator) => locator.isDisabled()
   check("cla: the commit carries the message, made by git with hooks (no --no-verify in the argv)", git(cla.worktree, "log", "-1", "--format=%s") === "XTRM-1172: close gate commit\n" && !JSON.stringify(auditLines()).includes("no-verify"))
   check("cla: Close thread is on once clean and pushed", !(await disabled(p.locator("[data-close-confirm]"))))
   const claEnd = await closeThread(view, cla, "cla")
-  check("cla: the close ends closed, or stopped and finished by hand", claEnd !== "none", await p.locator("[data-close-blockers]").innerText().catch(() => ""))
+  check("cla: the close ends closed, or stopped and closed with Retry", claEnd !== "none", await p.locator("[data-close-blockers]").innerText().catch(() => ""))
   check("cla: the dialog closes", await until(async () => (await p.getByTestId("close-dialog").count()) === 0))
   check("cla: the worktree is gone; the branch is kept", !existsSync(cla.worktree) && git(REPO, "branch", "--list", "xt/cla").includes("xt/cla"))
-  if (claEnd === "closed") {
-    check("cla: the pane is killed after the release", await until(() => !paneExists(cla.paneId)))
-    check("cla: the sidebar row is gone", await until(async () => (await p.locator(`[data-key="p:${cla.paneId}"]`).count()) === 0))
-  }
+  check("cla: the pane is killed after the release", await until(() => !paneExists(cla.paneId)))
+  check("cla: the sidebar row is gone", await until(async () => (await p.locator(`[data-key="p:${cla.paneId}"]`).count()) === 0))
   const lines = auditLines().filter((l) => l.route === "/api/worktree-action" && l.paneId === cla.paneId)
-  const last = lines.at(-1)
-  check("cla: audit lines: commit-push first, then the close, the message never stored", lines[0]?.outcome.reason_code === "commit-push" && (last?.outcome.status === "ok" || last?.outcome.status === "stopped") && !JSON.stringify(lines).includes("close gate commit"), JSON.stringify(lines))
-  check("cla: release ran from the main checkout with the confirming actor; kill-pane only after a removing release", last?.cwd === REPO && last.argv.join(" ").startsWith(`xt worktree release --pane ${cla.paneId} --confirmed-by pi-viewer:`) && last.argv.includes("kill-pane") === (claEnd === "closed"), JSON.stringify(last))
+  const close = lines[1]
+  check("cla: audit lines: commit-push first, then the close, the message never stored", lines[0]?.outcome.reason_code === "commit-push" && (close?.outcome.status === "ok" || close?.outcome.status === "stopped") && !JSON.stringify(lines).includes("close gate commit"), JSON.stringify(lines))
+  check("cla: release ran from the main checkout with the confirming actor; kill-pane only after a removing release", close?.cwd === REPO && close.argv.join(" ").startsWith(`xt worktree release --pane ${cla.paneId} --confirmed-by pi-viewer:`) && close.argv.includes("kill-pane") === (claEnd === "closed"), JSON.stringify(close))
   check("1440-dark: no page errors", view.errors.length === 0, view.errors.join(" | "))
   await view.ctx.close()
 }
@@ -250,8 +260,8 @@ const disabled = async (locator) => locator.isDisabled()
   await p.locator("[data-close-confirm]").waitFor()
   check("clb: Close thread is on (clean, pushed)", await until(async () => !(await disabled(p.locator("[data-close-confirm]")))))
   const clbEnd = await closeThread(view, clb, "clb")
-  check("clb: the close ends closed, or stopped and finished by hand", clbEnd !== "none", await p.locator("[data-close-blockers]").innerText().catch(() => ""))
-  check("clb: the worktree is removed and the branch kept; the pane killed after a removing release", (await until(() => !existsSync(clb.worktree) && paneExists(clb.paneId) === (clbEnd === "stopped"))) && git(REPO, "branch", "--list", "xt/clb").includes("xt/clb"))
+  check("clb: the close ends closed, or stopped and closed with Retry", clbEnd !== "none", await p.locator("[data-close-blockers]").innerText().catch(() => ""))
+  check("clb: the worktree is removed and the branch kept; the pane killed after a removing release", (await until(() => !existsSync(clb.worktree) && !paneExists(clb.paneId))) && git(REPO, "branch", "--list", "xt/clb").includes("xt/clb"))
   check("390-light: no page errors", view.errors.length === 0, view.errors.join(" | "))
   await view.ctx.close()
 }
@@ -347,9 +357,9 @@ for (const [width, height, theme] of [
   const line = auditLines().filter((l) => l.paneId === clc.paneId).at(-1)
   check("clc: the refusal has an audit line with no kill-pane", line?.outcome.status === "refused" && !line.argv.includes("kill-pane"), JSON.stringify(line))
   await shot(view, "refused")
-  // With the holder gone, provoke a refusal AFTER release's respawn (CORE-2841): a watcher writes an untracked
-  // file into the tree as soon as the pane's pid changes, so release's re-check or its `git worktree remove`
-  // refuses with the agent already stopped. The dialog must say so, keep the pane, and give the finishing command.
+  // With the holder gone, provoke stopped-not-removed (CORE-2841): a watcher writes an untracked file into the
+  // tree as soon as the pane's pid changes, so release's re-check after the stop finds it dirty with the agent
+  // already stopped. The dialog must say so and keep the pane; Retry close then removes the tree.
   tmux("kill-window", "-t", "probe:holder")
   await sleep(500)
   const late = join(clc.worktree, "late.txt")
@@ -364,16 +374,18 @@ for (const [width, height, theme] of [
   await p.locator("[data-close-confirm]").click()
   await p.locator("[data-close-stopped]").waitFor({ timeout: 60_000 }).catch(() => undefined)
   check("clc: the watcher saw the respawn and wrote into the tree", watched.includes("wrote"), watched)
-  check("clc: a refusal after the respawn shows the stopped state", (await p.locator("[data-close-stopped]").count()) === 1)
-  await shot(view, "stopped-kept")
-  if (existsSync(late)) unlinkSync(late)
-  await finishStopped(p, clc, "clc")
+  check("clc: stopped-not-removed shows the stopped state", (await p.locator("[data-close-stopped]").count()) === 1)
+  await shot(view, "stopped-retry")
+  const tries = await retryStopped(view, clc, "clc", () => existsSync(late) && unlinkSync(late))
+  check("clc: one Retry close removes the tree once the gate's file is gone", tries === 1, String(tries))
   check("1440-dark refusal: no page errors", view.errors.length === 0, view.errors.join(" | "))
   await view.ctx.close()
 }
 
 const actionLines = auditLines().filter((l) => l.route === "/api/worktree-action")
-check("audit: one line per action that ran (commit-push, close, discard, close, refused, stopped)", actionLines.length === 6, JSON.stringify(actionLines.map((l) => l.outcome.reason_code)))
+const retries = actionLines.filter((l) => l.argv[0] === "xt" && l.argv[3] === "--worktree").length
+check("audit: one line per action that ran (commit-push, close, discard, close, refused, stopped, and each Retry close)", actionLines.length === 6 + retries && retries >= 1, JSON.stringify(actionLines.map((l) => l.outcome.reason_code)))
+console.log(`info natural closes stopped: ${naturalStopped} of ${naturalCloses}`)
 } finally {
   if (gateTranscript.file && existsSync(gateTranscript.file)) {
     unlinkSync(gateTranscript.file)

@@ -85,9 +85,9 @@ export function CloseThreadDialog({
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const [blockers, setBlockers] = useState<{ detail: string; list: ReleaseBlocker[] } | null>(null)
-  // Release stopped the agent (its respawn) and then refused: the worktree is kept and the pane stays. After
-  // its respawn the pane no longer names the tree, so there is no Retry until CORE-2841; the dialog gives the
-  // exact non-forced command that finishes the removal by hand (lead ruling).
+  // Release stopped the agent and then could not remove the tree (stopped-not-removed, CORE-2841): the worktree
+  // is kept and the pane stays. Retry close releases the tree by path (the server holds the path); the exact
+  // non-forced command that finishes the removal by hand is the second way.
   const [stopped, setStopped] = useState(false)
   const [finish, setFinish] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -123,7 +123,7 @@ export function CloseThreadDialog({
   const gone = !agent
 
   async function run(action: WorktreeAction) {
-    if (!live) return
+    if (!live && action !== "retry-close") return
     setBusy(action)
     setError(null)
     if (action === "close") setBlockers(null)
@@ -132,11 +132,11 @@ export function CloseThreadDialog({
         action === "commit-push"
           ? { paneId, action, message: (message ?? "").trim() }
           : action === "discard"
-            ? { paneId, action, files: live.files.map((file) => file.path) }
+            ? { paneId, action, files: live!.files.map((file) => file.path) }
             : { paneId, action }
       const answer = await worktreeAction(body as Parameters<typeof worktreeAction>[0])
       if (answer.status_after) setStatus(answer.status_after)
-      if (action === "close") {
+      if (action === "close" || action === "retry-close") {
         if (answer.status === "ok") {
           onNotice(`Closed ${name}: ${answer.summary.replace(/^released: /, "")}`)
           onChanged()
@@ -151,7 +151,8 @@ export function CloseThreadDialog({
           onNotice(`${name}: agent stopped; worktree kept`)
           onChanged()
         } else {
-          onNotice(`Close refused for ${name}`)
+          // A refused retry leaves the stopped state: the tree is still kept and the command still applies.
+          onNotice(action === "retry-close" ? `Retry close refused for ${name}` : `Close refused for ${name}`)
         }
         return
       }
@@ -264,7 +265,7 @@ export function CloseThreadDialog({
                 <div className="font-mono text-xs break-words text-ink">{blockers.detail}</div>
                 {stopped && finish ? (
                   <div className="mt-2" data-close-finish="">
-                    <div className="text-xs text-ink-muted">When nothing holds the worktree any more, this removes it (never forced):</div>
+                    <div className="text-xs text-ink-muted">When nothing holds the worktree any more, Retry close removes it. Or run this yourself (never forced):</div>
                     <div className="mt-1 flex items-start gap-2 rounded-md bg-control px-2.5 py-1.5">
                       <code className="min-w-0 flex-1 font-mono text-xs break-all text-ink" data-close-finish-command="">
                         {finish}
@@ -295,32 +296,48 @@ export function CloseThreadDialog({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-muted px-4 py-3">
-            <button
-              type="button"
-              data-close-discard=""
-              className={DANGER_GHOST}
-              disabled={Boolean(busy) || Boolean(editsOff) || gone || stopped || !files.length}
-              onClick={() => setConfirmDiscard(true)}
-            >
-              {spinner("discard")}
-              Discard changes…
-            </button>
-            <span className="flex-1" />
-            <button type="button" data-close-commit="" className={SECONDARY} disabled={Boolean(busy) || Boolean(editsOff) || gone || stopped || nothingToPush} onClick={commitAndPush}>
-              {spinner("commit-push")}
-              Commit and push
-            </button>
-            <button
-              type="button"
-              data-close-confirm=""
-              className={PRIMARY}
-              disabled={stopped ? false : Boolean(busy) || Boolean(closeOff) || gone}
-              title={closeOff ? `Close thread · ${closeOff}` : undefined}
-              onClick={() => (stopped ? onDismiss() : void run("close"))}
-            >
-              {spinner("close")}
-              {stopped ? "Done" : "Close thread"}
-            </button>
+            {stopped ? (
+              // Stopped, worktree kept: nothing to commit or discard any more; Done leaves the tree for later.
+              <>
+                <span className="flex-1" />
+                <button type="button" data-close-done="" className={SECONDARY} disabled={Boolean(busy)} onClick={onDismiss}>
+                  Done
+                </button>
+                <button type="button" data-close-retry="" className={PRIMARY} disabled={Boolean(busy)} onClick={() => void run("retry-close")}>
+                  {spinner("retry-close")}
+                  Retry close
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-close-discard=""
+                  className={DANGER_GHOST}
+                  disabled={Boolean(busy) || Boolean(editsOff) || gone || !files.length}
+                  onClick={() => setConfirmDiscard(true)}
+                >
+                  {spinner("discard")}
+                  Discard changes…
+                </button>
+                <span className="flex-1" />
+                <button type="button" data-close-commit="" className={SECONDARY} disabled={Boolean(busy) || Boolean(editsOff) || gone || nothingToPush} onClick={commitAndPush}>
+                  {spinner("commit-push")}
+                  Commit and push
+                </button>
+                <button
+                  type="button"
+                  data-close-confirm=""
+                  className={PRIMARY}
+                  disabled={Boolean(busy) || Boolean(closeOff) || gone}
+                  title={closeOff ? `Close thread · ${closeOff}` : undefined}
+                  onClick={() => void run("close")}
+                >
+                  {spinner("close")}
+                  Close thread
+                </button>
+              </>
+            )}
           </div>
           {closeOff && live && !stopped ? (
             <div data-close-reason="" className="-mt-1.5 px-4 pb-3 text-right text-xs text-ink-faint">

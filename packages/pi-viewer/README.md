@@ -128,11 +128,12 @@ reads git state itself (`git status --porcelain=v2 --branch -z`), never through 
 `commit -m`, `push -u origin <branch>`), Discard (`restore --staged --worktree` and `clean -f` on exactly the
 listed files, every call with `--literal-pathspecs`) and Close (`xt worktree release --pane <id>
 --confirmed-by pi-viewer:<operator>` from the main checkout, then `kill-pane` only after a release that
-removed the tree). Every action is refused while the agent works. A release that refuses after its own
-respawn reads "Agent stopped; worktree kept" with the exact non-forced `git -C <main> worktree remove <tree>`
-to finish by hand; there is no Retry until CORE-2841, and close fails often until then (the agent itself can
-outlive release's 5 s wait; 3 of 12 closes in the gate runs). The stopped state is read from the pane's pid,
-which release's respawn changes. A pane whose worktree is a main checkout is refused. One audit line per action.
+removed the tree). Every action is refused while the agent works. The close maps release's `--json` action
+(core CORE-2841; a non-zero exit with an outcome is a result): `released` closes; `stopped-not-removed` reads
+"Agent stopped; worktree kept" and offers Retry close (XTRM-1177: `xt worktree release --worktree <tree>
+--confirmed-by pi-viewer:<operator>` on the tree the server recorded, never a client path) plus the exact
+non-forced `git -C <main> worktree remove <tree>`; every other action is a refusal shown verbatim. A pane whose
+worktree is a main checkout is refused. One audit line per action.
 Gate, on a private tmux server only: `scripts/close-gate.sh <own port> [screenshot-dir]`.
 
 ### Move (XTRM-1166)
