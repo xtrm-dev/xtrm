@@ -1,0 +1,64 @@
+/* Agent graph mockups (XTRM-1181). Extends session-lifecycle.css (tokens, sidebar, top bar, popovers);
+   only the graph's own pieces live here. Node line 2 follows the sidebar pane row
+   (packages/pi-viewer/src/components/sidebar/SessionTree.tsx RoleLabel). */
+.graph { flex: 1; min-height: 0; overflow: hidden; position: relative; }
+.gbar { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 16px; flex: none; color: var(--x-ink-muted); font-size: 0.72rem; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; color: var(--x-ink-muted); box-shadow: inset 0 0 0 1px var(--x-border-muted); font-size: 0.72rem; white-space: nowrap; }
+.chip.on { color: var(--x-ink); background: var(--x-pressed); box-shadow: none; }
+.gbar .sp { flex: 1; }
+.legend { display: inline-flex; gap: 12px; align-items: center; color: var(--x-ink-faint); }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 1.5px solid var(--x-ink-faint); vertical-align: middle; margin-right: 5px; }
+.legend i.dash { border-top-style: dashed; }
+.legend i.dot { border-top-style: dotted; border-top-width: 2px; }
+
+.canvas { position: absolute; inset: 40px 0 0 0; overflow: hidden; }
+.canvas svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.edge { fill: none; stroke: var(--x-ink-faint); stroke-width: 1.5; }
+.edge.pane { stroke-dasharray: 5 4; }
+.edge.name { stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 2; }
+.edge.hot { stroke: var(--x-accent); }
+.edge.dim { opacity: 0.25; }
+
+.node { position: absolute; width: 232px; height: 64px; border-radius: 8px; background: var(--x-surface); box-shadow: 0 0 0 1px var(--x-border-muted), 0 1px 2px rgb(0 0 0 / 0.04); padding: 7px 10px 0 12px; display: flex; flex-direction: column; gap: 1px; }
+.node .l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.node .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); font-size: 0.8125rem; line-height: 1.25rem; }
+.node .l2, .node .l3 { display: flex; gap: 6px; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); white-space: nowrap; overflow: hidden; }
+.node .l3 { color: var(--x-ink-faint); }
+.node .host { color: var(--x-ink-faint); display: inline-flex; }
+.node.cur { box-shadow: 0 0 0 1.5px var(--x-accent); }
+.node.hov { background: var(--x-raised); box-shadow: 0 0 0 1px var(--x-border), var(--x-shadow-float); }
+.node.dim { opacity: 0.35; }
+.node.ghost { background: transparent; box-shadow: none; border: 1px dashed var(--x-border); height: 44px; padding-top: 5px; }
+.node.ghost .nm { color: var(--x-ink-muted); }
+.node .badge { font-size: 0.625rem; line-height: 0.875rem; padding: 0 5px; border-radius: 4px; color: var(--x-note); background: color-mix(in srgb, var(--x-note) 10%, transparent); }
+.gdot { width: 7px; height: 7px; border-radius: 99px; flex: none; }
+.gdot.working { background: var(--x-accent); } .gdot.attention { background: var(--x-accent); box-shadow: 0 0 0 3px var(--x-accent-soft); }
+.gdot.idle { background: var(--x-ink-muted); opacity: 0.75; } .gdot.quiet { background: var(--x-ink-muted); }
+.gdot.error { background: var(--x-danger); } .gdot.unknown { box-shadow: inset 0 0 0 1.5px var(--x-ink-faint); }
+
+.unl { position: absolute; left: 24px; right: 24px; }
+.unl .uh { font-size: 0.72rem; color: var(--x-ink-faint); margin-bottom: 8px; display: flex; gap: 6px; align-items: center; }
+.unl .uh .rule { flex: 1; height: 1px; background: var(--x-border-muted); }
+.unl .ug { display: flex; flex-wrap: wrap; gap: 10px; }
+.unl .node { position: relative; }
+
+.etip { position: absolute; z-index: 20; width: 360px; background: var(--x-raised); border-radius: 8px; box-shadow: var(--x-shadow-float); padding: 8px 10px; font-size: 0.72rem; line-height: 1.1rem; color: var(--x-ink-muted); }
+.etip .h { color: var(--x-ink); font-weight: 500; margin-bottom: 4px; font-size: 0.8125rem; }
+.etip .r { display: flex; gap: 8px; }
+.etip .r .k { width: 112px; flex: none; color: var(--x-ink-faint); }
+.etip .ok { color: var(--x-success); } .etip .warn2 { color: var(--x-note); }
+
+.empty { position: absolute; inset: 40px 0 0 0; display: grid; place-items: center; text-align: center; }
+.empty h3 { margin: 0 0 4px; font-size: 0.875rem; font-weight: 500; color: var(--x-ink); }
+.empty p { margin: 0 auto; max-width: 52ch; color: var(--x-ink-muted); }
+
+/* phone: an outline of the same forest, no canvas */
+.outline { flex: 1; overflow: hidden; padding: 4px 12px 16px; }
+.orow { position: relative; margin-bottom: 8px; }
+.orow .node { position: relative; width: auto; }
+.orow .elbow { position: absolute; top: -8px; width: 12px; height: 40px; border-left: 1.5px solid var(--x-ink-faint); border-bottom: 1.5px solid var(--x-ink-faint); border-bottom-left-radius: 6px; }
+.orow .elbow.pane { border-style: dashed; }
+.mhead { padding: 6px 4px 8px; font-size: 0.72rem; color: var(--x-ink-faint); }
+.side .sh .gbtn { margin-left: auto; }
+.side .sh .gbtn + .plus { margin-left: 0; }
+.tip-g { position: absolute; z-index: 20; top: 30px; right: 30px; background: var(--x-raised); box-shadow: var(--x-shadow-float); border-radius: 6px; padding: 3px 8px; font-size: 0.72rem; color: var(--x-ink); white-space: nowrap; }
