@@ -364,7 +364,9 @@ test("the action route: a pane that is not a listed agent is a 404; a working ag
     assert.equal(answer.status, 409, JSON.stringify(body))
     assert.match(answer.body.error, /working/)
   }
-  assert.deepEqual(calls, [], "nothing ran")
+  // Only the main-checkout guard's read-only rev-parse runs (kept apart by record()); no status, write, tmux or xt.
+  assert.deepEqual(calls, [], "no git write, tmux or xt call")
+  assert.ok(guardReads.every((r) => r[1] === "rev-parse"), JSON.stringify(guardReads))
   restore()
 })
 
@@ -453,14 +455,14 @@ test("close runs in order: re-read git, release from the main checkout with the 
 
 test("close: a refusal after the respawn answers stopped, keeps the pane, and writes an audit line (CORE-2841)", async () => {
   overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
-  const out = JSON.stringify({ action: "refused", detail: "git worktree remove refused: fatal: contains modified or untracked files", worktree: GONE, branch: "xt/a3", blockers: [] }, null, 2)
-  // The pane's pid changes from 100 to 200: release respawned it.
+  // Text the regex fallback cannot match: only the pid change (100 → 200, release respawned it) makes this stopped.
+  const out = JSON.stringify({ action: "refused", detail: "held-by-process: pids 4242 have a working directory inside", worktree: GONE, branch: "xt/a3", blockers: [] }, null, 2)
   const calls = record(gitClean, { stdout: out, exit: 1 }, ["%7\t100\n", "%7\t200\n"])
   const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   assert.equal(answer.body.status, "stopped")
   assert.equal(answer.body.killed, false)
-  assert.match(answer.body.summary, /^stopped-kept: git worktree remove refused/)
+  assert.match(answer.body.summary, /^stopped-kept: held-by-process: pids 4242/)
   assert.equal(answer.body.finish, `git -C ${join(scratch, "repo")} worktree remove ${GONE}`, "the exact non-forced command, from the main checkout")
   assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false, "the pane is never killed when the tree is kept")
   const line = lastAudit()
