@@ -93,12 +93,14 @@ test("a live activation nests one level below its dispatcher's pane row, folded 
   assert.equal(child.siblings, 1)
 })
 
-test("a settled nest is closed until the operator opens it, and so is a live one", () => {
-  const dispatcher = agent({ paneId: "%31", specialists: [activation("act:1", "settled")] })
+test("a settled activation keeps no row, opened or not", () => {
+  const dispatcher = agent({ paneId: "%31", specialists: [activation("act:1", "settled"), activation("act:2", "stopped")] })
   const closed = rowsOf([dispatcher])
-  assert.equal(closed.some((row) => row.node.kind === "specialist"), false)
   const opened = rowsOf([dispatcher], [], [paneKey("%31")])
-  assert.equal(opened.filter((row) => row.node.kind === "specialist").length, 1)
+  const pane = opened.find((row) => row.key === paneKey("%31"))!
+  assert.equal(closed.some((row) => row.node.kind === "specialist"), false)
+  assert.equal(opened.some((row) => row.node.kind === "specialist"), false)
+  assert.equal(pane.expandable, false, "nothing left to unfold, so no chevron")
 })
 
 test("an explicit close hides a live nest, and the count still holds every activation", () => {
@@ -124,10 +126,10 @@ test("children order as the plugin orders them and carry the row key the selecti
   const children = rows.filter((row) => row.node.kind === "specialist")
   assert.deepEqual(
     children.map((row) => row.key),
-    ["a:%31:act:b", "a:%31:act:l", "a:%31:act:s"],
+    ["a:%31:act:b", "a:%31:act:l"],
   )
-  assert.deepEqual(children.map((row) => row.index), [0, 1, 2])
-  assert.deepEqual(children.map((row) => row.siblings), [3, 3, 3])
+  assert.deepEqual(children.map((row) => row.index), [0, 1])
+  assert.deepEqual(children.map((row) => row.siblings), [2, 2])
 })
 
 test("a single-pane window's promoted pane nests its children one level below itself", () => {

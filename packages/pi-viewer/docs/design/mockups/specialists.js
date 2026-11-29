@@ -40,7 +40,7 @@ const TREES = [
             specialists: [
               { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "1m29s 19 turns 452k" },
               { id: "b6f7e7e6", sp: "explorer", st: "attention", verb: "blocked", work: "CORE-2831", metrics: "asked 19s" },
-              { id: "cc9ad0a6", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
+              { id: "5c2b8e71", sp: "planner", st: "error", verb: "failed", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
             ],
           },
         ],
@@ -57,14 +57,14 @@ const TREES = [
             id: "%33", name: "xtrm-xt-claude-threadlead2", role: "lead", rt: "Claude", repo: "xtrm", status: "run", dot: "run",
             specialists: [
               { id: "7a49c472", sp: "pr-reviewer", st: "error", verb: "failed", work: "XTRM-1187", metrics: "4m12s 9 turns 96k" },
-              { id: "389f7f32", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "XTRM-1190", metrics: "22m40s 31 turns 1.4M" },
+              { id: "389f7f32", sp: "pr-reviewer", st: "working", verb: "running", work: "XTRM-1190", metrics: "2m40s 3 turns 94k" },
             ],
           },
           {
             id: "%0", name: "thread-lead", role: "lead", rt: "Claude", repo: "xtrm", status: "att", dot: "att",
             specialists: [
               { id: "0320ec83", sp: "pr-reviewer", st: "error", verb: "failed", work: "XTRM-901", metrics: "12m20s 14 turns 310k" },
-              { id: "af2b075c", sp: "executor", st: "waiting", verb: "settled", work: "XTRM-1098", metrics: "1h02m 44 turns 2.8M" },
+              { id: "af2b075c", sp: "executor", st: "quiet", verb: "idle", work: "XTRM-1098", metrics: "idle 1m12s" },
             ],
           },
         ],
@@ -73,18 +73,18 @@ const TREES = [
   },
 ]
 
-// T3: a dispatcher with many activations, in the plugin's order (blocked, live, then the rest).
-// The states are the ones a live row can show; `waiting` and `stopped` never reach a row
-// (a stopped activation leaves the runtime's registry, so its row goes away).
+// T3: a dispatcher with many activations, in the plugin's order (blocked first, then live work).
+// Only live and blocked activations are rows (operator ruling, 2026-11-29): `settled` never reaches
+// a row, and `stopped` leaves the runtime's registry, so neither appears here.
 const MANY = [
   { id: "1f4d0c33", sp: "reviewer", st: "attention", verb: "blocked", work: "XTRM-1201", metrics: "asked 2m41s" },
   { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "3m02s 6 turns 88k" },
   { id: "5b7ce104", sp: "executor", st: "working", verb: "starting", work: "CORE-2839", metrics: "0s 0 turns 0" },
   { id: "77ae2105", sp: "debugger", st: "working", verb: "running", work: "XTRM-1199", metrics: "11m40s 22 turns 610k" },
   { id: "4b0c9d21", sp: "executor", st: "quiet", verb: "idle", work: "CORE-2836", metrics: "idle 42s" },
-  { id: "cc9ad0a6", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "CORE-2829", metrics: "18m03s 26 turns 1.2M" },
-  { id: "389f7f32", sp: "explorer", st: "waiting", verb: "settled", work: "XTRM-1190", metrics: "6m10s 8 turns 140k" },
-  { id: "5c2b8e71", sp: "planner", st: "waiting", verb: "settled", work: "XTRM-1184", metrics: "9m44s 12 turns 260k" },
+  { id: "cc9ad0a6", sp: "pr-reviewer", st: "attention", verb: "blocked", work: "XTRM-1190", metrics: "asked 6m10s" },
+  { id: "389f7f32", sp: "explorer", st: "working", verb: "running", work: "XTRM-1188", metrics: "6m10s 8 turns 140k" },
+  { id: "5c2b8e71", sp: "planner", st: "quiet", verb: "idle", work: "XTRM-1184", metrics: "idle 58s" },
   { id: "6d1a9406", sp: "quant-ops", st: "error", verb: "failed", work: "XTRM-1177", metrics: "3m55s 7 turns 71k" },
 ]
 
@@ -157,7 +157,7 @@ const activationThread = () => `<div class="main">
   <div class="top"><span class="ib">${i("sidebar")}</span><span class="t ink">pr-reviewer:cc9ad0a6</span><div class="r">${i("network", 16)}</div></div>
   <div class="thread"><div class="lane">
     <div class="head">
-      <div class="l1"><span class="mark ok" style="width:12px;text-align:center;color:var(--x-ink-faint)">✓</span><span class="nm">pr-reviewer:cc9ad0a6</span><span class="verb">settled</span><span class="work">CORE-2829</span><span class="faint">18m03s 26 turns 1.2M</span></div>
+      <div class="l1"><span class="mark ok" style="width:12px;text-align:center;color:var(--x-accent)">!</span><span class="nm">pr-reviewer:cc9ad0a6</span><span class="verb">blocked</span><span class="work">XTRM-1190</span><span class="faint">asked 2m41s</span></div>
       <div class="meta">
         <div><span class="k">dispatcher</span><span class="v">corefix · %31 · 01a226f6-8022</span></div>
         <div><span class="k">activation</span><span class="v">act:cc9ad0a6-925</span></div>
@@ -188,7 +188,7 @@ const geo = () => `<div class="main" style="background:var(--x-deep)">
         ${spBlock([
           { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "" },
           { id: "b6f7e7e6", sp: "explorer", st: "attention", verb: "blocked", work: "CORE-2831", metrics: "" },
-          { id: "cc9ad0a6", sp: "pr-reviewer", st: "waiting", verb: "settled", work: "CORE-2829", metrics: "" },
+          { id: "cc9ad0a6", sp: "pr-reviewer", st: "attention", verb: "blocked", work: "XTRM-1190", metrics: "asked 2m41s" },
         ])}
       </div>
       <div class="guide" style="left:8px"></div>
@@ -223,11 +223,11 @@ const FRAMES = [
     d: () => `<div class="frame desktop">${sidebar({ expanded: [] })}${mainThread("corefix")}</div>`,
   },
   {
-    id: "T2", t: "Opened by hand: the children under their dispatcher", why: "The operator clicked corefix's chevron: one running, one blocked, one settled. Each child is drawn like an agent row — name, then the work ref immediately after it, and the viewer's own status dot in the right cluster — one indent step below the pane's text column, each under its own rounded elbow on that column. The count stays on the row above while the nest is open.",
+    id: "T2", t: "Opened by hand: the children under their dispatcher", why: "The operator clicked corefix's chevron: one running, one blocked, one failed — a settled activation keeps no row. Each child is drawn like an agent row — name, then the work ref immediately after it, and the viewer's own status dot in the right cluster — one indent step below the pane's text column, each under its own rounded elbow on that column. The count stays on the row above while the nest is open.",
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"] })}${mainThread("corefix")}</div>`,
   },
   {
-    id: "T3", t: "Nine activations under one dispatcher", why: "Blocked first, then live, then the rest — the plugin's own order. The dot carries every state that reaches a row: attention (blocked), working (running, starting), quiet (silent 42s), nothing (settled), error (failed). Two `executor` rows stay apart by work ref; the activation id and the runtime wording are in the tooltip and the label. A stopped activation has left the runtime's registry, so no row shows `stopped` and there is no group for dispatcher-less activations: a native dispatch always has one.",
+    id: "T3", t: "Nine activations under one dispatcher", why: "Blocked first, then live, then the rest — the plugin's own order. The dot carries every state that reaches a row: attention (blocked), working (running, starting), quiet (one silent 42s), error (failed). Two `executor` rows stay apart by work ref; the activation id and the runtime wording are in the tooltip and the label. A stopped activation has left the runtime's registry, so no row shows `stopped` and there is no group for dispatcher-less activations: a native dispatch always has one.",
     d: () => `<div class="frame desktop tall">${sidebar({ expanded: ["%31"], many: true })}${mainThread("corefix")}</div>`,
   },
   {

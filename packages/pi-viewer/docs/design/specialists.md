@@ -241,13 +241,22 @@ nest another pane's activations under this one. A wrong edge is worse than a mis
 **stated residue:** if a viewer restart crosses a *process* restart, the earlier activations are
 neither attributed nor shown (R4 allows this explicitly). Nothing else in the surface changes.
 
-### 3.8 Visibility: live plus resumable, until stopped (R3)
+### 3.8 Visibility: live and blocked only (R9, superseding R3)
 
-**decided by the operator:** an activation stays under its dispatcher for as long as the native
-runtime keeps it — every state except `stopped`, including `settled`, which is resumable. There is
-no time window. The set is therefore bounded by the dispatcher's own dispatch history, not by the
-clock: on this host 15 activations for `%31` and 6 for `%33`, of which the stopped ones have left
-the registry (3 of the 6 Claude ones today).
+**decided by the operator, on the live preview:** "only live and blocked ones stay." The nest draws
+`starting`, `running`, `stopping`, `needs_reply` and `escalated`; a `settled` activation has finished
+its work and a `stopped` one was disposed, so neither keeps a row. R3 ("live plus resumable, until
+stopped") is withdrawn: it made `%31` open onto fourteen finished executors whose work had ended
+hours earlier, which the operator found misleading.
+
+The filter is applied twice — `nestedActivations()` in `src/shared/specialists.ts` runs in
+`server/specialists.ts` before the payload leaves the server *and* in `src/lib/tree.ts` before a row
+is emitted — so a stale payload cannot resurrect a finished row.
+
+Consequence, stated so it is not read as a bug: a nest can shrink while the operator watches it. An
+activation that settles leaves the fold, and the count drops with it. The activation itself remains
+in the runtime (and stays resumable through `specialist_resume`); the viewer simply stops listing
+finished work.
 
 ### 3.9 Liveness belongs to the host process, verified
 
@@ -301,24 +310,20 @@ Specialists source for the state, `src/lib/status-dot.ts` for the dot. "Drawn" f
 | `running`, silent > 30 s (runtime prints `idle`) | `specialist-display.ts:229-239` | `quiet` | `bg-ink-muted` | yes | Quiet 42s |
 | `needs_reply` | `native-host.ts:2251` | `attention` | `bg-accent viewer-fade` 1.8 s | yes | Needs you |
 | `escalated` | `native-host.ts:2251` | `attention` | same | yes | Needs you |
-| `settled`, within 15 min | `native-host.ts:2978,3412` | `waiting` | — (empty slot) | no | Waiting |
-| `settled`, older than 15 min | as above | `quiet` | `bg-ink-muted` | yes | Quiet 16m |
+| `settled` | `native-host.ts:2978,3412` | — the row is gone (R9) | — | — | — |
 | `failed` | `native-host.ts:3281,3355,3889` | `error` | `bg-danger` | yes | Failed |
 | `stopping` (transient, dispose in flight) | `native-host.ts:4192` | `working` | pulse | yes | Working |
-| `stopped` | `native-host.ts:4210` | — the row is gone (R3) | — | — | — |
+| `stopped` | `native-host.ts:4210` | — the row is gone (R3, R9) | — | — | — |
 | `waiting` | declared `types.ts:157-167`, never assigned | — not produced | — | — | — |
 | `uncertain` (settlement status, lease state) | `types.ts:318` | `unknown` | hollow `ink-muted` ring | yes | Unknown |
 
 Two consequences, stated so nobody reads them as omissions:
 
-- **A settled child draws nothing.** `waiting` is one of the two states the viewer leaves
-  blank (`SIDEBAR_DOT_SHOWN`, operator 2026-11-26, XTRM-1058): a finished agent pane shows no dot,
-  so a finished specialist shows none. Equal treatment is the rule that produces this.
-- **`waiting` never appears as a row.** It has no assignment site in the native host, and
-  `stopped` deletes the row, so the sidebar cannot show either.
-
-The 15-minute `waiting → quiet` aging is the viewer's own (`QUIET_MS`, `server/session.ts`), applied
-to the specialist with the same threshold, so a settled child behaves exactly like a settled pane.
+- **`waiting` never appears as a row.** It has no assignment site in the native host, and the
+  operators' R9 removed the only derived path to it (`settled` → `waiting`). The dot table keeps the
+  mapping for completeness; no live code path reaches it.
+- **A nest disappears entirely when it has nothing live.** A dispatcher whose activations have all
+  settled draws no chevron and no circle, exactly like a pane that never dispatched.
 
 ### 4.4 What the row does not show, and why
 
@@ -347,16 +352,13 @@ why the pane's dot and every child's dot share one x column again — the earlie
 the pane's dot left of the column the agent rows use (measured before the change: pane dot centre
 238 → 245 with the count, child dot centre 245).
 
-**The count is the unfinished work, not the history.** The circle reports the activations the runtime
-has not settled; a settled (or stopped) activation keeps its row behind the same fold, but never
-inflates the number. The operator found the alternative misleading on the live preview: `corefix`
-showed `14` while every one of the fourteen had already finished at 11:15–14:06 and only two were
-still live when they were stopped (`%31`, 2026-11-29). Fourteen `done` rows from the morning are
-history a reader should find by opening the fold, not a badge that claims the pane is busy. The
-row's tooltip states both numbers (`N active specialist(s), M finished`) and a dispatcher whose
-activations have all finished draws no circle at all, only the chevron. Verified against the runtime's
-own terminal view (`sp ps --json --include-terminal`: all fourteen `done`, none `stopped`), which is
-the reason they are rows at all and not deleted edges.
+**The count is the unfinished work, and nothing else is a row.** The operator found the first
+version misleading on the live preview: `corefix` showed `14` while every one of the fourteen had
+finished at 11:15–14:06 and only two were still live when they were stopped (`%31`, 2026-11-29).
+Verified against the runtime's terminal view (`sp ps --json --include-terminal`: all fourteen `done`,
+none `stopped`). The answer is R9 (§3.8): the circle counts the nest's rows, and the nest holds only
+live and blocked activations — so a dispatcher whose work has all settled draws no chevron and no
+circle at all, exactly like a pane that never dispatched.
 
 **Folded by default, always.** The operator: "the dropdown of the specialists has to be folded by
 default." No nest opens itself, a live child included: the count circle and the dispatcher's own dot
@@ -423,9 +425,8 @@ One line, 24 px, `gap 6px`, text 12/16:
 
 Nine children under one dispatcher, opened by hand, in the plugin's own order (`orderedOf`, `register.tsx`):
 blocked first, then live, then the rest. Every state that can reach a row is visible at once:
-`attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), nothing (settled),
-`error` (failed). Nine rows fit at 1440×820 without scrolling; the pane keeps its 48 px height and
-its count.
+`attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), `error` (failed). Nine
+rows fit at 1440×820 without scrolling; the pane keeps its 48 px height and its count.
 
 Long lists do not get a new container: the tree scrolls, the chevron folds the block, and the
 count circle on the row above is the number of children. The mockup shows the density rather than a special case.
@@ -550,6 +551,9 @@ calls (21 today), and every settled file is stat-only afterwards.
   child ending on its elbow with no line below, same 1 px `--x-border` and 4 px radius (§5.2).
 - **D1** dispatcher-side stop/result fact wins over an error-terminated child transcript;
   `failed` is the fallback.
+- **R9** only live and blocked activations keep a row (operator, on the live preview 2026-11-29);
+  `settled` and `stopped` leave the fold, the count follows the rows, and a nest with nothing live
+  disappears (§3.8, §5.1).
 - **R8** the operator's row ruling on the preview (2026-11-29): every nest is **folded by default**
   (the earlier rule that opened a nest while a child was live is withdrawn); the count moves from
   the right cluster to a `12px` circle at the end of the row's second line, after the folder
@@ -559,13 +563,12 @@ calls (21 today), and every settled file is stat-only afterwards.
 
 ### 8.2 Open
 
-1. **The dotless settled child** (§4.3). Equal treatment produces it, and it means most children of
-   a quiet dispatcher carry no dot. The only consistent alternative is to hide settled rows — which
-   contradicts R3 — so this is stated rather than asked. Say if the operator wants a different
-   treatment; the design has no third option that keeps R2.
-2. **The 15-minute aging** of a settled child (`waiting → quiet`) is inferred from the viewer's
-   `QUIET_MS`. If the operator prefers a settled child to stay `waiting` indefinitely, it is one
-   constant.
+1. **Lifecycle control.** The operator: "the transcript way for managing them is quite weak, what if
+   we wanted to manage their lifecycle just as we do with normal xt workers?" The transcript join
+   can *read* a dispatch and its fate, but it cannot *act*, and it cannot prove a fact the host did
+   not write (a stop issued from the CLI or the extension's own UI leaves no transcript entry). The
+   honest answer is that managing specialists needs a control channel into the runtime, not more
+   transcript parsing; §9 records the shapes that channel could take and why this PR stays read-only.
 
 ## 9. Follow-ups and non-goals
 
@@ -581,3 +584,30 @@ calls (21 today), and every settled file is stat-only afterwards.
   §3.7 refuses to nest across a shared cwd for the same reason.
 - **Follow-up:** XTRM-1183 (specialists in the agent graph) reuses the join of §3.1–§3.2; the dot
   mapping of §4.3 is the same table for any specialist surface.
+
+### 9.1 Managing a specialist's lifecycle (open, needs a runtime channel)
+
+The transcript join reads what the host wrote. It cannot act, and it cannot prove what the host did
+not write: a stop issued from the CLI or from the extension's own UI leaves no entry, so the row
+survives until the transcript happens to record one. Any real lifecycle control — stop, resume,
+reply, retry — needs a channel into the runtime, not a better parser.
+
+Three shapes, and why only the second is worth doing:
+
+1. **The runtime CLI as a subprocess** (`sp stop <activation>`), one call per operator action. It
+   keeps the viewer read-only in spirit but pays 6–10 s per call (measured for `sp ps --json`), needs
+   the CLI's own view of which host owns the activation, and gives no state stream back — the row
+   would have to be re-derived from transcripts afterwards, which is the weakness being fixed.
+2. **A control channel in the native host** (`~/dev/specialists`): a unix socket per host process
+   with four verbs (`stop`, `resume`, `reply`, `status`), the same shape `xt` gives tmux workers.
+   The viewer would call it on an explicit action only, never on the 10 s poll, and the runtime would
+   answer authoritative state — which also closes the read gaps this note documents: a settled
+   activation that was resumed, an ask body, a result the transcript truncated. This is a
+   specialists-side change, so it needs its own issue; the viewer's `GET /api/activation` stays the
+   read path either way.
+3. **Ask the dispatcher agent** to stop it (a wake message). Rejected: it turns a deterministic
+   operator action into a model turn with no ordering guarantee.
+
+Until shape 2 exists, this surface stays read-only, which is what the operator approved: the tree
+shows what the runtime is doing, and stopping stays where it already works — the dispatcher's own
+tools.

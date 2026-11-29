@@ -1,4 +1,4 @@
-import type { SpecialistActivation } from "../shared/specialists.ts"
+import { nestedActivations, type SpecialistActivation } from "../shared/specialists.ts"
 import type { AgentStatus, ViewerAgent, ViewerSession } from "../shared/types.ts"
 
 /**
@@ -214,7 +214,7 @@ export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>, ope
     session.windows.forEach((window, windowIndex) => {
       if (window.panes.length === 1) {
         const pane = window.panes[0]
-        const children = pane.agent.specialists ?? []
+        const children = nestedActivations(pane.agent.specialists ?? [])
         const paneOpen = nestDisclosed(pane.key, children, collapsed, open)
         rows.push({
           key: pane.key,
@@ -242,7 +242,7 @@ export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>, ope
       })
       if (!windowOpen) return
       window.panes.forEach((pane, paneIndex) => {
-        const children = pane.agent.specialists ?? []
+        const children = nestedActivations(pane.agent.specialists ?? [])
         const paneOpen = nestDisclosed(pane.key, children, collapsed, open)
         rows.push({
           key: pane.key,

@@ -105,6 +105,13 @@ const VERBS: Record<string, string> = {
   blocked: "blocked",
 }
 
+/** The activations a nest draws: live and blocked only (operator ruling, 2026-11-29). A settled one
+ * has finished its work and a stopped one was disposed, so neither keeps a row. The filter sits on
+ * the client too, so a stale payload cannot resurrect a finished row. */
+export function nestedActivations<T extends { phase: ActivationPhase }>(rows: readonly T[]): T[] {
+  return rows.filter((row) => row.phase !== "settled" && row.phase !== "stopped")
+}
+
 function isActive(phase: ActivationPhase): boolean {
   return phase === "running" || phase === "starting" || phase === "stopping"
 }
@@ -112,19 +119,6 @@ function isActive(phase: ActivationPhase): boolean {
 function idleS(activation: SpecialistActivation, now: number): number | null {
   if (!activation.lastActivityAt) return null
   return Math.max(0, Math.floor((now - activation.lastActivityAt) / 1000))
-}
-
-/** How a nest counts itself: `active` is what still wants watching (everything the runtime has not
- * settled), `finished` is the resumable history behind the same fold. The circle shows `active` only —
- * a dispatcher with fourteen finished activations and nothing running has nothing to report. */
-export function nestCounts(rows: readonly { phase: ActivationPhase }[]): { active: number; finished: number } {
-  let active = 0
-  let finished = 0
-  for (const row of rows) {
-    if (row.phase === "settled" || row.phase === "stopped") finished += 1
-    else active += 1
-  }
-  return { active, finished }
 }
 
 /** `blocked` outranks the activation's state; an active activation silent past 30 s is `idle`

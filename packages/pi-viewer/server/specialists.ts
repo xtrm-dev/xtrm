@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 
 import {
+  nestedActivations,
   orderActivations,
   type ActivationPhase,
   type ActivationTokens,
@@ -662,8 +663,9 @@ export function refreshSpecialists(
         state.files.set(edge.id, file)
         files.set(key(agent.paneId, edge.id), file)
       }
-      // A stopped activation is disposed: its row leaves the tree (R3 "live + until stopped").
-      if (row.phase === "stopped") continue
+      // Only live and blocked activations keep a row (operator ruling, 2026-11-29): a settled
+      // activation has finished its work and a stopped one was disposed. Same filter as the client.
+      if (nestedActivations([row]).length === 0) continue
       rows.push(row)
     }
     state.view = orderActivations(rows)

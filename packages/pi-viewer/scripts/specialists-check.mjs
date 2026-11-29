@@ -1,7 +1,8 @@
 // Specialists nest browser gate (XTRM-1062 R1–R7, §5.2–§5.3).
 //
 // Boots the app in-process with a mocked API (its own port, stopped at the end), so the nest is
-// deterministic: one pane dispatched three activations (blocked, running, settled), one pane none.
+// deterministic: one pane dispatched three activations (blocked, running, settled — the settled one
+// must not appear), one pane none.
 // At 1440 and 390, in both themes, it proves:
 // - the dispatcher row holds the disclosure chevron right after its name, folded by default, and the
 //   count of its rows as a circle on the second line after the folder metadata;
@@ -291,10 +292,9 @@ for (const [width, height] of [
     // The disclosure and the count ride the dispatcher row.
     const disclosure = pane.getByTestId("specialists-disclosure")
     check(`${tag} the dispatcher row carries the disclosure`, (await disclosure.count()) === 1)
-    // The circle reports the activations the runtime has not settled: two of the three fixture rows.
-    const activeCount = children.filter((c) => c.phase !== "settled" && c.phase !== "stopped").length
-    check(`${tag} the count reports the unsettled activations only`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(activeCount), `${await pane.getByTestId("specialists-count").innerText()} vs ${activeCount} of ${children.length}`)
-    check(`${tag} the count title names the finished ones`, /1 finished/.test(await pane.getByTestId("specialists-count").getAttribute("title")))
+    // Only live and blocked activations keep a row (operator ruling): the settled fixture child does not.
+    const live = children.filter((c) => c.phase !== "settled" && c.phase !== "stopped")
+    check(`${tag} the count is the live and blocked rows`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length), `${await pane.getByTestId("specialists-count").innerText()} vs ${live.length} of ${children.length}`)
     const chevronAfterName = await page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const name = row.querySelector("span.truncate").getBoundingClientRect()
@@ -330,14 +330,14 @@ for (const [width, height] of [
     const rows = page.locator("[data-activation]")
     check(`${tag} the nest starts folded`, (await rows.count()) === 0, String(await rows.count()))
     await tap(page, disclosure, `${tag} open`)
-    check(`${tag} three child rows are drawn once opened`, (await rows.count()) === 3, String(await rows.count()))
+    check(`${tag} the live and blocked children are drawn once opened`, (await rows.count()) === live.length, String(await rows.count()))
 
     // One line, 24 px, one level below the dispatcher.
     const heights = []
-    for (let index = 0; index < 3; index += 1) heights.push((await rows.nth(index).boundingBox()).height)
+    for (let index = 0; index < live.length; index += 1) heights.push((await rows.nth(index).boundingBox()).height)
     check(`${tag} every child row is 24px tall`, heights.every((value) => Math.abs(value - 24) < 0.6), JSON.stringify(heights))
     check(`${tag} a child is one aria level below its dispatcher`, Number(await rows.first().getAttribute("aria-level")) === paneLevel + 1)
-    check(`${tag} the child names the runtime's words`, /specialists (running|needs reply|blocked|settled)/.test(await rows.first().getAttribute("aria-label")))
+    check(`${tag} the child names the runtime's words`, /specialists (running|needs reply|blocked)/.test(await rows.first().getAttribute("aria-label")))
     check(`${tag} each child row carries its activation id`, (await rows.nth(0).getAttribute("data-activation")) === children[0].id)
 
     // Geometry: the name starts one INDENT_REM right of the dispatcher's text, the connector on that column.
@@ -364,17 +364,15 @@ for (const [width, height] of [
     // The dot column is the pane's own.
     check(`${tag} the child's dot sits in the pane's dot column`, Math.abs(first.dotCenter - paneDot.center) < 0.6, `${(first.dotCenter - paneDot.center).toFixed(1)}px`)
 
-    // A settled child ages to quiet: it still draws no dot, and the empty slot keeps the column.
-    const settled = page.locator(`[data-activation="${children[2].id}"]`)
-    check(`${tag} a settled child draws no dot`, (await settled.getByTestId("sidebar-dot").count()) === 0)
-    check(`${tag} the settled child keeps the empty slot`, (await settled.getByTestId("sidebar-dot-slot").count()) === 1)
+    // The settled fixture child has no row at all (operator ruling): live and blocked only.
+    check(`${tag} a settled activation keeps no row`, (await page.locator(`[data-activation="${children[2].id}"]`).count()) === 0)
 
     // Fold and unfold from the chevron.
     await tap(page, disclosure, `${tag} fold`)
     check(`${tag} the chevron folds the nest`, (await rows.count()) === 0, String(await rows.count()))
-    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(activeCount))
+    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length))
     await tap(page, disclosure, `${tag} unfold`)
-    check(`${tag} the chevron unfolds it again`, (await rows.count()) === 3, String(await rows.count()))
+    check(`${tag} the chevron unfolds it again`, (await rows.count()) === live.length, String(await rows.count()))
 
     // Keyboard: from the dispatcher into the nest, Enter opens read-only, Back returns.
     await pane.focus()
