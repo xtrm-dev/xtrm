@@ -21,7 +21,7 @@ process.env.PI_VIEWER_TMUX_SOCKET = join(scratch, "no-server.sock")
 
 const api = await import("../server/api.ts")
 const { handleApi, overrideMoveTmux, overrideReleaseRunner, overrideWorktreeGit, overrideWriteDiscovery, resetKeptTrees, seedDiscovery } = api
-const { clearKeptTreeCache } = await import("../server/kept-trees.ts")
+const { clearKeptTreeCache, overrideLinkedTree, recordKeptTree } = await import("../server/kept-trees.ts")
 const { overridePickerRun } = await import("../server/pickers.ts")
 const wt = await import("../server/worktree.ts")
 const { closeBlocked, defaultCommitMessage, editsBlocked, notPushedText } = await import("../src/shared/worktree.ts")
@@ -276,11 +276,14 @@ function record(gitAnswers: (args: readonly string[]) => { stdout: string; stder
     return { stdout: answer?.stdout ?? "", stderr: "", exit: answer?.exit ?? 0 }
   })
   overridePickerRun(async () => `${join(scratch, "repo")}/.git\n`)
+  // The kept-tree store's load-time check would run real git on the tests' plain directories.
+  overrideLinkedTree((tree) => existsSync(tree))
   return calls
 }
 /** Undoes every seam and forgets the kept trees, so no test sees another's state. */
 function restore() {
   resetKeptTrees()
+  overrideLinkedTree(null)
   overrideWorktreeGit(null)
   overrideMoveTmux(null)
   overrideReleaseRunner(null)
@@ -637,6 +640,42 @@ test("a stopped close is remembered on disk: the status read answers the kept st
   assert.equal(retry.status, 200, JSON.stringify(retry.body))
   assert.equal(retry.body.status, "ok")
   assert.equal(JSON.parse(readFileSync(file, "utf8")).trees["%7"], undefined, "a released retry spends the record")
+  restore()
+})
+
+test("Retry close: a record whose stop could not read the pane never closes the pane (#537 review)", async () => {
+  const tree = keptTree()
+  resetKeptTrees()
+  // A stop whose pane list could not be read records pid null; the fresh read below does name a process.
+  recordKeptTree("%7", { worktree: tree, root: MAIN, pid: null, detail: "agent stopped, tree kept", blockers: [], at: new Date().toISOString() })
+  const calls = record(gitClean, { stdout: releasedFor(tree), exit: 0, removes: tree }, "%7\t200\n")
+  overrideWriteDiscovery(async () => respawned())
+  const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(retry.status, 200, JSON.stringify(retry.body))
+  assert.equal(retry.body.status, "ok", "the release still runs")
+  assert.equal(retry.body.killed, false, "an unknown recorded process id never closes the pane")
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false, "kill-pane is never called for that record")
+  assert.match(retry.body.summary, /pane left open/, "the answer says the pane stays open")
+  assert.doesNotMatch(retry.body.summary, /pane closed/)
+  assert.equal(JSON.parse(readFileSync(process.env.PI_VIEWER_KEPT_TREES_FILE!, "utf8")).trees["%7"], undefined)
+  restore()
+})
+
+test("Retry close: a record whose tree belongs to another main checkout is dropped (#537 review)", async () => {
+  const tree = keptTree()
+  resetKeptTrees()
+  const other = join(scratch, "other-main")
+  recordKeptTree("%7", { worktree: tree, root: other, pid: 200, detail: "agent stopped, tree kept", blockers: [], at: new Date().toISOString() })
+  const calls = record(gitClean, { stdout: releasedFor(tree), exit: 0 }, "%7\t200\n")
+  overrideWriteDiscovery(async () => respawned())
+  const retry = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(retry.status, 409, JSON.stringify(retry.body))
+  assert.match(retry.body.error, /belongs to .*repo.*, not the recorded/)
+  assert.equal(retry.body.finish, `git -C ${other} worktree remove ${tree}`)
+  assert.equal(calls.some((c) => c.kind === "xt"), false, "nothing is released when the root does not match")
+  const again = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(again.status, 409)
+  assert.match(again.body.error, /no kept worktree is recorded/, "the record was dropped")
   restore()
 })
 

@@ -169,7 +169,7 @@ async function retryStopped(view, agent, label, clear = () => undefined) {
   const expected = `git -C ${REPO} worktree remove ${agent.worktree}`
   check(`${label}: stopped reads "Agent stopped; worktree kept" with release's reason verbatim`, /Agent stopped; worktree kept/.test(text) && /stopped-not-removed: agent stopped, tree kept/.test(text), text)
   check(`${label}: stopped still gives the exact non-forced command`, command === expected, `${command} vs ${expected}`)
-  check(`${label}: stopped says Retry close also closes the pane's new agent`, /the pane's new agent will be closed too/.test(text), text)
+  check(`${label}: stopped says Retry close also closes the pane's new agent`, /the pane's new agent will be closed too/.test(text) && (await p.locator("[data-close-closes-pane]").getAttribute("data-close-closes-pane")) === "yes", text)
   check(`${label}: stopped keeps the pane and the tree and offers Retry close and Done`, paneExists(agent.paneId) && existsSync(agent.worktree) && (await p.locator("[data-close-retry]").count()) === 1 && (await p.locator("[data-close-done]").count()) === 1 && (await p.locator("[data-close-commit]").count()) === 0)
   const line = auditLines().filter((l) => l.paneId === agent.paneId).at(-1)
   check(`${label}: the stopped close has one "stopped" audit line and no kill-pane`, line?.outcome.status === "stopped" && line.outcome.reason_code === "stopped-not-removed" && !line.argv.includes("kill-pane"), JSON.stringify(line))
@@ -389,7 +389,8 @@ for (const [width, height, theme] of [
   await openDialog(view, clc.paneId)
   check("clc: clean and pushed, so Close thread is on", await until(async () => !(await disabled(p.locator("[data-close-confirm]")))))
   await p.locator("[data-close-confirm]").click()
-  await p.locator("[data-close-blockers]").waitFor({ timeout: 60_000 }).catch(() => undefined)
+  // The close POST stops the agent's process tree before it answers; under load that outlasts a minute.
+  await p.locator("[data-close-blockers]").waitFor({ timeout: 180_000 }).catch(() => undefined)
   const text = await p.locator("[data-close-blockers]").innerText().catch(() => "")
   check("clc: the refusal shows release's blockers verbatim", /Release refused/.test(text) && /held-by-process/.test(text), text)
   check("clc: nothing was removed and the pane stays", existsSync(clc.worktree) && paneExists(clc.paneId))
@@ -412,7 +413,7 @@ for (const [width, height, theme] of [
   let watched = ""
   watcher.stdout.on("data", (d) => (watched += d))
   await p.locator("[data-close-confirm]").click()
-  await p.locator("[data-close-stopped]").waitFor({ timeout: 60_000 }).catch(() => undefined)
+  await p.locator("[data-close-stopped]").waitFor({ timeout: 180_000 }).catch(() => undefined)
   check("clc: the watcher saw the respawn and wrote into the tree", watched.includes("wrote"), watched)
   check("clc: stopped-not-removed shows the stopped state", (await p.locator("[data-close-stopped]").count()) === 1)
   await shot(view, "stopped-retry")

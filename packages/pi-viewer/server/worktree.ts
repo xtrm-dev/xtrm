@@ -282,9 +282,23 @@ export function closeState(outcome: Pick<ReleaseOutcome, "action">): CloseState 
  * path cannot pass for a linked worktree. Input: `rev-parse --path-format=absolute --git-dir --git-common-dir`.
  */
 export const GIT_DIRS_ARGV = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"] as const
+/** The two paths that argv prints: the directory's git dir, then its common dir ('' when git printed one line). */
+function gitDirs(revParse: string): [string, string] {
+  const [gitDir = "", commonDir = ""] = revParse.trim().split("\n").map((line) => line.trim().replace(/\/+$/, ""))
+  return [gitDir, commonDir]
+}
 export function isLinkedWorktree(revParse: string): boolean {
-  const [gitDir, commonDir] = revParse.trim().split("\n").map((line) => line.trim().replace(/\/+$/, ""))
+  const [gitDir, commonDir] = gitDirs(revParse)
   return !!gitDir && !!commonDir && gitDir !== commonDir
+}
+
+/**
+ * The common git dir a worktree belongs to, from the same argv (#537 review): a kept record's main checkout is
+ * re-derived from its tree with it, so a record whose root moved or was tampered with cannot release elsewhere.
+ */
+export function commonDirOf(revParse: string): string | null {
+  const [, commonDir] = gitDirs(revParse)
+  return commonDir || null
 }
 
 /**

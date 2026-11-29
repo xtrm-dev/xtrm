@@ -3,12 +3,15 @@
 // ~/.xtrm/state/pi-viewer/kept-trees.json; PI_VIEWER_KEPT_TREES_FILE overrides it for tests and private gates.
 //
 // A record is keyed by pane id and holds the pane process id release left after its respawn. It is dropped
-// once the tree is gone, and an unreadable file is not fatal: reader and writer log and carry on.
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+// once the tree is gone or is no longer a linked worktree, and an unreadable file is not fatal: reader and
+// writer log and carry on. Two viewers can still race on the file: each write re-reads it, but the last
+// writer wins for a pane both changed at the same moment (§5.4). The file is 0600.
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-import type { ReleaseBlocker } from "./worktree.ts"
+import { GIT_DIRS_ARGV, isLinkedWorktree, type ReleaseBlocker } from "./worktree.ts"
 
 export interface KeptTree {
   /** The tree release kept; the only path a Retry close ever releases. */
@@ -34,6 +37,8 @@ export function keptTreesFile(env: Readonly<Record<string, string | undefined>> 
 }
 
 let cache: Map<string, KeptTree> | null = null
+/** Panes whose record this process removed since the last write; a re-read must not resurrect them. */
+const dropped = new Set<string>()
 
 /** A record from the file, bounded and typed; anything else is skipped. */
 function normalize(value: unknown): KeptTree | null {
@@ -59,7 +64,8 @@ function normalize(value: unknown): KeptTree | null {
   return { worktree, root, pid: v.pid as number | null, detail: v.detail.slice(0, 600), blockers: blockers.slice(0, 20), at: v.at.slice(0, 40) }
 }
 
-function read(file: string): Map<string, KeptTree> {
+/** The file's records as they are, without the tree check: reads, and the re-read before every write. */
+function readRows(file: string): Map<string, KeptTree> {
   const map = new Map<string, KeptTree>()
   let parsed: unknown
   try {
@@ -79,11 +85,74 @@ function read(file: string): Map<string, KeptTree> {
   for (const [paneId, value] of Object.entries(body.trees as Record<string, unknown>)) {
     if (!/^%\d+$/.test(paneId)) continue
     const record = normalize(value)
-    if (!record) continue
-    // Dropped once the tree is gone: a record can never release a path that is not there.
-    if (!existsSync(record.worktree)) continue
-    map.set(paneId, record)
+    if (record) map.set(paneId, record)
   }
+  return map
+}
+
+/**
+ * Whether the record can still be acted on: the tree exists and git reports it as a linked worktree. `null`
+ * means git could not run, so the record is kept (a missing git binary is not a dead tree). Tests replace it.
+ */
+function defaultLinkedTree(worktree: string): boolean | null {
+  if (!existsSync(worktree)) return false
+  try {
+    const out = execFileSync("git", ["-C", worktree, ...GIT_DIRS_ARGV], { encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "ignore"] })
+    return isLinkedWorktree(out)
+  } catch (error) {
+    const failed = error as { status?: unknown; stdout?: unknown }
+    if (typeof failed.status === "number" && typeof failed.stdout === "string") return isLinkedWorktree(failed.stdout)
+    return null
+  }
+}
+
+let linkedTree = defaultLinkedTree
+
+/** Tests replace the load-time tree check (their trees are directories, not git repositories); null restores git. */
+export function overrideLinkedTree(next: ((worktree: string) => boolean | null) | null): void {
+  linkedTree = next ?? defaultLinkedTree
+}
+
+/**
+ * Writes the records: re-read the file (another viewer may have written since this process loaded it), keep
+ * every row it has, forget the panes this process dropped, and let this process's rows win. Bounded to
+ * KEPT_TREES_MAX, oldest `at` first. A sibling temp file with mode 0600, then a rename (XTRM-1179 review).
+ */
+function flush(map: Map<string, KeptTree>, forget: ReadonlySet<string> = dropped): void {
+  const file = keptTreesFile()
+  try {
+    const merged = readRows(file)
+    for (const paneId of forget) merged.delete(paneId)
+    for (const [paneId, record] of map) {
+      merged.delete(paneId)
+      merged.set(paneId, record)
+    }
+    const entries = [...merged.entries()].sort((a, b) => a[1].at.localeCompare(b[1].at))
+    while (entries.length > KEPT_TREES_MAX) {
+      const [paneId] = entries.shift()!
+      merged.delete(paneId)
+    }
+    mkdirSync(dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.tmp`
+    writeFileSync(tmp, `${JSON.stringify({ version: VERSION, trees: Object.fromEntries(entries) }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })
+    renameSync(tmp, file)
+    chmodSync(file, 0o600)
+  } catch (error) {
+    console.warn(`[pi-viewer] kept trees write failed (${file}):`, error instanceof Error ? error.message : error)
+  }
+}
+
+/** The file, with the records that can no longer be acted on pruned and the pruned file written back. */
+function read(file: string): Map<string, KeptTree> {
+  const map = readRows(file)
+  const dead = new Set<string>()
+  for (const [paneId, record] of map) {
+    if (linkedTree(record.worktree) === false) {
+      map.delete(paneId)
+      dead.add(paneId)
+    }
+  }
+  if (dead.size) flush(map, dead)
   return map
 }
 
@@ -92,21 +161,7 @@ function load(): Map<string, KeptTree> {
   return cache
 }
 
-/** Atomic enough for one viewer process: write a sibling temp file, then rename over the record file. */
-function save(map: Map<string, KeptTree>): void {
-  const file = keptTreesFile()
-  try {
-    mkdirSync(dirname(file), { recursive: true })
-    const trees = Object.fromEntries(map)
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, `${JSON.stringify({ version: VERSION, trees }, null, 2)}\n`, "utf8")
-    renameSync(tmp, file)
-  } catch (error) {
-    console.warn(`[pi-viewer] kept trees write failed (${file}):`, error instanceof Error ? error.message : error)
-  }
-}
-
-/** The record for a pane, if any. Existence of its tree is the caller's check, so it can say why it dropped it. */
+/** The record for a pane, if any. The tree's state is keptVerdict's check, so it can say why it dropped it. */
 export function keptTree(paneId: string): KeptTree | null {
   return load().get(paneId) ?? null
 }
@@ -114,6 +169,7 @@ export function keptTree(paneId: string): KeptTree | null {
 /** Records a kept tree for a pane, newest last, and evicts the oldest beyond KEPT_TREES_MAX. */
 export function recordKeptTree(paneId: string, record: KeptTree): void {
   const map = load()
+  dropped.delete(paneId)
   map.delete(paneId)
   map.set(paneId, record)
   while (map.size > KEPT_TREES_MAX) {
@@ -121,12 +177,16 @@ export function recordKeptTree(paneId: string, record: KeptTree): void {
     if (oldest === undefined) break
     map.delete(oldest)
   }
-  save(map)
+  flush(map)
+  dropped.clear()
 }
 
 export function dropKeptTree(paneId: string): void {
   const map = load()
-  if (map.delete(paneId)) save(map)
+  if (!map.delete(paneId)) return
+  dropped.add(paneId)
+  flush(map)
+  dropped.clear()
 }
 
 /** Test seam: forget the in-memory copy, so the next read comes from the file (a viewer restart). */
@@ -138,6 +198,7 @@ export function clearKeptTreeCache(): void {
 export function resetKeptTrees(): void {
   const file = keptTreesFile()
   cache = new Map()
+  dropped.clear()
   try {
     unlinkSync(file)
   } catch (error) {

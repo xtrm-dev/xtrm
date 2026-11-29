@@ -70,6 +70,8 @@ export interface KeptWorktreeStatus {
     /** Release's reason for the stop, verbatim. */
     detail: string
     blockers: ReleaseBlocker[]
+    /** False when the stop could not read the pane's process id: Retry close then releases the tree but leaves the pane open. */
+    closesPane: boolean
   }
 }
 

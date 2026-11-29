@@ -4,7 +4,7 @@
  * and stay bounded. The routes' use of it is covered in test/worktree.test.ts.
  */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -12,6 +12,8 @@ import test from "node:test"
 const scratch = mkdtempSync(join(tmpdir(), "pi-viewer-kept-"))
 process.env.PI_VIEWER_KEPT_TREES_FILE = join(scratch, "state", "kept-trees.json")
 const store = await import("../server/kept-trees.ts")
+// These trees are plain directories: the load-time check is the seam, not real git.
+store.overrideLinkedTree((path) => existsSync(path))
 
 function tree(name: string): string {
   const path = join(scratch, name)
@@ -61,15 +63,61 @@ test("at most 64 kept trees: the 65th drops the oldest, and re-recording a pane 
   assert.equal(store.keptTree("%3"), null, "the next oldest is dropped")
 })
 
-test("a record whose tree is gone is not loaded after a restart; an unreadable file starts empty", () => {
+test("a dead record is pruned at load and written back: tree gone, or no longer a linked worktree", () => {
   store.resetKeptTrees()
   store.recordKeptTree("%7", record("gone"))
+  store.recordKeptTree("%8", record("unlinked"))
   rmdirSync(join(scratch, "gone"))
+  // The unlinked tree still exists, but git would not call it a linked worktree (#537 review).
+  store.overrideLinkedTree((path) => existsSync(path) && !path.endsWith("/unlinked"))
   store.clearKeptTreeCache()
-  assert.equal(store.keptTree("%7"), null, "the tree is gone: the record can never release it")
+  assert.equal(store.keptTree("%7"), null, "a tree that is gone can never be released")
+  assert.equal(store.keptTree("%8"), null, "a tree that is no longer a linked worktree is dropped too")
+  const pruned = JSON.parse(readFileSync(process.env.PI_VIEWER_KEPT_TREES_FILE!, "utf8"))
+  assert.deepEqual(Object.keys(pruned.trees), [], "the pruned file is written back, not only the memory")
+  store.overrideLinkedTree((path) => existsSync(path))
+  // A record whose tree git could not judge (git itself missing) is kept.
+  store.recordKeptTree("%9", record("maybe"))
+  store.overrideLinkedTree(() => null)
+  store.clearKeptTreeCache()
+  assert.ok(store.keptTree("%9"), "an unknown tree check is not a dead tree")
+  store.overrideLinkedTree((path) => existsSync(path))
+})
+
+test("the file is 0600 and written atomically: no temp file is left behind", () => {
+  store.resetKeptTrees()
+  store.recordKeptTree("%7", record("mode"))
+  const file = process.env.PI_VIEWER_KEPT_TREES_FILE!
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  assert.equal(readdirSync(scratch, { recursive: true }).filter((name) => String(name).endsWith(".tmp")).length, 0)
+})
+
+test("a write re-reads the file: another viewer's records are kept, and this process's dropped ones are not", () => {
+  store.resetKeptTrees()
+  store.recordKeptTree("%7", record("mine"))
+  const file = process.env.PI_VIEWER_KEPT_TREES_FILE!
+  // A second viewer writes its own record while this process still holds its copy in memory.
+  const onDisk = JSON.parse(readFileSync(file, "utf8"))
+  onDisk.trees["%9"] = record("theirs")
+  writeFileSync(file, JSON.stringify(onDisk))
+  store.recordKeptTree("%8", record("later"))
+  const merged = JSON.parse(readFileSync(file, "utf8"))
+  assert.ok(merged.trees["%9"], "the other viewer's record survives this process's write")
+  assert.ok(merged.trees["%7"], "this process's earlier record is rewritten from memory")
+  assert.ok(merged.trees["%8"])
+  // A drop survives the re-read: the record is not resurrected from disk.
+  store.dropKeptTree("%7")
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).trees["%7"], undefined)
+  store.clearKeptTreeCache()
+  assert.equal(store.keptTree("%7"), null)
+})
+
+test("an unreadable file starts empty, and the next write replaces it", () => {
+  store.resetKeptTrees()
   writeFileSync(process.env.PI_VIEWER_KEPT_TREES_FILE!, "{not json")
   store.clearKeptTreeCache()
   assert.equal(store.keptTree("%7"), null)
   store.recordKeptTree("%8", record("b"))
   assert.ok(store.keptTree("%8"), "the writer replaces an unreadable file")
+  assert.equal(JSON.parse(readFileSync(process.env.PI_VIEWER_KEPT_TREES_FILE!, "utf8")).version, 1)
 })
