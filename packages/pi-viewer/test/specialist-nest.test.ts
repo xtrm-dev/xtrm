@@ -68,18 +68,23 @@ function rowsOf(agents: ViewerAgent[], collapsed: string[] = [], open: string[] 
   return flatten(buildTree([session(agents)]), new Set(collapsed), new Set(open))
 }
 
-test("a live activation nests one level below its dispatcher's pane row", () => {
+test("a live activation nests one level below its dispatcher's pane row, folded by default", () => {
   const nested = agent({
     paneId: "%31",
     windowIndex: 0,
     specialists: [activation("act:1", "running", { specialist: "executor" })],
   })
   const neighbour = agent({ paneId: "%32", windowIndex: 0, paneIndex: 1 })
-  const rows = rowsOf([nested, neighbour])
+  const folded = rowsOf([nested, neighbour])
+  const closedPane = folded.find((row) => row.key === paneKey("%31"))!
+  assert.equal(closedPane.level, 3, "a pane in a multi-pane session owns a window row above it")
+  assert.equal(closedPane.expandable, true)
+  assert.equal(closedPane.expanded, false, "every nest starts folded (operator ruling, 2026-11-29)")
+  assert.equal(folded.some((row) => row.node.kind === "specialist"), false)
+
+  const rows = rowsOf([nested, neighbour], [], [paneKey("%31")])
   const pane = rows.find((row) => row.key === paneKey("%31"))!
-  assert.equal(pane.level, 3, "a pane in a multi-pane session owns a window row above it")
-  assert.equal(pane.expandable, true)
-  assert.equal(pane.expanded, true, "a live child opens the nest by default")
+  assert.equal(pane.expanded, true, "the operator's open wins")
   const child = rows[rows.indexOf(pane) + 1]
   assert.equal(child.node.kind, "specialist")
   assert.equal(child.level, 4)
@@ -88,7 +93,7 @@ test("a live activation nests one level below its dispatcher's pane row", () => 
   assert.equal(child.siblings, 1)
 })
 
-test("a settled nest is closed until the operator opens it", () => {
+test("a settled nest is closed until the operator opens it, and so is a live one", () => {
   const dispatcher = agent({ paneId: "%31", specialists: [activation("act:1", "settled")] })
   const closed = rowsOf([dispatcher])
   assert.equal(closed.some((row) => row.node.kind === "specialist"), false)
@@ -115,7 +120,7 @@ test("children order as the plugin orders them and carry the row key the selecti
   })
   // The server orders before it hands the rows over; the tree keeps that order.
   dispatcher.specialists = [activation("act:b", "needs_reply", { askedAt: 5 }), activation("act:l", "running"), activation("act:s", "settled")]
-  const rows = rowsOf([dispatcher])
+  const rows = rowsOf([dispatcher], [], [paneKey("%31")])
   const children = rows.filter((row) => row.node.kind === "specialist")
   assert.deepEqual(
     children.map((row) => row.key),
@@ -129,7 +134,7 @@ test("a single-pane window's promoted pane nests its children one level below it
   const dispatcher = agent({ paneId: "%31", specialists: [activation("act:1", "running")] })
   const other = agent({ paneId: "%9", tmuxSession: "yy" })
   const tree = buildTree([session([dispatcher]), { name: "yy", serverId: "tmux:test", agents: [other], capturedAt: 0 }])
-  const rows = flatten(tree, new Set(), new Set())
+  const rows = flatten(tree, new Set(), new Set([paneKey("%31")]))
   const pane = rows.find((row) => row.key === paneKey("%31"))!
   assert.equal(pane.level, 2)
   const child = rows[rows.indexOf(pane) + 1]

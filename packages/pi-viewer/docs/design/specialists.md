@@ -331,22 +331,30 @@ everything else is one level in: tooltip, accessible label, header.
 
 ### 5.1 Disclosure
 
-**proposal:** a chevron immediately after the dispatcher's own name — the position and rule the
-session and window rows already use (`SessionTree.tsx`, `GropRow`): 14 px, `ink-faint`, chevron
-click toggles only, row click still selects. The count of that dispatcher's activations sits in the
-right cluster, before the pane's own status dot. The count reflects the rows this view keeps — live
-plus every activation that is unsettled — so it never drifts from what the chevron opens (§3.8).
+**proposal, revised by the operator (2026-11-29, R8):** a chevron immediately after the
+dispatcher's own name — the position and rule the session and window rows already use
+(`SessionTree.tsx`, `GroupRow`): 14 px, `ink-faint`, chevron click toggles only, row click still
+selects. The chevron points right while the nest is folded.
 
-Default: expanded while any child is **live** — `starting` or `running` in the runtime's own
-vocabulary, including a child that has gone silent — or is blocked (`needs_reply`, `escalated`) or
-failed. Collapsed otherwise: settled rows and stopped rows do not open a nest by themselves, and a
-settled child that ages to `quiet` never does, because its dot is drawn for the ageing, not for
-activity (§4.3). The rule reads the native phase, not the derived dot, so a `quiet` dot and a closed
-nest can coexist.
+**The count moved off the right cluster.** The operator: "the count of the specialists shoud go in
+the second line of the dispatcher row, after the folder metadata, possibly inside of a circle with
+the number inside, making sure the circle is no bigger than the folder icon." So: a `12px` circle
+(`size-3`, 1 px `--x-border`, the number at 9 px tabular, 8 px above nine) at the end of the row's
+second line, after `folder + repo`. `12px` is the folder icon's own size (`Icon size="micro"`,
+`src/shell/icon.tsx:55`), so the circle adds nothing to the row's height and nothing to the right
+cluster. The right cluster now ends where it always did: the `14px` dot slot (`size-3.5`). That is
+why the pane's dot and every child's dot share one x column again — the earlier count span pushed
+the pane's dot left of the column the agent rows use (measured before the change: pane dot centre
+238 → 245 with the count, child dot centre 245).
 
-An explicit toggle wins in both directions and persists in the sidebar's existing localStorage
-preferences (`{ closed, open }`, keys `sp:<paneId>` — §7 item 6). The disclosure carries
-`aria-expanded`; the count is in the row's accessible name.
+The count reflects the rows this view keeps — live plus every activation that is unsettled (§3.8) —
+so it never drifts from what the chevron opens.
+
+**Folded by default, always.** The operator: "the dropdown of the specialists has to be folded by
+default." No nest opens itself, a live child included: the count circle and the dispatcher's own dot
+carry the state, and the operator opens what they want to read. An explicit open persists in the
+sidebar's existing localStorage preferences (`{ closed, open }`, keys `p:<paneId>` — §7 item 6). The
+disclosure carries `aria-expanded`; the count is in the row's accessible name.
 
 A pane with no activations keeps no chevron and no count — the row is what it is today.
 
@@ -392,8 +400,9 @@ One line, 24 px, `gap 6px`, text 12/16:
 [specialist name, truncating]            [work ref]   [dot slot 14px]
 ```
 
-- The name truncates; the work ref is `flex: none` and survives narrow widths, because two rows of
-  the same specialist differ only by work ref.
+- The name truncates; the work ref sits **immediately after it** (operator, 2026-11-29: "the issue key
+  should go just next of the specialist name"), `flex: none`, 6 px gap, so two rows of the same
+  specialist stay apart by the ref that follows the name instead of a column at the far right.
 - The dot is `SidebarDot` — the same component as an agent row — with `status` from §4.3 and the
   quiet note carrying `no output for Ns` so the label reads `Quiet 42s` like any other row.
 - No marker, no verb, no metrics, no id on the row (§4.4). The tooltip carries
@@ -404,14 +413,14 @@ One line, 24 px, `gap 6px`, text 12/16:
 
 ### 5.4 Many activations, `T3`
 
-Nine children under one dispatcher, in the plugin's own order (`orderedOf`, `register.tsx`):
+Nine children under one dispatcher, opened by hand, in the plugin's own order (`orderedOf`, `register.tsx`):
 blocked first, then live, then the rest. Every state that can reach a row is visible at once:
 `attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), nothing (settled),
 `error` (failed). Nine rows fit at 1440×820 without scrolling; the pane keeps its 48 px height and
 its count.
 
 Long lists do not get a new container: the tree scrolls, the chevron folds the block, and the
-count is the number of children. The mockup shows the density rather than a special case.
+count circle on the row above is the number of children. The mockup shows the density rather than a special case.
 
 ### 5.5 Keyboard and screen reader
 
@@ -502,7 +511,7 @@ calls (21 today), and every settled file is stat-only afterwards.
    `specialist_stop_activation` name (Pi and Claude transports) and the host-process rule of §3.9.
 10. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 538
     pass; `scripts/specialists-check.mjs` 100/100 checks at 1440 and 390 in both themes
-    (100 checks = 25 per viewport/theme: disclosure, count, chevron position, three 24 px rows,
+    (128 checks = 32 per viewport/theme: disclosure, folded by default, the count circle's line and size, chevron position, three 24 px rows,
     aria level and label, name at +8 px, connector on the dispatcher's text column, arm gap ≥ 4 px,
     4 px radius, 1 px hairline, continuation at 12 px, shared dot column, settled child dotless with
     its slot, fold/unfold, ArrowDown, Enter opens the read-only view, Back, no overflow, no console
@@ -533,6 +542,12 @@ calls (21 today), and every settled file is stat-only afterwards.
   child ending on its elbow with no line below, same 1 px `--x-border` and 4 px radius (§5.2).
 - **D1** dispatcher-side stop/result fact wins over an error-terminated child transcript;
   `failed` is the fallback.
+- **R8** the operator's row ruling on the preview (2026-11-29): every nest is **folded by default**
+  (the earlier rule that opened a nest while a child was live is withdrawn); the count moves from
+  the right cluster to a `12px` circle at the end of the row's second line, after the folder
+  metadata, no larger than the folder icon; the pane's status dot therefore sits in the same column
+  as every agent row's dot again; the work ref sits immediately after the specialist's name instead
+  of at the right edge (§5.1, §5.3, `T1`, `T2`).
 
 ### 8.2 Open
 

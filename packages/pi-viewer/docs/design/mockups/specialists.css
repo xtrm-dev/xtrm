@@ -90,6 +90,13 @@ svg { display: block; }
 .row.p .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .l2 { display: flex; gap: 5px; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); white-space: nowrap; overflow: hidden; }
 .row .cnt { color: var(--x-ink-faint); font-size: 0.72rem; flex: none; }
+/* the dispatcher's activation count: a circle on the row's second line, after the folder metadata,
+   never larger than the folder icon beside it, so the dot keeps the column it shares with every row */
+.chip {
+  width: 12px; height: 12px; border-radius: 99px; border: 1px solid var(--x-border);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  font-size: 8px; line-height: 1; letter-spacing: -0.03em; color: var(--x-ink-faint);
+}
 .row .chev { color: var(--x-ink-faint); display: inline-flex; flex: none; }
 .row .rc { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
 .row.p .rc { margin-top: 3px; }
@@ -145,7 +152,7 @@ svg { display: block; }
 .mark.ok, .mark.idle, .mark.stop { color: var(--x-ink-faint); }
 /* the child row is drawn like an agent row: name at the text column, work ref, the dot slot */
 .sprow .nm2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); }
-.sprow .work { margin-left: auto; flex: none; color: var(--x-ink-faint); padding-left: 6px; }
+.sprow .work { flex: none; color: var(--x-ink-faint); }
 
 /* main pane */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--x-deep); position: relative; }

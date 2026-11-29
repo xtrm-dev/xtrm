@@ -95,9 +95,9 @@ const pane = ({ id, name, role, rt, repo, status, dot, specialists, open = false
       <div style="display:flex;align-items:center;gap:4px;min-width:0">
         <span class="nm">${name}</span>${n ? chev(open) : ""}
       </div>
-      <div class="l2"><span class="${role === "lead" ? "lead" : "role"}">${role}</span><span>·</span><span>${rt}</span><span>${i("folder", 11)}</span><span>${repo}</span></div>
+      <div class="l2"><span class="${role === "lead" ? "lead" : "role"}">${role}</span><span>·</span><span>${rt}</span><span>${i("folder", 12)}</span><span>${repo}</span>${n ? `<span class="chip" title="${n} specialists">${n}</span>` : ""}</div>
     </div>
-    <div class="rc">${n ? `<span class="cnt">${n}</span>` : ""}<span class="dotslot"><i class="dot ${dot}"></i></span></div>
+    <div class="rc"><span class="dotslot"><i class="dot ${dot}"></i></span></div>
   </div>`
 }
 
@@ -181,9 +181,9 @@ const geo = () => `<div class="main" style="background:var(--x-deep)">
         <div class="row p">
           <div class="ind" style="--indent:16px">
             <div style="display:flex;align-items:center;gap:4px;min-width:0"><span class="nm">corefix</span>${chev(true)}</div>
-            <div class="l2"><span class="role">work</span><span>·</span><span>Pi</span><span>${i("folder", 11)}</span><span>core</span></div>
+            <div class="l2"><span class="role">work</span><span>·</span><span>Pi</span><span>${i("folder", 12)}</span><span>core</span><span class="chip">3</span></div>
           </div>
-          <div class="rc"><span class="cnt">3</span><span class="dot run"></span></div>
+          <div class="rc"><span class="dot run"></span></div>
         </div>
         ${spBlock([
           { id: "9a61d0c4", sp: "executor", st: "working", verb: "running", work: "CORE-2834", metrics: "" },
@@ -210,21 +210,21 @@ const geo = () => `<div class="main" style="background:var(--x-deep)">
       </table>
       <p><code>--row-indent: (level - 1) × 8px</code> (<code>INDENT_REM = 0.5</code>). Row box padding <code>8px</code> (<code>px-2</code>). A child is a real <b>level-4</b> row: <code>(4−1)×8 + 8 = 32</code>, exactly one indent step below its dispatcher pane. A pane at level 2 (single-pane window, <code>flatten()</code>) puts its text at 16; its children then follow: connector on 16, content on 24.</p>
       <p>Connector: <code>1px</code> <code>--x-border</code> down from the dispatcher row on the dispatcher's text column (24), with a <b>rounded elbow per child</b> — a <code>4px</code> arm with a <code>4px</code> bottom-left radius, ending at <code>28</code> on the row's centre (<code>y = 12</code> of a <code>24px</code> row), i.e. <b>4 px clear of the name</b> at <code>32</code>. The hairline never touches the text. Between two children a hairline carries on from one elbow to the next; the last child ends on its own elbow, so no line continues below it.</p>
-      <p>Child row: <code>24px</code> high, <code>gap 6px</code>, text <code>12/16</code>: name at <code>32</code> (truncating), work ref right-aligned, then the <code>14px</code> dot slot. No marker glyph, no verb text, no metrics on the row — that is the operator's R2, and the runtime's wording lives in the tooltip, the accessible label and the activation header.</p>
+      <p>Child row: <code>24px</code> high, <code>gap 6px</code>, text <code>12/16</code>: name at <code>32</code> (truncating), the work ref immediately after it, then the <code>14px</code> dot slot at the right edge. No marker glyph, no verb text, no metrics on the row — that is the operator's R2, and the runtime's wording lives in the tooltip, the accessible label and the activation header.</p>
       <p>Dot: <code>StatusDot</code> at <code>size-1.5</code> (6px) inside the sidebar's <code>size-3.5</code> (14px) slot, classes from <code>SIDEBAR_DOT</code>: working <code>bg-accent viewer-pulse</code> (1.6s), attention <code>bg-accent viewer-fade</code> (1.8s), quiet <code>bg-ink-muted</code>, error <code>bg-danger</code>, unknown a hollow <code>ink-muted</code> ring. <code>waiting</code> and <code>idle</code> draw nothing (<code>SIDEBAR_DOT_SHOWN</code>, operator 2026-11-26, XTRM-1058) and keep the empty slot, so a state change moves nothing.</p>
-      <p>Disclosure: the chevron sits immediately after the pane name (<code>14px</code>, <code>ink-faint</code> — the group rows' position and rule: chevron click toggles only). The count sits in the right cluster before the pane's own dot.</p>
+      <p>Disclosure: the chevron sits immediately after the pane name (<code>14px</code>, <code>ink-faint</code> — the group rows' position and rule: chevron click toggles only) and every nest starts folded. The count is a <code>12px</code> circle at the end of the row's second line, after the folder metadata; the folder icon is 12 too, so neither pushes the dot off its column.</p>
     </div>
   </div>
 </div>`
 
 const FRAMES = [
   {
-    id: "T1", t: "A dispatcher, its specialists nested", why: "Pane %31 corefix (Pi dispatcher) expanded: one running, one blocked, one settled. Each child is drawn like an agent row — name, work ref, the viewer's own status dot in the right cluster — one indent step below the pane's text column, each under its own rounded elbow on that column. The blocked child pulses (attention), the running one pulses (working), the settled one has no dot because a finished agent draws none.",
-    d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], orphan: false })}${mainThread("corefix")}</div>`,
+    id: "T1", t: "By default: folded, the count on the dispatcher's row", why: "Every nest starts folded. The dispatcher's second line carries a small circle with the number of activations it holds — 3 for corefix, 1 for dulu — no larger than the folder icon beside it, so nothing is added to the right cluster and every dot keeps the column it shares with the other agent rows. The chevron points right; the row itself still selects the pane.",
+    d: () => `<div class="frame desktop">${sidebar({ expanded: [] })}${mainThread("corefix")}</div>`,
   },
   {
-    id: "T2", t: "Collapsed: the count carries the children", why: "Every dispatcher folded. The count is the number of activations the row holds; the chevron points right. Nothing else moves — the pane rows keep their height and their text column.",
-    d: () => `<div class="frame desktop">${sidebar({ expanded: [] })}${mainThread("xtrm-xt-claude-threadlead2")}</div>`,
+    id: "T2", t: "Opened by hand: the children under their dispatcher", why: "The operator clicked corefix's chevron: one running, one blocked, one settled. Each child is drawn like an agent row — name, then the work ref immediately after it, and the viewer's own status dot in the right cluster — one indent step below the pane's text column, each under its own rounded elbow on that column. The count stays on the row above while the nest is open.",
+    d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"] })}${mainThread("corefix")}</div>`,
   },
   {
     id: "T3", t: "Nine activations under one dispatcher", why: "Blocked first, then live, then the rest — the plugin's own order. The dot carries every state that reaches a row: attention (blocked), working (running, starting), quiet (silent 42s), nothing (settled), error (failed). Two `executor` rows stay apart by work ref; the activation id and the runtime wording are in the tooltip and the label. A stopped activation has left the runtime's registry, so no row shows `stopped` and there is no group for dispatcher-less activations: a native dispatch always has one.",
@@ -243,8 +243,8 @@ const FRAMES = [
 const mtop = (t) => `<div class="top" style="padding:0 12px"><span class="ib">${i("menu")}</span><span class="t ink tsm">${t}</span><div class="r"><span class="ib">${i("x")}</span></div></div>`
 const MFRAMES = [
   {
-    id: "M1", t: "Phone: the same nest", why: "390 wide: the sidebar is the screen. The nest, the elbow, the 24px child rows and the dot are unchanged; the name truncates and the work ref keeps its column.",
-    d: () => `<div class="frame mobile">${mtop("Sessions")}<div class="side" style="flex:1">${sidebar({ expanded: ["%31"] }).replace(/^<div class="side">|<\/div>$/g, "")}</div></div>`,
+    id: "M1", t: "Phone: folded by default, the same nest one tap away", why: "390 wide: the sidebar is the screen. The count circle and the chevron are unchanged; tapping the chevron opens the same nest, the elbow, the 24px child rows and the dot unchanged — the name truncates and the work ref keeps its place beside it.",
+    d: () => `<div class="frame mobile">${mtop("Sessions")}<div class="side" style="flex:1">${sidebar({ expanded: [] }).replace(/^<div class="side">|<\/div>$/g, "")}</div></div>`,
   },
   {
     id: "M2", t: "Phone: a selected activation", why: "Tap a child: the transcript replaces the tree, the header keeps the canonical strings. Back returns to the tree with the child selected.",

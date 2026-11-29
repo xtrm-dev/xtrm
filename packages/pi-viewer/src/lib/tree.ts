@@ -1,4 +1,4 @@
-import { activationStatus, type SpecialistActivation } from "../shared/specialists.ts"
+import type { SpecialistActivation } from "../shared/specialists.ts"
 import type { AgentStatus, ViewerAgent, ViewerSession } from "../shared/types.ts"
 
 /**
@@ -187,24 +187,6 @@ export interface FlatRow {
 const NO_KEYS: ReadonlySet<string> = new Set()
 
 /**
- * Whether a dispatcher is disclosed without an explicit choice (§5.1): it is open while any child
- * is live — working, needs you, or quiet — and folded once every child is settled or gone.
- */
-/**
- * A nest opens by default while a child is live, blocked or failed (note §5.1). The test reads the native
- * phase, not the derived dot: a settled child ages to `quiet` after the viewer's 15 minutes, and a nest must
- * never open itself because of that.
- */
-export function nestOpen(specialists: readonly SpecialistActivation[], now: number = Date.now()): boolean {
-  return specialists.some((activation) => {
-    if (activation.askedAt) return true
-    const { status } = activationStatus(activation, now)
-    const live = activation.phase === "starting" || activation.phase === "running" || activation.phase === "stopping"
-    return live || status === "attention" || status === "error"
-  })
-}
-
-/**
  * The rows that are visible: children of a collapsed group are left out.
  *
  * `open` holds the dispatchers the operator opened by hand; `collapsed` holds everything folded by
@@ -282,8 +264,9 @@ export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>, ope
 function nestDisclosed(pane: string, children: readonly SpecialistActivation[], collapsed: ReadonlySet<string>, open: ReadonlySet<string>): boolean {
   if (!children.length) return false
   if (collapsed.has(pane)) return false
-  if (open.has(pane)) return true
-  return nestOpen(children)
+  // Folded unless the operator opened it (operator ruling, 2026-11-29). The count and the dot on the
+  // dispatcher's own row carry the state, so no nest opens itself, a live child included.
+  return open.has(pane)
 }
 
 /** A dispatcher's children, one level below its own row, in the order the server sent (R2, §5.3). */

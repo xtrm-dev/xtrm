@@ -190,14 +190,21 @@ function PaneRowBody({
               <span className="min-w-0 truncate">{agent.repo}</span>
             </span>
           ) : null}
+          {/* How many activations the row holds (design note §5.1): a circle no larger than the folder
+              icon beside it, so the dot keeps the column it shares with every other row. */}
+          {expandable ? (
+            <span
+              data-testid="specialists-count"
+              title={`${count} specialist${count === 1 ? "" : "s"}`}
+              className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
+            >
+              {/* Twelve pixels is the folder icon's own size, so a two-digit count is set down to fit
+                  rather than widen the circle past it. */}
+              <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
+            </span>
+          ) : null}
         </span>
       </span>
-      {/* How many activations the row holds, in the right cluster before the dot (design note §5.1). */}
-      {expandable ? (
-        <span data-testid="specialists-count" className="shrink-0 text-2xs text-ink-muted tabular">
-          {count}
-        </span>
-      ) : null}
       <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
     </>
   )
@@ -210,10 +217,15 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
   const state = activationStatus(activation)
   return (
     <>
-      <span className="min-w-0 flex-1 truncate text-xs text-read" style={{ marginLeft: "var(--row-indent)" }}>
+      <span className="min-w-0 truncate text-xs text-read" style={{ marginLeft: "var(--row-indent)" }}>
         {activation.specialist}
       </span>
-      <span className="shrink-0 text-2xs text-ink-muted">{activation.work}</span>
+      {/* The work ref sits immediately after the name (operator ruling, 2026-11-29): it stays put while
+          the name truncates, so two activations of one specialist never read alike. */}
+      <span data-testid="specialist-work" className="shrink-0 text-2xs text-ink-muted">
+        {activation.work}
+      </span>
+      <span className="min-w-0 flex-1" />
       <SidebarDot status={state.status} note={state.note} />
     </>
   )

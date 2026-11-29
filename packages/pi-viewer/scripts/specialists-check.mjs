@@ -3,7 +3,8 @@
 // Boots the app in-process with a mocked API (its own port, stopped at the end), so the nest is
 // deterministic: one pane dispatched three activations (blocked, running, settled), one pane none.
 // At 1440 and 390, in both themes, it proves:
-// - the dispatcher row holds the disclosure chevron right after its name and the count of its rows;
+// - the dispatcher row holds the disclosure chevron right after its name, folded by default, and the
+//   count of its rows as a circle on the second line after the folder metadata;
 // - the nest is open by default while a child is live, and the chevron folds and unfolds it;
 // - every child row is one line, 24 px, at the dispatcher's text start plus one INDENT_REM (8 px);
 // - the connector's vertical rides the dispatcher's text column and its 4 px arm keeps 4 px clear of
@@ -98,6 +99,7 @@ function agent(index, name, specialists) {
     name,
     title: "",
     cwd: `/home/u/${name}`,
+    repo: "xtrm",
     sessionFile: `/tmp/${name}.jsonl`,
     sessionId: `s${index}`,
     sessionName: name,
@@ -298,9 +300,34 @@ for (const [width, height] of [
     })
     check(`${tag} the chevron follows the name`, chevronAfterName >= 0 && chevronAfterName <= 12, `${chevronAfterName.toFixed(1)}px`)
 
-    // Open by default while a child is live.
+    // The count is a circle on the dispatcher's own second line, after the folder, no larger than the
+    // folder icon, so the dot keeps its column (operator ruling, 2026-11-29).
+    const chip = await page.evaluate(() => {
+      const row = document.querySelector('[data-key="p:%31"]')
+      const box = row.querySelector('[data-testid="specialists-count"]').getBoundingClientRect()
+      const folder = row.querySelector('[data-testid="pane-row-line2"] svg').getBoundingClientRect()
+      const line2 = row.querySelector('[data-testid="pane-row-line2"]').getBoundingClientRect()
+      const style = getComputedStyle(row.querySelector('[data-testid="specialists-count"]'))
+      return {
+        width: box.width,
+        height: box.height,
+        afterFolder: box.left - folder.right,
+        inLine2: box.top >= line2.top - 0.5 && box.bottom <= line2.bottom + 0.5,
+        radius: style.borderTopLeftRadius,
+        border: style.borderTopWidth,
+        folderSize: folder.width,
+      }
+    })
+    check(`${tag} the count sits on the dispatcher's second line`, chip.inLine2)
+    check(`${tag} the count follows the folder metadata`, chip.afterFolder >= -0.5, `${chip.afterFolder.toFixed(1)}px`)
+    check(`${tag} the count is a circle`, parseFloat(chip.radius) >= 6, chip.radius)
+    check(`${tag} the count circle is no larger than the folder icon`, chip.width <= chip.folderSize + 0.1 && chip.height <= chip.folderSize + 0.1, `${chip.width.toFixed(1)}/${chip.height.toFixed(1)} vs ${chip.folderSize}`)
+
+    // Folded by default: the dot and the count above carry the state (operator ruling, 2026-11-29).
     const rows = page.locator("[data-activation]")
-    check(`${tag} three child rows are drawn`, (await rows.count()) === 3, String(await rows.count()))
+    check(`${tag} the nest starts folded`, (await rows.count()) === 0, String(await rows.count()))
+    await tap(page, disclosure, `${tag} open`)
+    check(`${tag} three child rows are drawn once opened`, (await rows.count()) === 3, String(await rows.count()))
 
     // One line, 24 px, one level below the dispatcher.
     const heights = []
@@ -320,6 +347,16 @@ for (const [width, height] of [
     check(`${tag} the corner is the spec's 4px radius`, first.radius === "4px", first.radius)
     check(`${tag} the connector is a 1px hairline`, first.border === "1px", first.border)
     check(`${tag} the continuation starts at the row's half height`, Math.abs(first.afterTop - 12) < 0.6, `${first.afterTop}px`)
+
+    // The work ref sits immediately after the specialist's name (operator ruling, 2026-11-29).
+    const work = await page.evaluate(() => {
+      const row = document.querySelector("[data-activation]")
+      const name = row.querySelector("span.truncate").getBoundingClientRect()
+      const ref = row.querySelector('[data-testid="specialist-work"]').getBoundingClientRect()
+      return { gap: ref.left - name.right, text: row.querySelector('[data-testid="specialist-work"]').textContent }
+    })
+    check(`${tag} the issue key follows the specialist name`, work.gap >= -0.5 && work.gap <= 10, `${work.gap.toFixed(1)}px`)
+    check(`${tag} the issue key is the activation's work ref`, work.text.trim() === children[0].work, work.text)
 
     // The dot column is the pane's own.
     check(`${tag} the child's dot sits in the pane's dot column`, Math.abs(first.dotCenter - paneDot.center) < 0.6, `${(first.dotCenter - paneDot.center).toFixed(1)}px`)
