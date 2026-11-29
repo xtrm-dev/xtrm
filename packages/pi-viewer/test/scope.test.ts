@@ -13,6 +13,8 @@ import {
   sameScopeState,
   scopeFromUrl,
   scopeRowKey,
+  scopeTrail,
+  trailCrumbs,
   serialiseScope,
   trackScope,
   SCOPE_GRACE,
@@ -193,7 +195,67 @@ test("the header describes the scope: name, level and agent count", () => {
   assert.equal(describeScope({ kind: "window", session: "xx", window: 1 }, agentsInScope(SESSIONS, { kind: "window", session: "xx", window: 1 }))?.detail, "xx · window 1 · 1 agent")
 })
 
-test("sameScope compares kind, session and the level's own key", () => {
+test("the trail names the levels above the scope and links every step but the leaf", () => {
+  const paneAgents = agentsInScope(SESSIONS, { kind: "pane", session: "xx", window: 0, paneId: "%1" })
+  const pane = scopeTrail({ kind: "pane", session: "xx", window: 0, paneId: "%1" }, paneAgents)
+  assert.deepEqual(
+    pane.map((step) => [step.key, step.label]),
+    [
+      ["session", "xx"],
+      ["window", "win0"],
+      ["agent", "agent%1"],
+    ],
+  )
+  // Every step but the leaf navigates to its own scope; the leaf is the current page.
+  assert.deepEqual(pane.map((step) => step.scope), [
+    { kind: "session", session: "xx" },
+    { kind: "window", session: "xx", window: 0 },
+    null,
+  ])
+
+  const window = scopeTrail({ kind: "window", session: "xx", window: 0 }, agentsInScope(SESSIONS, { kind: "window", session: "xx", window: 0 }))
+  assert.deepEqual(window.map((step) => step.label), ["xx", "win0"])
+  assert.equal(window.at(-1)?.scope, null)
+
+  const session = scopeTrail({ kind: "session", session: "xx" }, agentsInScope(SESSIONS, { kind: "session", session: "xx" }))
+  assert.deepEqual(session.map((step) => step.label), ["xx"])
+  assert.equal(session.at(-1)?.scope, null)
+  assert.deepEqual(scopeTrail(null, []), [])
+})
+
+test("the window crumb carries the stable window id when the scope has one", () => {
+  const agents = agentsInScope(SESSIONS, { kind: "pane", session: "xx", window: 0, paneId: "%1" })
+  // Without an id the crumb names the index: the legacy URL, which the next poll resolves to the id.
+  const indexed = scopeTrail({ kind: "pane", session: "xx", window: 0, paneId: "%1" }, agents)
+  assert.deepEqual(indexed[1].scope, { kind: "window", session: "xx", window: 0 })
+  // With one, the click writes the same stable URL the sidebar's window row does.
+  const pinned = scopeTrail({ kind: "pane", session: "xx", window: 0, windowId: "@7", paneId: "%1" }, agents)
+  assert.deepEqual(pinned[1].scope, { kind: "window", session: "xx", window: 0, windowId: "@7" })
+})
+
+test("a crumb navigates to its own scope and the leaf does not navigate at all", () => {
+  const agents = agentsInScope(SESSIONS, { kind: "pane", session: "xx", window: 0, paneId: "%1" })
+  const trail = scopeTrail({ kind: "pane", session: "xx", window: 0, windowId: "@7", paneId: "%1" }, agents)
+  const taken: unknown[] = []
+  const crumbs = trailCrumbs(trail, (scope) => taken.push(scope))
+  assert.deepEqual(
+    crumbs.map((crumb) => [crumb.key, typeof crumb.onClick]),
+    [
+      ["session", "function"],
+      ["window", "function"],
+      ["agent", "undefined"],
+    ],
+  )
+  // The leaf is text: a click handler there would make the current page a link to itself.
+  crumbs[0].onClick?.()
+  crumbs[1].onClick?.()
+  assert.deepEqual(taken, [
+    { kind: "session", session: "xx" },
+    { kind: "window", session: "xx", window: 0, windowId: "@7" },
+  ])
+})
+
+test("sameScope compares kind, session and the level\'s own key", () => {
   assert.ok(sameScope({ kind: "session", session: "xx" }, { kind: "session", session: "xx" }))
   assert.ok(!sameScope({ kind: "session", session: "xx" }, { kind: "session", session: "yy" }))
   assert.ok(!sameScope({ kind: "session", session: "xx" }, { kind: "window", session: "xx", window: 0 }))

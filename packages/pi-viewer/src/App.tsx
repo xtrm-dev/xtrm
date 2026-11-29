@@ -29,6 +29,7 @@ import {
   agentsInScope,
   defaultTarget,
   describeScope,
+  scopeTrail,
   eventsInScope,
   hasAgents,
   identicalScope,
@@ -401,6 +402,7 @@ export default function App() {
     [agents, targetPaneId, scope],
   )
   const label = useMemo(() => describeScope(scope, agents), [scope, agents])
+  const trail = useMemo(() => scopeTrail(scope, agents), [scope, agents])
 
   // The running agents of the scope, shown by the presence line above the composer (XTRM-1035).
   const presence = useMemo(
@@ -639,7 +641,9 @@ export default function App() {
       }
     >
       <ViewerHeader
-        label={label}
+        trail={trail}
+        role={label?.role ?? null}
+        onScopeSelect={select}
         view={view}
         onViewChange={setView}
         theme={theme}
