@@ -31,6 +31,10 @@ import {
   closeState,
   commitPushSteps,
   finishCommand,
+  GIT_DIRS_ARGV,
+  isLinkedWorktree,
+  PANE_PID_FORMAT,
+  panePid,
   DEFAULT_REFS_ARGV,
   discardSteps,
   gitArgv,
@@ -846,11 +850,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       const root = await mainRootOf(worktree)
       if (!root) throw new ApiError(409, `cannot resolve the main checkout of ${worktree}`)
       const argv = releaseArgv(request.paneId, releaseActor(operatorName()))
+      // The pane's pid before and after: release's respawn-pane -k changes it (the typed stopped signal).
+      const pidBefore = await moveTmux(["list-panes", "-a", "-F", PANE_PID_FORMAT]).then((out) => panePid(out, request.paneId)).catch(() => null)
       const ran = await runRelease(argv, root, launchEnv(process.env, TMUX_SOCKET))
       const outcome = readRelease(ran.stdout, ran.stderr, ran.exit)
-      const paneExists = await moveTmux(["list-panes", "-a", "-F", "#{pane_id}"])
-        .then((out) => out.split("\n").includes(request.paneId))
-        .catch(() => false)
+      const pidAfter = await moveTmux(["list-panes", "-a", "-F", PANE_PID_FORMAT]).then((out) => panePid(out, request.paneId)).catch(() => undefined)
+      const paneExists = typeof pidAfter === "number"
       let killed = false
       let killError = ""
       if (shouldKillPane(outcome, existsSync(worktree), paneExists)) {
@@ -863,7 +868,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       }
       // A refusal after release's own respawn stops the agent and keeps the tree (CORE-2841): its own state, and
       // the pane is never killed in it (shouldKillPane requires a removing release).
-      const state = closeState(outcome)
+      const state = closeState(outcome, pidBefore !== null && typeof pidAfter === "number" ? pidBefore !== pidAfter : null)
       const status: WorktreeActionAnswer["status"] = state === "released" ? "ok" : state === "stopped-kept" ? "stopped" : state
       const summary = `${state === "stopped-kept" ? "stopped-kept" : outcome.action}: ${outcome.detail}${killed ? "; pane closed" : ""}${killError}`.slice(0, 240)
       await audit({
@@ -994,11 +999,10 @@ async function worktreeAgent(paneId: string, fresh: boolean): Promise<ViewerAgen
   // Only a linked worktree is closed, committed or discarded from here, never a main checkout. After release
   // respawns a pane, the new agent starts in the main checkout and stamps it as its worktree (seen in the
   // close gate); without this check the dialog would read, commit or discard there.
-  const root = await mainRootOf(found.worktree)
-  if (!root) throw new ApiError(409, `${found.worktree} is not a git worktree any more`)
-  if (root.replace(/\/+$/, "") === found.worktree.replace(/\/+$/, "")) {
-    throw new ApiError(409, `the pane works in the main checkout ${root}; there is no worktree to close`)
-  }
+  // Git decides, not the path's spelling: a main checkout's git dir is its common dir (#534 review).
+  const dirs = await worktreeGit(found.worktree, GIT_DIRS_ARGV, 10_000)
+  if (dirs.exit !== 0) throw new ApiError(409, `${found.worktree} is not a git worktree any more`)
+  if (!isLinkedWorktree(dirs.stdout)) throw new ApiError(409, `the pane works in the main checkout ${found.worktree}; there is no worktree to close`)
   return found
 }
 

@@ -4,7 +4,8 @@
 #   scripts/close-gate.sh <port> [screenshot-dir]
 #
 # It never touches the default tmux server, session xx or the 5199/5200 viewers:
-#   1. unset TMUX TMUX_PANE; a fresh TMUX_TMPDIR; a private server on $TMUX_TMPDIR/g.sock; a scratch repo with a
+#   1. unset TMUX TMUX_PANE; a fresh TMUX_TMPDIR; HOME for the agents and the preview at $TMUX_TMPDIR/home, so
+#      nothing reads or writes the real ~/.pi or ~/.xtrm; a private server on $TMUX_TMPDIR/g.sock; a scratch repo with a
 #      local bare origin; three pi agents launched with xt on that socket (cla, clb, clc), each in its own
 #      throwaway worktree of the scratch repo.
 #   2. vite preview on <port> with PI_VIEWER_TMUX_SOCKET=<private socket> and a private audit file.
@@ -23,6 +24,9 @@ export TMUX_TMPDIR=$(mktemp -d /tmp/pvclose.XXXX)
 SOCK=$TMUX_TMPDIR/g.sock
 REPO=$TMUX_TMPDIR/repo
 AUDIT=$TMUX_TMPDIR/actions.jsonl
+# The agents' and the preview's HOME: pi's sessions, settings and xt's state land here, never in the real HOME.
+GATE_HOME=$TMUX_TMPDIR/home
+mkdir -p "$GATE_HOME"
 PREVIEW_PID=""
 
 cleanup() {
@@ -36,6 +40,8 @@ cleanup() {
     git -C "$REPO" for-each-ref --format='%(refname:short)' refs/heads/xt/ | while read -r br; do git -C "$REPO" branch -D "$br" >/dev/null; done
     echo "cleanup: worktrees: $(git -C "$REPO" worktree list | wc -l) (main only = 1); xt branches: $(git -C "$REPO" for-each-ref refs/heads/xt/ | wc -l)"
   fi
+  # The gate's own pi transcripts and xt state live under $GATE_HOME; remove them with the rest.
+  [ -d "$GATE_HOME" ] && find "$GATE_HOME" -delete 2>/dev/null
   if pgrep -f "$TMUX_TMPDIR/repo/.xtrm" >/dev/null; then echo "cleanup: WARNING a process still runs in a gate worktree:"; pgrep -af "$TMUX_TMPDIR/repo/.xtrm"; fi
   echo "cleanup: private server $(tmux -S "$SOCK" ls >/dev/null 2>&1 && echo STILL RUNNING || echo stopped); scratch kept at $TMUX_TMPDIR"
 }
@@ -57,7 +63,7 @@ git -C "$REPO" config user.name gate
 git -C "$REPO" config user.email gate@localhost
 # A clean env for the server and the launches: tmux gives its environment to every pane, and this script may
 # run inside an agent whose XTMUX_AGENT_* would otherwise stamp the panes with its identity.
-E=(env -i HOME="$HOME" PATH="$PATH" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" TMUX_TMPDIR="$TMUX_TMPDIR")
+E=(env -i HOME="$GATE_HOME" PATH="$PATH" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" TMUX_TMPDIR="$TMUX_TMPDIR")
 "${E[@]}" tmux -S "$SOCK" new-session -d -s probe sleep 3600
 cd "$REPO"
 for name in cla clb clc; do
@@ -66,11 +72,11 @@ done
 tmux -S "$SOCK" list-panes -a -F 'fixture #{session_name}:#{window_index} #{pane_id} #{@agent_branch} #{@agent_worktree}'
 
 cd "$HERE"
-PI_VIEWER_TMUX_SOCKET=$SOCK PI_VIEWER_AUDIT_FILE=$AUDIT npx vite preview --port "$PORT" --strictPort --host 127.0.0.1 >"$TMUX_TMPDIR/preview.log" 2>&1 &
+HOME=$GATE_HOME PI_VIEWER_TMUX_SOCKET=$SOCK PI_VIEWER_AUDIT_FILE=$AUDIT node node_modules/vite/bin/vite.js preview --port "$PORT" --strictPort --host 127.0.0.1 >"$TMUX_TMPDIR/preview.log" 2>&1 &
 PREVIEW_PID=$!
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.2; done
 
-PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_SOCKET=$SOCK GATE_REPO=$REPO GATE_ORIGIN=$TMUX_TMPDIR/origin.git GATE_AUDIT=$AUDIT node scripts/close-gate.mjs $OUT
+PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_HOME=$GATE_HOME GATE_SOCKET=$SOCK GATE_REPO=$REPO GATE_ORIGIN=$TMUX_TMPDIR/origin.git GATE_AUDIT=$AUDIT node scripts/close-gate.mjs $OUT
 STATUS=$?
 grep -m1 'tmux socket' "$TMUX_TMPDIR/preview.log"
 exit $STATUS

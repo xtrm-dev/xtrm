@@ -65,7 +65,11 @@ git(clb.worktree, "add", "keep-star.png")
 git(clb.worktree, "commit", "-q", "-m", "a committed file the discard must keep")
 git(clb.worktree, "push", "-q", "-u", "origin", "xt/clb")
 
+// Removed in the finally below, whatever fails in between (#534 review). With HOME under the gate's scratch
+// (close-gate.sh), the shell trap removes this directory too.
+const gateTranscript = { file: null, dir: null }
 const browser = await chromium.launch()
+try {
 
 async function open(width, height, theme) {
   const narrow = width < 768
@@ -267,10 +271,9 @@ const sessionFile = await (async () => {
 })()
 // pi writes its transcript at the first message, so an idle agent has none yet. The gate then makes one in pi's
 // session directory for this worktree's own path (unique to the gate) and removes it at the end.
-const gateTranscript = { file: null, dir: null }
 let transcript = sessionFile
 if (!transcript) {
-  gateTranscript.dir = join(process.env.HOME, ".pi", "agent", "sessions", `--${clc.worktree.replace(/^\//, "").replace(/[/\\:]/g, "-")}--`)
+  gateTranscript.dir = join(process.env.GATE_HOME || process.env.HOME, ".pi", "agent", "sessions", `--${clc.worktree.replace(/^\//, "").replace(/[/\\:]/g, "-")}--`)
   mkdirSync(gateTranscript.dir, { recursive: true })
   gateTranscript.file = join(gateTranscript.dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_close-gate.jsonl`)
   writeFileSync(gateTranscript.file, `${JSON.stringify({ type: "session", version: 3, id: "close-gate", timestamp: new Date().toISOString(), cwd: clc.worktree })}\n`)
@@ -369,18 +372,18 @@ for (const [width, height, theme] of [
   await view.ctx.close()
 }
 
-if (gateTranscript.file) {
-  unlinkSync(gateTranscript.file)
-  try {
-    rmdirSync(gateTranscript.dir)
-  } catch {
-    // pi wrote its own transcript there too; the directory stays with it
-  }
-}
-
 const actionLines = auditLines().filter((l) => l.route === "/api/worktree-action")
 check("audit: one line per action that ran (commit-push, close, discard, close, refused, stopped)", actionLines.length === 6, JSON.stringify(actionLines.map((l) => l.outcome.reason_code)))
-
-await browser.close()
+} finally {
+  if (gateTranscript.file && existsSync(gateTranscript.file)) {
+    unlinkSync(gateTranscript.file)
+    try {
+      rmdirSync(gateTranscript.dir)
+    } catch {
+      // pi wrote its own transcript there too; the directory stays with it
+    }
+  }
+  await browser.close()
+}
 console.log(failures ? `${failures} check(s) failed` : "all checks passed")
 process.exit(failures ? 1 : 0)

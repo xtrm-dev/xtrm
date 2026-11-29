@@ -232,6 +232,7 @@ export function readRelease(stdout: string, stderr: string, exit: number | null)
  */
 export type CloseState = "released" | "stopped-kept" | "refused" | "failed"
 
+/** Fallback only: the two refusals core returns after its respawn (core cli/src/core/worktree-release-pane.ts). */
 const AFTER_RESPAWN = /^(?:re-check after respawn failed|git worktree remove refused)\b/
 
 /** A path as one shell word: single-quoted when it holds anything but safe characters. */
@@ -247,10 +248,37 @@ export function finishCommand(mainCheckout: string, worktree: string): string {
   return `git -C ${shellWord(mainCheckout)} worktree remove ${shellWord(worktree)}`
 }
 
-export function closeState(outcome: Pick<ReleaseOutcome, "action" | "detail">): CloseState {
+/**
+ * `respawned` is the typed signal (#534 review): the pane's process id before and after release differ, because
+ * release ran `respawn-pane -k`. Release's JSON has no field for it until CORE-2841, so the refusal text is
+ * read only when the pid could not be compared (null).
+ */
+export function closeState(outcome: Pick<ReleaseOutcome, "action" | "detail">, respawned: boolean | null): CloseState {
   if (outcome.action === "released") return "released"
   if (outcome.action === "failed") return "failed"
+  if (respawned !== null) return respawned ? "stopped-kept" : "refused"
   return AFTER_RESPAWN.test(outcome.detail) ? "stopped-kept" : "refused"
+}
+
+/** The pane pids a close compares: `list-panes -a -F '#{pane_id}\t#{pane_pid}'`. */
+export const PANE_PID_FORMAT = "#{pane_id}\t#{pane_pid}"
+export function panePid(text: string, paneId: string): number | null {
+  for (const line of text.split("\n")) {
+    const [id, pid] = line.split("\t")
+    if (id === paneId && /^\d+$/.test(pid ?? "")) return Number(pid)
+  }
+  return null
+}
+
+/**
+ * The main-checkout guard (#534 review): a linked worktree's git dir differs from the common dir; a main
+ * checkout has them equal. Git answers for the directory itself, so a symlinked or bind-mounted spelling of the
+ * path cannot pass for a linked worktree. Input: `rev-parse --path-format=absolute --git-dir --git-common-dir`.
+ */
+export const GIT_DIRS_ARGV = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"] as const
+export function isLinkedWorktree(revParse: string): boolean {
+  const [gitDir, commonDir] = revParse.trim().split("\n").map((line) => line.trim().replace(/\/+$/, ""))
+  return !!gitDir && !!commonDir && gitDir !== commonDir
 }
 
 /**
