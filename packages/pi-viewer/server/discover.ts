@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 
-import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
+import type { ParentPane, ViewerAgent, ViewerSession } from "../src/shared/types.ts"
 import { contextUsageFrom } from "../src/lib/context-usage.ts"
 import { piContextWindow } from "./model-windows.ts"
 import {
@@ -44,6 +44,14 @@ export interface TmuxPane {
   /** Read-only identity (XTRM-1160): @agent_worktree and @agent_branch, null when unset. */
   worktree: string | null
   branch: string | null
+  /**
+   * Dispatch identity (XTRM-1181, design note docs/design/xtrm-1181-agent-graph.md §2): the pane that
+   * launched this one, the launcher's holder name, this pane's holder name and its issue. Null when unset.
+   */
+  parentPane: string | null
+  dispatcher: string | null
+  holder: string | null
+  issue: string | null
 }
 
 interface Proc {
@@ -93,6 +101,10 @@ const TMUX_FORMAT = [
   "#{socket_path}",
   "#{@agent_worktree}",
   "#{@agent_branch}",
+  "#{@agent_parent_pane}",
+  "#{@agent_dispatcher}",
+  "#{@agent_holder}",
+  "#{@agent_issue}",
 ].join("\t")
 const TMUX_ARGS = tmuxArgs(["list-panes", "-a", "-F", TMUX_FORMAT])
 const PS_ARGS = ["-eo", "pid=,ppid=,comm=,args="]
@@ -110,7 +122,7 @@ export function parseTmuxPanes(output: string | null, socket: string = TMUX_SOCK
   const panes: TmuxPane[] = []
   for (const line of output.split("\n")) {
     if (!line.trim()) continue
-    const [session, windowIndex, windowId, windowName, paneIndex, paneId, panePid, command, cwd, title, role, serverPid, socketPath, worktree, branch] =
+    const [session, windowIndex, windowId, windowName, paneIndex, paneId, panePid, command, cwd, title, role, serverPid, socketPath, worktree, branch, parentPane, dispatcher, holder, issue] =
       line.split("\t")
     if (!session || !paneId) continue
     panes.push({
@@ -129,6 +141,10 @@ export function parseTmuxPanes(output: string | null, socket: string = TMUX_SOCK
       socketPath: socketPath ?? "",
       worktree: worktree?.trim() || null,
       branch: branch?.trim() || null,
+      parentPane: parentPane?.trim() || null,
+      dispatcher: dispatcher?.trim() || null,
+      holder: holder?.trim() || null,
+      issue: issue?.trim() || null,
     })
   }
   return { panes }
@@ -339,6 +355,10 @@ function resolveClaudePane(
     role: pane.role,
     worktree: pane.worktree,
     branch: pane.branch,
+    parentPane: pane.parentPane,
+    dispatcher: pane.dispatcher,
+    holder: pane.holder,
+    issue: pane.issue,
     title: pane.title,
     cwd,
     repo: repoNameOf(cwd),
@@ -441,6 +461,10 @@ function resolvePaneAgent(
     role: pane.role,
     worktree: pane.worktree,
     branch: pane.branch,
+    parentPane: pane.parentPane,
+    dispatcher: pane.dispatcher,
+    holder: pane.holder,
+    issue: pane.issue,
     title: pane.title,
     cwd: chosen.cwd,
     repo: repoNameOf(chosen.cwd),
@@ -462,6 +486,8 @@ function resolvePaneAgent(
 
 export interface Discovery {
   sessions: ViewerSession[]
+  /** Live panes that some agent names as its parent but that run no agent (XTRM-1181 §5.1). */
+  parentPanes?: Record<string, ParentPane>
   error?: string
 }
 
@@ -506,8 +532,23 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
     sessions.push({ name, serverId, agents, capturedAt: Date.now() })
   }
   sessions.sort((a, b) => a.name.localeCompare(b.name))
-  prunePaneReads(new Set(sessions.flatMap((session) => session.agents.map((agent) => agent.paneId))))
-  return { sessions }
+  const agentPanes = new Set(sessions.flatMap((session) => session.agents.map((agent) => agent.paneId)))
+  prunePaneReads(agentPanes)
+  return { sessions, parentPanes: nonAgentParents(panes, agentPanes) }
+}
+
+/**
+ * The panes agents name as their parent that run no agent (an operator's shell), from the same
+ * list-panes rows: no extra subprocess (lead ruling 4, XTRM-1181).
+ */
+export function nonAgentParents(panes: readonly TmuxPane[], agentPanes: ReadonlySet<string>): Record<string, ParentPane> {
+  const wanted = new Set(panes.map((pane) => pane.parentPane).filter((id): id is string => !!id && !agentPanes.has(id)))
+  const found: Record<string, ParentPane> = {}
+  for (const pane of panes) {
+    if (!wanted.has(pane.paneId)) continue
+    found[pane.paneId] = { paneId: pane.paneId, session: pane.session, windowName: pane.windowName, command: pane.command }
+  }
+  return found
 }
 
 /** Blocking: waits for tmux and ps. Kept for callers that cannot await. */

@@ -148,6 +148,21 @@ session uses a placeholder window, which is addressed by `$id:@id` only. The rou
 window landed, writes one audit line and answers with an undo body. The Undo toast shows for 5 s; Undo or
 mod+z (outside text fields) moves it back. Gate, on a private tmux server only: `scripts/move-gate.sh <own port> [screenshot-dir]`.
 
+### Agent graph (XTRM-1181)
+
+The button left of the Sessions "+" (or `Ctrl+Alt+G` / `⌃⌥G`) opens the agent graph in the main pane:
+who dispatched whom, read-only (design note `docs/design/xtrm-1181-agent-graph.md`). The URL carries
+`view=graph`; Esc, the close button or Back returns to the thread. Discovery reads four more pane options in
+its existing `list-panes` call (`@agent_parent_pane`, `@agent_dispatcher`, `@agent_holder`, `@agent_issue`),
+and `/api/sessions` adds `parentPanes`: the live panes an agent names as its parent that run no agent, from the
+same rows. `src/lib/agent-graph.ts` builds the forest: a solid edge when the parent pane is a live agent and the
+child's dispatcher equals its holder, dashed when only the pane matches (a "dispatcher differs" badge when the
+names disagree) or the parent is a shell or gone (a dashed ghost card), dotted and "inferred" when only the
+dispatcher name matches exactly one live pane. Several or no name matches draw no edge. A loop of parents is
+cut at the lowest pane id, with a "cycle" badge. `src/lib/graph-layout.ts` lays it out as a layered tree on
+desktop and as an indented outline on the narrow layout (below 768px, the sidebar overlay breakpoint); there is no layout library, and the view is a lazy chunk.
+Gate, on a private tmux server only: `scripts/graph-gate.sh <own port> [screenshot-dir]`.
+
 ### Browser gate
 
 `scripts/sidebar-gate.mjs` checks the sidebar against a running viewer at 1440 and 390 wide, dark and light

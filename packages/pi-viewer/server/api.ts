@@ -558,6 +558,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const found = await currentDiscovery()
     const payload: SessionsPayload = {
       sessions: found.sessions,
+      parentPanes: found.parentPanes,
       capturedAt: Date.now(),
       error: found.error,
     }

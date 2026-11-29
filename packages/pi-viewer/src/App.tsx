@@ -16,6 +16,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
+import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
 import { fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
@@ -46,7 +47,7 @@ import {
 } from "@/lib/scope"
 import { threadReadKey } from "@/lib/readstate"
 import { mergeLive } from "@/lib/tree"
-import type { ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
+import type { ParentPane, ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
 
 /**
  * The event list is the heaviest view and the least used: it pulls the markdown stack for event bodies.
@@ -83,12 +84,22 @@ function mergePayload(previous: ThreadPayload | null, incoming: ThreadPayload): 
 // (lead ruling on the P1 bundle, 2026-11-28). Its pickers use the composer's menu anatomy, not Base UI.
 const NewThreadDraft = lazy(() => import("@/components/NewThreadDraft").then((module) => ({ default: module.NewThreadDraft })))
 // The close dialog (XTRM-1172) and Base UI's dialog are their own chunk, fetched when Close thread… is chosen.
+// The agent graph (XTRM-1181) is its own chunk, fetched when the graph first opens.
+const AgentGraphView = lazy(() => import("@/components/AgentGraphView").then((module) => ({ default: module.AgentGraphView })))
+
+function urlGraph(): boolean {
+  return hasGraph(window.location.search)
+}
+
 const CloseThreadDialog = lazy(() => import("@/components/CloseThreadDialog").then((module) => ({ default: module.CloseThreadDialog })))
 
 export default function App() {
   const shell = useSidebarLayout()
   const [sessions, setSessions] = useState<ViewerSession[]>([])
   const [discoveryError, setDiscoveryError] = useState<string | null>(null)
+  const [parentPanes, setParentPanes] = useState<Record<string, ParentPane>>({})
+  // The agent graph (XTRM-1181): open over the main pane; the scope underneath is kept for Esc.
+  const [graphOpen, setGraphOpen] = useState(urlGraph)
   const [scope, setScope] = useState<Scope | null>(null)
   const [targetPaneId, setTargetPaneId] = useState<string | null>(null)
   // The agent a Reply click aimed the composer at (XTRM-1045); the composer shows its bar.
@@ -157,15 +168,14 @@ export default function App() {
     }
   }, [theme])
 
-  // The URL follows the scope: ?s=<session>[&w=<window>[&p=<pane>]].
+  // The URL follows the scope: ?s=<session>[&w=<window>[&p=<pane>]], plus view=graph while the graph is open.
   useEffect(() => {
-    if (!scope) return
-    const search = serialiseScope(scope)
-    if (search !== window.location.search) {
-      window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", search)
-    }
+    // urlWrite alone decides (src/lib/graph-url.ts), from the scope as it is: no branch on the scope here, so a
+    // close with no scope clears ?view=graph.
+    const next = urlWrite(scope, graphOpen, window.location.search, window.location.pathname)
+    if (next !== null) window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", next)
     urlMode.current = "replace"
-  }, [scope])
+  }, [scope, graphOpen])
 
   function applyTrack(next: ScopeTrack) {
     track.current = next
@@ -186,6 +196,8 @@ export default function App() {
   useEffect(() => {
     function onPop() {
       const resolved = scopeFromUrl(window.location.search, track.current.scope, sessionsRef.current)
+      const graph = urlGraph()
+      setGraphOpen(graph)
       urlMode.current = "replace"
       // A history step within the same scope (the presence sheet's own entry) keeps the
       // composer target; only a scope change resets it.
@@ -195,7 +207,7 @@ export default function App() {
       }
       if (!resolved) return
       applyTrack({ scope: resolved, absent: 0 })
-      const search = serialiseScope(resolved)
+      const search = graphSearch(serialiseScope(resolved), graph)
       if (search !== window.location.search) window.history.replaceState(null, "", search)
     }
     window.addEventListener("popstate", onPop)
@@ -217,6 +229,7 @@ export default function App() {
         emptyPolls.current = hasAgents(payload.sessions) ? 0 : emptyPolls.current + 1
         if (hasAgents(payload.sessions) || emptyPolls.current >= SCOPE_GRACE) {
           setSessions(payload.sessions)
+          setParentPanes(payload.parentPanes ?? {})
           sessionsRef.current = payload.sessions
         }
         observe(payload.sessions)
@@ -472,6 +485,30 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey)
   }, [openDraft])
 
+  // Opening or closing the graph is a history step: Back undoes it (design note §4.1).
+  const toggleGraph = useCallback(() => {
+    urlMode.current = "push"
+    setGraphOpen((open) => !open)
+    if (shell.narrow) shell.setOpen(false)
+  }, [shell])
+  const closeGraph = useCallback(() => {
+    urlMode.current = "push"
+    setGraphOpen(false)
+  }, [])
+
+  // Ctrl+Alt+G on Linux and Windows, Control+Option+G on macOS, on the physical key as Ctrl+Alt+N is.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "KeyG" || !event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return
+      event.preventDefault()
+      toggleGraph()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [toggleGraph])
+
   function launched(answer: LaunchAnswer, from: Draft) {
     const next = rememberLaunch(prefs, from)
     setPrefs(next)
@@ -642,10 +679,33 @@ export default function App() {
           }
           onNotice={setNotice}
           emptyText={discoveryError}
+          onToggleGraph={toggleGraph}
+          graphOpen={graphOpen}
         />
       }
     >
-      <ViewerHeader
+      {graphOpen ? (
+        <Suspense fallback={<div data-testid="graph-loading" className="flex-1" />}>
+          <AgentGraphView
+            sessions={liveSessions}
+            parentPanes={parentPanes}
+            currentPaneId={scope?.kind === "pane" ? scope.paneId : null}
+            narrow={shell.narrow}
+            sidebarOpen={shell.open}
+            theme={theme}
+            onOpen={(agent) => {
+              urlMode.current = "push"
+              setGraphOpen(false)
+              select({ kind: "pane", session: agent.tmuxSession, window: agent.windowIndex, windowId: agent.windowId, paneId: agent.paneId })
+            }}
+            onClose={closeGraph}
+            onOpenSidebar={() => shell.setOpen(true)}
+            onToggleTheme={() => setTheme((value) => (value === "dark" ? "light" : "dark"))}
+          />
+        </Suspense>
+      ) : null}
+
+      {graphOpen ? null : <ViewerHeader
         trail={trail}
         role={label?.role ?? null}
         onScopeSelect={select}
@@ -658,7 +718,7 @@ export default function App() {
         sidebarOpen={shell.open}
         onOpenSidebar={() => shell.setOpen(true)}
         onNewThread={() => openDraft(defaultPlacement(scope))}
-      />
+      />}
 
       {closing ? (
         <Suspense fallback={null}>
@@ -711,7 +771,7 @@ export default function App() {
         </div>
       ) : null}
 
-      {draft ? (
+      {graphOpen ? null : draft ? (
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
           <NewThreadDraft
             draft={draft}

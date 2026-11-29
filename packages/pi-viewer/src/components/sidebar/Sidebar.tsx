@@ -16,6 +16,7 @@ import type { ViewerSession } from "@/shared/types"
 import { openMenuFromKeyboard } from "./menu-keys"
 import { loadRowMenu, MenuRow, onRowMenuFailure, useRowMenuIdlePreload } from "./MenuRow"
 import { DraftRow } from "./DraftRow"
+import { GraphAffordance } from "./GraphAffordance"
 import { PlusAffordance } from "./PlusAffordance"
 import { SessionTree } from "./SessionTree"
 
@@ -52,6 +53,8 @@ export function Sidebar({
   draftRow = null,
   onNotice,
   emptyText,
+  onToggleGraph,
+  graphOpen = false,
 }: {
   sessions: ViewerSession[]
   scope: Scope | null
@@ -71,6 +74,9 @@ export function Sidebar({
   onNotice?: (text: string) => void
   /** Why the tree is empty, when the server knows (no tmux server, and on which socket: XTRM-1162 item 2). */
   emptyText?: string | null
+  /** Opens or closes the agent graph (XTRM-1181, design note §4.1); the button shows pressed while it is open. */
+  onToggleGraph?: () => void
+  graphOpen?: boolean
 }) {
   const [closed, setClosed] = useState<Set<string>>(readClosed)
 
@@ -153,7 +159,8 @@ export function Sidebar({
             <h2 className="text-sm font-medium text-ink">Sessions</h2>
             <span className="text-xs text-ink-faint tabular">{total || ""}</span>
             {/* Always visible (operator ruling 2026-11-28): the "+" on the fixed header adds a session. */}
-            <PlusAffordance label={plusLabel("sessions")} className="ml-auto" onActivate={onNewThread && (() => onNewThread({ kind: "session" }))} />
+            {onToggleGraph ? <GraphAffordance open={graphOpen} onActivate={onToggleGraph} /> : null}
+            <PlusAffordance label={plusLabel("sessions")} className={onToggleGraph ? undefined : "ml-auto"} onActivate={onNewThread && (() => onNewThread({ kind: "session" }))} />
           </div>
         }
       />

@@ -30,6 +30,14 @@ export interface ViewerAgent {
   worktree?: string | null
   /** @agent_branch (XTRM-1160); null when unset. */
   branch?: string | null
+  /** @agent_parent_pane: the pane that launched this one (XTRM-1181); null when unset. */
+  parentPane?: string | null
+  /** @agent_dispatcher: the launcher's holder name (XTRM-1181); null when unset. */
+  dispatcher?: string | null
+  /** @agent_holder: this pane's holder name, which children name as their dispatcher (XTRM-1181). */
+  holder?: string | null
+  /** @agent_issue: the issue the pane was launched for (XTRM-1181); null when unset. */
+  issue?: string | null
   title: string
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */
@@ -194,8 +202,19 @@ export interface ThreadPayload extends ThreadMeta {
   unchanged?: boolean
 }
 
+/** A live pane that some agent names as its parent but that runs no agent: an operator's shell. */
+export interface ParentPane {
+  paneId: string
+  session: string
+  windowName: string
+  /** pane_current_command, e.g. zsh. */
+  command: string
+}
+
 export interface SessionsPayload {
   sessions: ViewerSession[]
+  /** Live non-agent panes that agents name as their parent, by pane id (XTRM-1181 §5.1). */
+  parentPanes?: Record<string, ParentPane>
   capturedAt: number
   error?: string
 }
