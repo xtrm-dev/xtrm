@@ -16,6 +16,7 @@
     "test:anchor": "node scripts/anchor-check.mjs",
     "test:presence": "node scripts/presence-check.mjs",
     "test:contrast": "node scripts/contrast-check.mjs",
+    "test:docs": "node scripts/check-doc-citations.mjs",
     "test:follow": "node scripts/follow-check.mjs",
     "test:reply": "node scripts/reply-check.mjs",
     "test:palette": "node scripts/palette-check.mjs",

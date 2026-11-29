@@ -378,8 +378,14 @@ npm run test:follow
 npm run test:flicker   # send → echo must reuse one bubble
 npm run test:queue     # queued prompt → delivered keeps one row
 npm run test:stop      # Stop while working sends one /api/stop, Esc on an empty box does the same
+npm run test:docs      # every design-doc styles.css citation lands on the CSS it names
 npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 ```
+
+`npm run test:docs` reads `docs/design/DESIGN.md` and `docs/design/palette-console.md`, and fails when a
+`styles.css:N` citation is out of range, opens on a closing brace, or does not contain the token or the
+selector the sentence names beside it (XTRM-1180). It proves the pointer, not the claim: a citation that
+lands on the right line but describes the wrong value still passes.
 
 `npm test` covers the ordering invariant (settle anchors, pending last, stable
 ties), intercom pairing, and the incremental/earlier page merge. `npm run test:anchor` starts an isolated Vite
