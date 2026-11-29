@@ -104,6 +104,9 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
   const canRetry = activation?.phase === "failed"
   const canResume = activation ? activation.phase === "settled" || activation.phase === "stopped" || activation.phase === "waiting" : false
   const canReply = activation ? blockedPhase(activation) : false
+  // A blocked row read from the transcripts alone has no ask id: the runtime's socket is what can
+  // answer it. Say so rather than offering a box that cannot send (XTRM-1062 §9.1).
+  const canAnswer = canReply && Boolean(activation?.askMessageId)
 
   return (
     <div data-testid="activation-view" data-activation={id} className="flex min-h-0 flex-1 flex-col">
@@ -139,7 +142,13 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
 
       {activation ? (
         <div className="shrink-0 border-b border-line px-3 py-2 sm:px-5" data-testid="activation-actions">
-          {canReply ? (
+          {canReply && !canAnswer ? (
+            <p className="text-xs text-ink-muted" data-testid="activation-ask-readonly">
+              {activation.askBody ?? "This activation waits for an answer."} Answering needs the runtime's
+              control channel.
+            </p>
+          ) : null}
+          {canAnswer ? (
             <div className="flex flex-col gap-1.5">
               {activation.askBody ? (
                 <p className="whitespace-pre-wrap text-xs text-ink" data-testid="activation-ask">

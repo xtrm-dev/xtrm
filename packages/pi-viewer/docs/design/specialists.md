@@ -463,6 +463,10 @@ Below the header sits the action bar (§9.1), one row, only the controls the sta
 A refusal keeps the host's own words ("activation is not running", "no pending ask") in a line under
 the buttons; the view re-reads the activation after every action rather than predicting the result.
 
+A blocked row read from the transcripts alone has no ask id, so it cannot be answered: the view then
+shows the ask as text and says answering needs the runtime's control channel, instead of offering a
+box that could never send. Resume and Stop still work there, because they name the activation only.
+
 ### 5.7 Mobile, `M1`, `M2`
 
 390 px: the sidebar is the screen. The nest, the elbow, the 24 px rows and the dot are unchanged;
