@@ -336,15 +336,17 @@ Measured from the row box (`T5`):
 | 2 | window text (level 2) | `8 + 8` | 16 | the window name — nothing of the nest sits here |
 | 3 | pane text (level 3) | `16 + 8` | 24 | dispatcher name · **the connector's 1 px vertical** |
 | 4 | child text (level 4) | `24 + 8` = `(4−1) × 8 + 8` | 32 | specialist name, one `INDENT_REM` right of the line |
+| 4b | arm gap | `4` = `--sp-gap` | 28 → 32 | the arm's right edge stops at 28; the name starts 4 px later |
 | 5 | dot slot | `size-3.5` = 14 | right − 8 − 14 | 6 px dot centred |
 
 - The child is a real level-4 row: `--row-indent` for level 4 is 24 px, plus the row's own 8 px
   padding gives 32 px — the same arithmetic the session, window and pane rows already use, so the
   child aligns with the tree's own indent ladder rather than with an ad-hoc inset.
 - Connector: 1 px `--x-border` down from the dispatcher row's bottom edge **on the dispatcher's
-  text column** (24 px), with **a rounded elbow per child** (`R6 D`): an 8 px arm with a 4 px
-  bottom-left radius that lands on the child's text start (32 px) at the row's centre (`y = 12` of
-  a 24 px row). Between two children a hairline carries on from one elbow into the next; the last
+  text column** (24 px), with **a rounded elbow per child** (`R6 D`): a 4 px arm with a 4 px
+  bottom-left radius that **ends 4 px clear of the child's name** — arm right edge at 28 px, name
+  left edge at 32 px, the gap the operator asked for (`R7`) — at the row's centre (`y = 12` of a
+  24 px row). The hairline never touches the text. Between two children a hairline carries on from one elbow into the next; the last
   child ends on its own elbow, so no line continues below it. Each attachment therefore reads as a
   corner at 1x in both themes, unlike a single bracket whose only corner is at the end.
 - A pane at level 2 (single-pane window, `flatten()` in `src/lib/tree.ts`) puts its text at 16, so
@@ -446,6 +448,10 @@ calls (21 today), and every settled file is stat-only afterwards.
 7. Validation: `pnpm -w typecheck`, `pnpm vitest run packages/pi-viewer`, the gate on a private
    tmux server with `HOME` in scratch, then screenshots of `T1`–`T5`, `M1`, `M2` against the built
    app.
+8. Geometry gate: `scripts/specialists-check.mjs` asserts, against the built app with a mocked
+   API, that the child's name starts exactly one `INDENT_REM` right of the dispatcher's name, that
+   the elbow's right edge is at least 4 px left of the child's name (`R7`), and that a child's dot
+   shares the pane's dot column — at 1440 and at 390, in both themes.
 
 ## 8. Operator rulings (2026-11-29) and open items
 
@@ -462,6 +468,10 @@ calls (21 today), and every settled file is stat-only afterwards.
   unattributable activation after a restart is not shown.
 - **R5** child name on the dispatcher's text column, elbow on the indent edge. Superseded by
   `C`/`R6`: the first build read as a window-level indent.
+- **R7** the elbow must not touch the specialist name: the arm's right edge stays at least 4 px
+  left of the name's left edge (28 → 32 px), the connector stays on the dispatcher's text column
+  and the child text stays one `INDENT_REM` right of it. Gate check in §7.7, both themes, 1440 and
+  390.
 - **R6** the children take one full indent level below the dispatcher pane (`C`): connector's
   vertical on the dispatcher's own text column (24 px), child text one `INDENT_REM` right of it
   (32 px), nothing in the window's column (16 px). **A rounded elbow per child** (`D`), the last

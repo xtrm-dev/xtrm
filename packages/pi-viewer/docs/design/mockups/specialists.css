@@ -125,9 +125,11 @@ svg { display: block; }
 }
 .sprow.sel { background: var(--x-selected); }
 .sprow.hov { background: var(--x-hover); }
-/* this child's own attachment: a 4px-radius elbow from the row's top edge into the arm */
+/* this child's own attachment: a 4px-radius elbow from the row's top edge into the arm.
+   The arm ends 4px short of the child's name (--sp-gap) so the hairline never touches the text. */
 .sprow::before {
-  content: ""; position: absolute; left: var(--sp-line, 24px); top: 0; height: 12px; width: 8px;
+  content: ""; position: absolute; left: var(--sp-line, 24px); top: 0; height: 12px;
+  width: calc(8px - var(--sp-gap, 4px));
   border-left: 1px solid var(--x-border); border-bottom: 1px solid var(--x-border);
   border-bottom-left-radius: 4px;
 }
