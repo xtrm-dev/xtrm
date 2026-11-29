@@ -11,7 +11,8 @@
  *   gone    @agent_parent_pane is set but no live pane has that id, and no single name match
  * Ruling 3 governs the name alone: several or no name matches draw no name edge. An agent with no parent
  * pane is then "Not dispatched by an agent"; an agent whose parent pane is set but gone keeps its gone edge
- * (the pane option is evidence), and its ghost records how many live panes hold the dispatcher name, so the
+ * (the pane option is evidence), and its ghost records, for every distinct dispatcher name its children carry,
+ * how many live panes hold it, so the
  * ghost never claims the name is absent when several panes hold it (PR #538 review).
  * A parent chain that loops (possible after pane-id reuse) is cut at the member with the lowest pane id.
  */
@@ -27,10 +28,17 @@ export interface GhostNode {
   reason: "gone" | "shell"
   /** The live non-agent pane, for reason "shell". */
   shell: ParentPane | null
-  /** The dispatcher name the first child carries, when any. */
-  dispatcher: string | null
-  /** For reason "gone": how many live agents hold `dispatcher` (0, or 2 and more; exactly 1 draws a name edge instead). */
-  nameMatches: number
+  /**
+   * Every distinct dispatcher name the ghost's children carry, in child order, with how many live agents
+   * hold it (PR #538 re-review: a shared ghost reads all its children, not the first). For reason "gone" a
+   * count is 0 or 2 and more: exactly one holder draws a name edge instead of a ghost edge.
+   */
+  dispatchers: GhostDispatcher[]
+}
+
+export interface GhostDispatcher {
+  name: string
+  holders: number
 }
 
 export interface AgentNode {
@@ -113,7 +121,8 @@ export function buildAgentGraph(
     }
     if (pane && parentPanes[pane]) {
       const id = ghostId(pane)
-      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "shell", shell: parentPanes[pane], dispatcher, nameMatches: 0 })
+      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "shell", shell: parentPanes[pane], dispatchers: [] })
+      addDispatcher(nodes.get(id) as GhostNode, dispatcher, (holders.get(dispatcher ?? "") ?? []).filter((h) => h !== agent.paneId).length)
       parentEdge.set(agent.paneId, { from: id, to: agent.paneId, state: "shell", differs: null })
       continue
     }
@@ -124,7 +133,8 @@ export function buildAgentGraph(
     }
     if (pane) {
       const id = ghostId(pane)
-      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "gone", shell: null, dispatcher, nameMatches: named.length })
+      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "gone", shell: null, dispatchers: [] })
+      addDispatcher(nodes.get(id) as GhostNode, dispatcher, named.length)
       parentEdge.set(agent.paneId, { from: id, to: agent.paneId, state: "gone", differs: null })
     }
   }
@@ -148,6 +158,12 @@ export function buildAgentGraph(
   const roots = [...agentRoots.filter((id) => children.has(id)), ...ghosts.map((ghost) => ghost.id)]
   const unlinked = agentRoots.filter((id) => !children.has(id))
   return { nodes, edges, children, roots, unlinked, cycles }
+}
+
+/** Records a child's dispatcher name on its ghost once per distinct name. */
+function addDispatcher(ghost: GhostNode, name: string | null, holders: number): void {
+  if (!name || ghost.dispatchers.some((entry) => entry.name === name)) return
+  ghost.dispatchers.push({ name, holders })
 }
 
 /** Drops one edge per loop among agent-to-agent edges; returns child -> the parent it named. */
@@ -188,13 +204,15 @@ export function treeSessions(graph: AgentGraph, root: string): Set<string> {
 }
 
 /**
- * What a gone ghost says about its dispatcher name, true in every case (PR #538 review): no name, a name no
- * live pane holds, or a name several live panes hold. One holder draws a name edge, so it never lands here.
+ * What a gone ghost says about its children's dispatcher names, true in every case (PR #538 reviews): no name,
+ * a name no live pane holds, or a name several live panes hold; one clause per distinct name. One holder draws
+ * a name edge, so it never lands here.
  */
-export function ghostNameText(node: Pick<GhostNode, "dispatcher" | "nameMatches">): string {
-  if (!node.dispatcher) return "no dispatcher recorded"
-  if (node.nameMatches > 1) return `${node.dispatcher} held by ${node.nameMatches} panes`
-  return `${node.dispatcher} held by no live pane`
+export function ghostNameText(node: Pick<GhostNode, "dispatchers">): string {
+  if (!node.dispatchers.length) return "no dispatcher recorded"
+  return node.dispatchers
+    .map(({ name, holders }) => (holders > 1 ? `${name} held by ${holders} panes` : holders === 1 ? `${name} held by 1 pane` : `${name} held by no live pane`))
+    .join("; ")
 }
 
 /** The parent edge of a node, when it has one. */

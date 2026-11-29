@@ -16,7 +16,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
-import { graphSearch, hasGraph, nextSearch } from "@/lib/graph-url"
+import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
 import { fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
@@ -170,11 +170,10 @@ export default function App() {
 
   // The URL follows the scope: ?s=<session>[&w=<window>[&p=<pane>]], plus view=graph while the graph is open.
   useEffect(() => {
-    // With no scope yet, the current search is kept and only the graph flag follows (a close must clear it).
-    const search = nextSearch(scope ? serialiseScope(scope) : null, graphOpen, window.location.search)
-    if (search !== window.location.search) {
-      window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", search || window.location.pathname)
-    }
+    // urlWrite alone decides (src/lib/graph-url.ts): with no scope yet, the current search is kept and only the
+    // graph flag follows, so a close clears it.
+    const next = urlWrite(scope ? serialiseScope(scope) : null, graphOpen, window.location.search, window.location.pathname)
+    if (next !== null) window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", next)
     urlMode.current = "replace"
   }, [scope, graphOpen])
 

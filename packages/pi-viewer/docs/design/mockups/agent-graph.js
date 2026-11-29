@@ -89,7 +89,7 @@ function roleLabel(r) {
 }
 function node(a, x, y, o = {}) {
   const style = x === undefined ? "" : `left:${x}px;top:${y}px`
-  if (a.ghost) return `<div class="node ghost" style="${style}"><div class="l1"><span class="nm">${a.name}</span></div><div class="l2"><span>dispatcher <span class="mono">${a.disp}</span> not on this server</span></div></div>`
+  if (a.ghost) return `<div class="node ghost" style="${style}"><div class="l1"><span class="nm">${a.name}</span></div><div class="l2"><span><span class="mono">${a.disp}</span> held by no live pane</span></div></div>`
   const cls = [o.cur && "cur", o.hov && "hov", o.dim && "dim"].filter(Boolean).join(" ")
   const badge = a.conflict ? '<span class="badge">dispatcher differs</span>' : a.cycle ? `<span class="badge">cycle · ${a.cycle}</span>` : ""
   return `<div class="node ${cls}" style="${style}">

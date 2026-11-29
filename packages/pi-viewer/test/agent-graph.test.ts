@@ -102,7 +102,7 @@ test("orphan: a parent pane that is gone becomes one shared ghost root", () => {
   const ghost = graph.nodes.get(ghostId("%12"))
   assert.equal(ghost?.kind, "ghost")
   assert.equal(ghost?.kind === "ghost" && ghost.reason, "gone")
-  assert.equal(ghost?.kind === "ghost" && ghost.dispatcher, "old-lead")
+  assert.deepEqual(ghost?.kind === "ghost" && ghost.dispatchers, [{ name: "old-lead", holders: 0 }])
   assert.deepEqual(graph.roots, [ghostId("%12")])
   assert.deepEqual(graph.children.get(ghostId("%12")), ["%4", "%5"])
   assert.deepEqual(graph.edges.map((edge) => edge.state), ["gone", "gone"])
@@ -116,15 +116,33 @@ test("gone parent + dispatcher held by several panes: a gone edge whose ghost co
   ])
   assert.equal(edgeTo(graph, "%4")?.state, "gone")
   const ghost = graph.nodes.get(ghostId("%12"))
-  assert.equal(ghost?.kind === "ghost" && ghost.nameMatches, 2)
+  assert.deepEqual(ghost?.kind === "ghost" && ghost.dispatchers, [{ name: "k9lz", holders: 2 }])
   assert.equal(ghost?.kind === "ghost" && ghostNameText(ghost), "k9lz held by 2 panes")
   // No name edge to either holder: ruling 3.
   assert.equal(graph.edges.some((edge) => edge.from === "%1" || edge.from === "%2"), false)
   assert.deepEqual(graph.unlinked, ["%1", "%2"])
 })
 
+test("a shared ghost reads every child: the first child's empty dispatcher does not hide a sibling's (PR #538 re-review)", () => {
+  const graph = buildAgentGraph([
+    agent("%1", { holder: "k9lz" }),
+    agent("%2", { holder: "k9lz" }),
+    agent("%4", { parentPane: "%12" }),
+    agent("%5", { parentPane: "%12", dispatcher: "k9lz" }),
+    agent("%6", { parentPane: "%12", dispatcher: "old-lead" }),
+    agent("%7", { parentPane: "%12", dispatcher: "k9lz" }),
+  ])
+  const ghost = graph.nodes.get(ghostId("%12"))
+  assert.deepEqual(ghost?.kind === "ghost" && ghost.dispatchers, [
+    { name: "k9lz", holders: 2 },
+    { name: "old-lead", holders: 0 },
+  ])
+  assert.equal(ghost?.kind === "ghost" && ghostNameText(ghost), "k9lz held by 2 panes; old-lead held by no live pane")
+  assert.deepEqual(graph.children.get(ghostId("%12")), ["%4", "%5", "%6", "%7"])
+})
+
 test("ghost wording: no dispatcher, and a dispatcher no live pane holds", () => {
-  assert.equal(ghostNameText({ dispatcher: null, nameMatches: 0 }), "no dispatcher recorded")
+  assert.equal(ghostNameText({ dispatchers: [] }), "no dispatcher recorded")
   const graph = buildAgentGraph([agent("%4", { parentPane: "%12", dispatcher: "old-lead" })])
   const ghost = graph.nodes.get(ghostId("%12"))
   assert.equal(ghost?.kind === "ghost" && ghostNameText(ghost), "old-lead held by no live pane")

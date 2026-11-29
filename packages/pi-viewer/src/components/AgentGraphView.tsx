@@ -52,7 +52,7 @@ function evidence(graph: AgentGraph, node: GraphNode): { head: string; rows: [st
   if (node.kind === "ghost") {
     return node.reason === "shell"
       ? { head: `${node.paneId} · ${node.shell?.command ?? "shell"}`, rows: [["pane", `${node.shell?.session} › ${node.shell?.windowName}, runs no agent`]] }
-      : { head: `${node.paneId} · parent gone`, rows: [["pane", "no live pane has this id"], ...(node.dispatcher ? [["dispatcher", ghostNameText(node)] as [string, ReactNode]] : [])] }
+      : { head: `${node.paneId} · parent gone`, rows: [["pane", "no live pane has this id"], ["dispatcher", ghostNameText(node)] as [string, ReactNode]] }
   }
   const agent = node.agent
   const edge = edgeTo(graph, node.id)

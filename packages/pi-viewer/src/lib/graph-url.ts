@@ -17,6 +17,17 @@ export function hasGraph(search: string): boolean {
 }
 
 /**
+ * The URL write App makes after a scope or graph change: the new address (search, or the bare path when the
+ * search is empty), or null when the URL already matches. App calls this and nothing else decides, so a
+ * close with no scope cannot be skipped by an early return (PR #538 re-review): `?view=graph` -> the path.
+ */
+export function urlWrite(scope: string | null, graph: boolean, current: string, path: string): string | null {
+  const search = nextSearch(scope, graph, current)
+  if (search === current) return null
+  return search || path
+}
+
+/**
  * The search the app writes: the scope's own search when a scope is resolved, else the current one, with
  * the graph flag following `graph` in both cases. A caller writes it only when it differs from `current`.
  */

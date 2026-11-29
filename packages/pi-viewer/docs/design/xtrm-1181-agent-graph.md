@@ -50,10 +50,10 @@ Command (read-only, default server):
 | agree | `parent_pane` is a live agent pane **and** `dispatcher` = its `holder` | solid line |
 | pane only | `parent_pane` is live; `dispatcher` empty or differs | dashed line; "dispatcher differs" badge when it names someone else |
 | name only | no live `parent_pane`; `dispatcher` equals the `holder` of exactly one live pane | dotted line |
-| parent gone | `parent_pane` set but not live, no name match | dashed line to a dashed ghost card "`%12` · parent gone" with the dispatcher name |
+| parent gone | `parent_pane` set but not live, and not exactly one name match (none, or several live panes hold the name) | dashed line to a dashed ghost card "`%12` · parent gone". As shipped (PR #538): the card names every distinct dispatcher its children carry and how many live panes hold each, e.g. "`old-lead` held by no live pane", "`k9lz` held by 2 panes"; no name edge is drawn (ruling 3) |
 | parent not an agent | `parent_pane` is a live pane without an agent (a shell) | dashed line to a ghost card "`%3` · zsh" (the operator's shell). Needs the server to name that pane (§5.1) |
 | cycle | following parents returns to the start (possible after pane-id reuse) | the edge that closes the loop is dropped; the node where it was dropped is a root with a "cycle · parent `loop-e`" badge |
-| none | no parent, no dispatcher | the node is listed under **Not dispatched by an agent** |
+| none | no `parent_pane`, and no dispatcher or not exactly one name match | the node is listed under **Not dispatched by an agent** |
 
 ### 2.3 Substrate provenance (verified, not used in phase 2)
 
