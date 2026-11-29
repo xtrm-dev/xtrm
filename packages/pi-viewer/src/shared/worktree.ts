@@ -48,6 +48,39 @@ export interface ReleaseBlocker {
   paths: string[]
 }
 
+/**
+ * GET /api/worktree-status on a pane whose close stopped with the worktree kept (stopped-not-removed,
+ * CORE-2841; XTRM-1179). The pane itself now names the main checkout, so the server answers from its own
+ * persisted record and the dialog opens in the stopped state, with Retry close and the hand command.
+ */
+export interface KeptWorktreeStatus {
+  paneId: string
+  /** The agent the pane runs now (release's respawn), or the pane id when it is not listed. */
+  name: string
+  agentStatus: AgentStatus
+  /** The kept tree, not the pane's current one (the main checkout). */
+  worktree: string
+  stopped: {
+    /** The tree a Retry close releases; the server holds this path, never the client. */
+    worktree: string
+    /** The main checkout Retry close and the hand command run from. */
+    root: string
+    /** The non-forced command that removes the kept tree by hand. */
+    finish: string
+    /** Release's reason for the stop, verbatim. */
+    detail: string
+    blockers: ReleaseBlocker[]
+  }
+}
+
+/** The read's two answers: ordinary git state, or a tree a stopped close kept. */
+export type WorktreeStatusAnswer = WorktreeStatus | KeptWorktreeStatus
+
+/** The kept-tree answer, narrowed. */
+export function isKeptStatus(answer: WorktreeStatusAnswer): answer is KeptWorktreeStatus {
+  return "stopped" in answer
+}
+
 export interface WorktreeActionAnswer {
   /**
    * ok: closed. stopped: release stopped the agent (its respawn) and then refused, so the worktree is kept and

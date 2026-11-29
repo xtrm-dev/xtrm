@@ -1,18 +1,36 @@
 import type { SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
 
+/**
+ * A refusal or failure the route answered. `finish` carries the hand command the Retry close refusals add
+ * beside their message (XTRM-1179), so the dialog can offer it with Copy instead of losing it.
+ */
+export class RequestError extends Error {
+  readonly status: number
+  readonly finish: string | null
+
+  constructor(message: string, status: number, finish: string | null) {
+    super(message)
+    this.name = "RequestError"
+    this.status = status
+    this.finish = finish
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, headers: { "content-type": "application/json", ...init?.headers } })
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`
+    let finish: string | null = null
     try {
       const body: unknown = await response.json()
-      if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
-        message = body.error
+      if (typeof body === "object" && body !== null) {
+        if ("error" in body && typeof body.error === "string") message = body.error
+        if ("finish" in body && typeof body.finish === "string") finish = body.finish
       }
     } catch {
       // keep the status line
     }
-    throw new Error(message)
+    throw new RequestError(message, response.status, finish)
   }
   return (await response.json()) as T
 }
@@ -164,8 +182,8 @@ export function launchThread(body: import("@/shared/launch").LaunchRequest): Pro
 
 // --- Close a thread (XTRM-1172; design note XTRM-1078 §5.4, §6) -----------------------------------------
 
-/** The pane's worktree as git reads it now, plus the agent's state. */
-export function fetchWorktreeStatus(paneId: string): Promise<import("@/shared/worktree").WorktreeStatus> {
+/** The pane's worktree as git reads it now, plus the agent's state; or the tree a stopped close kept. */
+export function fetchWorktreeStatus(paneId: string): Promise<import("@/shared/worktree").WorktreeStatusAnswer> {
   return request(`/api/worktree-status?paneId=${encodeURIComponent(paneId)}`)
 }
 

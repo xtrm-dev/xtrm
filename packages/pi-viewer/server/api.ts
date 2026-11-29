@@ -41,7 +41,6 @@ import {
   parseStatus,
   readRelease,
   releaseActor,
-  KEPT_TREES_MAX,
   PANE_PIDS_FORMAT,
   panePids,
   releaseArgv,
@@ -49,7 +48,11 @@ import {
   shouldKillPane,
   STATUS_ARGV,
 } from "./worktree.ts"
-import { closeBlocked, type WorktreeActionAnswer, type WorktreeStatus } from "../src/shared/worktree.ts"
+import { dropKeptTree, keptTree, recordKeptTree, type KeptTree } from "./kept-trees.ts"
+import { closeBlocked, type KeptWorktreeStatus, type WorktreeActionAnswer, type WorktreeStatus } from "../src/shared/worktree.ts"
+
+/** Test seam: the close dialog's kept-tree records live in server/kept-trees.ts. */
+export { resetKeptTrees } from "./kept-trees.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
@@ -822,8 +825,17 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
 
   // The close dialog's read (XTRM-1172, design note §5.4, §6): git state read by the viewer itself, never by
   // `xt worktree release --dry-run`, which nudges the agent (CORE-2825). A read: no requireWrite, no audit line.
+  // A pane whose close stopped with the tree kept (XTRM-1179) answers from the server's own record: the pane
+  // itself now names the main checkout, so the git read below would refuse it.
   if (url.pathname === "/api/worktree-status" && method === "GET") {
-    const agent = await worktreeAgent(url.searchParams.get("paneId") ?? "", false)
+    const paneId = url.searchParams.get("paneId") ?? ""
+    if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
+    const kept = await keptVerdict(paneId)
+    if (kept.state === "kept" || kept.state === "unknown") {
+      await sendJson(req, res, 200, await keptStatus(paneId, kept.kept))
+      return true
+    }
+    const agent = await worktreeAgent(paneId, false)
     await sendJson(req, res, 200, await readStatus(agent))
     return true
   }
@@ -843,26 +855,30 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (typeof request === "string") throw new ApiError(400, request)
 
     // Retry close (CORE-2841): release by path the tree this server's own close kept for the pane. The pane no
-    // longer names it (release respawned it into the main checkout), and the client never supplies a path.
+    // longer names it (release respawned it into the main checkout), and the client never supplies a path. The
+    // record is persisted, so it survives a viewer restart (XTRM-1179).
     if (request.action === "retry-close") {
-      const kept = keptTrees.get(request.paneId)
-      if (!kept) throw new ApiError(409, "no kept worktree is recorded for this pane; remove it by hand with `git -C <main checkout> worktree remove <tree>`")
-      const finish = finishCommand(kept.root, kept.worktree)
-      const drop = (why: string): never => {
-        keptTrees.delete(request.paneId)
-        throw new ApiError(409, `${why}; the record is dropped. Remove the worktree by hand: ${finish}`, { finish })
+      const verdict = await keptVerdict(request.paneId)
+      if (verdict.state === "none") {
+        throw new ApiError(409, "no kept worktree is recorded for this pane; if a close stopped with the tree kept, remove it by hand with `git -C <main checkout> worktree remove <tree>`")
       }
-      // The record holds only while the pane is the one release respawned: same id, same process (#535 review).
-      const pid = await moveTmux(["list-panes", "-a", "-F", PANE_PIDS_FORMAT]).then((out) => panePids(out).get(request.paneId) ?? null).catch(() => null)
-      if (pid === null) drop("the pane is gone")
-      if (pid !== kept.pid) drop("the pane runs another process than the one release left")
+      const kept = verdict.kept
+      const finish = finishCommand(kept.root, kept.worktree)
+      if (verdict.state === "gone") {
+        throw new ApiError(409, `${verdict.why}; the record is dropped. Remove the worktree by hand: ${finish}`, { finish })
+      }
+      if (verdict.state === "unknown") {
+        // A tmux or git error is not absence (#535 review): the record stays, and the operator can retry.
+        throw new ApiError(503, `${verdict.why}; the record is kept, try again`, { finish })
+      }
       // The pane now runs a fresh agent in the main checkout; a retry never closes it mid-turn (#535 review).
-      const now = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === request.paneId)
+      let now: ViewerAgent | undefined
+      try {
+        now = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === request.paneId)
+      } catch (error) {
+        throw new ApiError(503, `could not read the sessions (${firstLine(error)}); the record is kept, try again`, { finish })
+      }
       if (now?.status === "working") throw new ApiError(409, "the pane's new agent is working; Retry close would close it. Stop it with Esc first", { finish })
-      // The tree must still be a registered linked worktree; release checks the rest.
-      if (!existsSync(kept.worktree)) drop(`${kept.worktree} no longer exists`)
-      const dirs = await worktreeGit(kept.worktree, GIT_DIRS_ARGV, 10_000)
-      if (dirs.exit !== 0 || !isLinkedWorktree(dirs.stdout)) drop(`${kept.worktree} is no longer a linked git worktree`)
       const answer = await releaseAndClose(retryArgv(kept.worktree, releaseActor(operatorName())), kept.root, kept.worktree, request.paneId, "retry-close")
       await sendJson(req, res, 200, answer)
       return true
@@ -984,30 +1000,88 @@ export function overrideLaunchRunner(next: LaunchRunner | null): void {
 
 
 /**
- * Worktrees a close left behind (stopped-not-removed, CORE-2841), by pane: Retry close releases exactly this path.
- * In memory: after a server restart the dialog's copyable command remains.
+ * The pane's process id, or its absence, kept apart from a tmux error (#535 review): only absence drops a
+ * kept-tree record. `pid: null` with `ok: true` means tmux ran and the pane is not in its list.
  */
-const keptTrees = new Map<string, { worktree: string; root: string; pid: number }>()
+type PanePid = { ok: true; pid: number | null } | { ok: false; detail: string }
 
-/** Test seam: forget every kept tree. */
-export function resetKeptTrees(): void {
-  keptTrees.clear()
+async function readPanePid(paneId: string): Promise<PanePid> {
+  try {
+    const out = await moveTmux(["list-panes", "-a", "-F", PANE_PIDS_FORMAT])
+    return { ok: true, pid: panePids(out).get(paneId) ?? null }
+  } catch (error) {
+    return { ok: false, detail: firstLine(error) }
+  }
+}
+
+/**
+ * Whether a kept-tree record still describes this pane (#535 review, XTRM-1179). `gone` means the record no
+ * longer holds and is dropped; `unknown` means a tmux or git error could not tell, and the record stays.
+ */
+async function keptVerdict(paneId: string): Promise<
+  | { state: "kept"; kept: KeptTree }
+  | { state: "none" }
+  | { state: "gone"; kept: KeptTree; why: string }
+  | { state: "unknown"; kept: KeptTree; why: string }
+> {
+  const kept = keptTree(paneId)
+  if (!kept) return { state: "none" }
+  const pane = await readPanePid(paneId)
+  if (!pane.ok) return { state: "unknown", kept, why: `could not read the pane list (${pane.detail})` }
+  if (pane.pid === null) {
+    dropKeptTree(paneId)
+    return { state: "gone", kept, why: "the pane is gone" }
+  }
+  if (kept.pid !== null && pane.pid !== kept.pid) {
+    dropKeptTree(paneId)
+    return { state: "gone", kept, why: "the pane runs another process than the one release left" }
+  }
+  if (!existsSync(kept.worktree)) {
+    dropKeptTree(paneId)
+    return { state: "gone", kept, why: `${kept.worktree} no longer exists` }
+  }
+  // The tree must still be a registered linked worktree; release checks the rest.
+  const dirs = await worktreeGit(kept.worktree, GIT_DIRS_ARGV, 10_000)
+  if (dirs.exit === -1) return { state: "unknown", kept, why: `could not check ${kept.worktree} with git (${lastLines(dirs.stderr)})` }
+  if (dirs.exit !== 0 || !isLinkedWorktree(dirs.stdout)) {
+    dropKeptTree(paneId)
+    return { state: "gone", kept, why: `${kept.worktree} is no longer a linked git worktree` }
+  }
+  return { state: "kept", kept }
+}
+
+/** The read's stopped answer: the record's tree, release's reason, and the hand command (XTRM-1179). */
+async function keptStatus(paneId: string, kept: KeptTree): Promise<KeptWorktreeStatus> {
+  const found = (await currentDiscovery().catch(() => null))?.sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
+  return {
+    paneId,
+    name: found?.name ?? paneId,
+    agentStatus: found?.status ?? "unknown",
+    worktree: kept.worktree,
+    stopped: {
+      worktree: kept.worktree,
+      root: kept.root,
+      finish: finishCommand(kept.root, kept.worktree),
+      detail: kept.detail,
+      blockers: kept.blockers,
+    },
+  }
 }
 
 /**
  * Runs a release (by pane for Close, by path for Retry close) from the main checkout and acts on its typed outcome
  * (§5.4): released → kill-pane when the tree is gone and the pane still exists; stopped-not-removed → the tree is
- * recorded for Retry close and the pane stays; anything else is answered verbatim. Release exits non-zero for every
- * action but released and checked; a printed outcome is a result, not an error. One audit line.
+ * recorded for Retry close (on disk, XTRM-1179) and the pane stays; anything else is answered verbatim. Release
+ * exits non-zero for every action but released and checked; a printed outcome is a result, not an error. One audit
+ * line.
  */
 async function releaseAndClose(argv: string[], root: string, worktree: string, paneId: string, action: "close" | "retry-close"): Promise<WorktreeActionAnswer> {
   const started = Date.now()
   const ran = await runRelease(argv, root, launchEnv(process.env, TMUX_SOCKET))
   const outcome = readRelease(ran.stdout, ran.stderr, ran.exit)
   const state = closeState(outcome)
-  const pid = await moveTmux(["list-panes", "-a", "-F", PANE_PIDS_FORMAT])
-    .then((out) => panePids(out).get(paneId) ?? null)
-    .catch(() => null)
+  const pane = await readPanePid(paneId)
+  const pid = pane.ok ? pane.pid : null
   let killed = false
   let killError = ""
   // A retry runs after the pane was respawned with a fresh agent: it is closed only while that agent is not working.
@@ -1024,11 +1098,11 @@ async function releaseAndClose(argv: string[], root: string, worktree: string, p
       killError = `; kill-pane failed: ${firstLine(error)}`
     }
   }
-  if (state === "stopped-kept" && pid !== null) {
-    keptTrees.delete(paneId)
-    keptTrees.set(paneId, { worktree, root, pid })
-    while (keptTrees.size > KEPT_TREES_MAX) keptTrees.delete(keptTrees.keys().next().value!)
-  } else if (state === "released") keptTrees.delete(paneId)
+  // A pane tmux reported absent cannot be reopened, so its record would be dead weight. A tmux error leaves the
+  // pane unknown: the record is written with a null pid, and a later Retry then never kills that pane.
+  if (state === "stopped-kept" && !(pane.ok && pane.pid === null)) {
+    recordKeptTree(paneId, { worktree, root, pid, detail: outcome.detail, blockers: outcome.blockers, at: new Date().toISOString() })
+  } else if (state === "released") dropKeptTree(paneId)
   const status: WorktreeActionAnswer["status"] = state === "released" ? "ok" : state === "stopped-kept" ? "stopped" : state
   // The dialog shows release's reason whole (readRelease keeps 600 characters); the audit line keeps 240.
   const summary = `${outcome.action}: ${outcome.detail}${killed ? "; pane closed" : ""}${keptBusy ? "; pane kept: its new agent is working" : ""}${killError}`.slice(0, 700)

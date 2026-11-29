@@ -13,6 +13,8 @@ const SOCK = process.env.GATE_SOCKET
 const REPO = process.env.GATE_REPO
 const ORIGIN = process.env.GATE_ORIGIN
 const AUDIT = process.env.GATE_AUDIT
+// The viewer's kept-tree records (XTRM-1179); the preview writes it, the gate reads it.
+const KEPT = process.env.GATE_KEPT
 if (!URL || !SOCK || !REPO || !ORIGIN || !AUDIT) throw new Error("run through scripts/close-gate.sh")
 const out = process.argv[2]
 if (out) mkdirSync(out, { recursive: true })
@@ -116,6 +118,29 @@ async function openDialog(view, paneId) {
   await view.p.locator("[data-close-changes]").getByText(/file|clean/).first().waitFor({ timeout: 10_000 })
   return dialog
 }
+
+/**
+ * The dialog of a pane whose close stopped with the tree kept (XTRM-1179): it opens straight into the stopped
+ * state, has no Changes or Not pushed section, and needs no git read of the pane's new main-checkout path.
+ */
+async function openKeptDialog(view, paneId) {
+  const item = await rowMenu(view, paneId)
+  await item.click()
+  const dialog = view.p.getByTestId("close-dialog")
+  await dialog.waitFor({ timeout: 10_000 })
+  await view.p.locator("[data-close-blockers]").waitFor({ timeout: 10_000 })
+  return dialog
+}
+
+/** The kept-tree record the preview persisted for a pane, if the file has one. */
+function keptRecord(paneId) {
+  if (!KEPT || !existsSync(KEPT)) return null
+  try {
+    return JSON.parse(readFileSync(KEPT, "utf8")).trees?.[paneId] ?? null
+  } catch {
+    return null
+  }
+}
 /**
  * Optional diagnosis (GATE_HOLDERS=<script>): a poller that records every process whose cwd is inside a tree
  * while a close runs, printed when the close is refused. The gate passes without it.
@@ -148,6 +173,19 @@ async function retryStopped(view, agent, label, clear = () => undefined) {
   check(`${label}: stopped keeps the pane and the tree and offers Retry close and Done`, paneExists(agent.paneId) && existsSync(agent.worktree) && (await p.locator("[data-close-retry]").count()) === 1 && (await p.locator("[data-close-done]").count()) === 1 && (await p.locator("[data-close-commit]").count()) === 0)
   const line = auditLines().filter((l) => l.paneId === agent.paneId).at(-1)
   check(`${label}: the stopped close has one "stopped" audit line and no kill-pane`, line?.outcome.status === "stopped" && line.outcome.reason_code === "stopped-not-removed" && !line.argv.includes("kill-pane"), JSON.stringify(line))
+  check(`${label}: the stopped record is persisted on disk, keyed by the pane`, keptRecord(agent.paneId)?.worktree === agent.worktree, JSON.stringify(keptRecord(agent.paneId)))
+  // XTRM-1179: Done dismisses the dialog; reopening Close thread… must read the stopped state from the server's
+  // own persisted record, because the pane now names the main checkout and the ordinary git read refuses it.
+  await p.locator("[data-close-done]").click()
+  await until(async () => (await p.getByTestId("close-dialog").count()) === 0)
+  const again = await openKeptDialog(view, agent.paneId)
+  const keptText = await again.locator("[data-close-blockers]").innerText()
+  const keptCommand = (await again.locator("[data-close-finish-command]").innerText().catch(() => "")).trim()
+  check(
+    `${label}: reopening after Done shows the stopped state from the record, without a git read of the main checkout`,
+    /Agent stopped; worktree kept/.test(keptText) && keptCommand === expected && (await again.locator("[data-close-retry]").count()) === 1 && (await again.locator("[data-close-changes]").count()) === 0,
+    `${keptCommand} vs ${expected}; ${keptText.slice(0, 200)}`,
+  )
   await clear()
   const closed = new RegExp(`^Closed .+: removed .*repo-xt-pi-${label}; branch xt/${label} kept`)
   let tries = 0
@@ -164,6 +202,7 @@ async function retryStopped(view, agent, label, clear = () => undefined) {
   check(`${label}: Retry close keeps the branch and kills the pane`, git(REPO, "branch", "--list", `xt/${label}`).includes(`xt/${label}`) && (await until(() => !paneExists(agent.paneId))))
   const retry = auditLines().filter((l) => l.paneId === agent.paneId).at(-1)
   check(`${label}: Retry close released by path from the main checkout, then kill-pane`, retry?.cwd === REPO && retry.argv.join(" ").startsWith(`xt worktree release --worktree ${agent.worktree} --confirmed-by pi-viewer:`) && retry.outcome.reason_code === "released" && retry.argv.includes("kill-pane"), JSON.stringify(retry))
+  check(`${label}: the released retry spends the persisted record`, keptRecord(agent.paneId) === null, JSON.stringify(keptRecord(agent.paneId)))
   return tries
 }
 

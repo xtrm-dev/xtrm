@@ -183,10 +183,6 @@ export function releaseArgv(paneId: string, actor: string): string[] {
   return ["xt", "worktree", "release", "--pane", paneId, "--confirmed-by", actor]
 }
 
-/**
- * The Retry close argv (CORE-2841): release by path, the retry core names for a tree a failed release kept. The
- * path is never the client's: it is the tree this server's own close recorded for the pane (api.ts keptTrees).
- */
 /** `list-panes -a -F` format and reader for the pane ids and their process ids. */
 export const PANE_PIDS_FORMAT = "#{pane_id}\t#{pane_pid}"
 export function panePids(text: string): Map<string, number> {
@@ -198,9 +194,10 @@ export function panePids(text: string): Map<string, number> {
   return pids
 }
 
-/** At most this many kept trees are remembered; the oldest is dropped first. */
-export const KEPT_TREES_MAX = 64
-
+/**
+ * The Retry close argv (CORE-2841): release by path, the retry core names for a tree a failed release kept. The
+ * path is never the client's: it is the tree this server's own close recorded for the pane (server/kept-trees.ts).
+ */
 export function retryArgv(worktree: string, actor: string): string[] {
   return ["xt", "worktree", "release", "--worktree", worktree, "--confirmed-by", actor]
 }
