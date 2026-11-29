@@ -107,9 +107,21 @@ const spBlock = (list, { sel } = {}) =>
   `<div class="spblock" style="--sp-indent:16px">${list
     .map((s, k) => specialRow({ ...s, last: k === list.length - 1, sel: sel === s.id })).join("")}</div>`
 
+// The group header reuses the runtime's fleet-header rule over the group's own rows:
+// exclusive counts, blocked = a row with an ask, live = running/starting.
+const fleetHeader = (list) => {
+  const blocked = list.filter((s) => s.cls === "blk").length
+  const running = list.filter((s) => s.cls === "run").length
+  const parts = []
+  if (running) parts.push(`${running} running`)
+  if (list.some((s) => s.verb === "waiting")) parts.push(`${list.filter((s) => s.verb === "waiting").length} waiting`)
+  if (blocked) parts.push(`${blocked} blocked`)
+  return parts.length ? parts.join(" ") : "idle"
+}
+
 const orphanGroup = (list) => `<div class="sph">
-  <span class="t">Specialists<span class="d"> · </span></span><span class="verb">1 blocked</span>
-  <div class="rc"><span class="cnt">1</span>${i("down", 14)}</div>
+  <span class="t">Specialists<span class="d"> · </span></span><span class="verb">${fleetHeader(list)}</span>
+  <div class="rc"><span class="cnt">${list.length}</span>${i("down", 14)}</div>
 </div>${spBlock(list)}`
 
 const tree = ({ expanded = [], sel, orphan = false, many = false }) => {
@@ -217,7 +229,7 @@ const FRAMES = [
     d: () => `<div class="frame desktop">${sidebar({ expanded: [] })}${mainThread("xtrm-xt-claude-threadlead2")}</div>`,
   },
   {
-    id: "T3", t: "Many activations, and a dispatcher that is not a live pane", why: "Nine under one dispatcher, ordered as the plugin orders them (blocked, then live, then the rest), every row 24px. The two `executor` rows show how duplicates stay readable: the work ref distinguishes them, and the activation id stays in the row's tooltip, its accessible label and the header. Nine rows fit without a scrollbar at 1440x820. The bottom group holds an activation whose dispatcher pane is gone: it has no row to nest under, so it is listed under the plugin's own header, `Specialists · 1 blocked`.",
+    id: "T3", t: "Many activations, and a dispatcher that is not a live pane", why: "Nine under one dispatcher, ordered as the plugin orders them (blocked, then live, then the rest), every row 24px. The two `executor` rows show how duplicates stay readable: the work ref distinguishes them, and the activation id stays in the row's tooltip, its accessible label and the header. Nine rows fit without a scrollbar at 1440x820. The bottom group holds an activation whose dispatcher pane is gone: it has no row to nest under, so it is listed under a group header that applies the plugin's own fleet header to the group's rows, `Specialists · 1 running`.",
     d: () => `<div class="frame desktop tall">${sidebar({ expanded: ["%31"], many: true, orphan: true })}${mainThread("corefix")}</div>`,
   },
   {

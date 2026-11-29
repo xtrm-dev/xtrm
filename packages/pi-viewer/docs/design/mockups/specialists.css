@@ -86,7 +86,7 @@ svg { display: block; }
 .row .ind { margin-left: var(--indent, 0px); display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .row.p .ind { align-items: stretch; flex-direction: column; gap: 1px; }
 .row .nm { color: var(--x-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row.p .nm { flex: 1; min-width: 0; }
+.row.p .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .l2 { display: flex; gap: 5px; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); white-space: nowrap; overflow: hidden; }
 .row .cnt { color: var(--x-ink-faint); font-size: 0.72rem; flex: none; }
 .row .chev { color: var(--x-ink-faint); display: inline-flex; flex: none; }

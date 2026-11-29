@@ -31,9 +31,11 @@ what is verified but was not observed directly), or **proposal** (a design choic
    result carry `activation_id`. **verified** on a Pi dispatcher (14 admitted activations,
    1 rejection) and on a Claude dispatcher (6 activations), §3.
 5. The activation's **state comes from its own transcript** (a normal Pi session file): a
-   pending `ask_coordinator` tool call is the blocked state, the last turn's stop reason is
-   the settled/failed state, and any transcript entry newer than 30 s is idle. **verified**
-   against three live activations and one blocked activation, §3.4.
+   pending `ask_coordinator` tool call is the blocked state, the last turn's stop reason is the
+   settled/failed state, and an active activation whose newest entry is older than 30 s is
+   `idle` — the runtime's own threshold on the runtime's own event basis, so the sidebar cannot
+   contradict `specialist_status`. **verified** against three live activations, one blocked
+   activation and 37 long tool calls, §3.3–§3.4.
 6. **Every string the row paints is a runtime string**, copied from `specialist-display.ts`
    and its two front ends. §4 is the parity table; the row shows marker, specialist, verb and
    work ref, and the activation header adds the canonical metrics line. **verified** sources,
@@ -43,9 +45,14 @@ what is verified but was not observed directly), or **proposal** (a design choic
    measurement**, §6. The join must be incremental; a full rescan costs 8.84 ms per poll and
    is rejected.
 8. Activations whose dispatcher pane is not live go into one bottom group headed by the
-   plugin's own header (`Specialists · 1 blocked`), not into a pane that has no row.
-   **proposal** with the wording **verified** from the plugin.
-9. Out of scope, stated so it is not mistaken for a gap: read-tier activations that run in
+   plugin's own header computed over that group's rows (`Specialists · 1 running`), not into a
+   pane that has no row. **proposal** with the wording and the counting rule **verified** from
+   the runtime and the plugin.
+9. A pane that starts a new transcript (`/new`, `/clear`) keeps its edges through an in-memory
+   per-pane carry-over; a sibling-file backfill is rejected because a cwd directory can hold
+   another pane's transcript. Residue: after a viewer restart that spans a rotation the earlier
+   activations appear unnested, not lost. **verified** on live directories, §3.7.
+10. Out of scope, stated so it is not mistaken for a gap: read-tier activations that run in
    place under the dispatcher's own cwd, activations dispatched from a CLI or another host
    (§3.6), any control (reply, steer, stop), and the `observability.db` surface.
 
@@ -170,15 +177,39 @@ survives resume and retry without new state.
 | last entry is an assistant `toolCall` `ask_coordinator`/`escalate_coordinator` with no `toolResult` | the activation waits for its dispatcher: `needs_reply` / `escalated`, displayed `blocked` | `act:b6f7e7e6-a29` (XTRM-939): ask at 00:46:55, answer 00:52:31 |
 | last assistant turn `stopReason:"stop"`, no open tool call | turn ended: `settled` once the dispatcher has a `specialist_settled` or `specialist_result` fact | all 14 Pi activations |
 | `stopReason:"error"`, empty content | abnormal end; **do not** promote it to `failed` without a runtime fact — a stopped activation also leaves this shape | 3 of 6 Claude-side pr-reviewer rows were stopped this way while the native state was `stopped` |
-| new entry within 30 s | `running`; older than 30 s | `DISPLAY_IDLE_AFTER_S = 30` (`specialist-display.ts:51-55`) |
+| newest entry within 30 s | the live state; older than 30 s, an active state reads `idle` | `DISPLAY_IDLE_AFTER_S = 30`, `displayIdleS()` (`specialist-display.ts:51-55`, `:178-182`) |
 
-Precedence, **proposal**: the dispatcher-side terminal facts win — a `specialist_stop` result
+Precedence, **decided** as D1 in §8.1: the dispatcher-side terminal facts win — a
+`specialist_stop` result
 (`{"status":"stopped", …, "cancelled_asks":[…]}`) or a `specialist_result` (`{"status":
 "completed"|"failed"|…}`) overrides a child-transcript `error`. **verified** both payload
 shapes; **inferred** that this is enough to keep `stopped` and `completed` distinguishable
 without a status poll.
 
-### 3.4 What this join cannot know, verified
+### 3.4 Idle is the runtime's own rule, verified
+
+**verified** the runtime never shows `running` for a silent activation either:
+
+- `activationDisplayStateVerb` turns any active state into `idle` once
+  `displayIdleS(view) > 30` (`specialist-display.ts:229-239`), and `displayIdleS` is
+  `now − lastActivityAt` in whole seconds (`:178-182`, threshold `:51-55`).
+- `lastActivityAt` is refreshed at the top of `onSessionEvent` for **every** Pi session event
+  (`src/activation/native-host.ts:2906`), and the events it handles include
+  `tool_execution_start` and `tool_execution_end` (`:3006`, `:3011`). So during a tool call the
+  clock starts at the call, not at the last message.
+- The transcript is written on the same boundaries: a tool call writes one assistant entry at
+  its start, its result one entry at its end. **verified by measurement**: of 37 tool calls in
+  today's activation transcripts that took 25–900 s, **36 wrote zero entries** between the call
+  and its result — the longest is a 291 s `bash` call. So a 60 s test run makes the runtime read
+  `idle 41s` (its own designed meaning: silent, not stopped) and makes the transcript's newest
+  entry 41 s old at the same moment.
+
+**inferred:** the two agree to within one message, because the runtime refreshes on
+`message_start` while the file entry lands at `message_end`; a single long streamed message can
+read up to one message behind in the sidebar. The threshold, the state vocabulary and the
+meaning of the word are identical, which is what the row must not contradict.
+
+### 3.5 What this join cannot know, verified
 
 `waiting` is never assigned by the native host (`grep` finds no assignment in
 `src/activation/native-host.ts`; it survives only in the display maps and in
@@ -187,11 +218,40 @@ token spend and the result summary are not in the child transcript either. Anyth
 sidebar wants beyond state must come from a runtime string already in the transcripts —
 otherwise it is invented, and this note does not propose it.
 
-### 3.5 Activations with no dispatcher transcript
+### 3.6 Activations with no dispatcher transcript
 
 A CLI or another-host dispatch has no dispatcher pane and no readable edge. **proposal:** such
 activations stay invisible here and `sp ps` keeps owning them; the note records this as a
 non-goal rather than guessing an owner.
+
+### 3.7 A pane that starts a new transcript: the rule
+
+**verified** a dispatcher pane can rotate its transcript under the viewer: the viewer resolves a
+Pi pane's file as the newest one in its cwd directory (`server/discover.ts`) and a Claude pane's
+file from the per-process registry, so a new session in the same pane (`/new`, `/clear`) changes
+`ViewerAgent.sessionId`. **verified** on this host that cwd directories do hold several
+transcripts — 65 Pi session directories and 11 Claude project directories have more than one file
+— and that dispatcher worktrees are among them: two sessions in
+`-home-dawid-dev-specialists--xtrm-worktrees-specialists-sp-pr-r…` dispatched 14 and 7 times, and
+`-home-dawid-dev-xtrm--xtrm-worktrees-xtrm-xt-pi-dz18` holds three sessions with 3 dispatches
+each.
+
+**Rule (adopted; reviewable):** edges are read from the pane's **current** transcript, and the
+edge set is carried **in memory per pane** across a `sessionId` change, so a rotation while the
+viewer runs loses nothing — the poll is 10 s and the carry-over is a map entry, not a read.
+
+**Rejected: a sibling-file backfill.** A cwd directory can also hold the transcripts of a
+*different* pane in the same worktree (two panes on one branch is normal), so scanning siblings
+can attach another pane's activations to this pane. A wrong edge is worse than a missing one.
+
+**Residue, stated:** after a viewer restart that spans a rotation, the activations dispatched by
+the earlier session are not nested — they remain visible in the bottom group (§5.5) as long as
+they are inside the visibility window. Nothing is lost except the parent link, and the rule needs
+no read to be honoured.
+
+**Out of scope, noted:** `resolveSessionFile` picks the newest file in a cwd directory, so two
+panes sharing a cwd can resolve to the same transcript. That is a pre-existing viewer limitation,
+not introduced here.
 
 ---
 
@@ -309,9 +369,12 @@ both identical, the row tooltip carries the ids.
 ### 5.5 Activations with no live dispatcher
 
 **proposal:** one bottom group under the tree, header `Specialists · <fleet header>` (the
-plugin's own string and separator), same 24 px child rows, count and chevron in the right
-cluster. This keeps the operator's mental model — a specialist belongs to a dispatcher — while
-never inventing a parent row. `T3` shows it with `Specialists · 1 blocked`.
+plugin's own string and separator). The header counts **only that group's rows**, with the
+runtime's exclusive rule applied to the subset — `N running`, `N waiting`, `N blocked`, where
+`blocked` is a row with an ask and `idle` stands for an empty group (`specialist-display.ts:274-295`,
+`register.tsx:270`). Same 24 px child rows, count and chevron in the right cluster. This keeps
+the operator's mental model — a specialist belongs to a dispatcher — while never inventing a
+parent row. `T3` shows it with `Specialists · 1 running` over its single `executor` row.
 
 ### 5.6 Keyboard and screen reader
 
@@ -376,7 +439,8 @@ Design constraints that follow (**proposal**):
 1. `specialists.ts`: incremental dispatcher-edge extractor (both envelopes), child resolution by
    worktree slug + creation time, child state derivation, terminal-fact precedence.
 2. `discover.ts`: attach `specialists?: SpecialistActivation[]` to `ViewerAgent` for panes that
-   dispatched; a bottom-level `orphans` array on the sessions payload.
+   dispatched, from an edge map keyed by `paneId` that survives a `sessionId` change (§3.7); a
+   bottom-level `orphans` array on the sessions payload.
 3. `types.ts`: the activation shape — id, specialist, work, verb, marker, metrics, access,
    dispatchedAt, sessionId, worktree, state.
 
@@ -396,23 +460,29 @@ poll path never re-parses an unchanged transcript.
 
 ---
 
-## 8. Open questions for the lead
+## 8. Decisions and open questions
+
+### 8.1 Decided after the lead's review (recorded)
+
+- **D1 — `stopped` vs a transcript `error`.** A dispatcher-side terminal fact
+  (`specialist_stop` or `specialist_result`) wins over an error-terminated child transcript;
+  when no such fact exists the row shows `failed`. Accepted as proposed (§3.3).
+- **D2 — animation.** Parity wins: the runtime's 220 ms four-frame sequence on running rows, and
+  `prefers-reduced-motion` pins `◐` (§4.1).
+- **D3 — transcript rotation.** Edges come from the pane's current transcript plus an in-memory
+  per-pane carry-over; a sibling-file backfill is rejected (§3.7). Reviewable.
+
+### 8.2 Open for the operator
 
 1. **Row subset.** I propose marker + specialist + verb + work, with the id and metrics one
    level in (tooltip, label, header). The alternative is a two-line 40 px child row that paints
-   metrics on the row — more information, half the children visible in a 700 px tree. Which does
-   the operator prefer?
-2. **24 h visibility window.** Is "non-terminal + dispatched in the last 24 h" right, or should
+   metrics on the row — more information, half the children visible in a 700 px tree.
+2. **Visibility window.** Is "non-terminal + dispatched in the last 24 h" right, or should
    settled children disappear as soon as their wake card is read?
-3. **Orphan group.** Keep it (proposal), or hide CLI-dispatched activations entirely?
-4. **`stopped` vs transcript `error`.** My precedence rule reads the dispatcher-side
-   `specialist_stop` result. That is verified payload shape but not a verified *guarantee* that
-   the result is always present when the child file is error-terminated; if Phase 2 finds a
-   counterexample, the fallback is to show `failed` for an error-terminated child with no
-   terminal fact.
-5. **Live marker animation** at 220 ms on 9 rows: keep the runtime cadence, or paint a static
-   `◐` in the sidebar and animate only the header? (Battery cost on mobile is negligible; the
-   question is visual noise.)
+3. **Orphan group.** Keep it (proposal, §5.5), or hide CLI-dispatched activations entirely?
+4. **Child alignment.** The operator raised an alignment question with the lead; not yet
+   answered here. §5.2 fixes the child's text x to the dispatcher's text x and §5.3 fixes the
+   slot order — if the answer changes either, only the mockup and those two sections move.
 
 ---
 
