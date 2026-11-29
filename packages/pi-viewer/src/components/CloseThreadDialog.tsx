@@ -5,22 +5,28 @@
 // rounded-lg bg-raised shadow-float), 32rem wide, with the mockup's two-line header.
 //
 // The dialog reads git state from GET /api/worktree-status, never from release (CORE-2825). The agent's state
-// comes live from the sessions poll, so the actions turn off as soon as the agent starts working (F10).
+// comes live from the sessions poll, so the actions turn off as soon as the agent starts working (F10). After a
+// stopped close the panel renders the tree because the READ says it was kept: Reopening Close thread… reopens
+// the stopped state from the server's persisted record (XTRM-1179).
 import { AlertDialog } from "@base-ui/react/alert-dialog"
 import { Dialog } from "@base-ui/react/dialog"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { StatusDot, statusWord } from "@/components/StatusDot"
-import { fetchWorktreeStatus, worktreeAction } from "@/lib/api"
+import { fetchWorktreeStatus, RequestError, worktreeAction } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
 import type { ViewerAgent } from "@/shared/types"
 import {
   closeBlocked,
+  closesPaneFlag,
   defaultCommitMessage,
   editsBlocked,
+  isKeptStatus,
   notPushedText,
+  stoppedPaneNote,
+  type KeptWorktreeStatus,
   type ReleaseBlocker,
   type WorktreeAction,
   type WorktreeFile,
@@ -63,6 +69,23 @@ function LeftTruncated({ text }: { text: string }) {
   )
 }
 
+/**
+ * The hand command release prints for a kept tree, with Copy: in the stopped block, and under a refusal that
+ * carries the command beside its message (#535 review: the `finish` field used to be lost, XTRM-1179).
+ */
+function CommandLine({ command, onNotice }: { command: string; onNotice: (message: string) => void }) {
+  return (
+    <div className="flex items-start gap-2 rounded-md bg-control px-2.5 py-1.5">
+      <code className="min-w-0 flex-1 font-mono text-xs break-all text-ink" data-close-finish-command="">
+        {command}
+      </code>
+      <button type="button" className="shrink-0 text-ink-muted hover:text-ink" aria-label="Copy the command" onClick={() => void copyText(command, onNotice)}>
+        <Icon name="copy" size="xs" />
+      </button>
+    </div>
+  )
+}
+
 type Busy = WorktreeAction | null
 
 export function CloseThreadDialog({
@@ -81,6 +104,9 @@ export function CloseThreadDialog({
   onChanged: () => void
 }) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null)
+  // The read says a stopped close kept this pane's tree (XTRM-1179): the dialog opens in the stopped state from
+  // the server's persisted record, although the pane itself now names the main checkout.
+  const [kept, setKept] = useState<KeptWorktreeStatus | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
@@ -96,7 +122,17 @@ export function CloseThreadDialog({
 
   const load = useCallback(async () => {
     try {
-      setStatus(await fetchWorktreeStatus(paneId))
+      const answer = await fetchWorktreeStatus(paneId)
+      if (isKeptStatus(answer)) {
+        setKept(answer)
+        setStatus(null)
+        setStopped(true)
+        setFinish(answer.stopped.finish)
+        setBlockers({ detail: answer.stopped.detail, list: answer.stopped.blockers })
+      } else {
+        setKept(null)
+        setStatus(answer)
+      }
       setLoadError(null)
     } catch (caught) {
       setLoadError(caught instanceof Error ? caught.message : String(caught))
@@ -114,13 +150,13 @@ export function CloseThreadDialog({
   }, [editing])
 
   // The live state wins over the state the status read saw.
-  const agentStatus = agent?.status ?? status?.agentStatus ?? "unknown"
+  const agentStatus = agent?.status ?? kept?.agentStatus ?? status?.agentStatus ?? "unknown"
   const live = status ? { ...status, agentStatus } : null
-  const name = agent?.name ?? status?.name ?? paneId
+  const name = agent?.name ?? kept?.name ?? status?.name ?? paneId
   const editsOff = editsBlocked(agentStatus)
   const closeOff = live ? closeBlocked(live) : "reading git state"
   const nothingToPush = live ? live.files.length === 0 && live.ahead === 0 : true
-  const gone = !agent
+  const gone = !agent && !kept
 
   async function run(action: WorktreeAction) {
     if (!live && action !== "retry-close") return
@@ -166,6 +202,8 @@ export function CloseThreadDialog({
       onChanged()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
+      // A refusal carries the hand command beside its message: keep it next to the error or in the stopped block.
+      if (caught instanceof RequestError && caught.finish) setFinish(caught.finish)
       // After a stop the pane names the main checkout, so a status read would only be refused.
       if (action !== "retry-close") void load()
     } finally {
@@ -203,7 +241,7 @@ export function CloseThreadDialog({
             <Dialog.Description className="mt-0.5 flex min-w-0 gap-1.5 text-xs whitespace-nowrap text-ink-faint">
               {live?.branch ? <span className="shrink-0 font-mono">{live.branch}</span> : null}
               {live?.branch ? <span aria-hidden>·</span> : null}
-              <LeftTruncated text={live?.worktree ?? agent?.worktree ?? ""} />
+              <LeftTruncated text={kept?.worktree ?? live?.worktree ?? agent?.worktree ?? ""} />
             </Dialog.Description>
           </div>
 
@@ -212,53 +250,57 @@ export function CloseThreadDialog({
               <StatusDot status={agentStatus} decorative />
               <span className="text-xs">{gone ? "The pane is gone" : `Agent ${statusWord(agentStatus)}`}</span>
             </div>
-            {editsOff ? (
+            {editsOff && !stopped ? (
               <div role="note" data-close-note="" className="flex items-center gap-2 bg-note/8 px-4 py-2 text-xs text-note">
                 <Icon name="alert" size="micro" className="shrink-0" />
                 {editsOff}
               </div>
             ) : null}
 
-            {loadError ? (
+            {!kept ? (
+              <div className={SECTION} data-close-changes="">
+                <div className={SECTION_TITLE}>
+                  <span>Changes</span>
+                  {live ? <span>{files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "none"}</span> : null}
+                </div>
+                {!live && !loadError ? <div className="text-xs text-ink-faint">Reading git status…</div> : null}
+                {live && !files.length ? <div className="text-xs text-ink-muted">The worktree is clean.</div> : null}
+                {files.length ? <ul className="max-h-48 overflow-y-auto">{files.map((file) => <FileRow key={file.path} file={file} />)}</ul> : null}
+                {message !== null && files.length ? (
+                  <label className="mt-2.5 block">
+                    <span className="text-xs font-medium text-ink-muted">Commit message</span>
+                    <textarea
+                      ref={messageRef}
+                      data-close-message=""
+                      rows={1}
+                      value={message}
+                      disabled={Boolean(busy) || Boolean(editsOff)}
+                      onChange={(event) => setMessage(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault()
+                          commitAndPush()
+                        }
+                      }}
+                      className="mt-1.5 block w-full resize-none rounded-md bg-control px-2.5 py-1.5 text-[0.8125rem] text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+
+            {!kept ? (
+              <div className={SECTION} data-close-pushed="">
+                <div className={SECTION_TITLE}>Not pushed</div>
+                <div className="text-xs text-ink-muted">{live ? notPushedText(live) : "…"}</div>
+              </div>
+            ) : null}
+
+            {loadError && !kept ? (
               <div className={cn(SECTION, "text-xs text-danger")} data-close-error="">
                 Could not read git state: {loadError}
               </div>
             ) : null}
-
-            <div className={SECTION} data-close-changes="">
-              <div className={SECTION_TITLE}>
-                <span>Changes</span>
-                {live ? <span>{files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "none"}</span> : null}
-              </div>
-              {!live && !loadError ? <div className="text-xs text-ink-faint">Reading git status…</div> : null}
-              {live && !files.length ? <div className="text-xs text-ink-muted">The worktree is clean.</div> : null}
-              {files.length ? <ul className="max-h-48 overflow-y-auto">{files.map((file) => <FileRow key={file.path} file={file} />)}</ul> : null}
-              {message !== null && files.length ? (
-                <label className="mt-2.5 block">
-                  <span className="text-xs font-medium text-ink-muted">Commit message</span>
-                  <textarea
-                    ref={messageRef}
-                    data-close-message=""
-                    rows={1}
-                    value={message}
-                    disabled={Boolean(busy) || Boolean(editsOff)}
-                    onChange={(event) => setMessage(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault()
-                        commitAndPush()
-                      }
-                    }}
-                    className="mt-1.5 block w-full resize-none rounded-md bg-control px-2.5 py-1.5 text-[0.8125rem] text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  />
-                </label>
-              ) : null}
-            </div>
-
-            <div className={SECTION} data-close-pushed="">
-              <div className={SECTION_TITLE}>Not pushed</div>
-              <div className="text-xs text-ink-muted">{live ? notPushedText(live) : "…"}</div>
-            </div>
 
             {blockers ? (
               <div className={SECTION} data-close-blockers="" data-close-stopped={stopped ? "" : undefined}>
@@ -266,14 +308,11 @@ export function CloseThreadDialog({
                 <div className="font-mono text-xs break-words text-ink">{blockers.detail}</div>
                 {stopped && finish ? (
                   <div className="mt-2" data-close-finish="">
-                    <div className="text-xs text-ink-muted">When nothing holds the worktree any more, Retry close removes it; the pane's new agent will be closed too (never while it works). Or run this yourself (never forced):</div>
-                    <div className="mt-1 flex items-start gap-2 rounded-md bg-control px-2.5 py-1.5">
-                      <code className="min-w-0 flex-1 font-mono text-xs break-all text-ink" data-close-finish-command="">
-                        {finish}
-                      </code>
-                      <button type="button" className="shrink-0 text-ink-muted hover:text-ink" aria-label="Copy the command" onClick={() => void copyText(finish, onNotice)}>
-                        <Icon name="copy" size="xs" />
-                      </button>
+                    <div className="text-xs text-ink-muted" data-close-closes-pane={closesPaneFlag(kept?.stopped.closesPane !== false)}>
+                      {stoppedPaneNote(kept?.stopped.closesPane !== false)}
+                    </div>
+                    <div className="mt-1">
+                      <CommandLine command={finish} onNotice={onNotice} />
                     </div>
                   </div>
                 ) : null}
@@ -292,6 +331,14 @@ export function CloseThreadDialog({
             {error ? (
               <div className={cn(SECTION, "font-mono text-xs break-words text-danger")} role="alert" data-close-error="">
                 {error}
+                {finish && !stopped ? (
+                  <div className="mt-2 font-sans text-ink-muted" data-close-finish="">
+                    Remove the kept worktree by hand when nothing holds it (never forced):
+                    <div className="mt-1">
+                      <CommandLine command={finish} onNotice={onNotice} />
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

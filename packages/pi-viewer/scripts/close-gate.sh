@@ -72,11 +72,11 @@ done
 tmux -S "$SOCK" list-panes -a -F 'fixture #{session_name}:#{window_index} #{pane_id} #{@agent_branch} #{@agent_worktree}'
 
 cd "$HERE"
-HOME=$GATE_HOME PI_VIEWER_TMUX_SOCKET=$SOCK PI_VIEWER_AUDIT_FILE=$AUDIT node node_modules/vite/bin/vite.js preview --port "$PORT" --strictPort --host 127.0.0.1 >"$TMUX_TMPDIR/preview.log" 2>&1 &
+HOME=$GATE_HOME PI_VIEWER_TMUX_SOCKET=$SOCK PI_VIEWER_AUDIT_FILE=$AUDIT PI_VIEWER_KEPT_TREES_FILE=$TMUX_TMPDIR/kept-trees.json node node_modules/vite/bin/vite.js preview --port "$PORT" --strictPort --host 127.0.0.1 >"$TMUX_TMPDIR/preview.log" 2>&1 &
 PREVIEW_PID=$!
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.2; done
 
-PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_HOME=$GATE_HOME GATE_SOCKET=$SOCK GATE_REPO=$REPO GATE_ORIGIN=$TMUX_TMPDIR/origin.git GATE_AUDIT=$AUDIT node scripts/close-gate.mjs $OUT
+PI_VIEWER_URL="http://127.0.0.1:$PORT/" GATE_HOME=$GATE_HOME GATE_SOCKET=$SOCK GATE_REPO=$REPO GATE_ORIGIN=$TMUX_TMPDIR/origin.git GATE_AUDIT=$AUDIT GATE_KEPT=$TMUX_TMPDIR/kept-trees.json node scripts/close-gate.mjs $OUT
 STATUS=$?
 grep -m1 'tmux socket' "$TMUX_TMPDIR/preview.log"
 exit $STATUS

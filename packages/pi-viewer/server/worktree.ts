@@ -183,10 +183,6 @@ export function releaseArgv(paneId: string, actor: string): string[] {
   return ["xt", "worktree", "release", "--pane", paneId, "--confirmed-by", actor]
 }
 
-/**
- * The Retry close argv (CORE-2841): release by path, the retry core names for a tree a failed release kept. The
- * path is never the client's: it is the tree this server's own close recorded for the pane (api.ts keptTrees).
- */
 /** `list-panes -a -F` format and reader for the pane ids and their process ids. */
 export const PANE_PIDS_FORMAT = "#{pane_id}\t#{pane_pid}"
 export function panePids(text: string): Map<string, number> {
@@ -198,9 +194,10 @@ export function panePids(text: string): Map<string, number> {
   return pids
 }
 
-/** At most this many kept trees are remembered; the oldest is dropped first. */
-export const KEPT_TREES_MAX = 64
-
+/**
+ * The Retry close argv (CORE-2841): release by path, the retry core names for a tree a failed release kept. The
+ * path is never the client's: it is the tree this server's own close recorded for the pane (server/kept-trees.ts).
+ */
 export function retryArgv(worktree: string, actor: string): string[] {
   return ["xt", "worktree", "release", "--worktree", worktree, "--confirmed-by", actor]
 }
@@ -285,9 +282,23 @@ export function closeState(outcome: Pick<ReleaseOutcome, "action">): CloseState 
  * path cannot pass for a linked worktree. Input: `rev-parse --path-format=absolute --git-dir --git-common-dir`.
  */
 export const GIT_DIRS_ARGV = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"] as const
+/** The two paths that argv prints: the directory's git dir, then its common dir ('' when git printed one line). */
+function gitDirs(revParse: string): [string, string] {
+  const [gitDir = "", commonDir = ""] = revParse.trim().split("\n").map((line) => line.trim().replace(/\/+$/, ""))
+  return [gitDir, commonDir]
+}
 export function isLinkedWorktree(revParse: string): boolean {
-  const [gitDir, commonDir] = revParse.trim().split("\n").map((line) => line.trim().replace(/\/+$/, ""))
+  const [gitDir, commonDir] = gitDirs(revParse)
   return !!gitDir && !!commonDir && gitDir !== commonDir
+}
+
+/**
+ * The common git dir a worktree belongs to, from the same argv (#537 review): a kept record's main checkout is
+ * re-derived from its tree with it, so a record whose root moved or was tampered with cannot release elsewhere.
+ */
+export function commonDirOf(revParse: string): string | null {
+  const [, commonDir] = gitDirs(revParse)
+  return commonDir || null
 }
 
 /**
