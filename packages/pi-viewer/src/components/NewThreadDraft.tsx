@@ -15,6 +15,8 @@ import {
   promptLocked,
   requestOf,
   RUNTIME_LABEL,
+  atMainCheckout,
+  mainCheckouts,
   withIssue,
   withRepo,
   withRole,
@@ -217,7 +219,8 @@ export function NewThreadDraft({
   onStarting,
 }: {
   draft: Draft
-  onChange: (next: Draft) => void
+  /** A draft, or an update of the current one (the repo read lands after the operator may have typed). */
+  onChange: (next: Draft | ((current: Draft) => Draft)) => void
   prefs: DraftPrefs
   onClose: () => void
   onLaunched: (answer: LaunchAnswer, draft: Draft) => void
@@ -236,6 +239,21 @@ export function NewThreadDraft({
   const [issuesTick, setIssuesTick] = useState(0)
   // The repo the cwd belongs to: its main checkout, so a worktree finds its project (§5.3 Issue picker 1).
   const [repo, setRepo] = useState<{ cwd: string; root: string | null; error: string | null } | null>(null)
+  // Every path the picker may list, read to its main checkout (null: not in git). XTRM-1173: the picker offers
+  // main checkouts only, and remembered repos from before the fix may be linked worktrees.
+  const [roots, setRoots] = useState<Record<string, string | null>>({})
+  // Why a path's read failed, shown on its row; and one read per path, shared by the cwd and the remembered
+  // repos, so the current cwd is read once on mount (#533 review).
+  const [rootErrors, setRootErrors] = useState<Record<string, string>>({})
+  const rootReads = useRef(new Map<string, Promise<{ root: string }>>())
+  const readRoot = (path: string) => {
+    let read = rootReads.current.get(path)
+    if (!read) {
+      read = fetchRepo(path)
+      rootReads.current.set(path, read)
+    }
+    return read
+  }
   const [issueQuery, setIssueQuery] = useState("")
   const [typedIssue, setTypedIssue] = useState<{ ref: string; row: IssueRow | null; error: string | null } | null>(null)
   const [query, setQuery] = useState("")
@@ -267,14 +285,46 @@ export function NewThreadDraft({
       return
     }
     let live = true
-    void fetchRepo(draft.cwd).then(
-      (answer) => live && setRepo({ cwd: draft.cwd, root: answer.root, error: null }),
-      (error: unknown) => live && setRepo({ cwd: draft.cwd, root: null, error: error instanceof Error ? error.message : String(error) }),
+    const asked = draft.cwd
+    void readRoot(asked).then(
+      (answer) => {
+        setRoots((known) => ({ ...known, [asked]: answer.root }))
+        if (!live) return
+        setRepo({ cwd: asked, root: answer.root, error: null })
+        // A linked worktree becomes its main checkout: xt runs there (XTRM-1173), and the draft says so.
+        if (answer.root !== asked) onChange((current) => atMainCheckout(current, asked, answer.root))
+      },
+      (error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error)
+        setRoots((known) => ({ ...known, [asked]: null }))
+        setRootErrors((known) => ({ ...known, [asked]: reason }))
+        if (live) setRepo({ cwd: asked, root: null, error: reason })
+      },
     )
     return () => {
       live = false
     }
+    // The read depends on the cwd only; onChange applies to the draft as it is when the answer lands.
   }, [draft.cwd])
+
+  // The remembered repos, read to their main checkouts once each.
+  useEffect(() => {
+    let live = true
+    for (const path of prefs.repos) {
+      if (path in roots) continue
+      void readRoot(path).then(
+        (answer) => live && setRoots((known) => ({ ...known, [path]: answer.root })),
+        (error: unknown) => {
+          if (!live) return
+          setRoots((known) => ({ ...known, [path]: null }))
+          setRootErrors((known) => ({ ...known, [path]: error instanceof Error ? error.message : String(error) }))
+        },
+      )
+    }
+    return () => {
+      live = false
+    }
+  }, [prefs.repos])
 
   const root = repo?.cwd === draft.cwd ? repo.root : null
   const repoError = repo?.cwd === draft.cwd ? repo.error : null
@@ -392,11 +442,15 @@ export function NewThreadDraft({
     return rows
   })()
 
-  const repos = [...new Set([...prefs.repos, ...(topology?.repos ?? []), ...(draft.cwd ? [draft.cwd] : [])])]
+  // topology.repos are main checkouts already (the server reads them with mainRootOf).
+  const repos = mainCheckouts([...(draft.cwd ? [draft.cwd] : []), ...prefs.repos, ...(topology?.repos ?? [])], (path) =>
+    topology?.repos.includes(path) ? path : roots[path],
+  )
   const repoRows: Row[] = repos.map((path) => ({
     id: path,
     label: path.split("/").filter(Boolean).pop() ?? path,
-    detail: path,
+    // A remembered path that is no longer a git repository keeps its row, with the reason (#533 review).
+    detail: rootErrors[path] ? `${path}: ${rootErrors[path]}` : path,
     mono: true,
     selected: path === draft.cwd,
     onSelect: () => set(withRepo(draft, path)),

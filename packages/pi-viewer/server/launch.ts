@@ -33,7 +33,18 @@ export interface LiveWindow {
 }
 
 export type LaunchPlan =
-  | { ok: true; request: LaunchRequest; argv: string[]; env: Record<string, string> }
+  | {
+      ok: true
+      request: LaunchRequest
+      argv: string[]
+      env: Record<string, string>
+      /**
+       * Where xt runs: the main checkout of the cwd's repository (XTRM-1173). xt refuses to create a worktree
+       * from inside a linked worktree ("Refusing to create nested worktree"), so a cwd inside one, such as the
+       * preview's own worktree, is never xt's cwd. `request.cwd` keeps the path the draft asked for.
+       */
+      runCwd: string
+    }
   | { ok: false; code: number; reason: string }
 
 /** Branch-safe thread name: `xt <runtime> <name>` names the branch xt/<name> (§3.7). */
@@ -101,7 +112,8 @@ export function launchPlan(
   if (typeof cwd !== "string" || !cwd.startsWith("/") || cwd.length > 4096 || CONTROL.test(cwd)) return fail(400, "cwd must be an absolute path")
   if (!deps.isDir(cwd)) return fail(400, `cwd ${cwd} is not a directory`)
   // The note's rule (§5.3 Repo picker): a directory in a git repo. xt would refuse later; the route refuses first.
-  if (!deps.repoRoot(cwd)) return fail(400, `cwd ${cwd} is not inside a git repository`)
+  const runCwd = deps.repoRoot(cwd)
+  if (!runCwd) return fail(400, `cwd ${cwd} is not inside a git repository`)
 
   const parsed = parsePlacement(b.placement)
   if (typeof parsed === "string") return fail(400, parsed)
@@ -131,7 +143,7 @@ export function launchPlan(
 
   const request: LaunchRequest = { runtime: runtime as Runtime, cwd, placement: parsed, ...options }
   // The prompt is its own argv element after "--prompt"; a leading "-" is xt's to read (shared/launch.ts).
-  return { ok: true, request, argv: launchArgv(request), env: launchEnv(deps.env, deps.socket) }
+  return { ok: true, request, argv: launchArgv(request), env: launchEnv(deps.env, deps.socket), runCwd }
 }
 
 /** A placement body, or why it is invalid. Only the keys of its kind are accepted. */

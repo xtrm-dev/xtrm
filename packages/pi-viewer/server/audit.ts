@@ -10,6 +10,8 @@ export interface AuditLine {
   route: string
   argv: string[]
   cwd: string | null
+  /** The cwd the request named, when the route ran in another one (a launch runs in the main checkout, XTRM-1173). */
+  requestedCwd?: string
   paneId: string | null
   outcome: { status: string; reason_code: string | null; summary: string; exit?: number | null }
   ms: number

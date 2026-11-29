@@ -264,7 +264,7 @@ Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as e
 
 | Route | Body | Runs | Returns |
 |---|---|---|---|
-| `/api/launch` | `{runtime, cwd, name?, prompt?, role?, issue?, model?, base?, attach?: slug, placement: {kind: "session"\|"window"\|"pane", session?, window?, windowName?, layout?}}` | `xt <runtime> [name] --no-attach --json …` or `xt attach <slug> --fresh …`, env from an allowlist plus `XTRM_SESSION_SOCKET`, no `TMUX` (§3.4) | the `xtrm.command-outcome.v1` object plus `{session, paneId}` |
+| `/api/launch` | `{runtime, cwd, name?, prompt?, role?, issue?, model?, base?, attach?: slug, placement: {kind: "session"\|"window"\|"pane", session?, window?, windowName?, layout?}}` | `xt <runtime> [name] --no-attach --json …` or `xt attach <slug> --fresh …`, env from an allowlist plus `XTRM_SESSION_SOCKET`, no `TMUX` (§3.4); xt runs in the `cwd`'s main checkout, because xt refuses to nest a worktree under a linked one (XTRM-1173) | the `xtrm.command-outcome.v1` object plus `{session, paneId}` |
 | `/api/worktree-status` (GET) | `?paneId=` | `git -C <@agent_worktree> status --porcelain=v2 --branch`, `git log --oneline @{u}..` | `{worktree, branch, files[], ahead, upstream, agentStatus}` |
 | `/api/worktree-action` | `{paneId, action: "commit-push"\|"discard"\|"release", message?, files?}` | commit plus push / restore plus clean on `files` (each must be in the last status) / `xt worktree release --pane` | outcome plus a fresh status |
 | `/api/move` | `{paneId \| windowId, to}`, with `to` one of `{kind: "window", windowId}`, `{kind: "new-window", session, name?}`, `{kind: "session", session}` or `{kind: "new-session", name?}` (shipped shape, lead-approved 2026-11-28; was `{paneId?, windowTarget?, to: {kind, session, window?}}`) | `join-pane` / `break-pane` / `move-window`; a new session as §5.5 states; then a fresh `list-panes -a` and discovery | `{status, paneId, windowId, session, window, windowName, undo}`; 404 for a pane that is not a listed agent, 409 for a gone or no-op target, 502 when the move did not land |
@@ -275,7 +275,7 @@ Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as e
 
 ## 7. Audit and visibility
 
-- Every mutating route appends one JSONL line to `~/.xtrm/state/pi-viewer/actions.jsonl` (proposal): `{at, route, argv, cwd, paneId, outcome, ms}`. Message text is not stored; only its length and hash are kept for send.
+- Every mutating route appends one JSONL line to `~/.xtrm/state/pi-viewer/actions.jsonl` (proposal): `{at, route, argv, cwd, requestedCwd?, paneId, outcome, ms}`. `cwd` is the directory the command ran in; for `/api/launch` that is the main checkout of the requested cwd, and `requestedCwd` is the path the request named (XTRM-1173). Message text is not stored; only its length and hash are kept for send.
 - The UI shows each action three times: before (the command preview or the dialog), during (the launch card or the button spinner), and after (a toast with Undo where an undo exists, and the result in the dialog).
 - **Open (lead):** whether launch also writes a Substrate journal line on `--issue`. I propose no; the xt launcher already records the issue binding.
 

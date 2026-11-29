@@ -715,13 +715,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const plan = launchPlan(body, { isDir, repoRoot: (path) => (path === cwd ? root : null), socket: TMUX_SOCKET, env: process.env, windows })
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     const started = Date.now()
-    const { stdout, stderr, exit } = await runLaunch(plan.argv, plan.request.cwd, plan.env)
+    // xt runs in the main checkout, never in a linked worktree it would refuse to nest under (XTRM-1173).
+    const { stdout, stderr, exit } = await runLaunch(plan.argv, plan.runCwd, plan.env)
     const outcome = readOutcome(stdout, stderr, exit)
     await audit({
       at: new Date(started).toISOString(),
       route: "/api/launch",
       argv: auditArgv(plan.argv),
-      cwd: plan.request.cwd,
+      cwd: plan.runCwd,
+      requestedCwd: plan.request.cwd,
       paneId: outcome.paneId,
       outcome: { status: outcome.status, reason_code: outcome.reason_code, summary: outcome.summary, exit: outcome.exit },
       ms: Date.now() - started,
