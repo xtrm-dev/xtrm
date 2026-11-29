@@ -166,7 +166,8 @@ export function CloseThreadDialog({
       onChanged()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
-      void load()
+      // After a stop the pane names the main checkout, so a status read would only be refused.
+      if (action !== "retry-close") void load()
     } finally {
       setBusy(null)
       setConfirmDiscard(false)
@@ -265,7 +266,7 @@ export function CloseThreadDialog({
                 <div className="font-mono text-xs break-words text-ink">{blockers.detail}</div>
                 {stopped && finish ? (
                   <div className="mt-2" data-close-finish="">
-                    <div className="text-xs text-ink-muted">When nothing holds the worktree any more, Retry close removes it. Or run this yourself (never forced):</div>
+                    <div className="text-xs text-ink-muted">When nothing holds the worktree any more, Retry close removes it; the pane's new agent will be closed too (never while it works). Or run this yourself (never forced):</div>
                     <div className="mt-1 flex items-start gap-2 rounded-md bg-control px-2.5 py-1.5">
                       <code className="min-w-0 flex-1 font-mono text-xs break-all text-ink" data-close-finish-command="">
                         {finish}

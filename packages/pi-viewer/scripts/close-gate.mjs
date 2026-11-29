@@ -144,6 +144,7 @@ async function retryStopped(view, agent, label, clear = () => undefined) {
   const expected = `git -C ${REPO} worktree remove ${agent.worktree}`
   check(`${label}: stopped reads "Agent stopped; worktree kept" with release's reason verbatim`, /Agent stopped; worktree kept/.test(text) && /stopped-not-removed: agent stopped, tree kept/.test(text), text)
   check(`${label}: stopped still gives the exact non-forced command`, command === expected, `${command} vs ${expected}`)
+  check(`${label}: stopped says Retry close also closes the pane's new agent`, /the pane's new agent will be closed too/.test(text), text)
   check(`${label}: stopped keeps the pane and the tree and offers Retry close and Done`, paneExists(agent.paneId) && existsSync(agent.worktree) && (await p.locator("[data-close-retry]").count()) === 1 && (await p.locator("[data-close-done]").count()) === 1 && (await p.locator("[data-close-commit]").count()) === 0)
   const line = auditLines().filter((l) => l.paneId === agent.paneId).at(-1)
   check(`${label}: the stopped close has one "stopped" audit line and no kill-pane`, line?.outcome.status === "stopped" && line.outcome.reason_code === "stopped-not-removed" && !line.argv.includes("kill-pane"), JSON.stringify(line))
