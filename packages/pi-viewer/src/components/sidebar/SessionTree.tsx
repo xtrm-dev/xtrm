@@ -57,7 +57,7 @@ function HostGlyph({ glyph, label, className }: { glyph: HostGlyphName; label: s
  * The role on line 2, bold for every role. Lead and Manager keep their role colours (the thread
  * view's pill colours); every other role is bold in the normal line ink (operator ruling, XTRM-1028).
  */
-function RoleLabel({ role }: { role: string | null }) {
+export function RoleLabel({ role }: { role: string | null }) {
   const key = role?.trim().toLowerCase()
   if (!key) return null
   const label = key.charAt(0).toUpperCase() + key.slice(1)
