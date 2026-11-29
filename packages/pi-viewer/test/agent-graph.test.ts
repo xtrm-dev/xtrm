@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
-import { buildAgentGraph, edgeTo, ghostId, treeSessions } from "../src/lib/agent-graph.ts"
+import { buildAgentGraph, edgeTo, ghostId, ghostNameText, treeSessions } from "../src/lib/agent-graph.ts"
 import { COLUMN, GHOST_H, NODE_H, ROW_GAP, TREE_GAP, edgePath, layoutForest, outlineOrder } from "../src/lib/graph-layout.ts"
 import { nonAgentParents, parseTmuxPanes } from "../server/discover.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
@@ -106,6 +106,28 @@ test("orphan: a parent pane that is gone becomes one shared ghost root", () => {
   assert.deepEqual(graph.roots, [ghostId("%12")])
   assert.deepEqual(graph.children.get(ghostId("%12")), ["%4", "%5"])
   assert.deepEqual(graph.edges.map((edge) => edge.state), ["gone", "gone"])
+})
+
+test("gone parent + dispatcher held by several panes: a gone edge whose ghost counts the holders (PR #538 review)", () => {
+  const graph = buildAgentGraph([
+    agent("%1", { holder: "k9lz" }),
+    agent("%2", { holder: "k9lz" }),
+    agent("%4", { parentPane: "%12", dispatcher: "k9lz" }),
+  ])
+  assert.equal(edgeTo(graph, "%4")?.state, "gone")
+  const ghost = graph.nodes.get(ghostId("%12"))
+  assert.equal(ghost?.kind === "ghost" && ghost.nameMatches, 2)
+  assert.equal(ghost?.kind === "ghost" && ghostNameText(ghost), "k9lz held by 2 panes")
+  // No name edge to either holder: ruling 3.
+  assert.equal(graph.edges.some((edge) => edge.from === "%1" || edge.from === "%2"), false)
+  assert.deepEqual(graph.unlinked, ["%1", "%2"])
+})
+
+test("ghost wording: no dispatcher, and a dispatcher no live pane holds", () => {
+  assert.equal(ghostNameText({ dispatcher: null, nameMatches: 0 }), "no dispatcher recorded")
+  const graph = buildAgentGraph([agent("%4", { parentPane: "%12", dispatcher: "old-lead" })])
+  const ghost = graph.nodes.get(ghostId("%12"))
+  assert.equal(ghost?.kind === "ghost" && ghostNameText(ghost), "old-lead held by no live pane")
 })
 
 test("a gone parent pane with a single name match is drawn by name instead of a ghost", () => {

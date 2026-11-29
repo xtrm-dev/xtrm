@@ -103,7 +103,7 @@ STRAY=$(pane_of stray)
 # What xt recorded by itself, then the dispatch identity the gate asserts on, written on the private server.
 # Observed 2026-11-29: xt sets @agent_holder to the launch name, does not set @agent_parent_pane from TMUX_PANE,
 # and stamps @agent_dispatcher with the name of the agent that runs this script even under env -i (the
-# ancestor leak of design note XTRM-1078 §3.4, core CORE-2827). The gate therefore overwrites every option it
+# ancestor leak of design note XTRM-1078 §3.4, core CORE-2831). The gate therefore overwrites every option it
 # asserts on, and prints what xt had written.
 opt() { tmux -S "$SOCK" show-options -p -v -t "$1" "$2" 2>/dev/null; }
 force() {

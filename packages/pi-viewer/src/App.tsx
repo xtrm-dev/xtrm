@@ -16,6 +16,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
+import { graphSearch, hasGraph, nextSearch } from "@/lib/graph-url"
 import { fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
@@ -86,17 +87,8 @@ const NewThreadDraft = lazy(() => import("@/components/NewThreadDraft").then((mo
 // The agent graph (XTRM-1181) is its own chunk, fetched when the graph first opens.
 const AgentGraphView = lazy(() => import("@/components/AgentGraphView").then((module) => ({ default: module.AgentGraphView })))
 
-/** The graph rides on the scope's URL as `view=graph`, so reload and Back keep it (design note §4.1). */
-function graphSearch(search: string, graph: boolean): string {
-  const params = new URLSearchParams(search)
-  if (graph) params.set("view", "graph")
-  else params.delete("view")
-  const text = params.toString()
-  return text ? `?${text}` : ""
-}
-
 function urlGraph(): boolean {
-  return new URLSearchParams(window.location.search).get("view") === "graph"
+  return hasGraph(window.location.search)
 }
 
 const CloseThreadDialog = lazy(() => import("@/components/CloseThreadDialog").then((module) => ({ default: module.CloseThreadDialog })))
@@ -178,8 +170,8 @@ export default function App() {
 
   // The URL follows the scope: ?s=<session>[&w=<window>[&p=<pane>]], plus view=graph while the graph is open.
   useEffect(() => {
-    if (!scope && !graphOpen) return
-    const search = graphSearch(scope ? serialiseScope(scope) : "", graphOpen)
+    // With no scope yet, the current search is kept and only the graph flag follows (a close must clear it).
+    const search = nextSearch(scope ? serialiseScope(scope) : null, graphOpen, window.location.search)
     if (search !== window.location.search) {
       window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", search || window.location.pathname)
     }

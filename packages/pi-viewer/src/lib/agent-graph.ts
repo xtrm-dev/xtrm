@@ -9,7 +9,10 @@
  *   shell   @agent_parent_pane is a live pane that runs no agent (the operator's shell)
  *   name    no live parent pane; exactly one other live agent holds the dispatcher name (inferred)
  *   gone    @agent_parent_pane is set but no live pane has that id, and no single name match
- * Several or no name matches draw no edge: the agent is "Not dispatched by an agent" (ruling 3).
+ * Ruling 3 governs the name alone: several or no name matches draw no name edge. An agent with no parent
+ * pane is then "Not dispatched by an agent"; an agent whose parent pane is set but gone keeps its gone edge
+ * (the pane option is evidence), and its ghost records how many live panes hold the dispatcher name, so the
+ * ghost never claims the name is absent when several panes hold it (PR #538 review).
  * A parent chain that loops (possible after pane-id reuse) is cut at the member with the lowest pane id.
  */
 import type { ParentPane, ViewerAgent } from "@/shared/types"
@@ -26,6 +29,8 @@ export interface GhostNode {
   shell: ParentPane | null
   /** The dispatcher name the first child carries, when any. */
   dispatcher: string | null
+  /** For reason "gone": how many live agents hold `dispatcher` (0, or 2 and more; exactly 1 draws a name edge instead). */
+  nameMatches: number
 }
 
 export interface AgentNode {
@@ -108,7 +113,7 @@ export function buildAgentGraph(
     }
     if (pane && parentPanes[pane]) {
       const id = ghostId(pane)
-      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "shell", shell: parentPanes[pane], dispatcher })
+      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "shell", shell: parentPanes[pane], dispatcher, nameMatches: 0 })
       parentEdge.set(agent.paneId, { from: id, to: agent.paneId, state: "shell", differs: null })
       continue
     }
@@ -119,7 +124,7 @@ export function buildAgentGraph(
     }
     if (pane) {
       const id = ghostId(pane)
-      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "gone", shell: null, dispatcher })
+      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "gone", shell: null, dispatcher, nameMatches: named.length })
       parentEdge.set(agent.paneId, { from: id, to: agent.paneId, state: "gone", differs: null })
     }
   }
@@ -180,6 +185,16 @@ export function treeSessions(graph: AgentGraph, root: string): Set<string> {
   }
   walk(root)
   return found
+}
+
+/**
+ * What a gone ghost says about its dispatcher name, true in every case (PR #538 review): no name, a name no
+ * live pane holds, or a name several live panes hold. One holder draws a name edge, so it never lands here.
+ */
+export function ghostNameText(node: Pick<GhostNode, "dispatcher" | "nameMatches">): string {
+  if (!node.dispatcher) return "no dispatcher recorded"
+  if (node.nameMatches > 1) return `${node.dispatcher} held by ${node.nameMatches} panes`
+  return `${node.dispatcher} held by no live pane`
 }
 
 /** The parent edge of a node, when it has one. */

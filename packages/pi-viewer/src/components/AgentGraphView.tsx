@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 
 import { StatusDot } from "@/components/StatusDot"
 import { RoleLabel } from "@/components/sidebar/SessionTree"
-import { buildAgentGraph, edgeTo, treeSessions, type AgentGraph, type GraphEdge, type GraphNode } from "@/lib/agent-graph"
+import { buildAgentGraph, edgeTo, ghostNameText, treeSessions, type AgentGraph, type GraphEdge, type GraphNode } from "@/lib/agent-graph"
 import { GHOST_H, NODE_H, NODE_W, edgePath, layoutForest, outlineOrder, type Placed } from "@/lib/graph-layout"
 import { hostGlyph, hostLabel } from "@/lib/host-glyph"
 import { STATUS_WORD } from "@/lib/status-dot"
@@ -52,7 +52,7 @@ function evidence(graph: AgentGraph, node: GraphNode): { head: string; rows: [st
   if (node.kind === "ghost") {
     return node.reason === "shell"
       ? { head: `${node.paneId} · ${node.shell?.command ?? "shell"}`, rows: [["pane", `${node.shell?.session} › ${node.shell?.windowName}, runs no agent`]] }
-      : { head: `${node.paneId} · parent gone`, rows: [["pane", "no live pane has this id"], ...(node.dispatcher ? [["dispatcher", node.dispatcher] as [string, ReactNode]] : [])] }
+      : { head: `${node.paneId} · parent gone`, rows: [["pane", "no live pane has this id"], ...(node.dispatcher ? [["dispatcher", ghostNameText(node)] as [string, ReactNode]] : [])] }
   }
   const agent = node.agent
   const edge = edgeTo(graph, node.id)
@@ -153,13 +153,11 @@ function NodeCard({
         <span className="truncate text-sm text-ink-muted">
           <span className="font-mono">{node.paneId}</span> · {shell ? node.shell?.command || "shell" : "parent gone"}
         </span>
-        <span className="truncate text-xs text-ink-faint">
+        <span className="truncate text-xs text-ink-faint" title={shell ? undefined : `dispatcher: ${ghostNameText(node)}`}>
           {shell ? (
             <>{node.shell?.session} › {node.shell?.windowName}, runs no agent</>
-          ) : node.dispatcher ? (
-            <>dispatcher <span className="font-mono">{node.dispatcher}</span> not on this server</>
           ) : (
-            "not on this server"
+            ghostNameText(node)
           )}
         </span>
       </div>

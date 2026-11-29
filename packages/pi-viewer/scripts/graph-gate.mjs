@@ -130,6 +130,54 @@ if (out) {
   }
 }
 
+// Phases B-D (PR #538 review item 3): every other edge state, by rewriting pane options on the PRIVATE server
+// between phases, with the same four agents (no extra runtimes). Each phase waits for discovery to report the
+// new options, then reloads the graph.
+const setOpt = (pane, name, value) => tmux("set-option", "-p", "-t", pane, name, value)
+const unsetOpt = (pane, name) => tmux("set-option", "-p", "-u", "-t", pane, name)
+async function reloadWhen(test) {
+  const seen = await until(async () => {
+    const now = await (await fetch(`${URL}api/sessions`)).json().catch(() => null)
+    return test(Object.fromEntries((now?.sessions ?? []).flatMap((s) => s.agents).map((a) => [a.paneId, a])))
+  }, 40_000)
+  await p.goto(`${URL}?view=graph`)
+  await p.getByTestId("graph-canvas").waitFor({ timeout: 10_000 })
+  return seen
+}
+const state = async (from, to) => edge(from, to).getAttribute("data-edge", { timeout: 3000 }).catch(() => null)
+
+// B: the child names a dispatcher its parent does not hold; the stray's parent pane is gone and its dispatcher
+// name is held by two live panes (worker and, now, child).
+setOpt(CHILD, "@agent_dispatcher", "someone-else")
+setOpt(CHILD, "@agent_holder", "gate-worker")
+setOpt(STRAY, "@agent_parent_pane", "%999")
+setOpt(STRAY, "@agent_dispatcher", "gate-worker")
+check("B: discovery reports the rewritten options", await reloadWhen((a) => a[CHILD]?.dispatcher === "someone-else" && a[STRAY]?.parentPane === "%999"))
+check("B: worker -> child is a pane edge with the differs badge", (await state(WORKER, CHILD)) === "pane" && /dispatcher differs/.test(await p.locator(`[data-node="${CHILD}"]`).innerText()))
+const gone = p.locator('[data-node="ghost:%999"]')
+check("B: the gone parent is a ghost with a gone edge", (await gone.getAttribute("data-ghost").catch(() => null)) === "gone" && (await state("ghost:%999", STRAY)) === "gone")
+check("B: the ghost says how many live panes hold the name", /gate-worker held by 2 panes/.test(await gone.innerText().catch(() => "")), await gone.innerText().catch(() => ""))
+check("B: no name edge to either holder", (await state(WORKER, STRAY)) === null && (await state(CHILD, STRAY)) === null)
+if (out) await p.screenshot({ path: `${out}/xtrm-1181-gate-states-1440-dark.png` })
+
+// C: the stray has no parent pane; one live pane holds its dispatcher name: a dotted, inferred edge.
+unsetOpt(STRAY, "@agent_parent_pane")
+setOpt(STRAY, "@agent_dispatcher", "gate-lead")
+check("C: discovery reports the rewritten options", await reloadWhen((a) => !a[STRAY]?.parentPane && a[STRAY]?.dispatcher === "gate-lead"))
+check("C: lead -> stray is a name edge marked inferred", (await state(LEAD, STRAY)) === "name" && /inferred/.test(await p.locator(`[data-node="${STRAY}"]`).innerText()))
+await p.locator(`[data-node="${STRAY}"]`).hover()
+check("C: hover says the link is inferred", /inferred: no live parent pane/.test(await p.getByTestId("graph-evidence").innerText().catch(() => "")))
+await p.mouse.move(5, 890)
+
+// D: worker and child name each other as parent: the loop is cut at the lower pane id, which becomes a root.
+setOpt(WORKER, "@agent_parent_pane", CHILD)
+setOpt(CHILD, "@agent_parent_pane", WORKER)
+check("D: discovery reports the loop", await reloadWhen((a) => a[WORKER]?.parentPane === CHILD && a[CHILD]?.parentPane === WORKER))
+const low = Number(WORKER.slice(1)) < Number(CHILD.slice(1)) ? WORKER : CHILD
+const high = low === WORKER ? CHILD : WORKER
+check("D: the loop is cut at the lower pane id, with a cycle badge", (await state(high, low)) === null && (await state(low, high)) !== null && /cycle/.test(await p.locator(`[data-node="${low}"]`).innerText()))
+check("D: the lead no longer has the worker as a child", (await state(LEAD, WORKER)) === null)
+
 check("no page errors", errors.length === 0, errors.join(" | "))
 await browser.close()
 console.log(failures ? `graph gate: ${failures} failed` : "graph gate: all checks passed")
