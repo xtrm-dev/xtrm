@@ -526,7 +526,7 @@ calls (21 today), and every settled file is stat-only afterwards.
 8. Geometry: `.sp-row::before` draws the 4 px arm with the 4 px corner on the dispatcher's text
    column (`left: var(--row-indent)`); `.sp-row:not(.sp-last)::after` continues the hairline at
    `top: 12px`.
-9. Tests — 538 unit tests pass, including 16 new ones: `test/specialists.test.ts` (strings, the
+9. Tests — 16 of these were new at Phase 2: `test/specialists.test.ts` (strings, the
    §4.3 mapping, the join for a Pi and a Claude dispatcher, rejected dispatch, stop/result,
    resume-lifts-stop, blocked) and `test/specialist-nest.test.ts` (levels, default, explicit close,
    ordering, promoted pane at level 3), and the two live defects found in the preview: the Claude
@@ -539,13 +539,14 @@ calls (21 today), and every settled file is stat-only afterwards.
 12. Tests — 8 new in `test/specialist-control.test.ts` (channel round trip, timeout, liveness by PID
     and start tick, the overlay's precedence and ask attachment, the re-applied visibility rule, an
     unreachable host leaving the projection untouched, action routing and refusal codes).
-13. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 548
-    pass; `scripts/specialists-check.mjs` 100/100 checks at 1440 and 390 in both themes
-    (128 checks = 32 per viewport/theme: disclosure, folded by default, the count circle's line and size, chevron position, three 24 px rows,
-    aria level and label, name at +8 px, connector on the dispatcher's text column, arm gap ≥ 4 px,
-    4 px radius, 1 px hairline, continuation at 12 px, shared dot column, settled child dotless with
-    its slot, fold/unfold, ArrowDown, Enter opens the read-only view, Back, no overflow, no console
-    error).
+13. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 549
+    pass; `scripts/specialists-check.mjs` 148/148 checks at 1440 and 390 in both themes
+    (37 per viewport/theme: disclosure, folded by default, the count circle's line and size, chevron
+    position, three 24 px rows, aria level and label, name at +8 px, connector on the dispatcher's
+    text column, arm gap ≥ 4 px, 4 px radius, 1 px hairline, continuation at 12 px, shared dot
+    column, settled child dotless with its slot, fold/unfold, ArrowDown, Enter opens the view, the
+    ask and its reply box, Send disabled until answered, the reply and stop payloads the view posts,
+    Back, no overflow, no console error).
 
 ## 8. Operator rulings (2026-11-29) and open items
 

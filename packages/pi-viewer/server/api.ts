@@ -743,7 +743,9 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "paneId must look like %12")
     if (!/^act:[0-9a-f-]{4,64}$/i.test(activationId)) throw new ApiError(400, "activationId must look like act:…")
     const agent = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((entry) => entry.paneId === paneId)
-    if (!agent || !agent.specialists?.some((row) => row.id === activationId)) {
+    // Ownership is the server's own join, not the visible rows: a settled activation has no row left
+    // in the tree, and resuming or retrying it is exactly what an open view does.
+    if (!agent || !activationOf(paneId, activationId)) {
       throw new ApiError(404, `no activation ${activationId} on ${paneId}`)
     }
     const pid = hostPidOf(agent)

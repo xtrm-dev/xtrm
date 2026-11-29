@@ -280,7 +280,7 @@ for (const [width, height] of [
 ]) {
   for (const theme of ["dark", "light"]) {
     const tag = `${width}-${theme}`
-    const { context, page, errors } = await open(width, height, theme)
+    const { context, page, errors, actions } = await open(width, height, theme)
     const narrow = width < 768
 
     const paneKey = '[data-key="p:%31"]'

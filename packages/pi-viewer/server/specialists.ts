@@ -64,6 +64,8 @@ interface Scan {
 interface PaneState {
   edges: Map<string, Edge>
   files: Map<string, string>
+  /** Every activation the pane's transcript establishes, before the visibility rule (§3.8). */
+  all: SpecialistActivation[]
   view: SpecialistActivation[]
 }
 
@@ -294,7 +296,7 @@ function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
 function paneState(paneId: string): PaneState {
   let state = panes.get(paneId)
   if (!state) {
-    state = { edges: new Map(), files: new Map(), view: [] }
+    state = { edges: new Map(), files: new Map(), all: [], view: [] }
     panes.set(paneId, state)
   }
   return state
@@ -656,6 +658,7 @@ export function refreshSpecialists(
   for (const agent of agents) {
     const state = paneState(agent.paneId)
     const rows: SpecialistActivation[] = []
+    const all: SpecialistActivation[] = []
     for (const edge of state.edges.values()) {
       const file = assigned.get(key(agent.paneId, edge.id)) ?? null
       const row = toActivation(edge, file)
@@ -663,11 +666,13 @@ export function refreshSpecialists(
         state.files.set(edge.id, file)
         files.set(key(agent.paneId, edge.id), file)
       }
+      all.push(row)
       // Only live and blocked activations keep a row (operator ruling, 2026-11-29): a settled
       // activation has finished its work and a stopped one was disposed. Same filter as the client.
       if (nestedActivations([row]).length === 0) continue
       rows.push(row)
     }
+    state.all = orderActivations(all)
     state.view = orderActivations(rows)
     if (state.view.length) byPane.set(agent.paneId, state.view)
   }
@@ -679,7 +684,9 @@ export function refreshSpecialists(
 export function activationOf(paneId: string, activationId: string): { activation: SpecialistActivation; file: string | null } | null {
   const state = panes.get(paneId)
   if (!state) return null
-  const row = state.view.find((candidate) => candidate.id === activationId)
+  // The visibility rule hides a settled row from the tree, but an open view must still answer for it:
+  // that is exactly the activation an operator resumes or retries.
+  const row = state.all.find((candidate) => candidate.id === activationId) ?? state.view.find((candidate) => candidate.id === activationId)
   if (!row) return null
   return { activation: row, file: state.files.get(activationId) ?? null }
 }

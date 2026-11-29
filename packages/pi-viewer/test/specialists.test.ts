@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { refreshSpecialists, resetSpecialists, scanTranscript, shapeOfSessionFile } from "../server/specialists.ts"
+import { activationOf, refreshSpecialists, resetSpecialists, scanTranscript, shapeOfSessionFile } from "../server/specialists.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 import {
   ACTIVATION_QUIET_MS,
@@ -477,4 +477,83 @@ test("a nest draws live and blocked activations only", () => {
     { id: "e", phase: "failed" as const },
   ]
   assert.deepEqual(nestedActivations(rows).map((row) => row.id), ["a", "b", "e"])
+})
+
+test("a settled activation keeps no row but still answers the view, so it can be resumed", () => {
+  // §3.8 hides a finished activation from the tree; §9.1 must still address it, because resume is
+  // exactly the action a settled activation takes. `activationOf` reads the unfiltered projection.
+  const dir = mkdtempSync(join(tmpdir(), "sp-settled-"))
+  const file = join(dir, "2026-11-29T13-00-00-000Z_01a23000-0000-7000-8000-000000000002.jsonl")
+  const dispatched = Date.parse("2026-11-29T13:00:05.000Z")
+  writeFileSync(
+    file,
+    [
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-11-29T13:00:05.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "toolCall",
+              id: "call_1",
+              name: "specialist_dispatch",
+              arguments: { specialist: "reviewer", issue_ref: "CORE-2798" },
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        timestamp: "2026-11-29T13:00:06.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "call_1",
+          content: [{ type: "text", text: JSON.stringify({ status: "dispatched", activation_id: "act:cc9ad0a6-925", specialist: "reviewer", issue_ref: "CORE-2798" }) }],
+        },
+      }),
+      JSON.stringify({
+        type: "custom_message",
+        timestamp: "2026-11-29T13:06:00.000Z",
+        customType: "specialist_settled",
+        details: { activationId: "act:cc9ad0a6-925", specialist: "reviewer", outcome: "completed" },
+      }),
+    ].join("\n") + "\n",
+  )
+  const agent = {
+    id: "%31",
+    paneId: "%31",
+    panePid: 5252,
+    provider: "pi",
+    piPid: 5252,
+    tmuxSession: "xx",
+    windowIndex: 0,
+    windowId: "@0",
+    windowName: "w0",
+    paneIndex: 0,
+    name: "corefix",
+    title: "",
+    cwd: dir,
+    sessionFile: file,
+    sessionId: "01a23000-0000-7000-8000-000000000002",
+    sessionName: "corefix",
+    model: "zai/glm-4.6",
+    thinkingLevel: null,
+    role: "worker",
+    modifiedAt: dispatched,
+    lastWriteAt: dispatched,
+    eventCount: 3,
+    status: "idle",
+    statusNote: null,
+    statusDetail: null,
+  } as unknown as ViewerAgent
+  resetSpecialists()
+  const joined = refreshSpecialists([agent], { hostStart: () => dispatched - 60_000 })
+  assert.equal(joined.byPane.has("%31"), false, "a settled activation keeps no visible row")
+  const known = activationOf("%31", "act:cc9ad0a6-925")
+  assert.ok(known, "the view still finds it")
+  assert.equal(known.activation.phase, "settled")
+  assert.equal(known.activation.resultStatus, "completed")
+  assert.equal(activationOf("%31", "act:nope"), null)
+  rmSync(dir, { recursive: true, force: true })
 })
