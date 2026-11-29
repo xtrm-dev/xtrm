@@ -1,7 +1,11 @@
 import { strict as assert } from "node:assert"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 
-import { scanTranscript } from "../server/specialists.ts"
+import { refreshSpecialists, resetSpecialists, scanTranscript, shapeOfSessionFile } from "../server/specialists.ts"
+import type { ViewerAgent } from "../src/shared/types.ts"
 import {
   ACTIVATION_QUIET_MS,
   activationMarker,
@@ -130,7 +134,7 @@ test("the join reads a Pi dispatcher: dispatch, stop, resume and the settled wak
       timestamp: "2026-11-29T11:30:00.000Z",
       message: {
         role: "assistant",
-        content: [{ type: "toolCall", id: "call_2", name: "specialist_stop", arguments: { activation_id: "act:9a61d0c4-341" } }],
+        content: [{ type: "toolCall", id: "call_2", name: "specialist_stop_activation", arguments: { activation_id: "act:9a61d0c4-341", reason: "review posted" } }],
       },
     },
     {
@@ -222,6 +226,225 @@ test("the join reads a Claude dispatcher under the plugin's tool names", () => {
   assert.equal(edges.length, 1, "a repeated result for the same call never duplicates the edge")
   assert.equal(edges[0].specialist, "pr-reviewer")
   assert.equal(edges[0].work, "XTRM-1190")
+})
+
+test("a Claude stop_activation removes the row, under the tool's real name", () => {
+  // Recorded shape (2026-11-29, act:af2b075c-604 in the threadlead2 transcript): the plugin prefix
+  // plus the native name `specialist_stop_activation`, answered with status "stopped".
+  const entries: Record<string, unknown>[] = [
+    {
+      type: "assistant",
+      timestamp: "2026-11-29T12:45:45.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "toolu_d", name: "mcp__plugin_specialists_specialists__specialist_dispatch", input: { specialist: "pr-reviewer", issue_ref: "XTRM-1189" } },
+        ],
+      },
+    },
+    {
+      type: "user",
+      timestamp: "2026-11-29T12:45:50.000Z",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_d", content: [{ type: "text", text: JSON.stringify({ status: "dispatched", activation_id: "act:af2b075c-604", specialist: "pr-reviewer", issue_ref: "XTRM-1189" }) }] },
+        ],
+      },
+    },
+    {
+      type: "assistant",
+      timestamp: "2026-11-29T14:02:11.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_s",
+            name: "mcp__plugin_specialists_specialists__specialist_stop_activation",
+            input: { activation_id: "act:af2b075c-604", reason: "PARTIAL (LOW only) posted" },
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      timestamp: "2026-11-29T14:02:12.000Z",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_s",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  status: "stopped",
+                  activation_id: "act:af2b075c-604",
+                  cancelled_asks: ["msg:c7302194-32e"],
+                  cancelled_asks_note: "Cancelled by the stop so the activation could be disposed.",
+                }),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ]
+  const edges = scanTranscript(entries, "claude")
+  assert.equal(edges.length, 1)
+  assert.equal(edges[0].stopped, true, "the row must leave the tree once stopped")
+
+  // And the same stop on the Pi transport, which registers the identical tool name.
+  const pi: Record<string, unknown>[] = [
+    {
+      type: "message",
+      timestamp: "2026-11-29T12:45:45.000Z",
+      message: { role: "assistant", content: [{ type: "toolCall", id: "call_d", name: "specialist_dispatch", arguments: { specialist: "executor", issue_ref: "CORE-1" } }] },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T12:45:46.000Z",
+      message: { role: "toolResult", toolCallId: "call_d", content: [{ type: "text", text: JSON.stringify({ status: "dispatched", activation_id: "act:aa1", specialist: "executor", issue_ref: "CORE-1" }) }] },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T13:00:00.000Z",
+      message: { role: "assistant", content: [{ type: "toolCall", id: "call_s", name: "specialist_stop_activation", arguments: { activation_id: "act:aa1" } }] },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T13:00:01.000Z",
+      message: { role: "toolResult", toolCallId: "call_s", content: [{ type: "text", text: JSON.stringify({ status: "stopped", activation_id: "act:aa1" }) }] },
+    },
+  ]
+  assert.equal(scanTranscript(pi, "pi")[0].stopped, true)
+})
+
+test("an activation dispatched before the pane's host process started is not shown", () => {
+  // A native activation lives in the dispatcher's own process: a dispatch older than that process
+  // belongs to a host that is gone, so its row must not survive a restart (defect: %5 XTRM-1137,
+  // %7 XTRM-1156 read "running" for days).
+  const dir = mkdtempSync(join(tmpdir(), "sp-ghost-"))
+  const file = join(dir, "2026-11-25T10-00-00-000Z_01a20000-0000-7000-8000-000000000001.jsonl")
+  const dispatched = Date.parse("2026-11-25T10:00:05.000Z")
+  writeFileSync(
+    file,
+    [
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-11-25T10:00:05.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_01",
+              name: "mcp__plugin_specialists_specialists__specialist_dispatch",
+              input: { specialist: "pr-reviewer", issue_ref: "XTRM-1137" },
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "user",
+        timestamp: "2026-11-25T10:00:06.000Z",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_01",
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ status: "dispatched", activation_id: "act:1a293be6-a82", specialist: "pr-reviewer", issue_ref: "XTRM-1137" }),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ].join("\n") + "\n",
+  )
+  const agent = {
+    id: "%5",
+    paneId: "%5",
+    panePid: 4242,
+    provider: "claude",
+    piPid: 4242,
+    tmuxSession: "xx",
+    windowIndex: 0,
+    windowId: "@0",
+    windowName: "w0",
+    paneIndex: 0,
+    name: "25nn",
+    title: "",
+    cwd: dir,
+    sessionFile: file,
+    sessionId: "01a20000-0000-7000-8000-000000000001",
+    sessionName: "25nn",
+    model: "claude-opus-4-5",
+    thinkingLevel: null,
+    role: "worker",
+    modifiedAt: dispatched,
+    lastWriteAt: dispatched,
+    eventCount: 2,
+    status: "idle",
+    statusNote: null,
+    statusDetail: null,
+  } as unknown as ViewerAgent
+
+  // The host process started a day after the dispatch: the activation died with the old host.
+  resetSpecialists()
+  const ghost = refreshSpecialists([agent], { hostStart: () => dispatched + 86_400_000 })
+  assert.equal(ghost.byPane.get("%5") ?? null, null, "a dispatch older than the host process leaves no row")
+
+  // The same edge survives while the host that dispatched it is still the one running.
+  resetSpecialists()
+  const live = refreshSpecialists([agent], { hostStart: () => dispatched - 60_000 })
+  assert.equal(live.byPane.get("%5")?.length, 1, "a dispatch inside the host's lifetime keeps its row")
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test("an open escalation reads blocked, not running (the host's escalate_to_coordinator)", () => {
+  // Recorded shape: the child transcript of XTRM-1156 under %7 ends with an open
+  // `escalate_to_coordinator` call (2026-11-28T01:16:28Z) that nobody answered. The host registers
+  // the tool as `escalate_to_coordinator` (ask-tool.ts:54), not `escalate_coordinator`.
+  const dir = mkdtempSync(join(tmpdir(), "sp-ask-"))
+  const file = join(dir, "2026-11-28T01-06-53-068Z_01a21fb0-d80c-7384-8840-cc6f7b79b825.jsonl")
+  writeFileSync(
+    file,
+    [
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: "01a21fb0-d80c-7384-8840-cc6f7b79b825",
+        timestamp: "2026-11-28T01:06:53.068Z",
+        cwd: "/home/dawid/dev/xtrm/.xtrm/worktrees/xtrm-sp-pr-reviewer-xtrm-1156",
+      }),
+      JSON.stringify({
+        type: "message",
+        timestamp: "2026-11-28T01:16:24.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "Review posted." }], stopReason: "toolUse" },
+      }),
+      JSON.stringify({
+        type: "message",
+        timestamp: "2026-11-28T01:16:28.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "call_5d1b0ea322b5444fad801632", name: "escalate_to_coordinator", arguments: { blocker: "FINAL VERDICT: PARTIAL" } },
+          ],
+        },
+      }),
+    ].join("\n") + "\n",
+  )
+  const shape = shapeOfSessionFile(file)
+  assert.equal(shape.phase, "escalated", "an unanswered escalation is blocked, not live")
+  assert.equal(shape.askKind, "escalation")
+  rmSync(dir, { recursive: true, force: true })
 })
 
 test("a rejected dispatch is not an activation", () => {

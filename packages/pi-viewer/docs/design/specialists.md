@@ -149,7 +149,7 @@ call. A miss costs one row (shown nestable but stateless), never a wrong file.
 | newest entry | reads as |
 |---|---|
 | assistant turn still open (a `toolCall` with no result) | running |
-| assistant turn open, name `ask_coordinator` or `escalate_coordinator` | `needs_reply` / `escalated` |
+| assistant turn open, name `ask_coordinator` or `escalate_to_coordinator` | `needs_reply` / `escalated` |
 | assistant turn closed (`stopReason: "stop"`, no open call) | turn ended → `settled` once the dispatcher holds the result |
 | `stopReason: "error"` | terminal, but see the precedence rule below |
 | newest entry within 30 s | the live state; older than 30 s, an active state reads `idle` (the runtime's own rule, §3.4) |
@@ -158,7 +158,7 @@ The `ask_coordinator` signature is verified end to end on `act:b6f7e7e6-a29` (XT
 appears at 00:46:55 as a `toolCall` with no result and is answered at 00:52:31, so the open call
 is the blocked state and its age is the wait.
 
-Precedence, **decided** as D1 (§8): the dispatcher-side terminal facts win — a `specialist_stop`
+Precedence, **decided** as D1 (§8): the dispatcher-side terminal facts win — a `specialist_stop_activation`
 result (`cancelled_asks`) or a `specialist_result` result — because three of six pr-reviewer
 activations today end `stopReason: "error"` with empty assistant content purely because the lead
 stopped them. Without a dispatcher-side fact an error-terminated child reads `failed`.
@@ -248,6 +248,26 @@ runtime keeps it — every state except `stopped`, including `settled`, which is
 no time window. The set is therefore bounded by the dispatcher's own dispatch history, not by the
 clock: on this host 15 activations for `%31` and 6 for `%33`, of which the stopped ones have left
 the registry (3 of the 6 Claude ones today).
+
+### 3.9 Liveness belongs to the host process, verified
+
+A native activation runs **inside the dispatcher's own process** — the Pi extension's activation
+host or the Claude plugin's MCP server (§2.3). An activation dispatched before that process started
+therefore cannot still exist: it was disposed with the host it belonged to, and no terminal fact
+survives in the transcript because the process died mid-run.
+
+**verified on live data (2026-11-29):** `%5` (`xtrm-xt-claude-25nn`, pid 763695) reported
+`pr-reviewer XTRM-1137` running, dispatched 2026-11-27T10:44:21Z by a process that started
+2026-11-27T13:14:58Z. The row is a ghost: nothing can service it, and `specialist_resume` has no
+activation to resume. The join now drops any edge whose `resumedAt ?? dispatchedAt` precedes the
+pane's host start by more than 5 s, reading the start from `/proc/<pid>/stat` field 22 against
+`/proc/stat`'s `btime` (the same pid the pane already reports as `piPid`, or the Claude process pid).
+An unreadable `/proc` drops nothing.
+
+This rule is deliberately narrow. It does not judge silence: a live host whose activation has been
+quiet for a day is still its host's activation (that is the `idle` verb, §3.4), and the escalation
+recorded under `%7` (`XTRM-1156`, open `escalate_to_coordinator` since 2026-11-28T01:16:28Z, host
+alive) is shown as blocked, because it genuinely waits for an answer.
 
 ## 4. Parity: the runtime's wording and the viewer's dot
 
@@ -446,7 +466,10 @@ calls (21 today), and every settled file is stat-only afterwards.
    payloads (`dispatch`, `stop`, `resume`, `retry`, `result`) and the two Pi wake cards
    (`specialist_settled`, `specialist_ask`) supply the dispatcher-side facts of §3.3; the child
    transcript supplies phase, turns, tokens, model and the open `ask_coordinator`
-   (`escalate_coordinator`) call that carries `needs_reply` (`escalated`). One index of
+   (`escalate_to_coordinator`) call that carries `needs_reply` (`escalated`). Tool names are the
+   names the hosts register — `specialist_stop_activation`, not a shortened form
+   (`src/tools/specialist/activation.tool.ts:778`, `config/pi-extensions/native-specialists/index.mjs:3079`);
+   the ask tools come from `src/activation/ask-tool.ts:53-54`. One index of
    `~/.pi/agent/sessions` (60 s TTL, only dirs containing `-sp-`) attributes each activation to its
    transcript (§3.7), and edges survive a transcript replacement in the same pane.
 2. `src/shared/specialists.ts` (new): the runtime's own vocabulary and strings — `phase`,
@@ -472,11 +495,12 @@ calls (21 today), and every settled file is stat-only afterwards.
 8. Geometry: `.sp-row::before` draws the 4 px arm with the 4 px corner on the dispatcher's text
    column (`left: var(--row-indent)`); `.sp-row:not(.sp-last)::after` continues the hairline at
    `top: 12px`.
-9. Tests — 535 unit tests pass, including 13 new ones: `test/specialists.test.ts` (strings, the
+9. Tests — 538 unit tests pass, including 16 new ones: `test/specialists.test.ts` (strings, the
    §4.3 mapping, the join for a Pi and a Claude dispatcher, rejected dispatch, stop/result,
    resume-lifts-stop, blocked) and `test/specialist-nest.test.ts` (levels, default, explicit close,
-   ordering, promoted pane at level 3).
-10. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 535
+   ordering, promoted pane at level 3), and the two live defects found in the preview: the Claude
+   `specialist_stop_activation` name (Pi and Claude transports) and the host-process rule of §3.9.
+10. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 538
     pass; `scripts/specialists-check.mjs` 100/100 checks at 1440 and 390 in both themes
     (100 checks = 25 per viewport/theme: disclosure, count, chevron position, three 24 px rows,
     aria level and label, name at +8 px, connector on the dispatcher's text column, arm gap ≥ 4 px,

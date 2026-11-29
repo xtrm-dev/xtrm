@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs"
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -132,6 +132,21 @@ function textOfContent(content: unknown): string {
     .join("")
 }
 
+/**
+ * The native tools, spelled as the activation host registers them
+ * (`~/dev/specialists/src/tools/specialist/activation.tool.ts`: `specialist_dispatch`,
+ * `specialist_stop_activation`, `specialist_resume`, `specialist_retry`, `specialist_result`), and as
+ * the Pi extension registers the same names (`config/pi-extensions/native-specialists/index.mjs`).
+ * The Claude plugin prefixes them (`mcp__plugin_specialists_specialists__…`), which `toolBase` strips.
+ */
+const TOOL = {
+  dispatch: "specialist_dispatch",
+  result: "specialist_result",
+  stop: "specialist_stop_activation",
+  resume: "specialist_resume",
+  retry: "specialist_retry",
+} as const
+
 function toolBase(name: string): string {
   // Claude surfaces the plugin's tools as mcp__plugin_specialists_specialists__specialist_dispatch.
   const match = /specialist_[a-z_]+$/.exec(name)
@@ -157,7 +172,7 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
   const activationId = typeof payload.activation_id === "string" ? payload.activation_id : null
   if (!activationId) return
 
-  if (call.name === "specialist_dispatch") {
+  if (call.name === TOOL.dispatch) {
     if (payload.status !== "dispatched" || scan.edges.has(activationId)) return
     const issueRef = typeof payload.issue_ref === "string" ? payload.issue_ref : null
     const beadId = typeof payload.bead_id === "string" ? payload.bead_id : null
@@ -178,9 +193,11 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
 
   const edge = scan.edges.get(activationId)
   if (!edge) return
-  if (call.name === "specialist_stop") {
-    edge.stopped = payload.status === "stopped"
-  } else if (call.name === "specialist_resume" || call.name === "specialist_retry") {
+  if (call.name === TOOL.stop) {
+    // The native stop hands back { status: "stopped", activation_id, cancelled_asks? } once the
+    // session is disposed, so the row leaves the tree for good (R3).
+    if (payload.status === "stopped") edge.stopped = true
+  } else if (call.name === TOOL.resume || call.name === TOOL.retry) {
     // A new attempt keeps the activation id and writes a new session file: the stop no longer
     // stands and the transcript is the newer one (§3.5).
     if (payload.status === "resumed" || payload.status === "retried" || payload.status === "started") {
@@ -190,7 +207,7 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
       edge.ask = null
       edge.result = null
     }
-  } else if (call.name === "specialist_result") {
+  } else if (call.name === TOOL.result) {
     const status = payload.status
     if (status === "completed" || status === "failed" || status === "uncertain") edge.result = status
   }
@@ -393,7 +410,10 @@ interface Shape {
   failedNote: string | null
 }
 
-const ASK_TOOLS: Record<string, AskKind> = { ask_coordinator: "question", escalate_coordinator: "escalation" }
+// The hosts the activation runs under register exactly these two tools
+// (`~/dev/specialists/src/activation/ask-tool.ts`: `ASK_TOOL = 'ask_coordinator'`,
+// `ESCALATE_TOOL = 'escalate_to_coordinator'`); an open call to either is the blocked state.
+const ASK_TOOLS: Record<string, AskKind> = { ask_coordinator: "question", escalate_to_coordinator: "escalation" }
 
 function timestampOf(entry: Record<string, unknown>): number {
   return atOf(entry)
@@ -488,6 +508,11 @@ function shapeOf(parsed: ParsedFile): Shape {
 }
 
 /** The project row: the dispatcher's facts, the transcript's shape, the runtime's precedence. */
+/** Test seam: the shape a real child transcript reports, through the same parser (§3.4). */
+export function shapeOfSessionFile(file: string) {
+  return shapeOf(parseSessionFile(file))
+}
+
 function toActivation(edge: Edge, file: string | null): SpecialistActivation {
   let parsed: ParsedFile | null = null
   if (file) {
@@ -562,10 +587,50 @@ function key(paneId: string, activationId: string): string {
 }
 
 /**
+ * The start time of the process that hosts a pane's activations, or null when `/proc` cannot answer.
+ * A native activation lives in the dispatcher's own process — the Pi extension's activation host,
+ * the Claude plugin's MCP server — so an activation dispatched before that process started cannot
+ * still exist: it was disposed with the host it belonged to.
+ */
+const hostStartCache = new Map<number, number | null>()
+export function hostStartOf(pid: number | null): number | null {
+  if (!pid) return null
+  const cached = hostStartCache.get(pid)
+  if (cached !== undefined) return cached
+  let start: number | null = null
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    const fields = stat.slice(stat.lastIndexOf(") ") + 2).split(" ")
+    const ticks = Number(fields[19])
+    let boot = 0
+    for (const line of readFileSync("/proc/stat", "utf8").split("\n")) {
+      if (line.startsWith("btime ")) boot = Number(line.slice(6)) * 1000
+    }
+    if (boot && Number.isFinite(ticks)) start = boot + (ticks * 1000) / 100
+  } catch {
+    start = null
+  }
+  if (start === null) {
+    // A pid whose process is gone keeps answering null; drop the entry so a reused pid is re-read.
+    hostStartCache.delete(pid)
+    return null
+  }
+  hostStartCache.set(pid, start)
+  return start
+}
+
+/** Edges older than the process that now hosts the pane cannot be live: their host is gone. */
+const HOST_SLACK_MS = 5_000
+
+/**
  * Rebuild every pane's activation list from the transcripts. Called from discovery, so it runs on
  * the same 10 s poll; settled activations cost one stat each (§6).
  */
-export function refreshSpecialists(agents: ViewerAgent[]): SpecialistsByPane {
+export function refreshSpecialists(
+  agents: ViewerAgent[],
+  options: { hostStart?: (agent: ViewerAgent) => number | null } = {},
+): SpecialistsByPane {
+  const hostStart = options.hostStart ?? ((agent: ViewerAgent) => hostStartOf(agent.piPid ?? agent.panePid))
   const claimed = new Set<string>()
   const byPane = new Map<string, SpecialistActivation[]>()
   const files = new Map<string, string>()
@@ -574,7 +639,14 @@ export function refreshSpecialists(agents: ViewerAgent[]): SpecialistsByPane {
   // the same activation transcript.
   const assigned = new Map<string, string | null>()
   for (const agent of agents) {
-    for (const edge of scanDispatcher(agent).values()) {
+    const start = hostStart(agent)
+    const edges = scanDispatcher(agent)
+    if (start !== null) {
+      for (const edge of [...edges.values()]) {
+        if ((edge.resumedAt ?? edge.dispatchedAt) < start - HOST_SLACK_MS) edges.delete(edge.id)
+      }
+    }
+    for (const edge of edges.values()) {
       if (assigned.has(key(agent.paneId, edge.id))) continue
       assigned.set(key(agent.paneId, edge.id), edge.stopped ? null : assignTranscript(edge, agent, claimed))
     }
