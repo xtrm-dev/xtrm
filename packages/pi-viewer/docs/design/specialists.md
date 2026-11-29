@@ -314,9 +314,19 @@ everything else is one level in: tooltip, accessible label, header.
 **proposal:** a chevron immediately after the dispatcher's own name — the position and rule the
 session and window rows already use (`SessionTree.tsx`, `GropRow`): 14 px, `ink-faint`, chevron
 click toggles only, row click still selects. The count of that dispatcher's activations sits in the
-right cluster, before the pane's own status dot. Default: expanded when any child is `working`,
-`attention` or `quiet`; collapsed otherwise; an explicit toggle persists in the sidebar's existing
-localStorage preferences, keyed `sp:<paneId>`.
+right cluster, before the pane's own status dot. The count reflects the rows this view keeps — live
+plus every activation that is unsettled — so it never drifts from what the chevron opens (§3.8).
+
+Default: expanded while any child is **live** — `starting` or `running` in the runtime's own
+vocabulary, including a child that has gone silent — or is blocked (`needs_reply`, `escalated`) or
+failed. Collapsed otherwise: settled rows and stopped rows do not open a nest by themselves, and a
+settled child that ages to `quiet` never does, because its dot is drawn for the ageing, not for
+activity (§4.3). The rule reads the native phase, not the derived dot, so a `quiet` dot and a closed
+nest can coexist.
+
+An explicit toggle wins in both directions and persists in the sidebar's existing localStorage
+preferences (`{ closed, open }`, keys `sp:<paneId>` — §7 item 6). The disclosure carries
+`aria-expanded`; the count is in the row's accessible name.
 
 A pane with no activations keeps no chevron and no count — the row is what it is today.
 
@@ -426,32 +436,53 @@ So the join adds **microseconds per poll** plus a one-off parse per new activati
 visibility rule of §3.8 does not add cost: the set is bounded by the dispatcher's own dispatch
 calls (21 today), and every settled file is stat-only afterwards.
 
-## 7. Phase 2 changes, for approval
+## 7. Phase 2 changes, as built
 
-1. `server/discover.ts`: index appended dispatcher entries as they are parsed (never rescan
-   `ParsedFile.events`); build `paneId → activation[]` from `specialist_dispatch` call/result
-   pairs; attribute a pane's earlier transcripts by process start + cwd (§3.7); find each child
-   transcript by worktree slug; read its state (§3.3) and map it to `AgentStatus` (§4.3).
-2. `src/shared/types.ts`: `specialists?: SpecialistActivation[]` with `activationId`, `specialist`,
-   `work`, `status: AgentStatus`, `verb`, `metrics`, `sessionFile`, `attemptId?`, `dispatcherPane`.
-   No `orphans` field (§3.6).
-3. `src/lib/tree.ts`: child rows at level 4, keys `a:<paneId>:<activationId>`, disclosure state
-   and the default of §5.1.
-4. `src/components/sidebar/SessionTree.tsx`: child rows reuse `SidebarDot`; each child carries its
-   own elbow (`::before`, 8 px arm, 4 px bottom-left radius on the dispatcher's text column) and,
-   unless last, the hairline that continues to the next child (`::after`); `aria-level="4"` and the
-   label of §5.5.
-5. `docs/design/mockups/specialists.*`: already the source of the geometry; keep them in step.
-6. Tests: the mapping table of §4.3 as a unit test over `(native state, silent age) → AgentStatus`;
-   transcript fixtures from the payloads recorded in §3.1 (one Pi dispatcher, one Claude, one
-   rejected, one stopped, one blocked); a rotation fixture for §3.7.
-7. Validation: `pnpm -w typecheck`, `pnpm vitest run packages/pi-viewer`, the gate on a private
-   tmux server with `HOME` in scratch, then screenshots of `T1`–`T5`, `M1`, `M2` against the built
-   app.
-8. Geometry gate: `scripts/specialists-check.mjs` asserts, against the built app with a mocked
-   API, that the child's name starts exactly one `INDENT_REM` right of the dispatcher's name, that
-   the elbow's right edge is at least 4 px left of the child's name (`R7`), and that a child's dot
-   shares the pane's dot column — at 1440 and at 390, in both themes.
+1. `server/specialists.ts` (new): the join of §3.1–§3.7. It tails each dispatcher transcript from a
+   stored byte cursor (`appendedLines`), so a poll reads only the appended lines — never
+   `ParsedFile.events`. Tool names are matched on their base (`/specialist_[a-z_]+$/`), so the Pi
+   extension's `specialist_dispatch` and the Claude plugin's
+   `mcp__plugin_specialists_specialists__specialist_dispatch` produce the same edge. The result
+   payloads (`dispatch`, `stop`, `resume`, `retry`, `result`) and the two Pi wake cards
+   (`specialist_settled`, `specialist_ask`) supply the dispatcher-side facts of §3.3; the child
+   transcript supplies phase, turns, tokens, model and the open `ask_coordinator`
+   (`escalate_coordinator`) call that carries `needs_reply` (`escalated`). One index of
+   `~/.pi/agent/sessions` (60 s TTL, only dirs containing `-sp-`) attributes each activation to its
+   transcript (§3.7), and edges survive a transcript replacement in the same pane.
+2. `src/shared/specialists.ts` (new): the runtime's own vocabulary and strings — `phase`,
+   `activationVerb`, `activationMarker`, `activationMetrics`, `formatElapsed`, `formatSpend`,
+   `formatTurns`, `activationId`, plus `activationStatus` (§4.3) and `activationLabel` (§5.5). No
+   label is invented; each carries its `specialists` source citation.
+3. `src/shared/types.ts`: `ViewerAgent.specialists?: SpecialistActivation[]`, and
+   `ActivationPayload` for the read-only view.
+4. `server/api.ts`: `GET /api/activation?p=<paneId>&id=<act:…>` → the activation, its dispatcher,
+   and that activation's own transcript events (`activationEvents`, through the existing
+   `normalizeEvent`). 404 when the id is not under that pane.
+5. `src/lib/tree.ts`: `SpecialistNode`, keys `a:<paneId>:<activationId>`, `FlatRow["level"]`
+   `1|2|3|4`, children at the pane's own level + 1, and the disclosure default of §5.1 read from
+   `phase` (not from the dot).
+6. `src/components/sidebar/SessionTree.tsx` and `Sidebar.tsx`: the chevron and count on the
+   dispatcher row, the child rows (`sp-row`/`sp-last`, 24 px, `aria-level` one below the
+   dispatcher), and `localStorage` `{ closed, open }` — an explicit open is remembered as well as a
+   close, because the default is phase-derived and would otherwise reopen a nest the operator
+   closed.
+7. `src/components/ActivationView.tsx` (new) with `src/lib/api.ts#fetchActivation`: the read-only
+   thread of one activation, polling every 5 s while it is live, with no reply, steer, stop or
+   resume control (§3.5, §9).
+8. Geometry: `.sp-row::before` draws the 4 px arm with the 4 px corner on the dispatcher's text
+   column (`left: var(--row-indent)`); `.sp-row:not(.sp-last)::after` continues the hairline at
+   `top: 12px`.
+9. Tests — 535 unit tests pass, including 13 new ones: `test/specialists.test.ts` (strings, the
+   §4.3 mapping, the join for a Pi and a Claude dispatcher, rejected dispatch, stop/result,
+   resume-lifts-stop, blocked) and `test/specialist-nest.test.ts` (levels, default, explicit close,
+   ordering, promoted pane at level 3).
+10. Validation: `./node_modules/.bin/tsc --noEmit` clean; `vite build` clean; `node --test` 535
+    pass; `scripts/specialists-check.mjs` 100/100 checks at 1440 and 390 in both themes
+    (100 checks = 25 per viewport/theme: disclosure, count, chevron position, three 24 px rows,
+    aria level and label, name at +8 px, connector on the dispatcher's text column, arm gap ≥ 4 px,
+    4 px radius, 1 px hairline, continuation at 12 px, shared dot column, settled child dotless with
+    its slot, fold/unfold, ArrowDown, Enter opens the read-only view, Back, no overflow, no console
+    error).
 
 ## 8. Operator rulings (2026-11-29) and open items
 

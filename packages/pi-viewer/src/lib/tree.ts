@@ -1,4 +1,5 @@
-import type { AgentStatus, ViewerAgent, ViewerSession } from "@/shared/types"
+import { activationStatus, type SpecialistActivation } from "../shared/specialists.ts"
+import type { AgentStatus, ViewerAgent, ViewerSession } from "../shared/types.ts"
 
 /**
  * The sidebar's data model: tmux session > window > pane, built from the agents that
@@ -56,9 +57,24 @@ export interface SessionNode {
   count: number
 }
 
-export type TreeNode = SessionNode | WindowNode | PaneNode
+/**
+ * A specialist activation, nested under the pane that dispatched it (XTRM-1062, docs/design/
+ * specialists.md §5). It is a row, not a scope: no URL carries it and no menu acts on it.
+ */
+export interface SpecialistNode {
+  kind: "specialist"
+  key: string
+  session: string
+  /** The dispatcher pane's row: the nest's parent, and where the elbow points. */
+  pane: PaneNode
+  activation: SpecialistActivation
+}
+
+export type TreeNode = SessionNode | WindowNode | PaneNode | SpecialistNode
 
 export const paneKey = (paneId: string) => `p:${paneId}`
+
+export const specialistKey = (paneId: string, activationId: string) => `a:${paneId}:${activationId}`
 
 const warnedDuplicates = new Set<string>()
 
@@ -156,8 +172,9 @@ export function mergeLive(
 
 export interface FlatRow {
   key: string
-  /** aria-level: session 1, window 2, pane 3. */
-  level: 1 | 2 | 3
+  /** aria-level: session 1, window 2, pane 3, specialist 4 (a child of a single-pane window's
+   *  promoted pane sits at 3, because its pane is the row above it at 2). */
+  level: 1 | 2 | 3 | 4
   node: TreeNode
   parentKey: string | null
   expandable: boolean
@@ -167,8 +184,34 @@ export interface FlatRow {
   siblings: number
 }
 
-/** The rows that are visible: children of a collapsed group are left out. */
-export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>): FlatRow[] {
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+/**
+ * Whether a dispatcher is disclosed without an explicit choice (§5.1): it is open while any child
+ * is live — working, needs you, or quiet — and folded once every child is settled or gone.
+ */
+/**
+ * A nest opens by default while a child is live, blocked or failed (note §5.1). The test reads the native
+ * phase, not the derived dot: a settled child ages to `quiet` after the viewer's 15 minutes, and a nest must
+ * never open itself because of that.
+ */
+export function nestOpen(specialists: readonly SpecialistActivation[], now: number = Date.now()): boolean {
+  return specialists.some((activation) => {
+    if (activation.askedAt) return true
+    const { status } = activationStatus(activation, now)
+    const live = activation.phase === "starting" || activation.phase === "running" || activation.phase === "stopping"
+    return live || status === "attention" || status === "error"
+  })
+}
+
+/**
+ * The rows that are visible: children of a collapsed group are left out.
+ *
+ * `open` holds the dispatchers the operator opened by hand; `collapsed` holds everything folded by
+ * hand, so a nest the operator folded stays folded even while a child runs, and a nest the operator
+ * opened stays open after its last child settles.
+ */
+export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>, open: ReadonlySet<string> = NO_KEYS): FlatRow[] {
   const rows: FlatRow[] = []
   tree.forEach((session, sessionIndex) => {
     const sessionOpen = !collapsed.has(session.key)
@@ -188,16 +231,20 @@ export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>): Fl
     // the URL and the header; the window name is in the pane row's tooltip.
     session.windows.forEach((window, windowIndex) => {
       if (window.panes.length === 1) {
+        const pane = window.panes[0]
+        const children = pane.agent.specialists ?? []
+        const paneOpen = nestDisclosed(pane.key, children, collapsed, open)
         rows.push({
-          key: window.panes[0].key,
+          key: pane.key,
           level: 2,
-          node: window.panes[0],
+          node: pane,
           parentKey: session.key,
-          expandable: false,
-          expanded: false,
+          expandable: children.length > 0,
+          expanded: paneOpen,
           index: windowIndex,
           siblings: session.windows.length,
         })
+        if (paneOpen) pushSpecialists(rows, pane, children, 3)
         return
       }
       const windowOpen = !collapsed.has(window.key)
@@ -213,20 +260,46 @@ export function flatten(tree: SessionNode[], collapsed: ReadonlySet<string>): Fl
       })
       if (!windowOpen) return
       window.panes.forEach((pane, paneIndex) => {
+        const children = pane.agent.specialists ?? []
+        const paneOpen = nestDisclosed(pane.key, children, collapsed, open)
         rows.push({
           key: pane.key,
           level: 3,
           node: pane,
           parentKey: window.key,
-          expandable: false,
-          expanded: false,
+          expandable: children.length > 0,
+          expanded: paneOpen,
           index: paneIndex,
           siblings: window.panes.length,
         })
+        if (paneOpen) pushSpecialists(rows, pane, children, 4)
       })
     })
   })
   return rows
+}
+
+function nestDisclosed(pane: string, children: readonly SpecialistActivation[], collapsed: ReadonlySet<string>, open: ReadonlySet<string>): boolean {
+  if (!children.length) return false
+  if (collapsed.has(pane)) return false
+  if (open.has(pane)) return true
+  return nestOpen(children)
+}
+
+/** A dispatcher's children, one level below its own row, in the order the server sent (R2, §5.3). */
+function pushSpecialists(rows: FlatRow[], pane: PaneNode, children: readonly SpecialistActivation[], level: 3 | 4): void {
+  children.forEach((activation, index) => {
+    rows.push({
+      key: specialistKey(pane.agent.paneId, activation.id),
+      level,
+      node: { kind: "specialist", key: specialistKey(pane.agent.paneId, activation.id), session: pane.session, pane, activation },
+      parentKey: pane.key,
+      expandable: false,
+      expanded: false,
+      index,
+      siblings: children.length,
+    })
+  })
 }
 
 export type TreeAction =

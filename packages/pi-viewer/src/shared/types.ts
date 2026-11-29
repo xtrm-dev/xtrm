@@ -1,3 +1,5 @@
+import type { SpecialistActivation } from "./specialists.ts"
+
 /** Wire types shared by the Vite middleware and the browser app. */
 
 /**
@@ -63,6 +65,8 @@ export interface ViewerAgent {
   statusDetail?: string | null
   /** How much of the model's window the transcript fills; null when the model or usage is unknown. */
   context?: ContextUsage | null
+  /** Specialist activations this pane dispatched, in the plugin's row order (XTRM-1062). */
+  specialists?: SpecialistActivation[]
 }
 
 /** The prompt size of the newest assistant message and the model's context window, in tokens. */
@@ -209,6 +213,22 @@ export interface ParentPane {
   windowName: string
   /** pane_current_command, e.g. zsh. */
   command: string
+}
+
+/**
+ * One specialist activation as the sidebar shows it (XTRM-1062). The fields are the join's output:
+ * identity and work ref from the dispatcher's own transcript, state from the activation's
+ * transcript, words from the runtime (src/shared/specialists.ts).
+ */
+export interface ActivationPayload {
+  /** The dispatcher pane the activation nests under. */
+  paneId: string
+  activation: SpecialistActivation
+  /** The dispatcher row the activation is nested under, as the tree already names it. */
+  dispatcher: { name: string; provider: AgentProvider; sessionId: string | null; sessionFile: string | null }
+  /** The activation's own transcript, normalized for the read-only view. */
+  events: ViewerEvent[]
+  capturedAt: number
 }
 
 export interface SessionsPayload {

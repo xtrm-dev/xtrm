@@ -19,6 +19,7 @@ import {
   type ClaudeTranscript,
 } from "./claude.ts"
 import { repoNameOf } from "./repo.ts"
+import { refreshSpecialists } from "./specialists.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
 import { prunePaneReads, withPaneAttention } from "./attention.ts"
 import { lastWriteAt, parseSessionFile, readSessionName, sessionIdFromFile, statusOf, type AgentState } from "./session.ts"
@@ -532,6 +533,14 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
     sessions.push({ name, serverId, agents, capturedAt: Date.now() })
   }
   sessions.sort((a, b) => a.name.localeCompare(b.name))
+  // Specialist nests (XTRM-1062): the join reads the transcripts the agents already point at, so it
+  // runs over the whole picture at once and costs a stat per settled activation (§6).
+  const allAgents = sessions.flatMap((session) => session.agents)
+  const specialists = refreshSpecialists(allAgents)
+  for (const agent of allAgents) {
+    const rows = specialists.byPane.get(agent.paneId)
+    if (rows) agent.specialists = rows
+  }
   const agentPanes = new Set(sessions.flatMap((session) => session.agents.map((agent) => agent.paneId)))
   prunePaneReads(agentPanes)
   return { sessions, parentPanes: nonAgentParents(panes, agentPanes) }

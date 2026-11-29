@@ -1,0 +1,244 @@
+import { strict as assert } from "node:assert"
+import { test } from "node:test"
+
+import { scanTranscript } from "../server/specialists.ts"
+import {
+  ACTIVATION_QUIET_MS,
+  activationMarker,
+  activationMetrics,
+  activationStatus,
+  activationVerb,
+  formatElapsed,
+  formatSpend,
+  orderActivations,
+  type SpecialistActivation,
+} from "../src/shared/specialists.ts"
+
+/** One activation with everything the display functions read, at a fixed point in time. */
+function activation(extra: Partial<SpecialistActivation> = {}): SpecialistActivation {
+  return {
+    id: "act:9a61d0c4-3410-4f0a-9f6f-7d2c0a3b5e21",
+    specialist: "executor",
+    work: "CORE-2834",
+    phase: "running",
+    dispatchedAt: 1_000_000,
+    lastActivityAt: 1_000_000,
+    askedAt: null,
+    askKind: null,
+    sessionFile: null,
+    sessionId: null,
+    worktree: null,
+    model: "claude-sonnet-4-5",
+    thinkingLevel: "high",
+    turns: 3,
+    tokens: { input: 8_000, output: 4_000, cacheRead: 200, cacheWrite: 100 },
+    resultStatus: null,
+    note: null,
+    ...extra,
+  }
+}
+
+test("elapsed, spend and turns read as the runtime writes them", () => {
+  assert.equal(formatElapsed(42), "42s")
+  assert.equal(formatElapsed(134), "2m14s")
+  assert.equal(formatElapsed(3_900), "1h05m")
+  assert.equal(formatSpend({ input: 400, output: 100, cacheRead: 0, cacheWrite: 0 }), "500")
+  assert.equal(formatSpend({ input: 8_000, output: 4_000, cacheRead: 200, cacheWrite: 100 }), "12k")
+  assert.equal(formatSpend({ input: 120_000, output: 40_000, cacheRead: 0, cacheWrite: 0 }), "160k")
+  assert.equal(formatSpend(null), "")
+})
+
+test("every native phase maps to the runtime's own word and marker", () => {
+  const now = 1_010_000
+  assert.equal(activationVerb(activation({ phase: "running" }), now), "running")
+  assert.equal(activationVerb(activation({ phase: "starting" }), now), "starting")
+  assert.equal(activationVerb(activation({ phase: "settled" }), now), "settled")
+  assert.equal(activationVerb(activation({ phase: "failed" }), now), "failed")
+  assert.equal(activationVerb(activation({ phase: "stopping" }), now), "stopping")
+  assert.equal(activationVerb(activation({ phase: "stopped" }), now), "stopped")
+  assert.equal(activationVerb(activation({ phase: "needs_reply" }), now), "needs reply")
+  assert.equal(activationVerb(activation({ phase: "escalated" }), now), "escalated")
+  assert.equal(activationVerb(activation({ phase: "needs_reply", askedAt: 1_009_000 }), now), "blocked")
+  // The runtime's idle rule: a live activation that wrote nothing for 30 s reads idle.
+  assert.equal(activationVerb(activation({ phase: "running", lastActivityAt: now - 31_000 }), now), "idle")
+
+  assert.equal(activationMarker(activation({ phase: "settled" })), "✓")
+  assert.equal(activationMarker(activation({ phase: "failed" })), "✕")
+  assert.equal(activationMarker(activation({ phase: "needs_reply", askedAt: 1 })), "!")
+  assert.equal(activationMarker(activation({ phase: "running" })), "◐")
+})
+
+test("metrics keep the runtime's order: elapsed, turns, spend", () => {
+  const now = 1_134_000
+  assert.equal(activationMetrics(activation({ lastActivityAt: now }), now), "2m14s 3 turns 12k")
+  assert.equal(activationMetrics(activation({ phase: "needs_reply", askedAt: now - 5_000 }), now), "asked 5s")
+  assert.equal(activationMetrics(activation({ lastActivityAt: now - 45_000 }), now), "idle 45s")
+})
+
+test("the sidebar derives its dot from the native phase, and waits on the viewer's quiet rule", () => {
+  const now = 2_000_000
+  assert.deepEqual(activationStatus(activation({ phase: "running", lastActivityAt: now }), now), { status: "working", note: "" })
+  assert.deepEqual(activationStatus(activation({ phase: "running", lastActivityAt: now - 31_000 }), now), {
+    status: "quiet",
+    note: "no output for 31s",
+  })
+  assert.equal(activationStatus(activation({ phase: "needs_reply", askedAt: now - 1_000 }), now).status, "attention")
+  assert.equal(activationStatus(activation({ phase: "escalated", askedAt: now - 1_000 }), now).status, "attention")
+  assert.equal(activationStatus(activation({ phase: "failed" }), now).status, "error")
+  assert.equal(activationStatus(activation({ phase: "settled", lastActivityAt: now }), now).status, "waiting")
+  assert.equal(activationStatus(activation({ phase: "settled", lastActivityAt: now - ACTIVATION_QUIET_MS - 1 }), now).status, "quiet")
+  assert.equal(activationStatus(activation({ phase: "uncertain" }), now).status, "unknown")
+  assert.equal(activationStatus(activation({ phase: "stopped" }), now).status, "idle")
+})
+
+test("rows order as the plugin orders them: blocked, then live, then the rest", () => {
+  const blocked = activation({ id: "act:b", phase: "needs_reply", askedAt: 5 })
+  const live = activation({ id: "act:l", phase: "running" })
+  const settled = activation({ id: "act:s", phase: "settled" })
+  assert.deepEqual(
+    orderActivations([settled, live, blocked]).map((row) => row.id),
+    ["act:b", "act:l", "act:s"],
+  )
+})
+
+test("the join reads a Pi dispatcher: dispatch, stop, resume and the settled wake", () => {
+  const entries: Record<string, unknown>[] = [
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:00:20.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_1", name: "specialist_dispatch", arguments: { specialist: "executor", issue_ref: "CORE-2834" } }],
+      },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:00:21.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "call_1",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ status: "dispatched", activation_id: "act:9a61d0c4-341", specialist: "executor", issue_ref: "CORE-2834", state: "starting", bead_id: "CORE-2834" }),
+          },
+        ],
+      },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:30:00.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_2", name: "specialist_stop", arguments: { activation_id: "act:9a61d0c4-341" } }],
+      },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:30:01.000Z",
+      message: { role: "toolResult", toolCallId: "call_2", content: [{ type: "text", text: JSON.stringify({ status: "stopped", activation_id: "act:9a61d0c4-341" }) }] },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:40:00.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_3", name: "specialist_resume", arguments: { activation_id: "act:9a61d0c4-341" } }],
+      },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:40:01.000Z",
+      message: { role: "toolResult", toolCallId: "call_3", content: [{ type: "text", text: JSON.stringify({ status: "resumed", activation_id: "act:9a61d0c4-341" }) }] },
+    },
+    {
+      type: "custom_message",
+      timestamp: "2026-11-29T11:41:00.000Z",
+      customType: "specialist_settled",
+      details: { activationId: "act:9a61d0c4-341", specialist: "executor", outcome: "completed", beadId: "CORE-2834" },
+    },
+    {
+      type: "custom_message",
+      timestamp: "2026-11-29T11:42:00.000Z",
+      customType: "specialist_ask",
+      details: { activationId: "act:9a61d0c4-341", specialist: "executor", kind: "question", body: "Which branch?" },
+    },
+  ]
+  const edges = scanTranscript(entries, "pi")
+  assert.equal(edges.length, 1)
+  const [edge] = edges
+  assert.equal(edge.id, "act:9a61d0c4-341")
+  assert.equal(edge.specialist, "executor")
+  assert.equal(edge.work, "CORE-2834")
+  assert.equal(edge.stopped, false, "a resume clears the stop")
+  assert.ok(edge.resumedAt)
+  assert.deepEqual(edge.settled?.outcome, "completed")
+  assert.deepEqual(edge.ask?.kind, "question")
+})
+
+test("the join reads a Claude dispatcher under the plugin's tool names", () => {
+  const entries: Record<string, unknown>[] = [
+    {
+      type: "assistant",
+      timestamp: "2026-11-29T12:00:00.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_01",
+            name: "mcp__plugin_specialists_specialists__specialist_dispatch",
+            input: { specialist: "pr-reviewer", issue_ref: "XTRM-1190" },
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      timestamp: "2026-11-29T12:00:20.000Z",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_01",
+            content: [{ type: "text", text: JSON.stringify({ status: "dispatched", activation_id: "act:389f7f32-443", specialist: "pr-reviewer", issue_ref: "XTRM-1190" }) }],
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      timestamp: "2026-11-29T12:05:00.000Z",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_01", content: [{ type: "text", text: JSON.stringify({ status: "dispatched", activation_id: "act:389f7f32-443", specialist: "pr-reviewer", issue_ref: "XTRM-1190" }) }] },
+        ],
+      },
+    },
+  ]
+  const edges = scanTranscript(entries, "claude")
+  assert.equal(edges.length, 1, "a repeated result for the same call never duplicates the edge")
+  assert.equal(edges[0].specialist, "pr-reviewer")
+  assert.equal(edges[0].work, "XTRM-1190")
+})
+
+test("a rejected dispatch is not an activation", () => {
+  const entries: Record<string, unknown>[] = [
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:00:20.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_1", name: "specialist_dispatch", arguments: { specialist: "executor", issue_ref: "CORE-1" } }],
+      },
+    },
+    {
+      type: "message",
+      timestamp: "2026-11-29T11:00:21.000Z",
+      message: { role: "toolResult", toolCallId: "call_1", content: [{ type: "text", text: JSON.stringify({ status: "rejected", reason: "SPECIALIST_DISPATCH_REJECTED_INCOMPLETE_CONTRACT" }) }] },
+    },
+  ]
+  assert.deepEqual(scanTranscript(entries, "pi"), [])
+})

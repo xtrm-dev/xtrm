@@ -1,4 +1,4 @@
-import type { SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
+import type { ActivationPayload, SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
 
 /**
  * A refusal or failure the route answered. `finish` carries the hand command the Retry close refusals add
@@ -37,6 +37,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchSessions(): Promise<SessionsPayload> {
   return request<SessionsPayload>("/api/sessions")
+}
+
+/** One activation's row and its own transcript, joined from the transcripts the poll already reads. */
+export function fetchActivation(paneId: string, activationId: string): Promise<ActivationPayload> {
+  return request<ActivationPayload>(`/api/activation?p=${encodeURIComponent(paneId)}&id=${encodeURIComponent(activationId)}`)
 }
 
 export function fetchMeta(session: string): Promise<ThreadMeta> {

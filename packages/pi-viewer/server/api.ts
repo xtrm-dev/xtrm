@@ -7,6 +7,7 @@ import { promisify } from "node:util"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type {
+  ActivationPayload,
   SessionsPayload,
   ThreadMeta,
   ThreadPayload,
@@ -18,6 +19,7 @@ import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { discoverAsync, type Discovery } from "./discover.ts"
 import { applyIntercomResults, intercomPairKey } from "./intercom.ts"
 import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
+import { activationEvents, activationOf } from "./specialists.ts"
 import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
@@ -563,6 +565,29 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       error: found.error,
     }
     await sendJson(req, res, found.error ? 503 : 200, payload)
+    return true
+  }
+
+  if (url.pathname === "/api/activation" && method === "GET") {
+    // A specialist nest is a fact of the transcripts, not a separate store (XTRM-1062 §3): this
+    // route reads the same discovery the sidebar does, then normalizes one activation transcript.
+    const paneId = url.searchParams.get("p") ?? ""
+    const activationId = url.searchParams.get("id") ?? ""
+    const found = await currentDiscovery()
+    const agent = found.sessions.flatMap((session) => session.agents).find((candidate) => candidate.paneId === paneId)
+    const detail = agent ? activationOf(paneId, activationId) : null
+    if (!agent || !detail) {
+      await sendJson(req, res, 404, { error: "no such activation" })
+      return true
+    }
+    const payload: ActivationPayload = {
+      paneId,
+      activation: detail.activation,
+      dispatcher: { name: agent.name, provider: agent.provider, sessionId: agent.sessionId, sessionFile: agent.sessionFile },
+      events: detail.file ? activationEvents(detail.file, detail.activation) : [],
+      capturedAt: Date.now(),
+    }
+    await sendJson(req, res, 200, payload)
     return true
   }
 

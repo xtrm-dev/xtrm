@@ -1,0 +1,646 @@
+import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+
+import {
+  orderActivations,
+  type ActivationPhase,
+  type ActivationTokens,
+  type AskKind,
+  type SpecialistActivation,
+} from "../src/shared/specialists.ts"
+import type { ViewerAgent, ViewerEvent } from "../src/shared/types.ts"
+import { normalizeEvent, parseSessionFile, sessionIdFromFile, type ParsedFile } from "./session.ts"
+
+/**
+ * The dispatcher → activation join (XTRM-1062, docs/design/specialists.md §3).
+ *
+ * The edge is read from the DISPATCHER'S OWN TRANSCRIPT, which the viewer already parses:
+ * `specialist_dispatch` is a tool call and its result carries the `activation_id`. The
+ * activation's own transcript is an ordinary Pi session file (§3.1), so its shape gives the state
+ * (§3.3). No observability database, no subprocess (§9).
+ *
+ * Cost: each poll stats the dispatcher transcript and reads only the appended bytes; a settled
+ * activation's transcript costs one stat, because `parseSessionFile` caches by mtime and size
+ * (§6).
+ */
+
+/** One `specialist_*` call the dispatcher made, kept until its result arrives. */
+interface DispatchCall {
+  name: string
+  input: Record<string, unknown>
+  at: number
+}
+
+/** One activation, as the dispatcher transcript states it. */
+export interface Edge {
+  id: string
+  specialist: string
+  work: string | null
+  dispatchedAt: number
+  order: number
+  /** The dispatcher stopped it: the runtime disposed the session, so the row goes away (§4.3). */
+  stopped: boolean
+  /** A resume or retry started a new attempt: the activation's own transcript is the newer one. */
+  resumedAt: number | null
+  /** The latest settlement wake, when the dispatcher received one (Pi dispatchers do). */
+  settled: { at: number; outcome: "completed" | "failed"; error: string | null } | null
+  /** The latest ask wake, a hint only: the activation transcript holds the open ask itself. */
+  ask: { at: number; kind: AskKind } | null
+  /** The `specialist_result` the dispatcher read, when it did. */
+  result: "completed" | "failed" | "uncertain" | null
+}
+
+/** The incremental cursor over one dispatcher transcript. */
+interface Scan {
+  offset: number
+  carry: string
+  calls: Map<string, DispatchCall>
+  edges: Map<string, Edge>
+  order: number
+}
+
+interface PaneState {
+  edges: Map<string, Edge>
+  files: Map<string, string>
+  view: SpecialistActivation[]
+}
+
+const scans = new Map<string, Scan>()
+const panes = new Map<string, PaneState>()
+
+const SESSIONS_ROOT = join(homedir(), ".pi", "agent", "sessions")
+
+/** The session directory's slug for a cwd: the same encoding discovery uses (server/discover.ts:223). */
+function encodeCwd(cwd: string): string {
+  return `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`
+}
+const INDEX_TTL_MS = 60_000
+/** A transcript's creation may trail its dispatch call by a moment; a resume/stop stands earlier. */
+const DISPATCH_SLACK_MS = 120_000
+
+/* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
+
+function freshScan(): Scan {
+  return { offset: 0, carry: "", calls: new Map(), edges: new Map(), order: 0 }
+}
+
+/** Lines appended since the last look. A shrunk file is a new transcript, so the cursor resets. */
+function appendedLines(file: string, scan: Scan): string[] {
+  let size: number
+  try {
+    size = statSync(file).size
+  } catch {
+    return []
+  }
+  if (size < scan.offset) {
+    scan.offset = 0
+    scan.carry = ""
+  }
+  if (size === scan.offset) return []
+  const length = size - scan.offset
+  const buffer = Buffer.alloc(length)
+  const fd = openSync(file, "r")
+  try {
+    readSync(fd, buffer, 0, length, scan.offset)
+  } finally {
+    closeSync(fd)
+  }
+  scan.offset = size
+  const parts = (scan.carry + buffer.toString("utf8")).split("\n")
+  scan.carry = parts.pop() ?? ""
+  return parts
+}
+
+function record(entry: Record<string, unknown>): Record<string, unknown> | null {
+  const value = entry as unknown
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+  return entry
+}
+
+function atOf(entry: Record<string, unknown>): number {
+  const timestamp = entry.timestamp
+  const parsed = typeof timestamp === "string" ? Date.parse(timestamp) : NaN
+  return Number.isFinite(parsed) ? parsed : Date.now()
+}
+
+function textOfContent(content: unknown): string {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .map((part) => (record(part as Record<string, unknown>)?.type === "text" ? String((part as Record<string, unknown>).text ?? "") : ""))
+    .join("")
+}
+
+function toolBase(name: string): string {
+  // Claude surfaces the plugin's tools as mcp__plugin_specialists_specialists__specialist_dispatch.
+  const match = /specialist_[a-z_]+$/.exec(name)
+  return match ? match[0] : name
+}
+
+function onCall(scan: Scan, id: string, rawName: string, input: Record<string, unknown> | null, at: number): void {
+  const name = toolBase(rawName)
+  if (!name.startsWith("specialist_")) return
+  scan.calls.set(id, { name, input: input ?? {}, at })
+}
+
+function onResult(scan: Scan, callId: string, text: string, at: number): void {
+  const call = scan.calls.get(callId)
+  if (!call) return
+  let payload: Record<string, unknown> = {}
+  try {
+    const parsed = JSON.parse(text) as unknown
+    payload = record(parsed as Record<string, unknown>) ?? {}
+  } catch {
+    return
+  }
+  const activationId = typeof payload.activation_id === "string" ? payload.activation_id : null
+  if (!activationId) return
+
+  if (call.name === "specialist_dispatch") {
+    if (payload.status !== "dispatched" || scan.edges.has(activationId)) return
+    const issueRef = typeof payload.issue_ref === "string" ? payload.issue_ref : null
+    const beadId = typeof payload.bead_id === "string" ? payload.bead_id : null
+    scan.edges.set(activationId, {
+      id: activationId,
+      specialist: typeof payload.specialist === "string" ? payload.specialist : String(call.input.specialist ?? "specialist"),
+      work: issueRef ?? beadId,
+      dispatchedAt: call.at,
+      order: scan.order++,
+      stopped: false,
+      resumedAt: null,
+      settled: null,
+      ask: null,
+      result: null,
+    })
+    return
+  }
+
+  const edge = scan.edges.get(activationId)
+  if (!edge) return
+  if (call.name === "specialist_stop") {
+    edge.stopped = payload.status === "stopped"
+  } else if (call.name === "specialist_resume" || call.name === "specialist_retry") {
+    // A new attempt keeps the activation id and writes a new session file: the stop no longer
+    // stands and the transcript is the newer one (§3.5).
+    if (payload.status === "resumed" || payload.status === "retried" || payload.status === "started") {
+      edge.stopped = false
+      edge.resumedAt = at
+      edge.settled = null
+      edge.ask = null
+      edge.result = null
+    }
+  } else if (call.name === "specialist_result") {
+    const status = payload.status
+    if (status === "completed" || status === "failed" || status === "uncertain") edge.result = status
+  }
+}
+
+function onWake(scan: Scan, entry: Record<string, unknown>): void {
+  const customType = entry.customType
+  const details = record(entry.details as Record<string, unknown>)
+  if (!details) return
+  const activationId = typeof details.activationId === "string" ? details.activationId : null
+  if (!activationId) return
+  const edge = scan.edges.get(activationId)
+  if (!edge) return
+  const at = atOf(entry)
+  if (customType === "specialist_settled") {
+    const outcome = details.outcome === "failed" ? "failed" : "completed"
+    const error = typeof details.error === "string" ? details.error : null
+    if (!edge.settled || at >= edge.settled.at) edge.settled = { at, outcome, error }
+  } else if (customType === "specialist_ask") {
+    const kind: AskKind = details.kind === "escalation" ? "escalation" : "question"
+    if (!edge.ask || at >= edge.ask.at) edge.ask = { at, kind }
+  }
+}
+
+/** Ingest one entry of a dispatcher transcript, Pi or Claude shape. */
+function ingest(scan: Scan, entry: Record<string, unknown>, provider: "pi" | "claude"): void {
+  const at = atOf(entry)
+  if (provider === "claude") {
+    const message = record(entry.message as Record<string, unknown>)
+    const content = Array.isArray(message?.content) ? (message.content as unknown[]) : []
+    for (const raw of content) {
+      const part = record(raw as Record<string, unknown>)
+      if (!part) continue
+      if (part.type === "tool_use" && typeof part.id === "string" && typeof part.name === "string") {
+        onCall(scan, part.id, part.name, record(part.input as Record<string, unknown>), at)
+      } else if (part.type === "tool_result" && typeof part.tool_use_id === "string") {
+        onResult(scan, part.tool_use_id, textOfContent(part.content), at)
+      }
+    }
+    return
+  }
+
+  if (entry.type === "custom_message") {
+    onWake(scan, entry)
+    return
+  }
+  const message = record(entry.message as Record<string, unknown>)
+  if (!message) return
+  const role = message.role
+  if (role === "assistant") {
+    const content = Array.isArray(message.content) ? (message.content as unknown[]) : []
+    for (const raw of content) {
+      const part = record(raw as Record<string, unknown>)
+      if (part?.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string") {
+        onCall(scan, part.id, part.name, record(part.arguments as Record<string, unknown>), at)
+      }
+    }
+  } else if (role === "toolResult" && typeof message.toolCallId === "string") {
+    onResult(scan, message.toolCallId, textOfContent(message.content), at)
+  }
+}
+
+/** The pane's edges, carried across a dispatcher transcript change (§3.7). */
+function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
+  const state = paneState(agent.paneId)
+  if (!agent.sessionFile) return state.edges
+  const scan = scans.get(agent.paneId) ?? freshScan()
+  scans.set(agent.paneId, scan)
+  for (const line of appendedLines(agent.sessionFile, scan)) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      continue
+    }
+    const entry = record(parsed as Record<string, unknown>)
+    if (entry) ingest(scan, entry, agent.provider)
+  }
+  for (const edge of scan.edges.values()) if (!state.edges.has(edge.id)) state.edges.set(edge.id, edge)
+  return state.edges
+}
+
+function paneState(paneId: string): PaneState {
+  let state = panes.get(paneId)
+  if (!state) {
+    state = { edges: new Map(), files: new Map(), view: [] }
+    panes.set(paneId, state)
+  }
+  return state
+}
+
+/* ── activation transcripts: which file belongs to which activation ───────────────────────── */
+
+interface SessionFile {
+  file: string
+  /** The directory's slug: the activation's worktree path, encoded. */
+  slug: string
+  /** Creation time from the file name (`<ISO>_<uuid>.jsonl`), else mtime. */
+  at: number
+}
+
+let indexAt = 0
+let indexBySlug = new Map<string, SessionFile[]>()
+
+/** `<2026-11-29T11-15-16-033Z>_<uuid>.jsonl`: the runtime writes the start time with dashes. */
+function fileTime(file: string, mtime: number): number {
+  const base = file.slice(file.lastIndexOf("/") + 1)
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_/.exec(base)
+  if (match) {
+    const parsed = Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}.${match[5]}Z`)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return mtime
+}
+
+/** Every `-sp-` session directory, refreshed once a minute (§6: 3.6-4.2 ms cold, ~0 warm). */
+function index(): Map<string, SessionFile[]> {
+  const now = Date.now()
+  if (indexBySlug.size > 0 && now - indexAt < INDEX_TTL_MS) return indexBySlug
+  const next = new Map<string, SessionFile[]>()
+  let dirs: string[] = []
+  try {
+    dirs = readdirSync(SESSIONS_ROOT)
+  } catch {
+    dirs = []
+  }
+  for (const slug of dirs) {
+    if (!slug.includes("-sp-")) continue
+    let files: string[] = []
+    try {
+      files = readdirSync(join(SESSIONS_ROOT, slug))
+    } catch {
+      continue
+    }
+    const list: SessionFile[] = []
+    for (const name of files) {
+      if (!name.endsWith(".jsonl")) continue
+      const file = join(SESSIONS_ROOT, slug, name)
+      try {
+        list.push({ file, slug, at: fileTime(file, statSync(file).mtimeMs) })
+      } catch {
+        continue
+      }
+    }
+    if (list.length) next.set(slug, list.sort((a, b) => a.at - b.at))
+  }
+  indexBySlug = next
+  indexAt = now
+  return next
+}
+
+/** The worktree slug an activation's own session directory carries: `<repo>-sp-<role>-<work>`. */
+function worktreeNeedle(edge: Edge): string | null {
+  if (!edge.work) return null
+  return `-sp-${edge.specialist.toLowerCase()}-${edge.work.toLowerCase()}-`
+}
+
+/**
+ * The activation's own transcript: the earliest unclaimed session file in a directory for its
+ * specialist and work ref, created at or after the dispatch (§3.1, §3.7).
+ *
+ * A read-tier activation runs in place, so no `-sp-` directory exists; its file then sits in the
+ * dispatcher's own directory, and this fallback takes the same earliest-unclaimed rule.
+ */
+function assignTranscript(edge: Edge, agent: ViewerAgent, claimed: Set<string>): string | null {
+  const needle = worktreeNeedle(edge)
+  const candidates: SessionFile[] = []
+  const bySlug = index()
+  const slugs = [...bySlug.keys()]
+  if (needle) {
+    for (const slug of slugs) if (slug.includes(needle)) candidates.push(...(bySlug.get(slug) ?? []))
+  }
+  if (!candidates.length && agent.cwd) {
+    const own = bySlug.get(encodeCwd(agent.cwd))
+    if (own) candidates.push(...own)
+  }
+  const start = (edge.resumedAt ?? edge.dispatchedAt) - DISPATCH_SLACK_MS
+  const live = candidates.filter((candidate) => candidate.at >= start)
+  for (const candidate of live.sort((a, b) => a.at - b.at)) {
+    if (claimed.has(candidate.file)) continue
+    if (candidate.file === agent.sessionFile) continue
+    claimed.add(candidate.file)
+    return candidate.file
+  }
+  return null
+}
+
+/* ── the activation transcript's shape ────────────────────────────────────────────────────── */
+
+interface Shape {
+  phase: ActivationPhase
+  askedAt: number | null
+  askKind: AskKind | null
+  lastActivityAt: number
+  turns: number
+  tokens: ActivationTokens | null
+  model: string | null
+  thinkingLevel: string | null
+  worktree: string | null
+  failedNote: string | null
+}
+
+const ASK_TOOLS: Record<string, AskKind> = { ask_coordinator: "question", escalate_coordinator: "escalation" }
+
+function timestampOf(entry: Record<string, unknown>): number {
+  return atOf(entry)
+}
+
+function shapeOf(parsed: ParsedFile): Shape {
+  const open = new Map<string, { name: string; at: number }>()
+  let turns = 0
+  let tokens: ActivationTokens | null = null
+  let model: string | null = null
+  let thinkingLevel: string | null = null
+  let worktree: string | null = null
+  let lastAt = 0
+  let lastRole: "assistant" | "other" | null = null
+  let lastStop: string | null = null
+  let failedNote: string | null = null
+
+  for (const raw of parsed.events) {
+    const entry = record(raw as Record<string, unknown>)
+    if (!entry) continue
+    const at = timestampOf(entry)
+    if (at) lastAt = Math.max(lastAt, at)
+    if (entry.type === "session") {
+      const cwd = entry.cwd
+      if (typeof cwd === "string") worktree = cwd
+      continue
+    }
+    const message = record(entry.message as Record<string, unknown>)
+    if (!message) continue
+    const role = message.role
+    if (role === "assistant") {
+      turns += 1
+      lastRole = "assistant"
+      lastStop = typeof message.stopReason === "string" ? message.stopReason : null
+      if (typeof message.model === "string") model = message.model
+      if (typeof message.thinkingLevel === "string") thinkingLevel = message.thinkingLevel
+      const usage = record(message.usage as Record<string, unknown>)
+      if (usage) {
+        const n = (key: string): number => (typeof usage[key] === "number" ? (usage[key] as number) : 0)
+        const sum: ActivationTokens = tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+        tokens = {
+          input: sum.input + n("input"),
+          output: sum.output + n("output"),
+          cacheRead: sum.cacheRead + n("cacheRead"),
+          cacheWrite: sum.cacheWrite + n("cacheWrite"),
+        }
+      }
+      if (lastStop === "error") {
+        const detail = textOfContent(message.content).trim()
+        failedNote = detail ? detail.slice(0, 160) : "last turn failed"
+      }
+      const content = Array.isArray(message.content) ? (message.content as unknown[]) : []
+      for (const part of content) {
+        const p = record(part as Record<string, unknown>)
+        if (p?.type === "toolCall" && typeof p.id === "string" && typeof p.name === "string") {
+          open.set(p.id, { name: p.name, at })
+        }
+      }
+    } else if (role === "toolResult" && typeof message.toolCallId === "string") {
+      open.delete(message.toolCallId)
+      lastRole = "other"
+    } else if (role === "user") {
+      lastRole = "other"
+    }
+  }
+
+  const ask = [...open.values()].find((call) => ASK_TOOLS[call.name])
+  const phase: ActivationPhase = ask
+    ? ASK_TOOLS[ask.name] === "escalation"
+      ? "escalated"
+      : "needs_reply"
+    : lastRole === null
+      ? "starting"
+      : lastRole === "assistant" && lastStop === "error"
+        ? "failed"
+        : lastRole === "assistant" && (lastStop === "stop" || lastStop === null) && open.size === 0
+          ? "settled"
+          : "running"
+
+  return {
+    phase,
+    askedAt: ask ? ask.at : null,
+    askKind: ask ? ASK_TOOLS[ask.name] : null,
+    lastActivityAt: lastAt || Date.now(),
+    turns,
+    tokens,
+    model,
+    thinkingLevel,
+    worktree,
+    failedNote,
+  }
+}
+
+/** The project row: the dispatcher's facts, the transcript's shape, the runtime's precedence. */
+function toActivation(edge: Edge, file: string | null): SpecialistActivation {
+  let parsed: ParsedFile | null = null
+  if (file) {
+    try {
+      parsed = parseSessionFile(file)
+    } catch {
+      parsed = null
+    }
+  }
+  const shape = parsed ? shapeOf(parsed) : null
+
+  let phase: ActivationPhase = shape?.phase ?? "starting"
+  let askedAt = shape?.askedAt ?? null
+  let askKind = shape?.askKind ?? null
+  let failedNote = shape?.failedNote ?? null
+
+  // The dispatcher's own facts outrank the transcript: a settlement wake is the runtime's word,
+  // and the transcript can only guess at it (§3.5).
+  if (edge.settled) {
+    if (edge.settled.outcome === "failed") {
+      phase = "failed"
+      failedNote = edge.settled.error ?? failedNote ?? "last turn failed"
+    } else if (!askedAt || edge.settled.at > (askedAt ?? 0)) {
+      phase = "settled"
+      askedAt = null
+      askKind = null
+    }
+  }
+  // A wake is a hint only: the transcript holds the open ask itself, and answered asks are closed
+  // there (verified: the ask is an `ask_coordinator` call whose result arrives with the answer).
+  if (!parsed && edge.ask && (askedAt === null || edge.ask.at > askedAt)) {
+    if (!edge.settled || edge.ask.at > edge.settled.at) {
+      phase = edge.ask.kind === "escalation" ? "escalated" : "needs_reply"
+      askedAt = edge.ask.at
+      askKind = edge.ask.kind
+    }
+  }
+  if (edge.stopped) phase = "stopped"
+
+  return {
+    id: edge.id,
+    specialist: edge.specialist,
+    work: edge.work,
+    phase,
+    dispatchedAt: edge.dispatchedAt,
+    lastActivityAt: Math.max(edge.dispatchedAt, shape?.lastActivityAt ?? edge.dispatchedAt),
+    askedAt,
+    askKind,
+    sessionFile: file,
+    sessionId: file ? sessionIdFromFile(file) : null,
+    worktree: shape?.worktree ?? null,
+    model: shape?.model ?? null,
+    thinkingLevel: shape?.thinkingLevel ?? null,
+    turns: shape?.turns ?? 0,
+    tokens: shape?.tokens ?? null,
+    resultStatus: edge.settled ? edge.settled.outcome : edge.result,
+    note: failedNote,
+  }
+}
+
+/* ── the surface ──────────────────────────────────────────────────────────────────────────── */
+
+export interface SpecialistsByPane {
+  /** Keyed by pane id; only panes with at least one activation appear. */
+  byPane: Map<string, SpecialistActivation[]>
+  /** The transcript each activation was read from, for the activation view. */
+  files: Map<string, string>
+}
+
+function key(paneId: string, activationId: string): string {
+  return `${paneId}\u0000${activationId}`
+}
+
+/**
+ * Rebuild every pane's activation list from the transcripts. Called from discovery, so it runs on
+ * the same 10 s poll; settled activations cost one stat each (§6).
+ */
+export function refreshSpecialists(agents: ViewerAgent[]): SpecialistsByPane {
+  const claimed = new Set<string>()
+  const byPane = new Map<string, SpecialistActivation[]>()
+  const files = new Map<string, string>()
+
+  // Attribution runs over every pane before any state is derived, so two dispatchers cannot claim
+  // the same activation transcript.
+  const assigned = new Map<string, string | null>()
+  for (const agent of agents) {
+    for (const edge of scanDispatcher(agent).values()) {
+      if (assigned.has(key(agent.paneId, edge.id))) continue
+      assigned.set(key(agent.paneId, edge.id), edge.stopped ? null : assignTranscript(edge, agent, claimed))
+    }
+  }
+
+  for (const agent of agents) {
+    const state = paneState(agent.paneId)
+    const rows: SpecialistActivation[] = []
+    for (const edge of state.edges.values()) {
+      const file = assigned.get(key(agent.paneId, edge.id)) ?? null
+      const row = toActivation(edge, file)
+      if (file) {
+        state.files.set(edge.id, file)
+        files.set(key(agent.paneId, edge.id), file)
+      }
+      // A stopped activation is disposed: its row leaves the tree (R3 "live + until stopped").
+      if (row.phase === "stopped") continue
+      rows.push(row)
+    }
+    state.view = orderActivations(rows)
+    if (state.view.length) byPane.set(agent.paneId, state.view)
+  }
+
+  return { byPane, files }
+}
+
+/** One activation and its transcript, for the read-only activation view (§5.6). */
+export function activationOf(paneId: string, activationId: string): { activation: SpecialistActivation; file: string | null } | null {
+  const state = panes.get(paneId)
+  if (!state) return null
+  const row = state.view.find((candidate) => candidate.id === activationId)
+  if (!row) return null
+  return { activation: row, file: state.files.get(activationId) ?? null }
+}
+
+/**
+ * The activation's own transcript, normalized for the read-only view (§5.6). The activation
+ * transcript is an ordinary Pi session file, so the same parser and normalizer serve it: nothing
+ * about the runtime's transcript format is re-implemented here.
+ */
+export function activationEvents(file: string, activation: SpecialistActivation): ViewerEvent[] {
+  let parsed: ParsedFile
+  try {
+    parsed = parseSessionFile(file)
+  } catch {
+    return []
+  }
+  const base = { id: activation.id, name: activation.specialist }
+  return parsed.events.map((raw, index) => {
+    const id = typeof raw.id === "string" ? raw.id : null
+    const onBranch = id ? parsed.branchIds.has(id) : true
+    return normalizeEvent(raw, base, index, onBranch, { raw: false })
+  })
+}
+
+/** Test seam: forget every cursor, so a test can rewrite a transcript from the start. */
+/** Reads a transcript's entries into edges without touching the disk: the test seam for the join. */
+export function scanTranscript(entries: Record<string, unknown>[], provider: "pi" | "claude"): Edge[] {
+  const scan = freshScan()
+  for (const entry of entries) ingest(scan, entry, provider)
+  return [...scan.edges.values()]
+}
+
+export function resetSpecialists(): void {
+  scans.clear()
+  panes.clear()
+  indexBySlug = new Map()
+  indexAt = 0
+}
