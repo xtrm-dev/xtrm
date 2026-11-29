@@ -332,6 +332,7 @@ export function SessionTree({
                 cwd: node.agent.cwd,
                 worktree: node.agent.worktree ?? null,
                 branch: node.agent.branch ?? null,
+                status: node.agent.status,
               }
             : node.kind === "window"
               ? { kind: "window", session: node.session, windowIndex: node.index, windowName: node.name, windowId: node.windowId, places }

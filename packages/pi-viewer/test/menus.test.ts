@@ -48,7 +48,7 @@ test("a, window row: Add pane to this window opens a pane placement in session:i
 
 test("a', agent row: Add pane beside opens a pane placement in the pane's window; Copy submenu", () => {
   const m = menuFor(pane)
-  assert.deepEqual(labels(m), ["Add pane beside", "--", "Copy"])
+  assert.deepEqual(labels(m), ["Add pane beside", "--", "Copy", "--", "Close thread…"])
   assert.deepEqual(items(m)[0]!.action, { kind: "create", placement: { kind: "pane", session: "xx", window: 2 } })
   const sub = m[2]
   assert.ok(sub && sub.type === "submenu")
@@ -70,14 +70,37 @@ test("agent row without @agent_worktree copies the cwd as Path and omits Branch"
   assert.deepEqual(items(sub.items)[1]!.action, { kind: "copy", text: pane.cwd })
 })
 
-test("every create item is enabled with no reason (CORE-2826 merged); no close yet", () => {
-  for (const m of [menuFor({ kind: "sessions" }), menuFor({ kind: "session", session: "s" }), menuFor({ kind: "window", session: "s", windowIndex: 1, windowName: "w" }), menuFor(pane)]) {
+test("every create item is enabled with no reason (CORE-2826 merged); Close thread… only on agent rows", () => {
+  const agentMenu = menuFor(pane)
+  for (const m of [menuFor({ kind: "sessions" }), menuFor({ kind: "session", session: "s" }), menuFor({ kind: "window", session: "s", windowIndex: 1, windowName: "w" }), agentMenu]) {
     const create = items(m).filter((i) => i.action.kind === "create")
     assert.equal(create.length, 1)
     assert.equal(create[0]!.disabled, undefined)
     assert.equal(create[0]!.detail, undefined)
-    assert.ok(!labels(m).some((l) => /close/i.test(l)))
+    assert.equal(labels(m).some((l) => /close/i.test(l)), m === agentMenu)
   }
+})
+
+test("XTRM-1172: Close thread… is the danger item, last, after a separator, and opens the close dialog", () => {
+  const m = menuFor({ ...pane, status: "idle" })
+  const last = m.at(-1)!
+  assert.equal(m.at(-2)!.type, "separator")
+  assert.ok(last.type === "item")
+  assert.equal(last.label, "Close thread…")
+  assert.equal(last.danger, true)
+  assert.equal(last.disabled, undefined)
+  assert.deepEqual(last.action, { kind: "close", paneId: "%16" })
+})
+
+test("XTRM-1172: Close thread… is off with its reason while the agent works, and without a worktree", () => {
+  const working = menuFor({ ...pane, status: "working" }).at(-1)!
+  assert.ok(working.type === "item")
+  assert.equal(working.disabled, true)
+  assert.equal(working.detail, "agent is working")
+  const bare = menuFor({ ...pane, worktree: null, status: "idle" }).at(-1)!
+  assert.ok(bare.type === "item")
+  assert.equal(bare.disabled, true)
+  assert.equal(bare.detail, "no worktree")
 })
 
 const places = [
@@ -93,7 +116,7 @@ const subLabels = (s: { items: (MenuItem | { type: "separator" })[] }) => s.item
 
 test("pane row: Move to lists windows grouped by session, each with New window in <s>, then New session", () => {
   const m = menuFor({ ...pane, windowId: "@2", alone: false, places })
-  assert.deepEqual(labels(m), ["Add pane beside", "Move to", "--", "Copy"])
+  assert.deepEqual(labels(m), ["Add pane beside", "Move to", "--", "Copy", "--", "Close thread…"])
   const move = sub(m, "move")
   assert.deepEqual(subLabels(move), ["xx › threads", "New window in xx", "--", "yy › window 1", "New window in yy", "--", "New session"])
   const acts = items(move.items).map((i) => i.action)

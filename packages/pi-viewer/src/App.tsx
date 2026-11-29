@@ -82,6 +82,8 @@ function mergePayload(previous: ThreadPayload | null, incoming: ThreadPayload): 
 // The draft is its own chunk, fetched when a draft first opens: the cold load stays the thread view's
 // (lead ruling on the P1 bundle, 2026-11-28). Its pickers use the composer's menu anatomy, not Base UI.
 const NewThreadDraft = lazy(() => import("@/components/NewThreadDraft").then((module) => ({ default: module.NewThreadDraft })))
+// The close dialog (XTRM-1172) and Base UI's dialog are their own chunk, fetched when Close thread… is chosen.
+const CloseThreadDialog = lazy(() => import("@/components/CloseThreadDialog").then((module) => ({ default: module.CloseThreadDialog })))
 
 export default function App() {
   const shell = useSidebarLayout()
@@ -113,6 +115,8 @@ export default function App() {
   const [prefs, setPrefs] = useState<DraftPrefs>(() => readPrefs(localStorage.getItem(PREFS_KEY)))
   const [notice, setNotice] = useState<string | null>(null)
   // The last move and its undo (design note §5.5): shown for 5 s; Undo or mod+z moves it back.
+  // The pane whose Close thread… dialog is open (§5.4), or null.
+  const [closing, setClosing] = useState<string | null>(null)
   const [moveToast, setMoveToast] = useState<{ id: number; text: string; undo: MoveRequest } | null>(null)
   const [flashKey, setFlashKey] = useState<string | null>(null)
   // Runs a discovery poll now (after a move), instead of waiting for the next interval.
@@ -627,6 +631,7 @@ export default function App() {
           onCollapse={() => shell.setOpen(false)}
           onNewThread={openDraft}
           onMove={(request, to) => void runMove(request, to)}
+          onCloseThread={setClosing}
           flashKey={flashKey}
           draftRow={
             draft
@@ -654,6 +659,19 @@ export default function App() {
         onOpenSidebar={() => shell.setOpen(true)}
         onNewThread={() => openDraft(defaultPlacement(scope))}
       />
+
+      {closing ? (
+        <Suspense fallback={null}>
+          <CloseThreadDialog
+            paneId={closing}
+            // The live agent from the sessions poll: its state turns the actions off while it works (F10).
+            agent={liveSessions.flatMap((session) => session.agents).find((agent) => agent.paneId === closing) ?? null}
+            onDismiss={() => setClosing(null)}
+            onNotice={setNotice}
+            onChanged={() => reloadSessions.current()}
+          />
+        </Suspense>
+      ) : null}
 
       {notice ? (
         <div role="status" data-testid="notice" className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-md bg-raised px-3 py-1.5 text-xs text-ink shadow-float">

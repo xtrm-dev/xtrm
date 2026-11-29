@@ -1,0 +1,500 @@
+/**
+ * GET /api/worktree-status and POST /api/worktree-action (XTRM-1172, design note XTRM-1078 §3.5, §5.4, §6).
+ * The parsers and planners are pure; the routes run with recording git, tmux and release runners, so no git
+ * write, no tmux and no xt is ever started here.
+ */
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, symlinkSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Readable } from "node:stream"
+import test from "node:test"
+
+const scratch = mkdtempSync(join(tmpdir(), "pi-viewer-worktree-"))
+process.env.PI_VIEWER_AUDIT_FILE = join(scratch, "actions.jsonl")
+// Every tmux call of the routes goes to a recording runner; the socket names nothing, so a stray call fails.
+process.env.PI_VIEWER_TMUX_SOCKET = join(scratch, "no-server.sock")
+
+const api = await import("../server/api.ts")
+const { handleApi, overrideMoveTmux, overrideReleaseRunner, overrideWorktreeGit, overrideWriteDiscovery, seedDiscovery } = api
+const { overridePickerRun } = await import("../server/pickers.ts")
+const wt = await import("../server/worktree.ts")
+const { closeBlocked, defaultCommitMessage, editsBlocked, notPushedText } = await import("../src/shared/worktree.ts")
+
+const Z = (...records: string[]) => records.join("\0") + "\0"
+const DIRTY = Z(
+  "# branch.oid 1111111111111111111111111111111111111111",
+  "# branch.head xt/a3",
+  "# branch.upstream origin/xt/a3",
+  "# branch.ab +1 -0",
+  "1 .M N... 100644 100644 100644 aaaa aaaa src/with space.ts",
+  "1 A. N... 000000 100644 100644 0000 bbbb new.ts",
+  "1 D. N... 100644 000000 000000 cccc 0000 gone.ts",
+  "2 R. N... 100644 100644 100644 dddd dddd R100 renamed.ts",
+  "old.ts",
+  "? scratch.png",
+  "! ignored.log",
+)
+const CLEAN = Z("# branch.oid 1111", "# branch.head xt/a3", "# branch.upstream origin/xt/a3", "# branch.ab +0 -0")
+
+test("parseStatus reads porcelain v2 -z: branch, upstream, ahead, glyphs, a rename's source, untracked; ignored left out", () => {
+  const s = wt.parseStatus(DIRTY)
+  assert.equal(s.branch, "xt/a3")
+  assert.equal(s.upstream, "origin/xt/a3")
+  assert.equal(s.aheadOfUpstream, 1)
+  assert.deepEqual(s.files, [
+    { path: "src/with space.ts", glyph: "M", tracked: true },
+    { path: "new.ts", glyph: "A", tracked: true },
+    { path: "gone.ts", glyph: "D", tracked: true },
+    { path: "renamed.ts", glyph: "R", origPath: "old.ts", tracked: true },
+    { path: "scratch.png", glyph: "??", tracked: false },
+  ])
+  const detached = wt.parseStatus(Z("# branch.oid 1", "# branch.head (detached)"))
+  assert.equal(detached.branch, null)
+  assert.equal(detached.upstream, null)
+  assert.equal(detached.aheadOfUpstream, null)
+})
+
+test("the status read lists untracked files one by one, and every git call reads pathspecs literally", () => {
+  assert.deepEqual([...wt.STATUS_ARGV], ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])
+  assert.deepEqual(wt.gitArgv("/r/.xtrm/worktrees/a", ["add", "-A"]), ["--literal-pathspecs", "-C", "/r/.xtrm/worktrees/a", "add", "-A"])
+})
+
+test("not pushed without an upstream: commits not on origin's default refs, else on no remote (release's rule)", () => {
+  assert.deepEqual(wt.noUpstreamArgv(["refs/remotes/origin/HEAD", "refs/remotes/origin/main"]), ["rev-list", "--count", "HEAD", "--not", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
+  assert.deepEqual(wt.noUpstreamArgv([]), ["rev-list", "--count", "HEAD", "--not", "--remotes"])
+})
+
+test("parseAction: pane id, action, message and files are validated; unknown keys are refused", () => {
+  assert.deepEqual(wt.parseAction({ paneId: "%3", action: "close" }), { paneId: "%3", action: "close" })
+  assert.deepEqual(wt.parseAction({ paneId: "%3", action: "commit-push", message: "  XTRM-1: x\n\nbody " }), { paneId: "%3", action: "commit-push", message: "XTRM-1: x\n\nbody" })
+  assert.deepEqual(wt.parseAction({ paneId: "%3", action: "discard", files: ["a", "b c"] }), { paneId: "%3", action: "discard", files: ["a", "b c"] })
+  const refused: [unknown, RegExp][] = [
+    [null, /invalid body/],
+    [{ paneId: "3", action: "close" }, /pane id/],
+    [{ paneId: "%3;rm", action: "close" }, /pane id/],
+    [{ paneId: "%3", action: "release" }, /action must be/],
+    [{ paneId: "%3", action: "close", force: true }, /close takes paneId only/],
+    [{ paneId: "%3", action: "commit-push" }, /message must be a string/],
+    [{ paneId: "%3", action: "commit-push", message: "   " }, /empty/],
+    [{ paneId: "%3", action: "commit-push", message: "a\u0000b" }, /control characters/],
+    [{ paneId: "%3", action: "commit-push", message: "x".repeat(10_001) }, /too long/],
+    [{ paneId: "%3", action: "commit-push", message: "m", files: ["a"] }, /message only/],
+    [{ paneId: "%3", action: "discard", files: [] }, /at least one/],
+    [{ paneId: "%3", action: "discard", files: "a" }, /at least one/],
+    [{ paneId: "%3", action: "discard", files: ["a", "a"] }, /twice/],
+    [{ paneId: "%3", action: "discard", files: [""] }, /must be a path/],
+    [{ paneId: "%3", action: "discard", files: ["a\u0000b"] }, /must be a path/],
+    [{ paneId: "%3", action: "discard", files: ["a"], message: "m" }, /files only/],
+  ]
+  for (const [body, reason] of refused) {
+    const result = wt.parseAction(body)
+    assert.equal(typeof result, "string", JSON.stringify(body))
+    assert.match(result as string, reason, JSON.stringify(body))
+  }
+})
+
+test("commit and push is three argv calls; a clean tree only pushes; a detached HEAD has nothing to push", () => {
+  const dirty = wt.parseStatus(DIRTY)
+  assert.deepEqual(wt.commitPushSteps(dirty, "XTRM-1: x"), {
+    ok: true,
+    steps: [["add", "-A"], ["commit", "-m", "XTRM-1: x"], ["push", "-u", "origin", "xt/a3"]],
+  })
+  assert.deepEqual(wt.commitPushSteps(wt.parseStatus(CLEAN), "m"), { ok: true, steps: [["push", "-u", "origin", "xt/a3"]] })
+  const detached = wt.commitPushSteps({ branch: null, files: [] }, "m")
+  assert.equal(detached.ok, false)
+  assert.equal(wt.commitPushSteps({ branch: "-x", files: [] }, "m").ok, false)
+})
+
+test("discard touches exactly the listed files: tracked ones restored, untracked ones cleaned, a rename's source restored too", () => {
+  const dirty = wt.parseStatus(DIRTY)
+  assert.deepEqual(wt.discardSteps(dirty, ["src/with space.ts", "renamed.ts", "scratch.png"]), {
+    ok: true,
+    steps: [
+      ["restore", "--staged", "--worktree", "--", "src/with space.ts", "renamed.ts", "old.ts"],
+      ["clean", "-f", "--", "scratch.png"],
+    ],
+  })
+  assert.deepEqual(wt.discardSteps(dirty, ["scratch.png"]), { ok: true, steps: [["clean", "-f", "--", "scratch.png"]] })
+  const unknown = wt.discardSteps(dirty, ["src/with space.ts", "../etc/passwd"])
+  assert.deepEqual(unknown, { ok: false, code: 409, reason: "../etc/passwd is not a change in the worktree now; reopen the dialog" })
+  // An ignored file is not a change: it is never cleaned.
+  assert.equal(wt.discardSteps(dirty, ["ignored.log"]).ok, false)
+  for (const plan of [wt.discardSteps(dirty, ["new.ts"]), wt.discardSteps(dirty, ["scratch.png"])]) {
+    assert.ok(plan.ok)
+    for (const step of plan.steps) {
+      assert.ok(step.includes("--") && step.indexOf("--") < step.length - 1, "never a pathless call")
+      assert.ok(!step.includes("-d") && !step.includes("-fd") && !step.includes("-x"), "never clean -d or -x")
+    }
+  }
+})
+
+test("release: the constant xt argv with the confirming actor; the actor keeps release's character set", () => {
+  assert.deepEqual(wt.releaseArgv("%7", "pi-viewer:dawid"), ["xt", "worktree", "release", "--pane", "%7", "--confirmed-by", "pi-viewer:dawid"])
+  assert.equal(wt.releaseActor("dawid"), "pi-viewer:dawid")
+  assert.equal(wt.releaseActor("a b;$(x)"), "pi-viewer:abx")
+  assert.equal(wt.releaseActor(""), "pi-viewer:operator")
+  assert.ok(!wt.releaseArgv("%7", "pi-viewer:x").includes("--dry-run"), "the app never reads state through release (CORE-2825)")
+})
+
+test("readRelease reads the pretty JSON object, else release's last line", () => {
+  const json = JSON.stringify({ action: "refused", detail: "held-by-process: pid 42", worktree: "/r/w", branch: "xt/a", blockers: [{ kind: "held-by-process", detail: "pid 42 (vite)", paths: ["/r/w"] }] }, null, 2)
+  assert.deepEqual(wt.readRelease(json, "", 1), {
+    action: "refused",
+    detail: "held-by-process: pid 42",
+    worktree: "/r/w",
+    blockers: [{ kind: "held-by-process", detail: "pid 42 (vite)", paths: ["/r/w"] }],
+  })
+  assert.deepEqual(wt.readRelease("", "\u001b[31m✗ --pane is required\u001b[0m\n", 1), { action: "failed", detail: "✗ --pane is required", worktree: null, blockers: [] })
+})
+
+test("finishCommand: the non-forced removal from the main checkout, each path one shell word", () => {
+  assert.equal(wt.finishCommand("/r", "/r/.xtrm/worktrees/a"), "git -C /r worktree remove /r/.xtrm/worktrees/a")
+  assert.equal(wt.finishCommand("/my repo", "/my repo/.xtrm/worktrees/it's"), "git -C '/my repo' worktree remove '/my repo/.xtrm/worktrees/it'\\''s'")
+  assert.ok(!wt.finishCommand("/r", "/r/w").includes("--force"))
+})
+
+test("closeState: the typed signal decides: a refusal with a changed pane pid is stopped-kept, with the same pid refused", () => {
+  // The real strings release prints (core cli/src/core/worktree-release-pane.ts at 75fd0a21; seen in the gate).
+  const afterRespawn = "re-check after respawn failed: held-by-process: pids 4040714 have a working directory inside; nothing removed"
+  assert.equal(wt.closeState({ action: "refused", detail: "held-by-process: pids 42 have a working directory inside" }, true), "stopped-kept", "the pid changed: the agent was stopped whatever the text says")
+  assert.equal(wt.closeState({ action: "refused", detail: afterRespawn }, false), "refused", "the same pid: nothing was respawned, whatever the text says")
+  assert.equal(wt.closeState({ action: "not-a-worktree", detail: "not a git worktree — nothing to release" }, false), "refused")
+  assert.equal(wt.closeState({ action: "released", detail: "removed" }, true), "released")
+})
+
+test("closeState fallback (pid unknown): a refusal after release's own respawn is read from release's text (CORE-2841)", () => {
+  const at = (action: string, detail: string) => wt.closeState({ action, detail }, null)
+  assert.equal(at("released", "removed /r/w; branch xt/a kept"), "released")
+  assert.equal(at("refused", "re-check after respawn failed: held-by-process: pids 42 have a working directory inside; nothing removed"), "stopped-kept")
+  assert.equal(at("refused", "git worktree remove refused: fatal: '/r/w' contains modified or untracked files, use --force to delete it"), "stopped-kept")
+  // Before the respawn: the agent runs as before.
+  assert.equal(at("refused", "held-by-process: pids 42 have a working directory inside"), "refused")
+  assert.equal(at("refused", "respawn-pane failed: no such pane; nothing removed"), "refused")
+  assert.equal(at("refused", "identity-mismatch: option=/a agent=/b"), "refused")
+  assert.equal(at("refused", "dirty: 2 changed path(s) hold work; re-check after respawn failed"), "refused", "matched at the start only")
+  assert.equal(at("failed", "xt exited 1 and printed nothing"), "failed")
+  // The real refusal from the close gate, byte for byte.
+  assert.equal(at("refused", "re-check after respawn failed: held-by-process: pids 4040714 have a working directory inside; nothing removed"), "stopped-kept")
+  assert.equal(at("refused", "git worktree remove refused: fatal: '/tmp/pvclose.XuaU/repo/.xtrm/worktrees/repo-xt-pi-clc' contains modified or untracked files, use --force to delete it"), "stopped-kept")
+})
+
+test("panePid reads one pane's pid from list-panes; isLinkedWorktree compares git dir and common dir", () => {
+  assert.equal(wt.panePid("%1\t100\n%7\t4242\n", "%7"), 4242)
+  assert.equal(wt.panePid("%1\t100\n", "%7"), null)
+  assert.equal(wt.isLinkedWorktree("/r/.git/worktrees/a\n/r/.git\n"), true)
+  assert.equal(wt.isLinkedWorktree("/r/.git\n/r/.git\n"), false)
+  assert.equal(wt.isLinkedWorktree("/r/.git/\n/r/.git\n"), false, "a trailing slash is the same dir")
+  assert.equal(wt.isLinkedWorktree(""), false)
+})
+
+test("kill-pane only after a release that removed the tree, and only when the pane still exists", () => {
+  const released = { action: "released", detail: "removed /r/w", worktree: "/r/w", blockers: [] }
+  assert.equal(wt.shouldKillPane(released, false, true), true)
+  assert.equal(wt.shouldKillPane(released, true, true), false, "the tree is still there")
+  assert.equal(wt.shouldKillPane(released, false, false), false, "the pane is already gone")
+  for (const action of ["refused", "checked", "nudged", "confirmed", "failed"]) assert.equal(wt.shouldKillPane({ ...released, action }, false, true), false, action)
+})
+
+test("the dialog's rules: edits off while working; close off while dirty, ahead or working; the Not pushed line", () => {
+  assert.match(editsBlocked("working")!, /off while the agent works/)
+  assert.equal(editsBlocked("idle"), null)
+  assert.equal(closeBlocked({ files: [], ahead: 0, agentStatus: "idle" }), null)
+  assert.equal(closeBlocked({ files: [{ path: "a", glyph: "M", tracked: true }], ahead: 0, agentStatus: "idle" }), "commit and push first")
+  assert.equal(closeBlocked({ files: [], ahead: 2, agentStatus: "waiting" }), "commit and push first")
+  assert.equal(closeBlocked({ files: [], ahead: 0, agentStatus: "working" }), "the agent is working")
+  assert.equal(notPushedText({ ahead: 1, upstream: "origin/xt/a3" }), "1 commit ahead of origin/xt/a3")
+  assert.equal(notPushedText({ ahead: 0, upstream: null }), "No upstream; nothing to push")
+  assert.equal(notPushedText({ ahead: 3, upstream: null }), "3 commits not on origin · no upstream")
+  assert.equal(defaultCommitMessage({ issue: "XTRM-1078", name: "sessiondesign" }), "XTRM-1078: sessiondesign")
+  assert.equal(defaultCommitMessage({ issue: null, name: "sessiondesign" }), "sessiondesign")
+})
+
+test("the audit form of a commit stores the message as its length and hash", () => {
+  const argv = wt.auditGitArgv("/w", [["add", "-A"], ["commit", "-m", "secret text"], ["push", "-u", "origin", "xt/a"]], () => "h")
+  assert.equal(argv.join(" ").includes("secret"), false)
+  assert.deepEqual(argv, ["git", "--literal-pathspecs", "-C", "/w", "add", "-A", ";", "git", "--literal-pathspecs", "-C", "/w", "commit", "-m", "<message len=11 sha256=h>", ";", "git", "--literal-pathspecs", "-C", "/w", "push", "-u", "origin", "xt/a"])
+})
+
+// --- The routes ------------------------------------------------------------------------------------
+
+const SAME_ORIGIN = { origin: "http://127.0.0.1:5199", "sec-fetch-site": "same-origin" }
+
+async function call(url: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
+  const req = Readable.from([Buffer.from(JSON.stringify(init.body ?? {}))]) as unknown as IncomingMessage
+  req.method = init.method ?? "POST"
+  req.url = url
+  req.headers = { host: "127.0.0.1:5199", "content-type": "application/json", ...(init.method === "GET" ? {} : SAME_ORIGIN), ...init.headers }
+  let status = 0
+  let text = ""
+  const res = {
+    statusCode: 0,
+    setHeader() {},
+    end(chunk: Buffer | string) {
+      status = (res as unknown as { statusCode: number }).statusCode
+      text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk)
+      return res
+    },
+  } as unknown as ServerResponse
+  await handleApi(req, res)
+  return { status, body: JSON.parse(text) as Record<string, any> }
+}
+
+/** A worktree path that does not exist: after a release that removed it, existsSync is false. */
+const GONE = join(scratch, "repo", ".xtrm", "worktrees", "a3")
+const agentOf = (status: string, worktree: string | null = GONE) => ({ paneId: "%7", name: "a3", status, worktree })
+const discoveryWith = (agent: object) => ({ sessions: [{ name: "xx", agents: [agent] }] }) as never
+
+type Call = { kind: string; args: string[]; cwd?: string; env?: Record<string, string> }
+const guardReads: string[][] = []
+/** `panes` are the successive list-panes answers (`%id\tpid` lines); the last one repeats. */
+function record(gitAnswers: (args: readonly string[]) => { stdout: string; stderr?: string; exit?: number }, release?: { stdout: string; exit: number }, panes: string[] = ["%7\t100\n"]) {
+  let listed = 0
+  guardReads.length = 0
+  const calls: Call[] = []
+  overrideWorktreeGit(async (worktree, args) => {
+    // The main-checkout guard's read (rev-parse) is kept apart: every other call is an action's own.
+    if (args[0] === "rev-parse") guardReads.push([worktree, ...args])
+    else calls.push({ kind: "git", args: [worktree, ...args] })
+    const a = gitAnswers(args)
+    return { stdout: a.stdout, stderr: a.stderr ?? "", exit: a.exit ?? 0 }
+  })
+  overrideMoveTmux(async (args) => {
+    calls.push({ kind: "tmux", args })
+    if (args[0] === "list-panes") return panes[Math.min(listed++, panes.length - 1)]!
+    if (args[0] === "show-options") return "XTRM-1078\n"
+    return ""
+  })
+  overrideReleaseRunner(async (argv, cwd, env) => {
+    calls.push({ kind: "xt", args: argv, cwd, env })
+    return { stdout: release?.stdout ?? "", stderr: "", exit: release?.exit ?? 0 }
+  })
+  overridePickerRun(async () => `${join(scratch, "repo")}/.git\n`)
+  return calls
+}
+function restore() {
+  overrideWorktreeGit(null)
+  overrideMoveTmux(null)
+  overrideReleaseRunner(null)
+  overridePickerRun(null)
+  overrideWriteDiscovery(null)
+}
+/** A linked worktree's rev-parse answer: its git dir under the common dir's worktrees/. */
+const LINKED = `${scratch}/repo/.git/worktrees/a3\n${scratch}/repo/.git\n`
+const gitClean = (args: readonly string[]) => ({ stdout: args[0] === "status" ? CLEAN : args[0] === "rev-parse" ? LINKED : "" })
+const gitDirty = (args: readonly string[]) => ({ stdout: args[0] === "status" ? DIRTY : args[0] === "rev-parse" ? LINKED : "" })
+const lastAudit = () => readFileSync(process.env.PI_VIEWER_AUDIT_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)
+
+test("GET /api/worktree-status: git read only, with the files, the Not pushed count, the agent state and the issue", async () => {
+  seedDiscovery(discoveryWith(agentOf("idle")))
+  const calls = record(gitDirty)
+  const answer = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.branch, "xt/a3")
+  assert.equal(answer.body.ahead, 1)
+  assert.equal(answer.body.files.length, 5)
+  assert.equal(answer.body.agentStatus, "idle")
+  assert.equal(answer.body.issue, "XTRM-1078")
+  assert.deepEqual(calls.filter((c) => c.kind === "git").map((c) => c.args[1]), ["status"])
+  assert.equal(calls.some((c) => c.kind === "xt"), false, "never release --dry-run to read state")
+  assert.equal((await call("/api/worktree-status?paneId=7", { method: "GET" })).status, 400)
+  assert.equal((await call("/api/worktree-status?paneId=%259", { method: "GET" })).status, 404)
+  seedDiscovery(discoveryWith(agentOf("idle", null)))
+  assert.equal((await call("/api/worktree-status?paneId=%257", { method: "GET" })).status, 409)
+  restore()
+})
+
+test("a pane whose worktree is a main checkout is refused for the read and every action: nothing runs", async () => {
+  const main = join(scratch, "repo")
+  seedDiscovery(discoveryWith(agentOf("idle", main)))
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle", main)))
+  // A main checkout: git dir and common dir are one directory.
+  const calls = record((args) => (args[0] === "rev-parse" ? { stdout: `${main}/.git\n${main}/.git\n` } : gitDirty(args)))
+  const read = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+  assert.equal(read.status, 409)
+  assert.match(read.body.error, /works in the main checkout/)
+  for (const body of [{ action: "close" }, { action: "commit-push", message: "m" }, { action: "discard", files: ["new.ts"] }]) {
+    const answer = await call("/api/worktree-action", { body: { paneId: "%7", ...body } })
+    assert.equal(answer.status, 409, JSON.stringify(body))
+  }
+  assert.deepEqual(calls, [], "only the git-dir read ran: no status, tmux or xt")
+  assert.ok(guardReads.length > 0 && guardReads.every((r) => r[1] === "rev-parse"))
+  restore()
+})
+
+test("the main-checkout guard holds for a symlinked spelling of the path (real git, #534 review)", async () => {
+  // A real repository with a linked worktree, each also reached through a symlink.
+  const base = mkdtempSync(join(scratch, "real-"))
+  const main = join(base, "main")
+  execFileSync("git", ["init", "-q", "-b", "main", main])
+  execFileSync("git", ["-C", main, "-c", "user.name=t", "-c", "user.email=t@l", "commit", "-q", "--allow-empty", "-m", "init"])
+  execFileSync("git", ["-C", main, "worktree", "add", "-q", "-b", "xt/l", join(main, ".xtrm", "worktrees", "l")])
+  symlinkSync(main, join(base, "main-link"))
+  symlinkSync(join(main, ".xtrm", "worktrees", "l"), join(base, "linked-link"))
+  overrideMoveTmux(async () => "")
+  for (const [path, expected] of [
+    [join(base, "main-link"), 409],
+    [join(base, "main-link") + "/", 409],
+    [join(base, "linked-link"), 200],
+  ] as const) {
+    seedDiscovery(discoveryWith(agentOf("idle", path)))
+    const answer = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+    assert.equal(answer.status, expected, `${path}: ${JSON.stringify(answer.body)}`)
+  }
+  restore()
+})
+
+test("the action route: a cross-site request is refused before git, tmux or xt", async () => {
+  const calls = record(gitDirty)
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" }, headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } })
+  assert.equal(answer.status, 403)
+  assert.deepEqual(calls, [])
+  restore()
+})
+
+test("the action route: a pane that is not a listed agent is a 404; a working agent is a 409 for every action", async () => {
+  overrideWriteDiscovery(async () => discoveryWith({ ...agentOf("working"), paneId: "%8" }))
+  const calls = record(gitDirty)
+  assert.equal((await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })).status, 404)
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("working")))
+  for (const body of [{ action: "close" }, { action: "commit-push", message: "m" }, { action: "discard", files: ["new.ts"] }]) {
+    const answer = await call("/api/worktree-action", { body: { paneId: "%7", ...body } })
+    assert.equal(answer.status, 409, JSON.stringify(body))
+    assert.match(answer.body.error, /working/)
+  }
+  // Only the main-checkout guard's read-only rev-parse runs (kept apart by record()); no status, write, tmux or xt.
+  assert.deepEqual(calls, [], "no git write, tmux or xt call")
+  assert.ok(guardReads.every((r) => r[1] === "rev-parse"), JSON.stringify(guardReads))
+  restore()
+})
+
+test("commit and push: a fresh status, then add, commit and push as separate argv calls in the worktree, and an audit line", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const calls = record(gitDirty)
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "commit-push", message: "XTRM-1078: a3" } })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.status, "ok")
+  const git = calls.filter((c) => c.kind === "git").map((c) => c.args)
+  assert.deepEqual(git.slice(0, 4), [
+    [GONE, ...wt.STATUS_ARGV],
+    [GONE, "add", "-A"],
+    [GONE, "commit", "-m", "XTRM-1078: a3"],
+    [GONE, "push", "-u", "origin", "xt/a3"],
+  ])
+  assert.equal(git[4]![1], "status", "a fresh status follows")
+  const line = lastAudit()
+  assert.equal(line.route, "/api/worktree-action")
+  assert.equal(JSON.stringify(line).includes("XTRM-1078: a3"), false, "the message text is not stored")
+  restore()
+})
+
+test("commit and push stops at the first failing call and reports git's reason", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const calls = record((args) => (args[0] === "commit" ? { stdout: "", stderr: "husky - pre-commit hook exited with code 1", exit: 1 } : gitDirty(args)))
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "commit-push", message: "m" } })
+  assert.equal(answer.body.status, "failed")
+  assert.match(answer.body.summary, /git commit failed: husky - pre-commit hook exited with code 1/)
+  assert.equal(calls.some((c) => c.args[1] === "push"), false, "no push after a failed commit")
+  restore()
+})
+
+test("discard: only files in the fresh status; the argv names exactly those files", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const calls = record(gitDirty)
+  const refused = await call("/api/worktree-action", { body: { paneId: "%7", action: "discard", files: ["new.ts", "not-a-change.ts"] } })
+  assert.equal(refused.status, 409)
+  assert.equal(calls.filter((c) => c.kind === "git").length, 1, "only the status read ran")
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "discard", files: ["new.ts", "scratch.png"] } })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  const writes = calls.filter((c) => c.kind === "git" && (c.args[1] === "restore" || c.args[1] === "clean")).map((c) => c.args.slice(1))
+  assert.deepEqual(writes, [
+    ["restore", "--staged", "--worktree", "--", "new.ts"],
+    ["clean", "-f", "--", "scratch.png"],
+  ])
+  restore()
+})
+
+test("close is refused while the tree is dirty or ahead: release never runs", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const calls = record(gitDirty)
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(answer.status, 409)
+  assert.equal(answer.body.error, "Close thread · commit and push first")
+  assert.equal(calls.some((c) => c.kind === "xt"), false)
+  restore()
+})
+
+test("close runs in order: re-read git, release from the main checkout with the allowlisted env, then kill-pane", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const released = JSON.stringify({ action: "released", detail: `removed ${GONE}; branch xt/a3 kept`, worktree: GONE, branch: "xt/a3", blockers: [] }, null, 2)
+  const calls = record(gitClean, { stdout: released, exit: 0 })
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.status, "ok")
+  assert.equal(answer.body.killed, true)
+  const order = calls.map((c) => (c.kind === "git" ? `git ${c.args[1]}` : `${c.kind} ${c.args[0] === "xt" ? c.args.slice(1, 3).join(" ") : c.args[0]}`))
+  const at = (name: string) => order.indexOf(name)
+  assert.ok(at("git status") >= 0 && at("git status") < at("xt worktree release"), order.join(", "))
+  // The pane pid is read before and after release (the stopped signal); kill-pane comes last.
+  assert.ok(at("tmux list-panes") < at("xt worktree release"), order.join(", "))
+  assert.ok(at("xt worktree release") < order.lastIndexOf("tmux list-panes") && order.lastIndexOf("tmux list-panes") < at("tmux kill-pane"), order.join(", "))
+  const xt = calls.find((c) => c.kind === "xt")!
+  assert.deepEqual(xt.args.slice(0, 6), ["xt", "worktree", "release", "--pane", "%7", "--confirmed-by"])
+  assert.match(xt.args[6]!, /^pi-viewer:[A-Za-z0-9_.-]+$/)
+  assert.equal(xt.cwd, join(scratch, "repo"), "release runs from the main checkout, never inside the tree it removes")
+  assert.equal("TMUX" in xt.env!, false)
+  assert.equal(xt.env!.XTRM_SESSION_SOCKET, process.env.PI_VIEWER_TMUX_SOCKET)
+  assert.deepEqual(calls.find((c) => c.args[0] === "kill-pane")!.args, ["kill-pane", "-t", "%7"])
+  const line = lastAudit()
+  assert.equal(line.outcome.reason_code, "released")
+  assert.ok(line.argv.includes("kill-pane"))
+  restore()
+})
+
+test("close: a refusal after the respawn answers stopped, keeps the pane, and writes an audit line (CORE-2841)", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  // Text the regex fallback cannot match: only the pid change (100 → 200, release respawned it) makes this stopped.
+  const out = JSON.stringify({ action: "refused", detail: "held-by-process: pids 4242 have a working directory inside", worktree: GONE, branch: "xt/a3", blockers: [] }, null, 2)
+  const calls = record(gitClean, { stdout: out, exit: 1 }, ["%7\t100\n", "%7\t200\n"])
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.status, "stopped")
+  assert.equal(answer.body.killed, false)
+  assert.match(answer.body.summary, /^stopped-kept: held-by-process: pids 4242/)
+  assert.equal(answer.body.finish, `git -C ${join(scratch, "repo")} worktree remove ${GONE}`, "the exact non-forced command, from the main checkout")
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false, "the pane is never killed when the tree is kept")
+  const line = lastAudit()
+  assert.equal(line.outcome.status, "stopped")
+  assert.equal(line.argv.includes("kill-pane"), false)
+  restore()
+})
+
+test("close: no kill-pane when release refused (its blockers verbatim), kept the tree, or the pane is already gone", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const refusedOut = JSON.stringify({ action: "refused", detail: "held-by-process: pid 42", worktree: GONE, branch: "xt/a3", blockers: [{ kind: "held-by-process", detail: "pid 42 node vite", paths: [GONE] }] }, null, 2)
+  let calls = record(gitClean, { stdout: refusedOut, exit: 1 })
+  let answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(answer.body.status, "refused")
+  assert.deepEqual(answer.body.blockers, [{ kind: "held-by-process", detail: "pid 42 node vite", paths: [GONE] }])
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  restore()
+
+  // Released, but the path is still on disk: release did not remove it.
+  const kept = mkdtempSync(join(scratch, "kept-"))
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle", kept)))
+  calls = record(gitClean, { stdout: JSON.stringify({ action: "released", detail: "not registered — already released", blockers: [] }), exit: 0 })
+  answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(answer.body.killed, false)
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  restore()
+
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  calls = record(gitClean, { stdout: JSON.stringify({ action: "released", detail: "removed", blockers: [] }), exit: 0 }, ["%7\t100\n%1\t5\n", "%1\t5\n%2\t6\n"])
+  answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(answer.body.status, "ok")
+  assert.equal(answer.body.killed, false)
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  restore()
+})

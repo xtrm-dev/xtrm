@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
-import { statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
+import { userInfo } from "node:os"
 import { createHash } from "node:crypto"
 import { gzip } from "node:zlib"
 import { promisify } from "node:util"
@@ -21,10 +22,32 @@ import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
-import { auditArgv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
+import { auditArgv, launchEnv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
 import { auditMoveArgv, landed, movePlan, PANE_FORMAT, parsePanes, runMove, type MoveRequest, type TmuxRun } from "./move.ts"
 import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, topology } from "./pickers.ts"
 import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
+import {
+  auditGitArgv,
+  closeState,
+  commitPushSteps,
+  finishCommand,
+  GIT_DIRS_ARGV,
+  isLinkedWorktree,
+  PANE_PID_FORMAT,
+  panePid,
+  DEFAULT_REFS_ARGV,
+  discardSteps,
+  gitArgv,
+  noUpstreamArgv,
+  parseAction,
+  parseStatus,
+  readRelease,
+  releaseActor,
+  releaseArgv,
+  shouldKillPane,
+  STATUS_ARGV,
+} from "./worktree.ts"
+import { closeBlocked, type WorktreeActionAnswer, type WorktreeStatus } from "../src/shared/worktree.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
@@ -792,6 +815,114 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     return true
   }
 
+  // The close dialog's read (XTRM-1172, design note §5.4, §6): git state read by the viewer itself, never by
+  // `xt worktree release --dry-run`, which nudges the agent (CORE-2825). A read: no requireWrite, no audit line.
+  if (url.pathname === "/api/worktree-status" && method === "GET") {
+    const agent = await worktreeAgent(url.searchParams.get("paneId") ?? "", false)
+    await sendJson(req, res, 200, await readStatus(agent))
+    return true
+  }
+
+  // Commit and push, Discard and Close (XTRM-1172, design note §3.5, §5.4, §6). A write: same-origin JSON only,
+  // the pane re-checked against a fresh discovery, the git state re-read before every action, argv only, and
+  // one audit line per action that ran.
+  if (url.pathname === "/api/worktree-action" && method === "POST") {
+    requireWrite(req)
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      throw new ApiError(400, "invalid JSON body")
+    }
+    const request = parseAction(body)
+    if (typeof request === "string") throw new ApiError(400, request)
+    const agent = await worktreeAgent(request.paneId, true)
+    // Committing or discarding under a working agent races its edits (§3.6); a close would remove its tree.
+    if (agent.status === "working") throw new ApiError(409, "the agent is working; stop it with Esc in the composer first")
+    const worktree = agent.worktree!
+    const started = Date.now()
+    const fresh = await readStatus(agent)
+
+    if (request.action === "close") {
+      const blocked = closeBlocked(fresh)
+      if (blocked) throw new ApiError(409, `Close thread · ${blocked}`)
+      // Release runs from the main checkout (lead, XTRM-1173): a cwd inside the tree it removes is a holder.
+      const root = await mainRootOf(worktree)
+      if (!root) throw new ApiError(409, `cannot resolve the main checkout of ${worktree}`)
+      const argv = releaseArgv(request.paneId, releaseActor(operatorName()))
+      // The pane's pid before and after: release's respawn-pane -k changes it (the typed stopped signal).
+      const pidBefore = await moveTmux(["list-panes", "-a", "-F", PANE_PID_FORMAT]).then((out) => panePid(out, request.paneId)).catch(() => null)
+      const ran = await runRelease(argv, root, launchEnv(process.env, TMUX_SOCKET))
+      const outcome = readRelease(ran.stdout, ran.stderr, ran.exit)
+      const pidAfter = await moveTmux(["list-panes", "-a", "-F", PANE_PID_FORMAT]).then((out) => panePid(out, request.paneId)).catch(() => undefined)
+      const paneExists = typeof pidAfter === "number"
+      let killed = false
+      let killError = ""
+      if (shouldKillPane(outcome, existsSync(worktree), paneExists)) {
+        try {
+          await moveTmux(["kill-pane", "-t", request.paneId])
+          killed = true
+        } catch (error) {
+          killError = `; kill-pane failed: ${firstLine(error)}`
+        }
+      }
+      // A refusal after release's own respawn stops the agent and keeps the tree (CORE-2841): its own state, and
+      // the pane is never killed in it (shouldKillPane requires a removing release).
+      const state = closeState(outcome, pidBefore !== null && typeof pidAfter === "number" ? pidBefore !== pidAfter : null)
+      const status: WorktreeActionAnswer["status"] = state === "released" ? "ok" : state === "stopped-kept" ? "stopped" : state
+      const summary = `${state === "stopped-kept" ? "stopped-kept" : outcome.action}: ${outcome.detail}${killed ? "; pane closed" : ""}${killError}`.slice(0, 240)
+      await audit({
+        at: new Date(started).toISOString(),
+        route: "/api/worktree-action",
+        argv: [...argv, ...(killed || killError ? [";", "tmux", "-S", TMUX_SOCKET, "kill-pane", "-t", request.paneId] : [])],
+        cwd: root,
+        paneId: request.paneId,
+        outcome: { status, reason_code: outcome.action, summary, exit: ran.exit },
+        ms: Date.now() - started,
+      })
+      await refreshDiscovery().catch(() => undefined)
+      const answer: WorktreeActionAnswer = {
+        status,
+        action: "close",
+        summary,
+        blockers: outcome.blockers,
+        release: outcome.action,
+        killed,
+        ...(state === "stopped-kept" ? { finish: finishCommand(root, worktree) } : {}),
+      }
+      await sendJson(req, res, 200, answer)
+      return true
+    }
+
+    const plan = request.action === "commit-push" ? commitPushSteps(fresh, request.message) : discardSteps(fresh, request.files)
+    if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    const ran: string[][] = []
+    let failure = ""
+    for (const step of plan.steps) {
+      ran.push(step)
+      const result = await worktreeGit(worktree, step, 120_000)
+      if (result.exit !== 0) {
+        failure = `git ${step[0]} failed: ${lastLines(`${result.stderr}\n${result.stdout}`)}`
+        break
+      }
+    }
+    const done = request.action === "commit-push" ? (fresh.files.length ? "committed and pushed" : "pushed") : `discarded ${request.files.length} file${request.files.length === 1 ? "" : "s"}`
+    const summary = (failure || done).slice(0, 600)
+    await audit({
+      at: new Date(started).toISOString(),
+      route: "/api/worktree-action",
+      argv: auditGitArgv(worktree, ran, (text) => createHash("sha256").update(text).digest("hex").slice(0, 16)),
+      cwd: worktree,
+      paneId: request.paneId,
+      outcome: { status: failure ? "failed" : "ok", reason_code: request.action, summary: summary.slice(0, 240) },
+      ms: Date.now() - started,
+    })
+    const after = await readStatus(agent).catch(() => null)
+    const answer: WorktreeActionAnswer = { status: failure ? "failed" : "ok", action: request.action, summary, status_after: after }
+    await sendJson(req, res, 200, answer)
+    return true
+  }
+
   throw new ApiError(404, "unknown api route")
 }
 
@@ -855,6 +986,110 @@ let runLaunch: LaunchRunner = defaultLaunch
 /** Tests record the argv and env instead of starting xt; `null` restores the real runner. */
 export function overrideLaunchRunner(next: LaunchRunner | null): void {
   runLaunch = next ?? defaultLaunch
+}
+
+// --- The close dialog's git and release runners (XTRM-1172) ---------------------------------------------
+
+/** One agent of a fresh (writes) or current (reads) discovery that has a worktree. */
+async function worktreeAgent(paneId: string, fresh: boolean): Promise<ViewerAgent> {
+  if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
+  const found = (fresh ? await writeDiscovery() : await currentDiscovery()).sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
+  if (!found) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
+  if (!found.worktree || !found.worktree.startsWith("/")) throw new ApiError(409, "the pane has no worktree (@agent_worktree is unset)")
+  // Only a linked worktree is closed, committed or discarded from here, never a main checkout. After release
+  // respawns a pane, the new agent starts in the main checkout and stamps it as its worktree (seen in the
+  // close gate); without this check the dialog would read, commit or discard there.
+  // Git decides, not the path's spelling: a main checkout's git dir is its common dir (#534 review).
+  const dirs = await worktreeGit(found.worktree, GIT_DIRS_ARGV, 10_000)
+  if (dirs.exit !== 0) throw new ApiError(409, `${found.worktree} is not a git worktree any more`)
+  if (!isLinkedWorktree(dirs.stdout)) throw new ApiError(409, `the pane works in the main checkout ${found.worktree}; there is no worktree to close`)
+  return found
+}
+
+/** The git state with the "not pushed" count; a git failure is a 502 with git's own line. */
+async function readStatus(agent: ViewerAgent): Promise<WorktreeStatus> {
+  const worktree = agent.worktree!
+  const read = async (args: readonly string[]) => {
+    const result = await worktreeGit(worktree, args, 10_000)
+    if (result.exit !== 0) throw new ApiError(502, `git ${args[0]} failed: ${lastLines(result.stderr)}`)
+    return result.stdout
+  }
+  const status = parseStatus(await read(STATUS_ARGV))
+  let ahead = status.upstream ? status.aheadOfUpstream : null
+  if (ahead === null) {
+    const defaults = (await read(DEFAULT_REFS_ARGV)).split("\n").map((line) => line.trim()).filter(Boolean)
+    ahead = Number((await read(noUpstreamArgv(defaults))).trim()) || 0
+  }
+  const issue = await moveTmux(["show-options", "-p", "-v", "-t", agent.paneId, "@agent_issue"])
+    .then((out) => out.trim())
+    .catch(() => "")
+  return {
+    paneId: agent.paneId,
+    name: agent.name,
+    worktree,
+    branch: status.branch,
+    upstream: status.upstream,
+    ahead,
+    files: status.files,
+    agentStatus: agent.status,
+    issue: /^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(issue) ? issue : null,
+  }
+}
+
+type GitRunner = (worktree: string, args: readonly string[], timeout: number) => Promise<{ stdout: string; stderr: string; exit: number }>
+
+/**
+ * The env of a git call: the launch allowlist, the ssh agent for a push, and no terminal prompt, so a push
+ * that needs credentials fails instead of hanging. Hooks run with this env.
+ */
+function gitEnv(): Record<string, string> {
+  const env = launchEnv(process.env, TMUX_SOCKET)
+  delete env.XTRM_SESSION_SOCKET
+  if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK
+  env.GIT_TERMINAL_PROMPT = "0"
+  return env
+}
+
+const defaultGit: GitRunner = (worktree, args, timeout) =>
+  new Promise((resolve) => {
+    execFile("git", gitArgv(worktree, args), { env: gitEnv(), timeout, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+      const code = error && typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : error ? -1 : 0
+      resolve({ stdout: String(stdout ?? ""), stderr: String(stderr || (error instanceof Error ? error.message : "")), exit: code })
+    })
+  })
+let worktreeGit: GitRunner = defaultGit
+
+/** Tests record the git argv instead of running git; null restores git. */
+export function overrideWorktreeGit(next: GitRunner | null): void {
+  worktreeGit = next ?? defaultGit
+}
+
+type ReleaseRunner = (argv: string[], cwd: string, env: Record<string, string>) => Promise<{ stdout: string; stderr: string; exit: number | null }>
+/** Release is xt, through the same constant-launcher runner as a launch. */
+let runRelease: ReleaseRunner = (argv, cwd, env) => runLaunch(argv, cwd, env)
+
+/** Tests record the release argv instead of starting xt; null restores the real runner. */
+export function overrideReleaseRunner(next: ReleaseRunner | null): void {
+  runRelease = next ?? ((argv, cwd, env) => runLaunch(argv, cwd, env))
+}
+
+/** The operator release records as the confirming actor (`pi-viewer:<operator>`). */
+function operatorName(): string {
+  try {
+    return userInfo().username
+  } catch {
+    return process.env.USER ?? ""
+  }
+}
+
+function firstLine(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 200)
+}
+
+/** The last lines of a tool's output, for a reason the dialog shows. */
+function lastLines(text: string): string {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean)
+  return lines.slice(-3).join(" · ").slice(0, 500) || "no output"
 }
 
 export async function handleApi(req: IncomingMessage, res: ServerResponse): Promise<boolean> {

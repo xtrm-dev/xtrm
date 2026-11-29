@@ -22,7 +22,7 @@ function Item({ item, onAction }: { item: MenuItem; onAction: (action: MenuActio
     <ContextMenu.Item
       disabled={item.disabled}
       onClick={() => onAction(item.action)}
-      className={ITEM}
+      className={cn(ITEM, item.danger && "text-danger data-[highlighted]:bg-danger/10 data-[highlighted]:text-danger")}
       data-menu-item={item.id}
     >
       {item.icon ? <Icon name={item.icon} size="xs" className="shrink-0 opacity-80" /> : null}

@@ -161,3 +161,15 @@ export function moveThread(body: import("@/shared/move").MoveRequest): Promise<i
 export function launchThread(body: import("@/shared/launch").LaunchRequest): Promise<LaunchAnswer> {
   return request<LaunchAnswer>("/api/launch", { method: "POST", body: JSON.stringify(body) })
 }
+
+// --- Close a thread (XTRM-1172; design note XTRM-1078 §5.4, §6) -----------------------------------------
+
+/** The pane's worktree as git reads it now, plus the agent's state. */
+export function fetchWorktreeStatus(paneId: string): Promise<import("@/shared/worktree").WorktreeStatus> {
+  return request(`/api/worktree-status?paneId=${encodeURIComponent(paneId)}`)
+}
+
+/** Commit and push, Discard or Close. A refusal from release is an answer (status "refused"), not an error. */
+export function worktreeAction(body: import("@/shared/worktree").WorktreeActionRequest): Promise<import("@/shared/worktree").WorktreeActionAnswer> {
+  return request("/api/worktree-action", { method: "POST", body: JSON.stringify(body) })
+}

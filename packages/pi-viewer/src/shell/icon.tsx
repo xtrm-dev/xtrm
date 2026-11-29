@@ -1,4 +1,4 @@
-import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Monitor, Moon, MousePointer2, MoveHorizontal, PanelLeft, Plus, Reply, Server, Sun, type LucideIcon } from "lucide-react"
+import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Monitor, Moon, MousePointer2, MoveHorizontal, PanelLeft, Plus, Reply, Server, Sun, Trash2, TriangleAlert, type LucideIcon } from "lucide-react"
 
 /**
  * The console's icon component, copied from packages/xtrm-app/src/ui/icon.tsx (XTRM-1044).
@@ -37,6 +37,9 @@ const registry = {
   session: Monitor,
   foldAll: ChevronsDownUp,
   unfoldAll: ChevronsUpDown,
+  /** Close thread… and its dialog (XTRM-1172): the mockup's trash and alert glyphs (design note XTRM-1078 §5.4). */
+  trash: Trash2,
+  alert: TriangleAlert,
 } as const satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof registry

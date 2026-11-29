@@ -76,6 +76,8 @@
   /* One datum, one green: diff counts follow success (lead ruling on the UI-1 review). */
   --x-diff-add: #1b7f46;
   --x-diff-del: #c42b2b;
+  /* A caution line (XTRM-1172 close dialog, F10): the design note's mockup amber. */
+  --x-note: #b45309;
   /* NavRail geometry (§4.1). Geometry only: the rail's hairline is --x-border-muted and its active
      marker is --x-accent, so Restraint rule 4 (no new colour, no new tint) holds in both themes.
      The two lengths are rem on purpose: the row padding, the nav icon and the child row height are
@@ -157,6 +159,7 @@
   --x-success-ink: #5ccb8a;
   --x-diff-add: #5ccb8a;
   --x-diff-del: #f07171;
+  --x-note: #fbbf24;
   --x-role-manager-ink: #6b9bff;
   --x-role-lead-ink: #5ccb8a;
   --x-shadow-float: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.08);
@@ -305,6 +308,7 @@
   --color-success-ink: var(--x-success-ink);
   --color-diff-add: var(--x-diff-add);
   --color-diff-del: var(--x-diff-del);
+  --color-note: var(--x-note);
 
   --radius-sm: 6px;
   --radius-md: 8px;

@@ -47,6 +47,7 @@ export function Sidebar({
   onCollapse,
   onNewThread,
   onMove,
+  onCloseThread,
   flashKey = null,
   draftRow = null,
   onNotice,
@@ -60,6 +61,8 @@ export function Sidebar({
   onNewThread?: (placement: LaunchPlacement) => void
   /** Runs a Move menu item (design note §5.5): the /api/move body and the destination in words. */
   onMove?: (request: MoveRequest, to: string) => void
+  /** Close thread… on an agent row (XTRM-1172): opens the close dialog for that pane. */
+  onCloseThread?: (paneId: string) => void
   /** The row that just arrived by a move, which fades in once. */
   flashKey?: string | null
   /** The open draft's placement and state: the tree shows its dashed draft row there (design note §5.3). */
@@ -115,10 +118,11 @@ export function Sidebar({
       if (action.kind === "copy") void copyText(action.text, onNotice)
       else if (action.kind === "create") onNewThread?.(action.placement)
       else if (action.kind === "move") onMove?.(action.request, action.to)
+      else if (action.kind === "close") onCloseThread?.(action.paneId)
       else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
       else if (action.kind === "expand-all") setClosed(new Set())
     },
-    [tree, onNewThread, onMove, onNotice],
+    [tree, onNewThread, onMove, onCloseThread, onNotice],
   )
 
   return (
