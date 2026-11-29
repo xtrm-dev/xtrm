@@ -170,9 +170,9 @@ export default function App() {
 
   // The URL follows the scope: ?s=<session>[&w=<window>[&p=<pane>]], plus view=graph while the graph is open.
   useEffect(() => {
-    // urlWrite alone decides (src/lib/graph-url.ts): with no scope yet, the current search is kept and only the
-    // graph flag follows, so a close clears it.
-    const next = urlWrite(scope ? serialiseScope(scope) : null, graphOpen, window.location.search, window.location.pathname)
+    // urlWrite alone decides (src/lib/graph-url.ts), from the scope as it is: no branch on the scope here, so a
+    // close with no scope clears ?view=graph.
+    const next = urlWrite(scope, graphOpen, window.location.search, window.location.pathname)
     if (next !== null) window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", next)
     urlMode.current = "replace"
   }, [scope, graphOpen])

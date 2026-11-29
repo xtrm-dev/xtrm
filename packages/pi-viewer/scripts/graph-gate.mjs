@@ -178,6 +178,24 @@ const high = low === WORKER ? CHILD : WORKER
 check("D: the loop is cut at the lower pane id, with a cycle badge", (await state(high, low)) === null && (await state(low, high)) !== null && /cycle/.test(await p.locator(`[data-node="${low}"]`).innerText()))
 check("D: the lead no longer has the worker as a child", (await state(LEAD, WORKER)) === null)
 
+// E (PR #538 third review): a close with no scope. Stop the four agent panes on the PRIVATE server, so a fresh
+// page resolves no scope; open the graph, close it with Esc, reload, and the graph must stay closed.
+for (const pane of [LEAD, WORKER, CHILD, STRAY]) tmux("kill-pane", "-t", pane)
+check("E: discovery reports no agent", await until(async () => {
+  const now = await (await fetch(`${URL}api/sessions`)).json().catch(() => null)
+  return (now?.sessions ?? []).every((s) => !s.agents.length)
+}, 40_000))
+const e = await ctx.newPage()
+e.on("pageerror", (error) => errors.push(String(error)))
+await e.goto(`${URL}?view=graph`)
+check("E: with no scope, ?view=graph opens the graph", await until(() => e.getByTestId("agent-graph").isVisible(), 10_000))
+await e.keyboard.press("Escape")
+check("E: Esc with no scope closes the graph and drops view=graph", await until(async () => (await e.getByTestId("agent-graph").count()) === 0 && !e.url().includes("view=graph"), 3000), e.url())
+await e.reload()
+await sleep(1500)
+check("E: after a reload the graph stays closed", (await e.getByTestId("agent-graph").count()) === 0 && !e.url().includes("view=graph"), e.url())
+await e.close()
+
 check("no page errors", errors.length === 0, errors.join(" | "))
 await browser.close()
 console.log(failures ? `graph gate: ${failures} failed` : "graph gate: all checks passed")

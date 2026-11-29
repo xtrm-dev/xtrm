@@ -34,8 +34,9 @@ test("urlWrite: a close with no scope writes the bare path (the guard the review
 
 test("urlWrite: open, close with a scope, and no change", () => {
   assert.equal(urlWrite(null, true, "", "/"), "?view=graph")
-  assert.equal(urlWrite("?s=xx", false, "?s=xx&view=graph", "/"), "?s=xx")
-  assert.equal(urlWrite("?s=xx", true, "?s=xx&view=graph", "/"), null)
+  assert.equal(urlWrite({ kind: "session", session: "xx" }, false, "?s=xx&view=graph", "/"), "?s=xx")
+  assert.equal(urlWrite({ kind: "session", session: "xx" }, true, "?s=xx&view=graph", "/"), null)
+  assert.equal(urlWrite({ kind: "pane", session: "xx", window: 1, paneId: "%3" }, true, "?s=xx", "/"), "?s=xx&w=1&p=%253&view=graph")
   assert.equal(urlWrite(null, false, "?s=xx", "/"), null)
   assert.equal(urlWrite(null, false, "", "/"), null)
 })

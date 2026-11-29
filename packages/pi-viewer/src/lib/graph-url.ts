@@ -3,6 +3,8 @@
  * Pure, so every open and close path is unit-tested (PR #538 review: a close with no scope left the flag).
  */
 
+import { serialiseScope, type Scope } from "./scope.ts"
+
 /** `search` with `view=graph` set or removed; "" when nothing is left. */
 export function graphSearch(search: string, graph: boolean): string {
   const params = new URLSearchParams(search)
@@ -18,11 +20,11 @@ export function hasGraph(search: string): boolean {
 
 /**
  * The URL write App makes after a scope or graph change: the new address (search, or the bare path when the
- * search is empty), or null when the URL already matches. App calls this and nothing else decides, so a
- * close with no scope cannot be skipped by an early return (PR #538 re-review): `?view=graph` -> the path.
+ * search is empty), or null when the URL already matches. It takes the scope itself, so App passes its state
+ * as it is and has no branch on the scope (PR #538 reviews): a no-scope close turns `?view=graph` into the path.
  */
-export function urlWrite(scope: string | null, graph: boolean, current: string, path: string): string | null {
-  const search = nextSearch(scope, graph, current)
+export function urlWrite(scope: Scope | null, graph: boolean, current: string, path: string): string | null {
+  const search = nextSearch(scope && serialiseScope(scope), graph, current)
   if (search === current) return null
   return search || path
 }

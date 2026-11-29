@@ -210,9 +210,7 @@ export function treeSessions(graph: AgentGraph, root: string): Set<string> {
  */
 export function ghostNameText(node: Pick<GhostNode, "dispatchers">): string {
   if (!node.dispatchers.length) return "no dispatcher recorded"
-  return node.dispatchers
-    .map(({ name, holders }) => (holders > 1 ? `${name} held by ${holders} panes` : holders === 1 ? `${name} held by 1 pane` : `${name} held by no live pane`))
-    .join("; ")
+  return node.dispatchers.map(({ name, holders }) => (holders > 1 ? `${name} held by ${holders} panes` : `${name} held by no live pane`)).join("; ")
 }
 
 /** The parent edge of a node, when it has one. */
