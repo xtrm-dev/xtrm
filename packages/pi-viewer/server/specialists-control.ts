@@ -158,6 +158,12 @@ export function controlHostForPid(pid: number, dir: string = controlDir()): Cont
   return listControlHosts(dir).find((host) => host.pid === pid && host.live)
 }
 
+/** The only shape this side can act on: an object carrying a boolean `ok`. Anything else is unreadable. */
+function isControlResponse(value: unknown): value is ControlResponse {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  return typeof (value as { ok?: unknown }).ok === "boolean"
+}
+
 /**
  * One request, one response, then close. A local host answers in well under a millisecond;
  * the deadline exists so a wedged host costs the poll a fixed 300 ms at most, once.
@@ -181,8 +187,10 @@ export function callControl(
       socket.destroy()
       resolve(response)
     }
+    // One invariant, one expression: a written request may have applied, an unwritten one cannot.
+    const unknownWhenSent = () => (sent ? { outcome: "unknown" as const } : {})
     const timer = setTimeout(() => {
-      finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: `control call timed out after ${timeoutMs} ms` } })
+      finish({ ok: false, ...unknownWhenSent(), error: { code: "internal", message: `control call timed out after ${timeoutMs} ms` } })
     }, timeoutMs)
     timer.unref?.()
     socket.on("connect", () => {
@@ -195,19 +203,22 @@ export function callControl(
     socket.on("end", () => {
       const text = buffer.trim()
       if (!text) {
-        finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: "control host closed without a response" } })
+        finish({ ok: false, ...unknownWhenSent(), error: { code: "internal", message: "control host closed without a response" } })
         return
       }
+      // A reply the host tried to send and this side could not read says nothing about whether the
+      // mutation applied: the request was written, so it stays an unknown outcome, not a refusal.
+      let parsed: unknown
       try {
-        finish(JSON.parse(text) as ControlResponse)
+        parsed = JSON.parse(text)
       } catch {
-        // A reply the host tried to send and this side could not read says nothing about whether the
-        // mutation applied: the request was written, so it stays an unknown outcome, not a refusal.
-        finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: "control host returned malformed JSON" } })
+        parsed = null
       }
+      if (isControlResponse(parsed)) finish(parsed)
+      else finish({ ok: false, ...unknownWhenSent(), error: { code: "internal", message: "control host returned an unreadable response" } })
     })
     socket.on("error", (error: Error) => {
-      finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: error.message } })
+      finish({ ok: false, ...unknownWhenSent(), error: { code: "internal", message: error.message } })
     })
   })
 }

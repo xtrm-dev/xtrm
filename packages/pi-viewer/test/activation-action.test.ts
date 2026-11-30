@@ -231,6 +231,27 @@ test("a host that accepts and closes without a body reports the same unknown out
   }
 })
 
+test("an unreadable host reply takes the same unknown-outcome path as an empty body", async () => {
+  // The view branches on outcome === "unknown" (ActivationView.run), so a 202 without that token
+  // would send the bar down its failure path and skip the re-read.
+  for (const reply of ["null", "not json"]) {
+    const socket = join(home, "control", "unreadable.sock")
+    const garbled = createServer((connection) => {
+      connection.once("data", () => connection.end(reply))
+    })
+    await new Promise<void>((resolve) => garbled.listen(socket, resolve))
+    advertise(process.pid, socket)
+    try {
+      const answer = await call({ paneId: PANE, activationId: ACTIVATION, action: "stop", reason: "test" })
+      assert.equal(answer.status, 202, reply)
+      assert.equal(answer.body.ok, false, reply)
+      assert.equal(answer.body.outcome, "unknown", reply)
+    } finally {
+      garbled.close()
+    }
+  }
+})
+
 test("each host refusal maps to its HTTP status and keeps its token", async () => {
   const table = [
     { code: "not_found", status: 404 },

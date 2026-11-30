@@ -107,6 +107,26 @@ test("a request and its answer cross one socket, and a silent host times out", a
   }
 })
 
+test("a reply that is valid JSON but not a response is unreadable too", async () => {
+  for (const reply of ["null", "\"ok\"", "7", "[]", "{\"ok\":\"yes\"}"]) {
+    const home = dir()
+    const socketPath = join(home, "shape.sock")
+    const server = createServer((connection) => {
+      connection.once("data", () => connection.end(reply))
+    })
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+    try {
+      const answer = await callControl(socketPath, { op: "stop", activation_id: "act:1" }, 1_000)
+      assert.equal(answer.ok, false, reply)
+      assert.equal(answer.error?.code, "internal", reply)
+      assert.equal(answer.outcome, "unknown", reply)
+    } finally {
+      server.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+})
+
 test("a host that answers with unreadable bytes is still an unknown outcome", async () => {
   const home = dir()
   const socketPath = join(home, "garbled.sock")
