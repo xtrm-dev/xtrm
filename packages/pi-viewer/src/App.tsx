@@ -1,5 +1,6 @@
 import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
+import { ActivationView } from "@/components/ActivationView"
 import { ChannelView } from "@/components/ChannelView"
 import { Composer } from "@/components/Composer"
 import { PresenceLine } from "@/components/presence/PresenceLine"
@@ -17,6 +18,7 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
+import { specialistKey } from "@/lib/tree"
 import { fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
@@ -128,6 +130,8 @@ export default function App() {
   // The last move and its undo (design note §5.5): shown for 5 s; Undo or mod+z moves it back.
   // The pane whose Close thread… dialog is open (§5.4), or null.
   const [closing, setClosing] = useState<string | null>(null)
+  // The specialist activation the main pane shows read-only (XTRM-1062 §5.6), or null for the thread.
+  const [activationView, setActivationView] = useState<{ paneId: string; id: string } | null>(null)
   const [moveToast, setMoveToast] = useState<{ id: number; text: string; undo: MoveRequest } | null>(null)
   const [flashKey, setFlashKey] = useState<string | null>(null)
   // Runs a discovery poll now (after a move), instead of waiting for the next interval.
@@ -605,6 +609,8 @@ export default function App() {
   }, [moveToast])
 
   function select(next: Scope) {
+    // Choosing a thread or a pane leaves the read-only activation view.
+    setActivationView(null)
     if (sameScope(next, scope)) {
       // The same target: no history entry. A pane opened without its window learns it quietly.
       if (!identicalScope(next, scope)) {
@@ -666,6 +672,8 @@ export default function App() {
             if (shell.narrow) shell.setOpen(false)
           }}
           onCollapse={() => shell.setOpen(false)}
+          activationKey={activationView ? specialistKey(activationView.paneId, activationView.id) : null}
+          onSelectActivation={(paneId, id) => setActivationView({ paneId, id })}
           onNewThread={openDraft}
           onMove={(request, to) => void runMove(request, to)}
           onCloseThread={setClosing}
@@ -786,6 +794,8 @@ export default function App() {
             onStarting={setDraftStarting}
           />
         </Suspense>
+      ) : activationView ? (
+        <ActivationView paneId={activationView.paneId} activationId={activationView.id} onBack={() => setActivationView(null)} />
       ) : !sessionName ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="text-sm text-ink-muted">{discoveryError ?? "Looking for tmux sessions…"}</div>

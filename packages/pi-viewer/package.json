@@ -28,7 +28,8 @@
     "measure:load": "node scripts/load-check.mjs",
     "test:flicker": "node scripts/send-flicker-check.mjs",
     "test:queue": "node scripts/queue-check.mjs",
-    "test:stop": "node scripts/stop-check.mjs"
+    "test:stop": "node scripts/stop-check.mjs",
+    "test:specialists": "node scripts/specialists-check.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

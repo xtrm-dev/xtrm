@@ -7,8 +7,13 @@ import {
   type FlatRow,
   type PaneNode,
   type SessionNode,
+  type SpecialistNode,
   type WindowNode,
 } from "@/lib/tree"
+import { activationId, activationLabel, activationMetrics, activationStatus, activationVerb, nestedActivations } from "@/shared/specialists"
+
+/** No nest opened explicitly: every nest follows its default (§5.1). */
+const NO_KEYS: ReadonlySet<string> = new Set()
 import { hostGlyph, hostLabel, windowHost, type HostGlyphName, type WindowHost } from "@/lib/host-glyph"
 import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import type { LaunchPlacement } from "@/shared/launch"
@@ -130,7 +135,24 @@ function GroupRow({
   )
 }
 
-function PaneRowBody({ pane, selected, host }: { pane: PaneNode; selected: boolean; host: { glyph: HostGlyphName; label: string } | null }) {
+function PaneRowBody({
+  pane,
+  selected,
+  host,
+  expandable,
+  expanded,
+  count,
+  onToggle,
+}: {
+  pane: PaneNode
+  selected: boolean
+  host: { glyph: HostGlyphName; label: string } | null
+  expandable: boolean
+  expanded: boolean
+  /** The nest's live and blocked activations — what the circle reports. */
+  count: number
+  onToggle: () => void
+}) {
   const { agent } = pane
   return (
     <>
@@ -140,6 +162,22 @@ function PaneRowBody({ pane, selected, host }: { pane: PaneNode; selected: boole
         <span className="flex min-w-0 items-center gap-1">
           {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
           <span className={cn("min-w-0 truncate text-sm text-read", selected ? "font-medium" : undefined)}>{agent.name}</span>
+          {/* The specialists' disclosure (design note §5.1): the same chevron the group rows use, right after
+              the name, because an activation is the one thing that genuinely runs in this pane. The row still
+              selects its scope; the chevron alone folds the nest (the arrow keys do too). */}
+          {expandable ? (
+            <span
+              aria-hidden
+              data-testid="specialists-disclosure"
+              className={cn("flex shrink-0 cursor-pointer items-center justify-center text-ink-faint", DISCLOSURE)}
+              onClick={(event) => {
+                event.stopPropagation()
+                onToggle()
+              }}
+            >
+              <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
+            </span>
+          ) : null}
         </span>
         {/* Line 2, in the operator's order (XTRM-1048): the role, then the runtime, then the folder and
             the repo. Spacing only, no separators; the state rides on the dot alone and is not written
@@ -153,9 +191,44 @@ function PaneRowBody({ pane, selected, host }: { pane: PaneNode; selected: boole
               <span className="min-w-0 truncate">{agent.repo}</span>
             </span>
           ) : null}
+          {/* How many activations the nest holds (design note §5.1): a circle no larger than the folder
+              icon beside it, so the dot keeps the column it shares with every other row. Only live and
+              blocked activations are rows, so the circle never counts finished work. */}
+          {expandable ? (
+            <span
+              data-testid="specialists-count"
+              title={`${count} specialist${count === 1 ? "" : "s"}`}
+              className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
+            >
+              {/* Twelve pixels is the folder icon's own size, so a two-digit count is set down to fit
+                  rather than widen the circle past it. */}
+              <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
+            </span>
+          ) : null}
         </span>
       </span>
       <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
+    </>
+  )
+}
+
+/** A specialist activation: one line, at the dispatcher's text start, the dot in the pane's own dot column
+ *  (design note §5.3, R1–R3). The words live in the tooltip and the accessible label, never on the row. */
+function SpecialistRowBody({ node }: { node: SpecialistNode }) {
+  const { activation } = node
+  const state = activationStatus(activation)
+  return (
+    <>
+      <span className="min-w-0 truncate text-xs text-read" style={{ marginLeft: "var(--row-indent)" }}>
+        {activation.specialist}
+      </span>
+      {/* The work ref sits immediately after the name (operator ruling, 2026-11-29): it stays put while
+          the name truncates, so two activations of one specialist never read alike. */}
+      <span data-testid="specialist-work" className="shrink-0 text-2xs text-ink-muted">
+        {activation.work}
+      </span>
+      <span className="min-w-0 flex-1" />
+      <SidebarDot status={state.status} note={state.note} />
     </>
   )
 }
@@ -171,6 +244,9 @@ export function SessionTree({
   tmuxWindows = null,
   draftRow = null,
   localHostId = null,
+  open = NO_KEYS,
+  activationKey = null,
+  onSelectActivation,
 }: {
   tree: SessionNode[]
   scope: Scope | null
@@ -186,9 +262,15 @@ export function SessionTree({
   draftRow?: { placement: LaunchPlacement; state: DraftRowState } | null
   /** The viewer's own host id, once discovery reports hosts; null reads every reported host as remote. */
   localHostId?: string | null
+  /** The nests the operator opened explicitly; without an entry a nest is open while a child is live (§5.1). */
+  open?: ReadonlySet<string>
+  /** The activation the main pane shows, so its row reads as selected. */
+  activationKey?: string | null
+  /** Selects an activation: the main pane shows its transcript readonly (design note §5.6). */
+  onSelectActivation?: (paneId: string, activationId: string) => void
 }) {
   const localHost = localHostId ?? null
-  const rows = useMemo(() => flatten(tree, collapsed), [tree, collapsed])
+  const rows = useMemo(() => flatten(tree, collapsed, open), [tree, collapsed, open])
   // The window's host, and the host a pane row carries when the pane row is the one that speaks for its
   // window: a single-pane window has no row of its own, and a mixed window defers to its panes.
   const windowHosts = useMemo(() => {
@@ -279,7 +361,9 @@ export function SessionTree({
   const activate = useCallback(
     (row: FlatRow) => {
       const node = row.node
-      if (node.kind === "pane") {
+      if (node.kind === "specialist") {
+        onSelectActivation?.(node.pane.agent.paneId, node.activation.id)
+      } else if (node.kind === "pane") {
         onSelect({ kind: "pane", session: node.session, window: node.agent.windowIndex, windowId: node.agent.windowId, paneId: node.agent.paneId })
       } else if (node.kind === "window") {
         onSelect({ kind: "window", session: node.session, window: node.index, windowId: node.windowId })
@@ -287,7 +371,7 @@ export function SessionTree({
         onSelect({ kind: "session", session: node.name })
       }
     },
-    [onSelect],
+    [onSelect, onSelectActivation],
   )
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>, row: FlatRow) {
@@ -305,19 +389,70 @@ export function SessionTree({
   return (
     <div role="tree" aria-label="tmux sessions" className="flex flex-col">
       {rows.map((row) => {
+        const node = row.node
+        // A specialist activation row (design note §5.3): one line, selected as its own entity, no row menu.
+        if (node.kind === "specialist") {
+          const { activation } = node
+          const state = activationStatus(activation)
+          const current = row.key === activationKey
+          return (
+            <div
+              key={row.key}
+              ref={(element) => {
+                if (element) refs.current.set(row.key, element)
+                else refs.current.delete(row.key)
+              }}
+              role="treeitem"
+              aria-level={row.level}
+              aria-posinset={row.index + 1}
+              aria-setsize={row.siblings}
+              aria-selected={current}
+              aria-label={`${activationLabel(activation)}, ${sidebarDotLabel(state.status, state.note)}`}
+              title={`${activation.specialist} · ${activation.work} · ${activationVerb(activation)} ${activationMetrics(activation)} · ${activationId(activation)}`}
+              tabIndex={row.key === tabbable ? 0 : -1}
+              data-key={row.key}
+              data-activation={activation.id}
+              onClick={() => {
+                setFocusKey(row.key)
+                onSelectActivation?.(node.pane.agent.paneId, activation.id)
+              }}
+              onFocus={() => {
+                focusedRef.current = row.key
+                setFocusKey(row.key)
+              }}
+              onBlur={() => {
+                const key = row.key
+                window.setTimeout(() => {
+                  if (focusedRef.current === key && refs.current.get(key)?.isConnected) focusedRef.current = null
+                }, 0)
+              }}
+              onKeyDown={(event) => handleKeyDown(event, row)}
+              style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
+              className={cn(
+                "sp-row group/row",
+                ROW_BASE,
+                "h-6",
+                current && ROW_SELECTED,
+                row.index === row.siblings - 1 && "sp-last",
+                row.key === flashKey && "xtrm-row-flash",
+              )}
+            >
+              <SpecialistRowBody node={node} />
+            </div>
+          )
+        }
         const selected = row.key === selectedKey
         // The host glyph stands beside the name it belongs to, so its words join the row's accessible name
         // rather than a separate label: the glyph itself is decorative.
-        const windowRowHost = row.node.kind === "window" ? (windowHosts.get(row.key) ?? null) : null
-        const paneRowHost = row.node.kind === "pane" ? (paneHosts.get(row.key) ?? null) : null
-        const hostWords = row.node.kind === "session" ? "" : windowRowHost || paneRowHost ? `, ${(windowRowHost ?? paneRowHost)!.label}` : ""
+        const windowRowHost = node.kind === "window" ? (windowHosts.get(row.key) ?? null) : null
+        const paneRowHost = node.kind === "pane" ? (paneHosts.get(row.key) ?? null) : null
+        const hostWords = node.kind === "session" ? "" : windowRowHost || paneRowHost ? `, ${(windowRowHost ?? paneRowHost)!.label}` : ""
         const label =
-          row.node.kind === "pane"
-            ? `${row.node.agent.name}, ${row.node.agent.role ? `${row.node.agent.role}, ` : ""}${PROVIDER_LABEL[row.node.agent.provider]}, ${sidebarDotLabel(row.node.agent.status, row.node.agent.statusNote)}${hostWords}`
-            : row.node.kind === "session"
-              ? `${row.node.name}, ${row.node.count} agents`
-              : `${row.node.name}, ${row.node.panes.length} agents${hostWords}`
-        const node = row.node
+          node.kind === "pane"
+            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${hostWords}`
+            : node.kind === "session"
+              ? `${node.name}, ${node.count} agents`
+              : `${node.name}, ${node.panes.length} agents${hostWords}`
         const target: MenuTarget =
           node.kind === "pane"
             ? {
@@ -350,10 +485,10 @@ export function SessionTree({
             aria-expanded={row.expandable ? row.expanded : undefined}
             aria-selected={selected}
             aria-label={label}
-            title={row.node.kind === "pane" ? `${row.node.agent.provider} · ${row.node.agent.windowName || `window ${row.node.agent.windowIndex}`} · ${row.node.agent.cwd}${paneRowHost ? ` · ${paneRowHost.label}` : ""}` : undefined}
+            title={node.kind === "pane" ? `${node.agent.provider} · ${node.agent.windowName || `window ${node.agent.windowIndex}`} · ${node.agent.cwd}${paneRowHost ? ` · ${paneRowHost.label}` : ""}` : undefined}
             tabIndex={row.key === tabbable ? 0 : -1}
             data-key={row.key}
-            data-provider={row.node.kind === "pane" ? row.node.agent.provider : undefined}
+            data-provider={node.kind === "pane" ? node.agent.provider : undefined}
             onClick={() => {
               setFocusKey(row.key)
               activate(row)
@@ -376,12 +511,20 @@ export function SessionTree({
             }}
             style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
             data-flash={row.key === flashKey ? "" : undefined}
-            className={cn("group/row", ROW_BASE, row.node.kind === "pane" ? ROW_TWO_LINE : ROW_ONE_LINE, selected && ROW_SELECTED, row.key === flashKey && "xtrm-row-flash")}
+            className={cn("group/row", ROW_BASE, node.kind === "pane" ? ROW_TWO_LINE : ROW_ONE_LINE, selected && ROW_SELECTED, row.key === flashKey && "xtrm-row-flash")}
           >
-            {row.node.kind === "pane" ? (
-              <PaneRowBody pane={row.node} selected={selected} host={paneRowHost} />
+            {node.kind === "pane" ? (
+              <PaneRowBody
+                pane={node}
+                selected={selected}
+                host={paneRowHost}
+                expandable={row.expandable}
+                expanded={row.expanded}
+                count={nestedActivations(node.agent.specialists ?? []).length}
+                onToggle={() => onToggle(row.key, !row.expanded)}
+              />
             ) : (
-              <GroupRow row={row} node={row.node} host={windowRowHost} onToggle={onToggle} onMenuAction={onMenuAction} />
+              <GroupRow row={row} node={node} host={windowRowHost} onToggle={onToggle} onMenuAction={onMenuAction} />
             )}
           </div>
         )

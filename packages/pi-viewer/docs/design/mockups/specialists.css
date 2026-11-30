@@ -1,0 +1,202 @@
+/* Specialists in the sidebar mockups (XTRM-1062). Token values copied from
+   packages/pi-viewer/src/styles.css (:root and :root[data-theme="dark"], default palette) on
+   2026-11-29. Sidebar row anatomy copied from src/components/sidebar/geometry.ts
+   (ROW_BASE, ROW_ONE_LINE h-7 = 28px, ROW_TWO_LINE 48px, DISCLOSURE size-3.5 = 14px,
+   INDENT_REM 0.5rem = 8px) and SessionTree.tsx (aria treeitem rows, `--row-indent` margin,
+   label then chevron then right cluster). The child row is an agent row: the status dot comes
+   from src/lib/status-dot.ts (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN) and src/styles.css:636-670
+   (viewer-pulse 1.6s, viewer-fade 1.8s, both stopped by prefers-reduced-motion). The runtime's
+   own strings (~/dev/specialists src/tools/specialist/specialist-display.ts) never reach a row
+   after operator ruling R2; they stay in the header (T4). See docs/design/specialists.md §4. */
+:root {
+  --x-deep: #f4f4f5; --x-sidebar: #f4f4f5; --x-surface: #ffffff; --x-raised: #ffffff; --x-control: #efeff1;
+  --x-hover: rgb(15 15 20 / 0.045); --x-pressed: rgb(15 15 20 / 0.08); --x-selected: rgb(15 15 20 / 0.045);
+  --x-ink: #18181b; --x-ink-muted: #5f5f68; --x-ink-faint: #94949c;
+  --x-border-muted: rgb(15 15 20 / 0.07); --x-border-subtle: rgb(15 15 20 / 0.04); --x-border: rgb(15 15 20 / 0.11);
+  --x-github: #24292f; --x-github-ink: #ffffff;
+  --x-accent: #4f46e5; --x-accent-ink: #4338ca; --x-accent-soft: rgb(79 70 229 / 0.1);
+  --x-danger: #c42b2b; --x-success: #1b7f46;
+  --x-shadow-float: 0 10px 30px -12px rgb(15 15 20 / 0.22), 0 0 0 1px rgb(15 15 20 / 0.06);
+  --x-gallery: #e4e4e7; --x-note: #b45309;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --x-deep: #0d0d0d; --x-sidebar: #181818; --x-surface: #151515; --x-raised: #1e1e1e; --x-control: #262626;
+  --x-hover: rgb(255 255 255 / 0.03); --x-pressed: rgb(255 255 255 / 0.06); --x-selected: rgb(255 255 255 / 0.06);
+  --x-ink: #ececef; --x-ink-muted: #a0a0a8; --x-ink-faint: #6a6a72;
+  --x-border-muted: rgb(255 255 255 / 0.08); --x-border-subtle: rgb(255 255 255 / 0.06); --x-border: rgb(255 255 255 / 0.12);
+  --x-github: #f0f6fc; --x-github-ink: #24292f;
+  --x-accent: #818cf8; --x-accent-ink: #a5b4fc; --x-accent-soft: rgb(129 140 248 / 0.12);
+  --x-danger: #f07171; --x-success: #5ccb8a;
+  --x-shadow-float: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.08);
+  --x-gallery: #050505; --x-note: #fbbf24;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 16px; }
+body { margin: 0; background: var(--x-gallery); color: var(--x-ink); font: 400 0.8125rem/1.25rem "Figtree", system-ui, sans-serif; }
+.mono { font-family: "Geist Mono", ui-monospace, monospace; }
+.muted { color: var(--x-ink-muted); } .faint { color: var(--x-ink-faint); } .ink { color: var(--x-ink); }
+.danger { color: var(--x-danger); } .b { font-weight: 600; } .m { font-weight: 500; }
+.txs { font-size: 0.72rem; line-height: 1rem; }
+.t2xs { font-size: 0.625rem; line-height: 0.875rem; }
+.tsm { font-size: 0.8125rem; line-height: 1.25rem; }
+svg { display: block; }
+
+/* gallery */
+.gallery-head { padding: 20px 16px 4px; max-width: 1440px; }
+.gallery-head h1 { font-size: 0.875rem; margin: 0 0 4px; font-weight: 600; }
+.gallery-head p { margin: 0 0 6px; color: var(--x-ink-muted); max-width: 92ch; }
+.gallery-head a { color: var(--x-accent-ink); }
+.cap { padding: 22px 16px 8px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; max-width: 1440px; }
+.cap b { font-weight: 600; }
+.cap .id { font-family: "Geist Mono", ui-monospace, monospace; color: var(--x-accent-ink); }
+.cap .why { color: var(--x-ink-muted); max-width: 110ch; }
+.wrap { padding: 0 16px; }
+.mgrid { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 16px 40px; }
+.mgrid > section { width: 390px; }
+
+/* frame */
+.frame { position: relative; overflow: hidden; background: var(--x-deep); display: flex; }
+.frame.desktop { width: 1440px; height: 700px; }
+.frame.desktop.tall { height: 820px; }
+.frame.desktop.wide { width: 1080px; height: 640px; }
+.frame.mobile { width: 390px; height: 780px; flex-direction: column; }
+
+/* sidebar: 44px header, 32px Sessions row, 28px group rows, 48px pane rows, 24px specialist rows */
+.side { width: 264px; flex: none; background: var(--x-sidebar); display: flex; flex-direction: column; position: relative; }
+.frame.mobile .side { width: 390px; flex: 1; }
+.side .hdr { height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+.seg { display: flex; background: var(--x-control); border-radius: 8px; padding: 2px; }
+.seg span { padding: 2px 10px; border-radius: 6px; font-size: 0.72rem; color: var(--x-ink-muted); }
+.seg span.on { background: var(--x-raised); color: var(--x-ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.ib { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--x-ink-muted); }
+.ib.on { background: var(--x-hover); color: var(--x-ink); }
+.hdr .sp { flex: 1; }
+.side .sh { height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; }
+.side .sh .plus { margin-left: auto; color: var(--x-ink-muted); }
+.side .tree { padding: 0 4px; }
+
+/* rows: box padding 8px (px-2); `--indent` is the level margin (INDENT_REM 8px per level) */
+.row { display: flex; align-items: center; gap: 6px; border-radius: 6px; padding: 0 8px; position: relative; }
+.row.g { height: 28px; }
+.row.p { min-height: 48px; align-items: flex-start; padding-top: 6px; padding-bottom: 6px; }
+.row.sel { background: var(--x-selected); }
+.row.hov { background: var(--x-hover); }
+.row .ind { margin-left: var(--indent, 0px); display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.row.p .ind { align-items: stretch; flex-direction: column; gap: 1px; }
+.row .nm { color: var(--x-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.p .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .l2 { display: flex; gap: 5px; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); white-space: nowrap; overflow: hidden; }
+.row .cnt { color: var(--x-ink-faint); font-size: 0.72rem; flex: none; }
+/* the dispatcher's activation count: a circle on the row's second line, after the folder metadata,
+   never larger than the folder icon beside it, so the dot keeps the column it shares with every row */
+.chip {
+  width: 12px; height: 12px; border-radius: 99px; border: 1px solid var(--x-border);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  font-size: 8px; line-height: 1; letter-spacing: -0.03em; color: var(--x-ink-faint);
+}
+.row .chev { color: var(--x-ink-faint); display: inline-flex; flex: none; }
+.row .rc { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.row.p .rc { margin-top: 3px; }
+/* the status dot: StatusDot at size-1.5 (6px) inside the sidebar's size-3.5 (14px) slot.
+   Colours and animations are SIDEBAR_DOT / viewer-pulse / viewer-fade from src/lib/status-dot.ts
+   and src/styles.css:636-670. An idle or waiting agent draws no dot; the slot stays empty. */
+.dotslot { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.dot { width: 6px; height: 6px; border-radius: 99px; flex: none; }
+.dot.run, .dot.working { background: var(--x-accent); animation: sp-pulse 1.6s ease-in-out infinite; }
+.dot.att, .dot.attention { background: var(--x-accent); animation: sp-fade 1.8s ease-in-out infinite; }
+.dot.err, .dot.error { background: var(--x-danger); }
+.dot.quiet { background: var(--x-ink-muted); }
+.dot.unknown { background: transparent; border: 1px solid var(--x-ink-muted); }
+.dot.slot { background: transparent; }
+@keyframes sp-pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes sp-fade { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dot.working, .dot.attention { animation: none; opacity: 1; transform: none; }
+}
+.role { color: var(--x-ink); font-weight: 600; }
+.lead { color: var(--x-success); font-weight: 600; }
+
+/* specialist children are one full indent step below the dispatcher pane (operator R6):
+   the connector's vertical sits ON the dispatcher's text column (--sp-line), and the child's
+   content starts one INDENT_REM (8px) right of it. Nothing of the nest touches the window's
+   own column. Each child attaches with its own rounded elbow (4px), not one bracket. */
+.spblock { position: relative; }
+.sprow {
+  position: relative; display: flex; align-items: center; gap: 6px;
+  height: 24px; border-radius: 6px; padding-right: 8px;
+  padding-left: calc(var(--sp-line, 24px) + 8px);
+  font-size: 0.72rem; line-height: 1rem;
+}
+.sprow.sel { background: var(--x-selected); }
+.sprow.hov { background: var(--x-hover); }
+/* this child's own attachment: a 4px-radius elbow from the row's top edge into the arm.
+   The arm ends 4px short of the child's name (--sp-gap) so the hairline never touches the text. */
+.sprow::before {
+  content: ""; position: absolute; left: var(--sp-line, 24px); top: 0; height: 12px;
+  width: calc(8px - var(--sp-gap, 4px));
+  border-left: 1px solid var(--x-border); border-bottom: 1px solid var(--x-border);
+  border-bottom-left-radius: 4px;
+}
+/* the hairline that carries on to the next child; the last child ends on its own elbow */
+.sprow:not(.last)::after {
+  content: ""; position: absolute; left: var(--sp-line, 24px); top: 12px; bottom: 0; width: 1px;
+  background: var(--x-border);
+}
+/* the runtime's marker and verb stay for the activation header only (T4), never on a row */
+.mark.run { color: var(--x-ink); font-weight: 600; }
+.mark.blk { color: var(--x-accent-ink); }
+.mark.err { color: var(--x-danger); }
+.mark.ok, .mark.idle, .mark.stop { color: var(--x-ink-faint); }
+/* the child row is drawn like an agent row: name at the text column, work ref, the dot slot */
+.sprow .nm2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); }
+.sprow .work { flex: none; color: var(--x-ink-faint); }
+
+/* main pane */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--x-deep); position: relative; }
+.top { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; flex: none; }
+.top .t { font-weight: 500; }
+.top .r { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--x-ink-muted); }
+.thread { flex: 1; overflow: hidden; padding: 20px 48px; }
+.lane { max-width: 760px; margin: 0 auto; width: 100%; }
+.head { border-bottom: 1px solid var(--x-border-muted); padding-bottom: 10px; margin-bottom: 14px; }
+.head .l1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.head .l1 > * { white-space: nowrap; }
+.head .l1 .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.head .l1 .nm { font-size: 0.875rem; font-weight: 500; }
+.head .l1 .verb { color: var(--x-ink-muted); }
+.head .l1 .work { color: var(--x-ink-faint); }
+.head .meta { margin-top: 6px; display: grid; gap: 2px; font-size: 0.72rem; color: var(--x-ink-faint); }
+.head .meta .k { display: inline-block; width: 74px; color: var(--x-ink-faint); }
+.head .meta .v { color: var(--x-ink-muted); font-family: "Geist Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+.ev { margin-bottom: 12px; }
+.ev .k { font-size: 0.625rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--x-ink-faint); margin-bottom: 2px; }
+.ev .p { color: var(--x-ink); }
+.ev .tool { border-radius: 6px; background: var(--x-control); padding: 6px 8px; font-family: "Geist Mono", ui-monospace, monospace; font-size: 0.72rem; color: var(--x-ink-muted); white-space: pre-wrap; }
+.banner { display: flex; gap: 8px; align-items: center; border-radius: 6px; background: var(--x-accent-soft); color: var(--x-accent-ink); padding: 6px 10px; font-size: 0.72rem; margin-bottom: 14px; }
+
+/* geometry frame */
+.geo { padding: 28px 20px 40px; display: flex; gap: 44px; align-items: flex-start; }
+.geo .panel .cap { margin-top: 10px; padding: 0 10px; font-size: 0.5625rem; color: var(--x-ink-faint); font-family: "Geist Mono", ui-monospace, monospace; }
+.geo .panel { background: var(--x-sidebar); border-radius: 10px; padding: 8px 0 10px; margin-bottom: 24px; position: relative; width: 264px; box-shadow: inset 0 0 0 1px var(--x-border); }
+.geo .panel .tree { padding: 0; }
+.geo .rules { font-size: 0.72rem; line-height: 1.5; color: var(--x-ink-muted); max-width: 620px; }
+.geo .rules h3 { font-size: 0.8125rem; margin: 0 0 6px; color: var(--x-ink); }
+.geo .rules table { border-collapse: collapse; margin-bottom: 12px; }
+.geo .rules td, .geo .rules th { text-align: left; padding: 2px 10px 2px 0; vertical-align: top; }
+.geo .rules th { color: var(--x-ink-faint); font-weight: 500; }
+.geo .rules code { font-family: "Geist Mono", ui-monospace, monospace; color: var(--x-ink); }
+.guide { position: absolute; top: 0; bottom: 26px; width: 1px; background: var(--x-note); opacity: 0.45; }
+.callout { position: absolute; font-size: 0.5625rem; color: var(--x-note); white-space: nowrap; }
+
+/* The action bar (XTRM-1062 §5.6, §9.1): one row, only what the state allows. */
+.acts { display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--x-border-muted); padding-bottom: 12px; margin-bottom: 14px; }
+.acts .ask { font-size: 0.78rem; color: var(--x-ink); }
+.acts .row { display: flex; align-items: flex-end; gap: 6px; }
+.acts .row.end { align-items: center; }
+.acts .box { flex: 1; min-width: 0; border: 1px solid var(--x-border); border-radius: 6px; background: var(--x-raised); color: var(--x-ink-muted); padding: 5px 8px; font-size: 0.75rem; }
+.acts .btn { flex: none; border: 1px solid var(--x-border); border-radius: 6px; padding: 5px 9px; font-size: 0.75rem; color: var(--x-ink); background: transparent; }
+.acts .btn.primary { border-color: var(--x-accent); color: var(--x-accent-ink); }
+.acts .btn.muted { color: var(--x-ink-muted); margin-left: auto; }

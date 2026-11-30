@@ -22,15 +22,16 @@ import { SessionTree } from "./SessionTree"
 
 const STORAGE_KEY = "pi-viewer-sidebar"
 
-function readClosed(): Set<string> {
+/** The keys a stored preference list holds, or an empty set when storage is blocked or holds garbage. */
+function readKeys(field: "closed" | "open"): Set<string> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")
     if (typeof parsed === "object" && parsed !== null) {
-      const closed = (parsed as Record<string, unknown>).closed
-      if (Array.isArray(closed)) return new Set(closed.filter((key): key is string => typeof key === "string"))
+      const list = (parsed as Record<string, unknown>)[field]
+      if (Array.isArray(list)) return new Set(list.filter((key): key is string => typeof key === "string"))
     }
   } catch {
-    // storage can be blocked or hold garbage; start open
+    // storage can be blocked or hold garbage; start from the defaults
   }
   return new Set()
 }
@@ -55,6 +56,8 @@ export function Sidebar({
   emptyText,
   onToggleGraph,
   graphOpen = false,
+  activationKey = null,
+  onSelectActivation,
 }: {
   sessions: ViewerSession[]
   scope: Scope | null
@@ -77,16 +80,23 @@ export function Sidebar({
   /** Opens or closes the agent graph (XTRM-1181, design note §4.1); the button shows pressed while it is open. */
   onToggleGraph?: () => void
   graphOpen?: boolean
+  /** The specialist activation the main pane shows, so its row reads as selected (XTRM-1062 §5.3). */
+  activationKey?: string | null
+  /** Selects an activation: the main pane shows its transcript read-only. */
+  onSelectActivation?: (paneId: string, activationId: string) => void
 }) {
-  const [closed, setClosed] = useState<Set<string>>(readClosed)
+  const [closed, setClosed] = useState<Set<string>>(() => readKeys("closed"))
+  // The nests the operator opened explicitly (design note §5.1). A nest is open by default while a child
+  // is live; an explicit open keeps it open after the child settles, an explicit close hides it.
+  const [open, setOpen] = useState<Set<string>>(() => readKeys("open"))
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ closed: [...closed] }))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ closed: [...closed], open: [...open] }))
     } catch {
       // keep the in-memory state
     }
-  }, [closed])
+  }, [closed, open])
 
   const tree = useMemo(() => buildTree(sessions), [sessions])
   // The Move submenus list tmux's own windows, the Placement picker's source (/api/topology), read again on
@@ -104,11 +114,17 @@ export function Sidebar({
   }, [sessions])
   const total = useMemo(() => tree.reduce((sum, session) => sum + session.count, 0), [tree])
 
-  const toggleGroup = useCallback((key: string, open: boolean) => {
+  const toggleGroup = useCallback((key: string, opened: boolean) => {
     setClosed((previous) => {
       const next = new Set(previous)
-      if (open) next.delete(key)
+      if (opened) next.delete(key)
       else next.add(key)
+      return next
+    })
+    setOpen((previous) => {
+      const next = new Set(previous)
+      if (opened) next.add(key)
+      else next.delete(key)
       return next
     })
   }, [])
@@ -166,9 +182,22 @@ export function Sidebar({
       />
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-1 pb-2">
         {/* A draft whose place is the top of the tree: a new session, or a session the tree does not show. */}
-        {draftRow && draftSlot(flatten(tree, closed), draftRow.placement).at === "top" ? <DraftRow state={draftRow.state} /> : null}
+        {draftRow && draftSlot(flatten(tree, closed, open), draftRow.placement).at === "top" ? <DraftRow state={draftRow.state} /> : null}
         {tree.length ? (
-          <SessionTree tree={tree} scope={scope} collapsed={closed} onToggle={toggleGroup} onSelect={onSelect} onMenuAction={onMenuAction} flashKey={flashKey} tmuxWindows={tmuxWindows} draftRow={draftRow} />
+          <SessionTree
+            tree={tree}
+            scope={scope}
+            collapsed={closed}
+            open={open}
+            onToggle={toggleGroup}
+            onSelect={onSelect}
+            onMenuAction={onMenuAction}
+            flashKey={flashKey}
+            tmuxWindows={tmuxWindows}
+            draftRow={draftRow}
+            activationKey={activationKey}
+            onSelectActivation={onSelectActivation}
+          />
         ) : (
           <p data-testid="sidebar-empty" className="px-3 py-2 text-xs text-ink-faint">
             {emptyText ?? "No pi or claude agent in tmux."} Start one with New session (+ above).

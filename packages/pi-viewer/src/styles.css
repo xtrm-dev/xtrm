@@ -847,6 +847,32 @@
 
 /* A row that arrived by a move fades in once (design note XTRM-1078 §5.5): 150 ms from the pressed fill.
    Under reduced motion there is no fade. */
+/* A specialist's nest under its dispatcher (XTRM-1062 §5.2): the connector rides the dispatcher's text
+   column — the row's own indent, one level less than the child's — and every child attaches with its own
+   4 px arm and 4 px gap. The row is positioned by ROW_BASE; only the pseudo-elements are drawn here. */
+.sp-row::before {
+  content: "";
+  position: absolute;
+  left: var(--row-indent);
+  top: 0;
+  width: 4px;
+  height: 12px;
+  border-left: 1px solid var(--x-border);
+  border-bottom: 1px solid var(--x-border);
+  border-bottom-left-radius: 4px;
+  pointer-events: none;
+}
+.sp-row:not(.sp-last)::after {
+  content: "";
+  position: absolute;
+  left: var(--row-indent);
+  top: 12px;
+  bottom: 0;
+  width: 1px;
+  background: var(--x-border);
+  pointer-events: none;
+}
+
 @keyframes xtrm-row-flash {
   from {
     background-color: var(--x-pressed);

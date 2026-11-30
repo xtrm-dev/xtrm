@@ -1,4 +1,4 @@
-import type { SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
+import type { ActivationPayload, SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
 
 /**
  * A refusal or failure the route answered. `finish` carries the hand command the Retry close refusals add
@@ -7,12 +7,15 @@ import type { SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/
 export class RequestError extends Error {
   readonly status: number
   readonly finish: string | null
+  /** The route's refusal token (`bad_request`, `unsupported_version`, `not_found`, …) when it sent one. */
+  readonly code: string | null
 
-  constructor(message: string, status: number, finish: string | null) {
+  constructor(message: string, status: number, finish: string | null, code: string | null = null) {
     super(message)
     this.name = "RequestError"
     this.status = status
     this.finish = finish
+    this.code = code
   }
 }
 
@@ -21,22 +24,59 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`
     let finish: string | null = null
+    let code: string | null = null
     try {
       const body: unknown = await response.json()
       if (typeof body === "object" && body !== null) {
         if ("error" in body && typeof body.error === "string") message = body.error
         if ("finish" in body && typeof body.finish === "string") finish = body.finish
+        if ("code" in body && typeof body.code === "string") code = body.code
       }
     } catch {
       // keep the status line
     }
-    throw new RequestError(message, response.status, finish)
+    throw new RequestError(message, response.status, finish, code)
   }
   return (await response.json()) as T
 }
 
 export function fetchSessions(): Promise<SessionsPayload> {
   return request<SessionsPayload>("/api/sessions")
+}
+
+/** One activation's row and its own transcript, joined from the transcripts the poll already reads. */
+export function fetchActivation(paneId: string, activationId: string): Promise<ActivationPayload> {
+  return request<ActivationPayload>(`/api/activation?p=${encodeURIComponent(paneId)}&id=${encodeURIComponent(activationId)}`)
+}
+
+export type ActivationAction = "stop" | "resume" | "retry" | "reply"
+
+/**
+ * One operator action against the activation's host (XTRM-1062 §9.1).
+ *
+ * The route answers 404 when the activation is not on the pane, 409 when the host refuses the
+ * transition ("not running", "no pending ask") and 502 when the host is unreachable; `RequestError`
+ * carries that status so the view can word the refusal honestly.
+ */
+/**
+ * A refusal is a thrown `RequestError` (404/409/502/400 with the host's code in `code`). A 202 means
+ * the request reached the host and no answer came back: the mutation may still apply, so the view
+ * reports an unknown outcome and re-reads instead of reporting a failure (SPECIALISTS-4537).
+ */
+export type ActivationActionResult =
+  | { ok: true; action: ActivationAction; activationId: string; data: unknown }
+  | { ok: false; outcome: "unknown"; action: ActivationAction; activationId: string; error: { code: string; message: string } | null }
+
+export function activationAction(
+  paneId: string,
+  activationId: string,
+  action: ActivationAction,
+  extra: { reason?: string; prompt?: string; modelOverride?: string; messageId?: string; body?: string } = {},
+): Promise<ActivationActionResult> {
+  return request<ActivationActionResult>(`/api/activation/action`, {
+    method: "POST",
+    body: JSON.stringify({ paneId, activationId, action, ...extra }),
+  })
 }
 
 export function fetchMeta(session: string): Promise<ThreadMeta> {
