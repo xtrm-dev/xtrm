@@ -107,6 +107,25 @@ test("a request and its answer cross one socket, and a silent host times out", a
   }
 })
 
+test("a host that answers with unreadable bytes is still an unknown outcome", async () => {
+  const home = dir()
+  const socketPath = join(home, "garbled.sock")
+  const garbled = createServer((connection) => {
+    connection.once("data", () => connection.end("{ not json"))
+  })
+  await new Promise<void>((resolve) => garbled.listen(socketPath, resolve))
+  try {
+    const answer = await callControl(socketPath, { op: "stop", activation_id: "act:1" }, 1_000)
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, "internal")
+    // The request reached the host; an unreadable reply cannot prove the mutation did not apply.
+    assert.equal(answer.outcome, "unknown")
+  } finally {
+    garbled.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test("a socket that was never reached is a plain failure, not an unknown outcome", async () => {
   const home = dir()
   try {

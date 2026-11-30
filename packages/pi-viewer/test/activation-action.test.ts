@@ -215,6 +215,47 @@ test("a host that receives the mutation but never answers reports an unknown out
   }
 })
 
+test("a host that accepts and closes without a body reports the same unknown outcome", async () => {
+  const socket = join(home, "control", "half.sock")
+  const half = createServer((connection) => {
+    connection.once("data", () => connection.end())
+  })
+  await new Promise<void>((resolve) => half.listen(socket, resolve))
+  advertise(process.pid, socket)
+  try {
+    const answer = await call({ paneId: PANE, activationId: ACTIVATION, action: "stop", reason: "test" })
+    assert.equal(answer.status, 202)
+    assert.equal(answer.body.outcome, "unknown")
+  } finally {
+    half.close()
+  }
+})
+
+test("each host refusal maps to its HTTP status and keeps its token", async () => {
+  const table = [
+    { code: "not_found", status: 404 },
+    { code: "invalid_state", status: 409 },
+    { code: "unsupported_version", status: 400 },
+    { code: "internal", status: 502 },
+    { code: "bad_request", status: 400 },
+  ]
+  for (const row of table) {
+    const socket = join(home, "control", `${row.code}.sock`)
+    const server = createServer((connection) => {
+      connection.once("data", () => connection.end(JSON.stringify({ ok: false, error: { code: row.code, message: `refused: ${row.code}` } }) + "\n"))
+    })
+    await new Promise<void>((resolve) => server.listen(socket, resolve))
+    advertise(process.pid, socket)
+    try {
+      const answer = await call({ paneId: PANE, activationId: ACTIVATION, action: "stop", reason: "test" })
+      assert.equal(answer.status, row.status, row.code)
+      assert.equal(answer.body.code, row.code)
+    } finally {
+      server.close()
+    }
+  }
+})
+
 test("a body that names no known action answers 400 with bad_request", async () => {
   const answer = await call({ paneId: PANE, activationId: ACTIVATION, action: "restart" })
   assert.equal(answer.status, 400)

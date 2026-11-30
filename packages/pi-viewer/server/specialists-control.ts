@@ -201,7 +201,9 @@ export function callControl(
       try {
         finish(JSON.parse(text) as ControlResponse)
       } catch {
-        finish({ ok: false, error: { code: "internal", message: "control host returned malformed JSON" } })
+        // A reply the host tried to send and this side could not read says nothing about whether the
+        // mutation applied: the request was written, so it stays an unknown outcome, not a refusal.
+        finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: "control host returned malformed JSON" } })
       }
     })
     socket.on("error", (error: Error) => {
