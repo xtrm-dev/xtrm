@@ -98,10 +98,23 @@ test("a request and its answer cross one socket, and a silent host times out", a
     const answer = await callControl(silentSocket, { op: "status" }, 120)
     assert.equal(answer.ok, false)
     assert.equal(answer.error?.code, "internal")
+    // The request was written, so the mutation may still apply: the caller must say unknown, not refused.
+    assert.equal(answer.outcome, "unknown")
     assert.ok(Date.now() - started < 2_000)
   } finally {
     mute.close()
     rmSync(silent, { recursive: true, force: true })
+  }
+})
+
+test("a socket that was never reached is a plain failure, not an unknown outcome", async () => {
+  const home = dir()
+  try {
+    const answer = await callControl(join(home, "absent.sock"), { op: "stop", activation_id: "act:1" }, 120)
+    assert.equal(answer.ok, false)
+    assert.equal(answer.outcome, undefined)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
   }
 })
 

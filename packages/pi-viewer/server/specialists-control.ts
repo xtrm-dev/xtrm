@@ -95,11 +95,17 @@ export interface ControlResponse {
   op?: string
   data?: unknown
   error?: { code: string; message: string }
+  /**
+   * Set when the request reached the host but no answer came back before the deadline. The host
+   * serializes mutations per activation, so a queued stop/resume may still apply: the caller must
+   * report an unknown outcome, never a refusal (XTRM-1062, SPECIALISTS-4537).
+   */
+  outcome?: "unknown"
 }
 
 const STATUS_TTL_MS = 3_000
 const POLL_TIMEOUT_MS = 300
-const ACTION_TIMEOUT_MS = 15_000
+export const ACTION_TIMEOUT_MS = 15_000
 
 /** `$SPECIALISTS_CONTROL_DIR`, else `$XDG_STATE_HOME/specialists/control`, else the home default. */
 export function controlDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -165,6 +171,8 @@ export function callControl(
   return new Promise((resolve) => {
     const socket = connect(socketPath)
     let settled = false
+    // A request that was never written cannot have applied; one that was written may still apply.
+    let sent = false
     let buffer = ""
     const finish = (response: ControlResponse) => {
       if (settled) return
@@ -174,17 +182,20 @@ export function callControl(
       resolve(response)
     }
     const timer = setTimeout(() => {
-      finish({ ok: false, error: { code: "internal", message: `control call timed out after ${timeoutMs} ms` } })
+      finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: `control call timed out after ${timeoutMs} ms` } })
     }, timeoutMs)
     timer.unref?.()
-    socket.on("connect", () => socket.write(payload))
+    socket.on("connect", () => {
+      sent = true
+      socket.write(payload)
+    })
     socket.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf8")
     })
     socket.on("end", () => {
       const text = buffer.trim()
       if (!text) {
-        finish({ ok: false, error: { code: "internal", message: "control host closed without a response" } })
+        finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: "control host closed without a response" } })
         return
       }
       try {
@@ -194,7 +205,7 @@ export function callControl(
       }
     })
     socket.on("error", (error: Error) => {
-      finish({ ok: false, error: { code: "internal", message: error.message } })
+      finish({ ok: false, ...(sent ? { outcome: "unknown" as const } : {}), error: { code: "internal", message: error.message } })
     })
   })
 }
@@ -239,7 +250,11 @@ export async function statusForPid(pid: number | null, timeoutMs: number = POLL_
 }
 
 /** Run one action against the host that owns `pid`. Never cached: an action is a request. */
-export async function actionForPid(pid: number, request: ControlActionRequest): Promise<ControlResponse> {
+export async function actionForPid(
+  pid: number,
+  request: ControlActionRequest,
+  timeoutMs: number = ACTION_TIMEOUT_MS,
+): Promise<ControlResponse> {
   const host = controlHostForPid(pid)
   if (!host) {
     return { ok: false, error: { code: "not_found", message: `no live activation host for pid ${pid}` } }
@@ -250,7 +265,7 @@ export async function actionForPid(pid: number, request: ControlActionRequest): 
   if (request.modelOverride) payload.model_override = request.modelOverride
   if (request.messageId) payload.message_id = request.messageId
   if (request.body) payload.body = request.body
-  const response = await callControl(host.socket, payload, ACTION_TIMEOUT_MS)
+  const response = await callControl(host.socket, payload, timeoutMs)
   // A mutation changes the answer: the next poll must not serve the pre-action cache.
   statusCache.delete(pid)
   return response

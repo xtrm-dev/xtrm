@@ -20,7 +20,7 @@ import { discoverAsync, type Discovery } from "./discover.ts"
 import { applyIntercomResults, intercomPairKey } from "./intercom.ts"
 import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
 import { activationEvents, activationOf } from "./specialists.ts"
-import { actionForPid, hostPidOf } from "./specialists-control.ts"
+import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from "./specialists-control.ts"
 import { stopPlan } from "./stop.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
@@ -60,6 +60,9 @@ export { resetKeptTrees } from "./kept-trees.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
+
+/** The action deadline, overridable in tests only (`overrideActionTimeout`). */
+let actionTimeout = ACTION_TIMEOUT_MS
 
 /** The only message a 500 body carries; the detail stays in the server log (XTRM-1116, PR #512 review). */
 export const INTERNAL_ERROR = "internal error"
@@ -660,9 +663,9 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     try {
       body = JSON.parse(raw)
     } catch {
-      throw new ApiError(400, "invalid JSON body")
+      throw new ApiError(400, "invalid JSON body", { code: "bad_request" })
     }
-    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body")
+    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body", { code: "bad_request" })
     const record = body as Record<string, unknown>
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
     const text = typeof record.text === "string" ? record.text.trim() : ""
@@ -701,9 +704,9 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     try {
       body = JSON.parse(raw)
     } catch {
-      throw new ApiError(400, "invalid JSON body")
+      throw new ApiError(400, "invalid JSON body", { code: "bad_request" })
     }
-    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body")
+    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body", { code: "bad_request" })
     const record = body as Record<string, unknown>
     const plan = stopPlan(
       (await writeDiscovery()).sessions.flatMap((session) => session.agents),
@@ -730,26 +733,29 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     try {
       body = JSON.parse(await readBody(req))
     } catch {
-      throw new ApiError(400, "invalid JSON body")
+      throw new ApiError(400, "invalid JSON body", { code: "bad_request" })
     }
-    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body")
+    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body", { code: "bad_request" })
     const record = body as Record<string, unknown>
     const action = record.action
     if (action !== "stop" && action !== "resume" && action !== "retry" && action !== "reply") {
-      throw new ApiError(400, "action must be stop, resume, retry or reply")
+      throw new ApiError(400, "action must be stop, resume, retry or reply", { code: "bad_request" })
     }
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
     const activationId = typeof record.activationId === "string" ? record.activationId : ""
-    if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "paneId must look like %12")
-    if (!/^act:[0-9a-f-]{4,64}$/i.test(activationId)) throw new ApiError(400, "activationId must look like act:…")
+    if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "paneId must look like %12", { code: "bad_request" })
+    if (!/^act:[0-9a-f-]{4,64}$/i.test(activationId)) throw new ApiError(400, "activationId must look like act:…", { code: "bad_request" })
     const agent = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((entry) => entry.paneId === paneId)
     // Ownership is the server's own join, not the visible rows: a settled activation has no row left
     // in the tree, and resuming or retrying it is exactly what an open view does.
     if (!agent || !activationOf(paneId, activationId)) {
-      throw new ApiError(404, `no activation ${activationId} on ${paneId}`)
+      throw new ApiError(404, `no activation ${activationId} on ${paneId}`, { code: "not_found" })
     }
     const pid = hostPidOf(agent)
-    if (pid === null) throw new ApiError(409, `${paneId} has no activation host`)
+    if (pid === null) throw new ApiError(409, `${paneId} has no activation host`, { code: "invalid_state" })
+    // The pane holds the activation, so a missing live host is a state conflict (409), not a 404 for
+    // the activation itself; the host's own not_found below still means the activation is gone.
+    if (!controlHostForPid(pid)) throw new ApiError(409, `${paneId} has no live activation host`, { code: "invalid_state" })
     const response = await actionForPid(pid, {
       action,
       activationId,
@@ -758,11 +764,30 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       modelOverride: typeof record.modelOverride === "string" ? record.modelOverride.slice(0, 200) : undefined,
       messageId: typeof record.messageId === "string" ? record.messageId : undefined,
       body: typeof record.body === "string" ? record.body.slice(0, 200_000) : undefined,
-    })
+    }, actionTimeout)
+    // The request reached the host and no answer came back: the outcome is unknown, not a refusal.
+    // The host queues mutations per activation, so a queued stop can still land after this answer;
+    // the view re-reads and says so rather than reporting a failure (SPECIALISTS-4537).
+    if (!response.ok && response.outcome === "unknown") {
+      await sendJson(req, res, 202, {
+        ok: false,
+        outcome: "unknown",
+        action,
+        activationId,
+        error: {
+          code: response.error?.code ?? "internal",
+          message: response.error?.message ?? "no answer from the activation host",
+        },
+        at: Date.now(),
+      })
+      return true
+    }
     if (!response.ok) {
       const code = response.error?.code ?? "internal"
       const status = code === "not_found" ? 404 : code === "invalid_state" ? 409 : code === "internal" ? 502 : 400
-      throw new ApiError(status, response.error?.message ?? "activation action refused")
+      // The code travels beside the message: bad_request and unsupported_version share 400, and the
+      // view quotes the host's own words only because the reason rides in the message.
+      throw new ApiError(status, response.error?.message ?? "activation action refused", { code })
     }
     await sendJson(req, res, 200, { ok: true, action, activationId, data: response.data ?? null, at: Date.now() })
     return true
@@ -1343,6 +1368,11 @@ function firstLine(error: unknown): string {
 function lastLines(text: string): string {
   const lines = text.split("\n").map((line) => line.trim()).filter(Boolean)
   return lines.slice(-3).join(" · ").slice(0, 500) || "no output"
+}
+
+/** Test seam: shorten the action deadline so a silent host is cheap to assert. */
+export function overrideActionTimeout(next: number | null): void {
+  actionTimeout = next ?? ACTION_TIMEOUT_MS
 }
 
 export async function handleApi(req: IncomingMessage, res: ServerResponse): Promise<boolean> {

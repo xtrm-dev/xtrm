@@ -85,8 +85,14 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
       setBusy(action)
       setActionError(null)
       try {
-        await activationAction(paneId, id, action, extra)
+        const result = await activationAction(paneId, id, action, extra)
+        // Even an unanswered action re-reads: the host may have applied it after the deadline.
         await reload()
+        if (!result.ok) {
+          // Not a failure: the request may still apply. Say so, and never clear the reply box.
+          setActionError(`The host did not answer the ${action} in time. The outcome is unknown — it may still apply, so the activation above has been re-read before you try again.`)
+          return
+        }
         if (action === "reply") setAnswer("")
         if (action === "resume") setPrompt("")
       } catch (cause) {
