@@ -226,8 +226,11 @@ const frames = {
     </div>`,
 };
 
-const frame = q.get("f") || "t1";
-document.getElementById("stage").innerHTML = (frames[frame] || frames.t1)();
+// The frame is chosen by a query key, so it is allowlisted: a bare `frames[key]` would also reach
+// inherited members (`?f=constructor`) and invoke them (CodeQL js/unvalidated-dynamic-method-call).
+const wanted = q.get("f") || "t1";
+const picked = Object.hasOwn(frames, wanted) ? frames[wanted] : frames.t1;
+document.getElementById("stage").innerHTML = picked();
 </script>
 </body>
 </html>

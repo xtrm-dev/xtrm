@@ -10,6 +10,7 @@ import type { ViewerAgent } from "../src/shared/types.ts"
 import type { ChannelItem, Turn } from "../src/lib/thread.ts"
 import {
   AGENT_FIRST,
+  groupTokens,
   specialistEventBody,
   specialistEventDetail,
   specialistEventExpandable,
@@ -97,11 +98,13 @@ function row(over: Partial<SpecialistEventRow> & { verb: SpecialistVerb }): Spec
   }
 }
 
-function turn(over: { id: string; start: number; agentId?: string }): ChannelItem {
+function turn(over: { id: string; start: number; agentId?: string; anchor?: number }): ChannelItem {
   const value = {
     kind: "turn",
+    // A production turn item is anchored at its settling event (`turnAnchor`), which can be well
+    // after its start: a wake test only proves the lift when the item sorts before the row.
     id: over.id,
-    at: over.start,
+    at: over.anchor ?? over.start,
     agentId: over.agentId ?? "%1",
     agentName: "corefix",
     seq: 1,
@@ -396,14 +399,27 @@ test("rows join the timeline at their own time, and a waking row sits above its 
     items.map((item) => (item.kind === "specialist" ? `${item.kind}:${item.row.verb}` : item.id)),
     ["specialist:dispatched", "t1", "specialist:asked", "t2"],
   )
-  // Within the wake window (2 s) the row moves above the turn it woke.
+  // Within the wake window (2 s) the row moves above the turn it woke. The turn is anchored at its
+  // settling event, 200 ms BEFORE the wake, so plain timestamp order would put the row after it:
+  // only the lift produces the asserted order. (XTRM-1208 review, finding 2: without this fixture
+  // the test passed with `wakePlacement` deleted.)
   const close = specialistTimeline(
-    [turn({ id: "t1", start: ms(0) }), turn({ id: "t2", start: ms(61.5) })],
+    [turn({ id: "t1", start: ms(0) }), turn({ id: "t2", start: ms(59.7), anchor: ms(59.8) })],
     [row({ verb: "asked", id: "act:aaa:asked:2", at: ms(60), waking: true })],
   )
   assert.deepEqual(
     close.map((item) => (item.kind === "specialist" ? `spec:${item.row.verb}` : item.id)),
     ["t1", "spec:asked", "t2"],
+  )
+  // Outside the window the row keeps its own time: the turn started 3 s before the wake, too early
+  // to be the turn the wake opened.
+  const late = specialistTimeline(
+    [turn({ id: "t1", start: ms(57), anchor: ms(57.5) })],
+    [row({ verb: "asked", id: "act:aaa:asked:4", at: ms(60), waking: true })],
+  )
+  assert.deepEqual(
+    late.map((item) => (item.kind === "specialist" ? `spec:${item.row.verb}` : item.id)),
+    ["t1", "spec:asked"],
   )
   // A turn of another pane does not adopt the row.
   const other = specialistTimeline(
@@ -540,4 +556,21 @@ test("a poll that carries no event still offers the rows when they moved", () =>
   assert.equal(specialistRowsChanged(before, []), true, "a row whose host is gone is a change")
   assert.equal(specialistRowsChanged(before, [{ ...before[0], live: false }]), true, "a settled live line is a change")
   assert.equal(specialistRowsChanged(undefined, []), false)
+})
+
+test("the fold line uses the shared row grammar: specialist-first, work, arrow, no verb", () => {
+  assert.deepEqual(
+    groupTokens(row({ verb: "asked" })).map((token) => `${token.role}:${token.text}`),
+    ["lead:pr-reviewer", "work:XTRM-1190", "arrow:→", "to:corefix"],
+  )
+  // Same fallback rule as a row: without a dispatcher there is no arrow and no invented name.
+  assert.deepEqual(
+    groupTokens(row({ verb: "asked", dispatcher: "" })).map((token) => token.role),
+    ["lead", "work"],
+  )
+  // The fold never says a verb: the count is its detail, and the rows inside carry the verbs.
+  assert.equal(
+    groupTokens(row({ verb: "dispatched" })).some((token) => token.role === "verb"),
+    false,
+  )
 })

@@ -426,13 +426,11 @@ export function cachedThread(
   result.agents = session.agents
   result.capturedAt = Date.now()
   // The specialist lifecycle rows of this scope's dispatchers (docs/design/specialist-events.md).
-  // Read from the pane state discovery keeps: a map walk, not a transcript read.
+  // Read from the pane state discovery keeps: a map walk, not a transcript read. The dispatcher's
+  // name is already stamped there by the scan that produced the rows (XTRM-1208 review: one source
+  // of truth, not two), so nothing is re-stamped here.
   const inScope = query.agentIds ? session.agents.filter((agent) => query.agentIds?.includes(agent.id)) : session.agents
-  const names = new Map(inScope.map((agent) => [agent.paneId, agent.name]))
-  result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId)).map((row) => ({
-    ...row,
-    dispatcher: names.get(row.paneId) ?? row.dispatcher,
-  }))
+  result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId))
   return result
 }
 

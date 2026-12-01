@@ -122,6 +122,20 @@ export function specialistEventTokens(row: SpecialistEventRow): SpecialistEventT
   return [{ role: "lead", text: row.specialist }, ...work, ...addressed, { role: "verb", text: verb }]
 }
 
+/** The fold's own line: `pr-reviewer XTRM-1190 → corefix 2 events` (§5, as-built §9.4). */
+export function groupTokens(row: SpecialistEventRow): SpecialistEventToken[] {
+  return [
+    { role: "lead", text: row.specialist },
+    ...(row.work ? [{ role: "work" as const, text: row.work }] : []),
+    ...(row.dispatcher
+      ? [
+          { role: "arrow" as const, text: "→" },
+          { role: "to" as const, text: row.dispatcher },
+        ]
+      : []),
+  ]
+}
+
 const DETAIL_LIMIT = 160
 
 function firstLine(value: string, limit = DETAIL_LIMIT): string {

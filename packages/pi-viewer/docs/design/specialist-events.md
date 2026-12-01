@@ -309,12 +309,16 @@ where it lives, and the parts of the note that changed or were wrong.
   `live` and `dispatcher` are stamped on read, not stored, so a poll cannot rewrite history.
 - `server/thread-cache.ts` — the `/api/thread` payload gains `specialists`, derived from the pane
   state for the agents in scope. No new transcript read, no subprocess on the poll path.
+- `src/shared/specialist-events.ts` also carries `groupTokens(row)`: the fold line's grammar
+  (`pr-reviewer XTRM-1190 → corefix`) comes from one place, not a second copy in the component.
 - `src/lib/specialist-events.ts` — timeline merge: rows join the ordered channel items by
   timestamp, waking rows are lifted directly above the turn they woke (2000 ms forward, 500 ms
   backward slack), then runs of consecutive rows of one activation fold into one line.
 - `src/components/SpecialistEventRow.tsx` — the row and the fold, using `DISCLOSURE` (14 px) for
-  the status dot and the disclosure chevron, `text-xs`/`text-2xs`, one weight (500 on the leading
-  name), `clock(at)` right-aligned.
+  the status slot, `text-xs`/`text-2xs`, one weight (500 on the leading name), `clock(at)`
+  right-aligned. The 6 px `StatusDot` sits **inside** the 14 px slot (§4.1), the body chevron sits
+  at the end after the time, and the row's words are a real `<button>` that opens the activation —
+  so the row is reachable from the keyboard, not a bare `div` with `onClick`.
 - `src/components/StatusDot.tsx` — new `pulse` option: a working dot draws at rest
   (`bg-accent`, no animation) unless the row is live (§4.2).
 - `src/components/ChannelView.tsx` — renders both kinds; consecutive lifecycle rows stack 8 px
@@ -323,7 +327,7 @@ where it lives, and the parts of the note that changed or were wrong.
 
 ### 9.2 Behaviour pinned by tests
 
-`test/specialist-events.test.ts` (14 tests): the eight verbs and their dots; agent-first vs
+`test/specialist-events.test.ts` (15 tests): the eight verbs and their dots; agent-first vs
 specialist-first tokens, including the no-dispatcher fallback (no arrow, no invented name); the live
 word; detail (ask's first sentence, failure's first line) and its disclosure; one row per event from
 a Pi transcript and from a Claude MCP transcript; a refused stop, a status poll and a result read
@@ -331,16 +335,19 @@ are not rows; placement at own time, the wake lift, and that a turn in another p
 row; folding of consecutive same-activation rows, and no fold across a turn; the pane's own name
 stamped on its rows and the live flag on the newest row of a running activation; a row leaving with
 a host that is gone; the `/api/thread` payload carrying exactly the rows of the dispatchers in
-scope; and `specialistRowsChanged` answering for a poll with no new event.
+scope; `specialistRowsChanged` answering for a poll with no new event; and the fold line's grammar
+coming from `groupTokens` (specialist-first, no verb, same no-dispatcher fallback as a row).
 
 ### 9.3 Gate
 
 `scripts/specialists-events-check.mjs` (`npm run test:specialists:events`): boots the app in-process
 on its own port with a mocked API and checks, at 1440 and 390 in both themes, the row count and
 fold, the 24 px line, the 11.52 px body text, the single 500 weight, the 10 px work ref, the 6 px
-dot inside the 14 px slot, actor-first and dispatcher-addressed wording, `N events`, the waking row
-above its turn, no row inside a turn, fold open/close, click-through and Back, no horizontal
-overflow, and a clean console. It also asserts the derivation has no `node:child_process` import
+dot **contained** in the 14 px slot and centred there (a descendant test plus a centre offset, not
+two independent widths), actor-first and dispatcher-addressed wording, `N events`, the waking row
+above its turn, no row inside a turn, fold open/close, click-through and Back, that the row's open
+control is a focusable button that takes focus and opens on Enter, no horizontal overflow, and a
+clean console. 99 checks. It also asserts the derivation has no `node:child_process` import
 and still goes through the incremental scan. The script refuses to run outside the gate budget
 (load1 15, CPU PSI 10, 4 GB available) before it boots anything.
 
@@ -372,6 +379,24 @@ derivation against a warm poll. Measured 2026-12-01 on the corefix Pi transcript
   array and the thread takes it when it moved. This is the one place the rows are updated outside
   the event stream, and it costs one array comparison per poll (0.030 ms measured above, rows
   included).
+- **Fix round (review after `be6a4467`), five changes.** (a) CodeQL opened a high-severity alert on
+  this PR: the mockup gallery did `(frames[frame] || frames.t1)()` on a query key, so `?f=constructor`
+  reached an inherited function. The key is allowlisted with `Object.hasOwn` now. (b) §4.1's "the dot
+  inside the 14 px slot" was not true of the first build: the dot was a *sibling* of the slot, and the
+  gate measured the two widths independently, so it could not see the difference. The dot is inside the
+  slot and the gate proves containment and centring; with the dot moved back out, 8 checks across the
+  four viewports fail. (c) The unit test for the wake rule was theatre: its fixtures put the row before
+  the turn, so plain timestamp order satisfied the assertion. The turn now carries its settling anchor
+  200 ms *before* the wake, and deleting `wakePlacement` fails exactly that test. (d) The fold line's
+  grammar comes from `groupTokens` in the shared module, not a second copy in the component. (e) The
+  dispatcher name is stamped once, by the scan that produced the rows; the `/api/thread` payload no
+  longer re-stamps it (the fallback was unreachable, so it was a second source of truth for nothing).
+- **Rows are not windowed to the thread page** (recorded, not fixed here). `/api/thread` sends every
+  row of every dispatcher in scope, and the client merges the whole set into a timeline built from a
+  windowed event page. On a dispatcher whose transcript predates the loaded window, those rows render
+  above the earliest loaded turn and "Load earlier" never pages them. The gate's mock has one window,
+  so the path is untested; it needs a row window or a row cursor, which is a paging change rather than
+  a rendering one.
 - **A row's `live` flag is the only animated one.** §4.2 puts the pulse on the live line; the
   built row draws `working` at rest everywhere else, so a scrollback full of past dispatches does
   not pulse.

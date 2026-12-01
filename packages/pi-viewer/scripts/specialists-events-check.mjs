@@ -9,8 +9,9 @@
 //   specialist leads a specialist-first row, addressed to the dispatcher (`→ corefix`);
 // - a waking row renders immediately above the turn it woke;
 // - consecutive rows of one activation fold to `N events` and open in place;
-// - the row is 24 px, the dot sits in the 14 px disclosure slot, text is the app's text-xs /
-//   text-2xs tokens, and only the leading name carries weight 500;
+// - the row is 24 px, the dot is INSIDE the 14 px disclosure slot (containment and centring, not two
+//   independent widths), text is the app's text-xs / text-2xs tokens, and only the leading name
+//   carries weight 500;
 // - clicking a row opens its activation read-only, and Back returns to the thread;
 // - the server derivation stays incremental and read-only: no subprocess, no new transcript read;
 // - nothing overflows the page and the console stays clean.
@@ -382,7 +383,8 @@ for (const [width, height] of [
       const box = (element) => element.getBoundingClientRect()
       return rows.map((element) => {
         const spans = [...element.querySelectorAll("span")]
-        const dot = element.querySelector("span.rounded-full")
+        const slot = element.querySelector("[data-specialist-slot]")
+        const dot = slot ? slot.querySelector("span.rounded-full") : null
         const lead = spans.find((span) => getComputedStyle(span).fontWeight === "500")
         const work = spans.find((span) => getComputedStyle(span).fontSize === "10px" && span.textContent === "XTRM-1190")
         return {
@@ -396,7 +398,11 @@ for (const [width, height] of [
           verb: element.closest("[data-specialist-verb]")?.getAttribute("data-specialist-verb") ?? "",
           dotWidth: dot ? box(dot).width : null,
           dotColor: dot ? getComputedStyle(dot).backgroundColor : null,
-          slotWidth: spans[0] ? box(spans[0]).width : null,
+          slotWidth: slot ? box(slot).width : null,
+          // Containment: the dot's own node must be a descendant of the slot, and its centre must sit
+          // within half a pixel of the slot's centre. Two independent widths cannot prove either.
+          dotInsideSlot: Boolean(dot && slot && slot.contains(dot)),
+          centring: dot && slot ? Math.max(Math.abs(box(dot).x + box(dot).width / 2 - (box(slot).x + box(slot).width / 2)), Math.abs(box(dot).y + box(dot).height / 2 - (box(slot).y + box(slot).height / 2))) : null,
           leadWeight: lead ? getComputedStyle(lead).fontWeight : null,
           workSize: work ? getComputedStyle(work).fontSize : null,
           fontSize: getComputedStyle(element).fontSize,
@@ -411,9 +417,16 @@ for (const [width, height] of [
     check(`${tag}: only the leading name carries weight 500`, sample.every((entry) => entry.leadWeight === "500"), `${sample.map((entry) => entry.leadWeight).join(",")}`)
     check(`${tag}: the work ref is text-2xs`, sample.some((entry) => entry.workSize === "10px"))
     check(
-      `${tag}: the 6 px dot sits in the 14 px slot`,
-      sample.every((entry) => (entry.dotWidth ?? 0) > 5 && (entry.dotWidth ?? 0) <= 6.5 && Math.round(entry.slotWidth ?? 0) === 14),
-      `${sample.map((entry) => `${entry.slotWidth}/${entry.dotWidth?.toFixed(1)}`).join(" ")}`,
+      `${tag}: the 6 px dot is inside the 14 px slot, centred`,
+      sample.every(
+        (entry) =>
+          entry.dotInsideSlot &&
+          (entry.dotWidth ?? 0) > 5 &&
+          (entry.dotWidth ?? 0) <= 6.5 &&
+          Math.round(entry.slotWidth ?? 0) === 14 &&
+          (entry.centring ?? 99) <= 1,
+      ),
+      sample.map((entry) => `${entry.slotWidth}/${entry.dotWidth?.toFixed(1)} inside=${entry.dotInsideSlot} off=${entry.centring?.toFixed(2)}`).join(" "),
     )
     const asked = sample.find((entry) => entry.verb === "asked")
     check(`${tag}: the ask is addressed to the dispatcher`, Boolean(asked?.text.includes("pr-reviewer XTRM-1190 → corefix asked")), asked?.text)
@@ -451,6 +464,17 @@ for (const [width, height] of [
     await page.waitForTimeout(150)
     const closed = await group.locator("[data-specialist-row]").count()
     check(`${tag}: the fold closes again`, closed === 0, `${closed} rows`)
+
+    // The row's open control is a real button, so it is reachable from the keyboard (reviewer finding).
+    const openers = page.locator('[data-specialist-row] button[title="Open the activation"]')
+    check(`${tag}: every row has a focusable open control`, (await openers.count()) === 5, `${await openers.count()} of 5`)
+    await openers.first().focus()
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("title") ?? "")
+    check(`${tag}: the open control takes focus`, focused === "Open the activation", focused)
+    await page.keyboard.press("Enter")
+    await page.waitForSelector('[data-testid="activation-view"]', { timeout: 10_000 })
+    await page.getByRole("button", { name: /back/i }).click()
+    await page.waitForSelector("[data-specialist-row]", { timeout: 10_000 })
 
     // Click-through: a row opens its activation read-only; Back returns to the thread.
     await page.locator("[data-specialist-row]").first().click()
