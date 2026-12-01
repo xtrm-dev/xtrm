@@ -1,4 +1,5 @@
 import type { SpecialistActivation } from "./specialists.ts"
+import type { SpecialistEventRow } from "./specialist-events.ts"
 
 /** Wire types shared by the Vite middleware and the browser app. */
 
@@ -200,6 +201,12 @@ export interface ThreadPayload extends ThreadMeta {
   earlier: number | null
   /** Number of turns skipped before the returned window. */
   earlierTurns: number
+  /**
+   * The specialist lifecycle rows of this scope's dispatchers (docs/design/specialist-events.md).
+   * Derived from the same parsed transcripts, so they cost no extra read; always sent whole,
+   * because a row's live state is read at each poll.
+   */
+  specialists?: SpecialistEventRow[]
   /** Server cache changed; the client must replace its window. */
   reset?: boolean
   /** Incremental poll with no new events. */

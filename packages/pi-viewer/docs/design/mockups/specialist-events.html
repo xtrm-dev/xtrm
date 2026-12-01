@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specialists in threads: lifecycle lines (XTRM-1062 scoping)</title>
+<style>
+/* Tokens copied from packages/pi-viewer/src/styles.css (light and dark). Type sizes are the app's
+   tokens, not literals: --text-xs = 0.72rem (styles.css:351), --text-2xs = 0.625rem (styles.css:349).
+   The leading slot is the sidebar's 14px one (src/components/sidebar/geometry.ts DISCLOSURE) carrying
+   a 6px StatusDot (src/lib/status-dot.ts), the same dot the sidebar and the thread use. No new glyph,
+   font, weight or size is introduced: IntercomCard.tsx is the row it borrows from (name text-xs
+   font-medium, secondary text-2xs ink-muted, time right). Built in XTRM-1208: the as-built record
+   and the delta are docs/design/specialist-events.md §9. */
+:root {
+  --x-deep:#f4f4f5; --x-surface:#ffffff; --x-inset:#f7f7f8; --x-control:#efeff1;
+  --x-ink:#18181b; --x-ink-muted:#5f5f68; --x-ink-faint:#94949c;
+  --x-border:rgb(15 15 20 / 0.11); --x-border-muted:rgb(15 15 20 / 0.07);
+  --x-accent:#4f46e5; --x-accent-ink:#4338ca; --x-accent-soft:rgb(79 70 229 / 0.1);
+  --x-danger:#c42b2b; --x-success:#1b7f46; --x-gallery:#e4e4e7;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --x-deep:#0d0d0d; --x-surface:#151515; --x-inset:#1b1b1b; --x-control:#262626;
+  --x-ink:#ececef; --x-ink-muted:#a0a0a8; --x-ink-faint:#6a6a72;
+  --x-border:rgb(255 255 255 / 0.12); --x-border-muted:rgb(255 255 255 / 0.08);
+  --x-accent:#818cf8; --x-accent-ink:#a5b4fc; --x-accent-soft:rgb(129 140 248 / 0.12);
+  --x-danger:#f07171; --x-success:#5ccb8a; --x-gallery:#050505;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--x-gallery); color:var(--x-ink);
+  font:400 13px/20px "Figtree", system-ui, -apple-system, sans-serif; -webkit-font-smoothing:antialiased; }
+svg { display:block; }
+.mono { font-family:"Geist Mono", ui-monospace, monospace; }
+
+.frame { width:1440px; background:var(--x-surface); padding:28px 32px 34px; }
+.frame.phone { width:390px; padding:18px 16px 24px; }
+.head { display:flex; align-items:baseline; gap:10px; margin-bottom:18px; }
+.head h1 { font-size:.875rem; font-weight:500; margin:0; }
+.head .id { font-family:"Geist Mono", monospace; font-size:.6875rem; color:var(--x-accent-ink); }
+.head p { margin:0; color:var(--x-ink-muted); font-size:.75rem; }
+
+.thread { max-width:760px; display:flex; flex-direction:column; gap:0; }
+.phone .thread { max-width:100%; }
+/* turns breathe; consecutive event rows sit tight, the way a log reads */
+.thread > .turn { margin-top:18px; }
+.thread > .turn:first-child { margin-top:0; }
+.thread > .evline { margin-top:2px; }
+.thread > .turn + .evline { margin-top:8px; }
+.thread > .evline + .turn { margin-top:18px; }
+
+/* an agent turn: name line, then prose, then the activity run */
+.turn { display:flex; flex-direction:column; gap:8px; }
+.who { display:flex; align-items:center; gap:8px; font-size:.72rem; line-height:1rem; }
+.who .nm { font-weight:500; }
+.who .t { font-size:.625rem; color:var(--x-ink-faint); margin-left:auto; font-variant-numeric:tabular-nums; }
+.prose { color:var(--x-ink); }
+.prose .kd { color:var(--x-ink-muted); }
+
+/* the activity run: a hairline rail on the left, rows inside */
+.run { display:flex; flex-direction:column; gap:2px; margin-top:2px; padding-left:2px;
+  border-left:1px solid var(--x-border-muted); }
+
+/* one specialist lifecycle line: 24px, the sidebar's 14px leading slot, a 6px StatusDot, the app's
+   text-xs/text-2xs tokens and one weight (500, the name). */
+.ev { display:flex; align-items:center; gap:6px; min-height:1.5rem; padding:0 .375rem 0 .625rem;
+  border-radius:6px; font-size:.72rem; line-height:1rem; }
+.ev .slot { width:.875rem; height:.875rem; display:flex; align-items:center; justify-content:center; flex:none; }
+.ev .dot { width:.375rem; height:.375rem; border-radius:9999px; display:block; }
+.ev .dot.working { background:var(--x-accent); }
+.ev .dot.live { animation:sp-pulse 1.6s ease-in-out infinite; }
+.ev .dot.attention { background:var(--x-accent); animation:sp-fade 1.8s ease-out 1; }
+.ev .dot.waiting { background:var(--x-success); }
+.ev .dot.quiet { background:var(--x-ink-muted); }
+.ev .dot.idle { background:color-mix(in srgb, var(--x-ink-muted) 75%, transparent); }
+.ev .dot.error { background:var(--x-danger); }
+.ev .dot.unknown { border:1px solid color-mix(in srgb, var(--x-ink-muted) 75%, transparent); }
+@keyframes sp-pulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.35; transform:scale(.85); } }
+@keyframes sp-fade { 0% { opacity:.45; } 100% { opacity:1; } }
+@media (prefers-reduced-motion: reduce) { .ev .dot { animation:none !important; } }
+
+.ev .nm2 { color:var(--x-ink); font-weight:500; min-width:0; flex:0 1 auto;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ev .work { color:var(--x-ink-muted); font-size:.625rem; flex:none; }
+.ev .verb { color:var(--x-ink-muted); flex:none; }
+.ev .det { color:var(--x-ink-muted); font-size:.625rem; min-width:0; flex:1 1 auto;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ev .t { margin-left:auto; color:var(--x-ink-muted); font-size:.625rem; flex:none; padding-left:8px;
+  font-variant-numeric:tabular-nums; }
+.ev .caret { color:var(--x-ink-faint); flex:none; }
+.ev.fold .caret { transition:transform .12s ease; }
+.ev.body { flex-wrap:wrap; align-items:flex-start; }
+.ev .quote { flex-basis:100%; margin:2px 0 6px 20px; padding-left:10px; border-left:2px solid var(--x-border);
+  color:var(--x-ink-muted); font-size:.72rem; line-height:1rem; }
+
+/* a normal tool row for contrast (bash): the app's own tool-call row */
+.tool { display:flex; align-items:center; gap:8px; min-height:1.5rem; padding:0 .375rem 0 .625rem;
+  font-family:"Geist Mono", ui-monospace, monospace; font-size:.72rem; line-height:1rem; color:var(--x-ink-muted); }
+.tool .t { margin-left:auto; font-size:.625rem; color:var(--x-ink-muted); }
+
+/* annotation strip: the design reading, not the app */
+.notes { max-width:1440px; padding:0 32px 40px; color:var(--x-ink-muted); font-size:.75rem; }
+.notes h2 { font-size:.75rem; color:var(--x-ink); margin:18px 0 6px; }
+.notes table { border-collapse:collapse; font-size:.75rem; }
+.notes td, .notes th { text-align:left; padding:3px 14px 3px 0; vertical-align:top; }
+.notes th { color:var(--x-ink-faint); font-weight:500; }
+
+/* a standalone lifecycle line: same 24px row, at timeline level, no rail, no card */
+.evline { display:block; }
+.ev .arw { color:var(--x-ink-faint); font-size:.625rem; flex:none; }
+.ev .to { color:var(--x-ink-muted); flex:none; }
+.ev .sname { color:var(--x-ink); flex:none; }
+.tool .tn { color:var(--x-ink); }
+.lede { margin:-10px 0 18px; color:var(--x-ink-muted); font-size:.75rem; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get("theme") === "light" ? "light" : (q.get("theme") || "dark");
+
+/* The app's only chevron in this surface: Icon name="chevronDown" size="micro" (12px). */
+const CHEV = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+  ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+
+/* Event → the dot the app already draws (src/lib/status-dot.ts STATUS_DOT). The pulse marks the
+   live line only: a past event must not animate as if it were happening now. */
+const DOT = { dispatched: "working", asked: "attention", escalated: "attention", finished: "waiting",
+  failed: "error", stopped: "unknown", resumed: "working", retried: "working", live: "working live" };
+
+const slot = (state) => `<span class="slot">${state ? `<i class="dot ${DOT[state]}"></i>` : ""}</span>`;
+
+/* One lifecycle line. Standalone in the timeline unless it is the dispatch itself. */
+const ev = (state, addressee, name, verb, work, time, detail = "") =>
+  `<div class="ev">${slot(state)}<span class="nm2">${name}</span>` +
+  (work ? `<span class="work">${work}</span>` : "") +
+  (addressee ? `<span class="arw">→</span><span class="to">${addressee}</span>` : "") +
+  `<span class="verb">${verb}</span>` +
+  (detail ? `<span class="det">${detail}</span>` : "") +
+  `<span class="t">${time}</span></div>`;
+
+/* When the agent acts, the agent goes first: "corefix dispatched pr-reviewer". */
+const act = (state, actor, verb, name, work, time, detail = "") =>
+  `<div class="ev">${slot(state)}<span class="nm2">${actor}</span>` +
+  `<span class="verb">${verb}</span><span class="sname">${name}</span>` +
+  (work ? `<span class="work">${work}</span>` : "") +
+  (detail ? `<span class="det">${detail}</span>` : "") +
+  `<span class="t">${time}</span></div>`;
+
+const told = (name, work, quote, time, dispatcher = "corefix") =>
+  `<div class="ev body">${slot("asked")}<span class="nm2">${name}</span><span class="work">${work}</span>` +
+  `<span class="arw">→</span><span class="to">${dispatcher}</span><span class="verb">asked</span>` +
+  `<span class="t">${time}</span><div class="quote">${quote}</div></div>`;
+
+const fold = (name, work, count, time, dispatcher, state = "asked") =>
+  `<div class="ev fold">${slot(state)}<span class="nm2">${name}</span><span class="work">${work}</span>` +
+  `<span class="arw">→</span><span class="to">${dispatcher}</span>` +
+  `<span class="det">${count} events</span><span class="caret">${CHEV}</span>` +
+  `<span class="t">${time}</span></div>`;
+
+/* A dispatcher turn: name line, prose, and (only here) the dispatch tool call. */
+const turn = (who, time, prose, activity = "") => `
+  <div class="turn">
+    <div class="who"><span class="nm">${who}</span><span class="t">${time}</span></div>
+    <div class="prose">${prose}</div>
+    ${activity ? `<div class="run">${activity}</div>` : ""}
+  </div>`;
+
+/* The dispatch call stays inside its turn, as the app renders every tool call; frame T2 also shows
+   the standalone `dispatched` row the same fact gets (operator ruling 2026-11-30, note §5). */
+const dispatchRow = (name, work, time) =>
+  `<div class="tool">specialist_dispatch · <span class="tn">${name}</span> ${work}<span class="t">${time}</span></div>`;
+
+/* Everything after the dispatch arrives on its own, while the dispatcher is idle. */
+const event = (html) => `<div class="evline">${html}</div>`;
+
+const frames = {
+  t1: () => `
+    <div class="frame">
+      <div class="head"><h1>The lifecycle is rows in the thread</h1>
+        <span class="id">frame T1 · every event, one style</span></div>
+      <p class="lede">Dispatched, finished, asked, failed, stopped: one row each, each at its own timestamp. The
+        agent goes first when the agent acts; the specialist goes first when the specialist acts.</p>
+      <div class="thread">
+        ${turn("corefix", "14:06", "Six reviewers on the board. I will run the three that can move first.")}
+        ${event(act("dispatched", "corefix", "dispatched", "pr-reviewer", "XTRM-1188", "14:06"))}
+        ${event(act("dispatched", "corefix", "dispatched", "pr-reviewer", "XTRM-1189", "14:06"))}
+        ${event(act("dispatched", "corefix", "dispatched", "pr-reviewer", "XTRM-1190", "14:07"))}
+        ${event(ev("finished", "corefix", "pr-reviewer", "finished", "XTRM-1189", "14:08"))}
+        ${event(told("pr-reviewer", "XTRM-1190",
+          "The diff touches <span class=\"mono\">App.tsx</span> after the base moved. Rebase onto origin/main, or review against the merge base?", "14:09", "corefix"))}
+        ${turn("corefix", "14:11", "1190 wants a rebase. Doing that now, and the auditor still needs the lease.")}
+        ${event(ev("failed", "corefix", "security-auditor", "failed", "XTRM-1187", "14:13",
+          "workspace lease not held"))}
+        ${event(act("stopped", "corefix", "stopped", "executor", "XTRM-1186", "14:14"))}
+      </div>
+    </div>`,
+  t2: () => `
+    <div class="frame">
+      <div class="head"><h1>The call stays a call; the event is its own row</h1>
+        <span class="id">frame T2 · both</span></div>
+      <p class="lede">The turn keeps the tool call exactly as the app renders every tool call. The
+        lifecycle row is a separate, lighter line, ordered with the rest of the thread by time.</p>
+      <div class="thread">
+        ${turn("corefix", "14:12", "Rebased 1190. Running the deploy check on it.",
+          dispatchRow("pr-reviewer", "XTRM-1190", "14:12"))}
+        ${event(act("dispatched", "corefix", "dispatched", "pr-reviewer", "XTRM-1190", "14:12"))}
+        ${event(ev("live", "corefix", "pr-reviewer", "running", "XTRM-1190", "14:12"))}
+        ${event(fold("pr-reviewer", "XTRM-1190", 3, "14:16", "corefix"))}
+        ${turn("corefix", "14:17", "Two of the three reported. The last one is still on the sandbox.")}
+      </div>
+    </div>`,
+  m1: () => `
+    <div class="frame phone">
+      <div class="head"><h1>Phone</h1><span class="id">frame M1</span></div>
+      <div class="thread">
+        ${turn("corefix", "14:06", "Six reviewers on the board.")}
+        ${event(act("dispatched", "corefix", "dispatched", "pr-reviewer", "XTRM-1190", "14:06"))}
+        ${event(ev("finished", "corefix", "pr-reviewer", "finished", "XTRM-1189", "14:08"))}
+        ${event(told("pr-reviewer", "XTRM-1190", "Rebase, or review against the merge base?", "14:09", "corefix"))}
+        ${turn("corefix", "14:12", "Rebased. Running the last one.")}
+        ${event(ev("failed", "corefix", "security-auditor", "failed", "XTRM-1187", "14:13", "no lease"))}
+      </div>
+    </div>`,
+};
+
+// The frame is chosen by a query key, so it is selected by name and never indexed by it: a computed
+// `frames[key]` (even behind `Object.hasOwn`) still reads as an unvalidated dynamic method call to
+// CodeQL (js/unvalidated-dynamic-method-call, alert 25), and inherited members such as
+// `?f=constructor` are not reachable at all this way.
+const stage = document.getElementById("stage");
+const wanted = q.get("f");
+if (wanted === "t2") {
+  stage.innerHTML = frames.t2();
+} else if (wanted === "m1") {
+  stage.innerHTML = frames.m1();
+} else {
+  stage.innerHTML = frames.t1();
+}
+</script>
+</body>
+</html>

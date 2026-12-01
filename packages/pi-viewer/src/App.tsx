@@ -27,6 +27,7 @@ import type { LaunchPlacement } from "@/shared/launch"
 import { matchEchoes, type OptimisticMessage } from "@/lib/optimistic"
 import { splitPresence } from "@/lib/presence"
 import { replyBarAgent, replyIdFor } from "@/lib/reply"
+import { specialistRowsChanged, specialistTimeline } from "@/lib/specialist-events"
 import { channelTimeline } from "@/lib/thread"
 import {
   agentsInScope,
@@ -289,6 +290,14 @@ export default function App() {
           setPayload(payload)
         } else if (!payload.unchanged) {
           setPayload((previous) => mergePayload(previous, payload))
+        } else {
+          // No new event, but the rows can still move (a live line settled, a row's host is gone):
+          // take them without disturbing the window the incremental poll keeps.
+          setPayload((previous) =>
+            previous && specialistRowsChanged(previous.specialists, payload.specialists)
+              ? { ...previous, specialists: payload.specialists ?? [] }
+              : previous,
+          )
         }
         cursor = payload.cursor
         revision = payload.revision
@@ -409,11 +418,19 @@ export default function App() {
   // keeps the optimistic key so React updates the row instead of unmounting it.
   const echoView = useMemo(() => matchEchoes(scopeEvents, scopeOptimistic), [scopeEvents, scopeOptimistic])
 
+  // The specialist lifecycle rows of this scope, read from the same payload as the events
+  // (docs/design/specialist-events.md §6: no extra request). A payload from another session is
+  // ignored, like the events above it.
+  const specialistRows = useMemo(
+    () => (branch && branch.session === sessionName ? (branch.specialists ?? []) : []),
+    [branch, sessionName],
+  )
+
   // One timeline for the thread, its presence line and the delivery rows. ChannelView must not
-  // rebuild it during an unchanged poll.
+  // rebuild it during an unchanged poll. Specialist rows join at their own timestamps (§5).
   const timeline = useMemo(
-    () => channelTimeline(scopeEvents, echoView.visible, echoView.keys),
-    [scopeEvents, echoView],
+    () => specialistTimeline(channelTimeline(scopeEvents, echoView.visible, echoView.keys), specialistRows),
+    [scopeEvents, echoView, specialistRows],
   )
 
   // The composer addresses one agent of the scope: the one picked, else the pane itself or the
@@ -848,6 +865,7 @@ export default function App() {
                           earlierLoading={earlierLoading}
                           onLoadEarlier={() => void loadEarlier()}
                           onReply={replyToAgent}
+                          onOpenActivation={(paneId, id) => setActivationView({ paneId, id })}
                         />
                       ) : (
                         <div data-testid="thread-loading" className="py-20 text-center text-xs text-ink-muted">Loading thread…</div>

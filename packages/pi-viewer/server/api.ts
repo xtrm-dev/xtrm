@@ -634,7 +634,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       query.since ?? "",
       query.revision ?? "",
       // The body carries the agent list; its status and attention change without a file change.
-      createHash("sha1").update(JSON.stringify(payload.agents)).digest("base64url").slice(0, 16),
+      // The lifecycle rows are read on every poll (a row's live state moves with no file change),
+      // so they enter the key too.
+      createHash("sha1")
+        .update(JSON.stringify({ agents: payload.agents, specialists: payload.specialists ?? [] }))
+        .digest("base64url")
+        .slice(0, 16),
       payload.cursor,
       payload.revision,
       "reset" in payload && payload.reset ? "r" : "",

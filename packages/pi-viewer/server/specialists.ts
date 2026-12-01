@@ -10,6 +10,7 @@ import {
   type AskKind,
   type SpecialistActivation,
 } from "../src/shared/specialists.ts"
+import type { SpecialistEventRow, SpecialistVerb } from "../src/shared/specialist-events.ts"
 import type { ViewerAgent, ViewerEvent } from "../src/shared/types.ts"
 import { normalizeEvent, parseSessionFile, sessionIdFromFile, type ParsedFile } from "./session.ts"
 
@@ -58,11 +59,17 @@ interface Scan {
   carry: string
   calls: Map<string, DispatchCall>
   edges: Map<string, Edge>
+  /** Every lifecycle event this transcript carried, keyed by the row's stable id. */
+  rows: Map<string, SpecialistEventRow>
   order: number
 }
 
 interface PaneState {
   edges: Map<string, Edge>
+  /** The lifecycle rows of this pane's transcript (docs/design/specialist-events.md). */
+  rows: Map<string, SpecialistEventRow>
+  /** The pane's own name: the addressee of every specialist-first row (`→ corefix`). */
+  dispatcher: string
   files: Map<string, string>
   /** Every activation the pane's transcript establishes, before the visibility rule (§3.8). */
   all: SpecialistActivation[]
@@ -85,7 +92,35 @@ const DISPATCH_SLACK_MS = 120_000
 /* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
 
 function freshScan(): Scan {
-  return { offset: 0, carry: "", calls: new Map(), edges: new Map(), order: 0 }
+  return { offset: 0, carry: "", calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
+}
+
+/**
+ * One lifecycle row for an event the transcript states (design §3.4). The id is the activation,
+ * the verb and the event's own time, so re-reading a transcript or a repeated delivery never
+ * duplicates a row. The dispatcher's name is stamped when the pane is read (`specialistEventRows`).
+ */
+function addRow(
+  scan: Scan,
+  edge: Edge,
+  verb: SpecialistVerb,
+  at: number,
+  extra: { body?: string | null; waking?: boolean } = {},
+): void {
+  const id = `${edge.id}:${verb}:${at}`
+  if (scan.rows.has(id)) return
+  scan.rows.set(id, {
+    id,
+    activationId: edge.id,
+    verb,
+    specialist: edge.specialist,
+    work: edge.work ?? "",
+    paneId: "",
+    dispatcher: "",
+    at,
+    body: extra.body ?? undefined,
+    waking: extra.waking === true,
+  })
 }
 
 /** Lines appended since the last look. A shrunk file is a new transcript, so the cursor resets. */
@@ -179,7 +214,7 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
     if (payload.status !== "dispatched" || scan.edges.has(activationId)) return
     const issueRef = typeof payload.issue_ref === "string" ? payload.issue_ref : null
     const beadId = typeof payload.bead_id === "string" ? payload.bead_id : null
-    scan.edges.set(activationId, {
+    const edge: Edge = {
       id: activationId,
       specialist: typeof payload.specialist === "string" ? payload.specialist : String(call.input.specialist ?? "specialist"),
       work: issueRef ?? beadId,
@@ -190,7 +225,9 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
       settled: null,
       ask: null,
       result: null,
-    })
+    }
+    scan.edges.set(activationId, edge)
+    addRow(scan, edge, "dispatched", call.at)
     return
   }
 
@@ -199,7 +236,10 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
   if (call.name === TOOL.stop) {
     // The native stop hands back { status: "stopped", activation_id, cancelled_asks? } once the
     // session is disposed, so the row leaves the tree for good (R3).
-    if (payload.status === "stopped") edge.stopped = true
+    if (payload.status === "stopped") {
+      edge.stopped = true
+      addRow(scan, edge, "stopped", call.at)
+    }
   } else if (call.name === TOOL.resume || call.name === TOOL.retry) {
     // A new attempt keeps the activation id and writes a new session file: the stop no longer
     // stands and the transcript is the newer one (§3.5).
@@ -209,6 +249,7 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
       edge.settled = null
       edge.ask = null
       edge.result = null
+      addRow(scan, edge, call.name === TOOL.retry ? "retried" : "resumed", call.at)
     }
   } else if (call.name === TOOL.result) {
     const status = payload.status
@@ -229,9 +270,15 @@ function onWake(scan: Scan, entry: Record<string, unknown>): void {
     const outcome = details.outcome === "failed" ? "failed" : "completed"
     const error = typeof details.error === "string" ? details.error : null
     if (!edge.settled || at >= edge.settled.at) edge.settled = { at, outcome, error }
+    // The wake is the runtime's own event and it woke the dispatcher: its row sits above that turn.
+    addRow(scan, edge, outcome === "failed" ? "failed" : "finished", at, { body: error, waking: true })
   } else if (customType === "specialist_ask") {
     const kind: AskKind = details.kind === "escalation" ? "escalation" : "question"
     if (!edge.ask || at >= edge.ask.at) edge.ask = { at, kind }
+    addRow(scan, edge, kind === "escalation" ? "escalated" : "asked", at, {
+      body: typeof details.body === "string" ? details.body : null,
+      waking: true,
+    })
   }
 }
 
@@ -289,14 +336,16 @@ function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
     const entry = record(parsed as Record<string, unknown>)
     if (entry) ingest(scan, entry, agent.provider)
   }
+  state.dispatcher = agent.name
   for (const edge of scan.edges.values()) if (!state.edges.has(edge.id)) state.edges.set(edge.id, edge)
+  for (const row of scan.rows.values()) if (!state.rows.has(row.id)) state.rows.set(row.id, row)
   return state.edges
 }
 
 function paneState(paneId: string): PaneState {
   let state = panes.get(paneId)
   if (!state) {
-    state = { edges: new Map(), files: new Map(), all: [], view: [] }
+    state = { edges: new Map(), rows: new Map(), dispatcher: "", files: new Map(), all: [], view: [] }
     panes.set(paneId, state)
   }
   return state
@@ -645,9 +694,11 @@ export function refreshSpecialists(
     const start = hostStart(agent)
     const edges = scanDispatcher(agent)
     if (start !== null) {
+      const state = paneState(agent.paneId)
       for (const edge of [...edges.values()]) {
         if ((edge.resumedAt ?? edge.dispatchedAt) < start - HOST_SLACK_MS) edges.delete(edge.id)
       }
+      for (const row of [...state.rows.values()]) if (!state.edges.has(row.activationId)) state.rows.delete(row.id)
     }
     for (const edge of edges.values()) {
       if (assigned.has(key(agent.paneId, edge.id))) continue
@@ -711,12 +762,52 @@ export function activationEvents(file: string, activation: SpecialistActivation)
   })
 }
 
+/** An activation whose last event is not a closure: its newest row is the live line (§4.2). */
+function liveEdge(edge: Edge | undefined): boolean {
+  return Boolean(edge && !edge.stopped && !edge.settled && !edge.ask && !edge.result)
+}
+
+/**
+ * The pane's lifecycle rows, oldest first, with the pane's own name as the addressee and the
+ * live flag on the newest row of a running activation. Rows whose activation the pane no longer
+ * holds (its host is gone) are dropped.
+ */
+export function specialistEventRows(paneId: string): SpecialistEventRow[] {
+  const state = panes.get(paneId)
+  if (!state) return []
+  const rows = [...state.rows.values()]
+    .filter((row) => state.edges.has(row.activationId))
+    .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const newest = new Map<string, string>()
+  for (const row of rows) newest.set(row.activationId, row.id)
+  return rows.map((row) => ({
+    ...row,
+    paneId,
+    dispatcher: state.dispatcher,
+    live: newest.get(row.activationId) === row.id && liveEdge(state.edges.get(row.activationId)),
+  }))
+}
+
+/** Every lifecycle row for these panes, in time order: the thread payload's `specialists`. */
+export function specialistEventsFor(paneIds: readonly string[]): SpecialistEventRow[] {
+  return paneIds
+    .flatMap((paneId) => specialistEventRows(paneId))
+    .sort((a, b) => a.at - b.at || (a.paneId < b.paneId ? -1 : a.paneId > b.paneId ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
 /** Test seam: forget every cursor, so a test can rewrite a transcript from the start. */
 /** Reads a transcript's entries into edges without touching the disk: the test seam for the join. */
 export function scanTranscript(entries: Record<string, unknown>[], provider: "pi" | "claude"): Edge[] {
   const scan = freshScan()
   for (const entry of entries) ingest(scan, entry, provider)
   return [...scan.edges.values()]
+}
+
+/** Reads a transcript's entries into lifecycle rows without touching the disk: the row test seam. */
+export function scanTranscriptRows(entries: Record<string, unknown>[], provider: "pi" | "claude"): SpecialistEventRow[] {
+  const scan = freshScan()
+  for (const entry of entries) ingest(scan, entry, provider)
+  return [...scan.rows.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
 export function resetSpecialists(): void {
