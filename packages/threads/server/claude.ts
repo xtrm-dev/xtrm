@@ -1006,7 +1006,7 @@ export function normalizeClaudeEvent(
       event.rawMissing = true
       console.warn(
         "[threads] transcript detail unavailable for",
-        `${agent.sessionFile}#${seq}`,
+        `${agent.id}#${seq}`,
         error instanceof Error ? error.message : error,
       )
     }
