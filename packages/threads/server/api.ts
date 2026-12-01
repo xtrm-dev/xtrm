@@ -24,7 +24,8 @@ import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from ".
 import { stopPlan } from "./stop.ts"
 import { answerPlan } from "./permission-answer.ts"
 import { capturePane, detectPermissionPrompt } from "./attention.ts"
-import { cachedThread, pruneCaches } from "./thread-cache.ts"
+import { cachedThread, eventSeq, pruneCaches } from "./thread-cache.ts"
+import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchEnv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
@@ -106,46 +107,23 @@ function requireWrite(req: IncomingMessage): void {
 }
 
 async function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): Promise<void> {
-  const payload = JSON.stringify(body)
+  const payload = timed("serialise", () => JSON.stringify(body))
   // The thread payload is repetitive JSON; gzip cuts it by roughly 5x on the wire.
   const gz = payload.length > GZIP_MIN && wantsGzip(req) ? await gzipAsync(payload) : null
   sendBody(res, status, payload, gz)
 }
 
-/**
- * A thread response is a pure function of (query, scope, session version, cache counter,
- * revision). While those hold, the encoded body is reused instead of re-serialized and
- * re-compressed. Compression runs on the thread pool, never on the event loop.
- */
 interface Frame {
   json: string
   gz: Promise<Buffer> | null
 }
 
-const FRAME_MAX = 16
-const FRAME_BYTES_MAX = 24 * 1024 * 1024
-const frames = new Map<string, Frame>()
-let frameBytes = 0
-
-function rememberFrame(key: string, frame: Frame): void {
-  const stale = frames.get(key)
-  if (stale) frameBytes -= stale.json.length
-  frames.delete(key)
-  frames.set(key, frame)
-  frameBytes += frame.json.length
-  while (frames.size > FRAME_MAX || frameBytes > FRAME_BYTES_MAX) {
-    const oldest = frames.keys().next().value
-    if (oldest === undefined) break
-    frameBytes -= frames.get(oldest)!.json.length
-    frames.delete(oldest)
-  }
-}
-
-async function sendFrame(req: IncomingMessage, res: ServerResponse, key: string, build: () => string): Promise<void> {
-  let frame = frames.get(key)
+/** Charge both representations to the transcript budget; do not retain historical responses. */
+async function sendThread(req: IncomingMessage, res: ServerResponse, key: string | null, body: () => unknown): Promise<void> {
+  let frame = key === null ? undefined : retained<Frame>(key)
   if (!frame) {
-    frame = { json: build(), gz: null }
-    rememberFrame(key, frame)
+    frame = { json: timed("serialise", () => JSON.stringify(body())), gz: null }
+    if (key !== null) retain(key, frame, 256 + key.length * 2 + frame.json.length * 5)
   }
   let gz: Buffer | null = null
   if (frame.json.length > GZIP_MIN && wantsGzip(req)) {
@@ -212,6 +190,7 @@ function lite(event: ViewerEvent, scope: "branch" | "all"): ViewerEvent {
     agentId: event.agentId,
     agentName: event.agentName,
     seq: event.seq,
+    ...(event.chunkEnd === undefined ? {} : { chunkEnd: event.chunkEnd }),
     at: event.at,
     kind: event.kind,
     role: event.role,
@@ -333,7 +312,7 @@ function threadOf(
   scope: "branch" | "all",
   query: {
     limit?: number
-    before?: number | null
+    before?: number | string | null
     since?: number | null
     revision?: string | null
     agentIds?: readonly string[] | null
@@ -345,7 +324,7 @@ function threadOf(
       serverId: session.serverId,
       agents: session.agents,
       version: versionOf(session),
-      capturedAt: Date.now(),
+      capturedAt: session.capturedAt,
     },
     { scope, ...query },
   )
@@ -368,7 +347,9 @@ let lastRequestAt = 0
 
 /** One discovery at a time; concurrent callers share it. */
 export function refreshDiscovery(): Promise<Discovery> {
-  refreshing ??= discoverAsync()
+  if (refreshing) return refreshing
+  const started = performance.now()
+  refreshing = discoverAsync()
     .then((found) => {
       snapshot = found
       snapshotAt = Date.now()
@@ -394,6 +375,7 @@ export function refreshDiscovery(): Promise<Discovery> {
       return snapshot
     })
     .finally(() => {
+      observe("discovery", started)
       refreshing = null
     })
   return refreshing
@@ -462,30 +444,12 @@ async function resolveSession(name: string | null): Promise<{ session: ViewerSes
   return { session, all: found.sessions }
 }
 
-/**
- * A normalized transcript is append-only until it shrinks. Expanding a row therefore
- * normalizes only the entries appended since the last expand, then resolves by seq.
- */
-interface DetailEntry {
-  events: ViewerEvent[]
-  /** Parser revision per entry; Claude can mutate an entry after it was first read. */
-  versions: number[]
-  applied: number
-}
-
-function detailKey(agent: ViewerAgent): string {
-  return `${agent.id}|${agent.name}|${agent.sessionFile ?? ""}`
-}
-
-const detailCache = new Map<string, DetailEntry>()
-const DETAIL_CACHE_MAX = 6
-
-export function detailOf(agent: ViewerAgent, seq: number): ViewerEvent {
+export function detailOf(agent: ViewerAgent, seq: number, chunkEnd?: number): ViewerEvent {
   if (!agent.sessionFile) throw new ApiError(404, "agent has no session file")
   const reader = readerFor(agent)
   let parsed: ReturnType<typeof reader.parse>
   try {
-    parsed = reader.parse(agent.sessionFile)
+    parsed = reader.parse(agent.sessionFile, chunkEnd === undefined ? undefined : previousRange(chunkEnd))
   } catch (error) {
     // The file went away or turned unreadable under us: answer for this one event instead of failing
     // the whole route (XTRM-1109, PR #512 review).
@@ -495,60 +459,17 @@ export function detailOf(agent: ViewerAgent, seq: number): ViewerEvent {
     )
     throw new ApiError(404, "transcript is not readable right now")
   }
-  if (!parsed.events[seq]) throw new ApiError(404, `event ${seq} not found`)
-
-  const key = detailKey(agent)
-  let entry = detailCache.get(key)
-  if (entry && entry.events.length > parsed.events.length) entry = undefined
-  if (!entry) entry = { events: [], versions: [], applied: 0 }
-
-  let changed = false
-  const shared = Math.min(entry.events.length, parsed.events.length)
-  for (let index = 0; index < shared; index += 1) {
-    const raw = parsed.events[index]
-    const id = typeof raw.id === "string" ? raw.id : null
-    const onBranch = id === null || parsed.branchIds.has(id)
-    const version = parsed.entryVersions?.[index]
-    if (version !== undefined) {
-      if (entry.versions[index] !== version) {
-        entry.events[index] = reader.normalize(raw, { id: agent.id, name: agent.name }, index, onBranch)
-        entry.versions[index] = version
-        changed = true
-      }
-      continue
-    }
-    // Pi has no entry revisions; its tree can still extend and make a cached line on-branch.
-    if (entry.events[index].onBranch !== onBranch) {
-      entry.events[index] = { ...entry.events[index], onBranch }
-    }
-  }
-
-  if (parsed.events.length > entry.events.length) {
-    const fresh = parsed.events.slice(entry.events.length).map((raw, offset) => {
-      const index = entry!.events.length + offset
-      const id = typeof raw.id === "string" ? raw.id : null
-      const onBranch = id === null || parsed.branchIds.has(id)
-      return reader.normalize(raw, { id: agent.id, name: agent.name }, index, onBranch)
-    })
-    entry.events = entry.events.concat(fresh)
-    if (parsed.entryVersions) {
-      entry.versions = entry.versions.concat(parsed.entryVersions.slice(entry.events.length - fresh.length))
-    }
-    changed = true
-  }
-  if (changed || entry.applied !== entry.events.length) {
-    entry.events = applyIntercomResults(entry.events)
-    entry.applied = entry.events.length
-  }
-  detailCache.delete(key)
-  detailCache.set(key, entry)
-  if (detailCache.size > DETAIL_CACHE_MAX) {
-    const oldest = detailCache.keys().next().value
-    if (oldest !== undefined) detailCache.delete(oldest)
-  }
-  const event = entry.events[seq]
-  if (!event) throw new ApiError(404, `event ${seq} not found`)
-  return event
+  const index = parsed.positions ? parsed.positions.findIndex((_, i) => eventSeq(parsed, i) === seq) : seq
+  const raw = parsed.events[index]
+  if (!raw) throw new ApiError(404, `event ${seq} not found`)
+  const onBranch = typeof raw.id !== "string" || parsed.branchIds.has(raw.id)
+  const event = reader.normalize(raw, agent, seq, onBranch)
+  if ((!event.intercom && !event.intercoms?.length) || index === parsed.events.length - 1) return event
+  const results = parsed.events.slice(index + 1).flatMap((record, offset) => {
+    const message = record.message as { role?: unknown } | undefined
+    return message?.role === "toolResult" ? [reader.normalize(record, agent, eventSeq(parsed, index + offset + 1), false, { raw: false })] : []
+  })
+  return applyIntercomResults([event, ...results])[0]
 }
 
 
@@ -558,7 +479,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   const method = req.method ?? "GET"
 
   if (url.pathname === "/api/health" && method === "GET") {
-    await sendJson(req, res, 200, { ok: true, pid: process.pid })
+    await sendJson(req, res, 200, { ok: true, pid: process.pid, rss: process.memoryUsage.rss(), cache: transcriptStats(), stages: stageStats() })
     return true
   }
 
@@ -620,35 +541,18 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const agentIds = scopeAgentIds(session, url.searchParams.get("w"), url.searchParams.get("p"))
     const query = {
       limit: number("limit") ?? undefined,
-      before: number("before"),
+      before: url.searchParams.get("before")?.startsWith("h.") ? url.searchParams.get("before") : number("before"),
       since: number("since"),
       revision: url.searchParams.get("revision"),
       agentIds,
     }
-    // Everything the body depends on is in the key: a repeat poll that changed nothing is one lookup.
     const payload = threadOf(session, scope, query)
-    const key = [
-      session.name,
-      scope,
-      agentIds ? [...agentIds].sort().join(",") : "*",
-      query.limit ?? "",
-      query.before ?? "",
-      query.since ?? "",
-      query.revision ?? "",
-      // The body carries the agent list; its status and attention change without a file change.
-      // The lifecycle rows are read on every poll (a row's live state moves with no file change),
-      // so they enter the key too.
-      createHash("sha1")
-        .update(JSON.stringify({ agents: payload.agents, specialists: payload.specialists ?? [] }))
-        .digest("base64url")
-        .slice(0, 16),
-      payload.cursor,
-      payload.revision,
-      "reset" in payload && payload.reset ? "r" : "",
-    ].join("|")
-    await sendFrame(req, res, key, () =>
-      JSON.stringify({ ...payload, events: payload.events.map((event) => liteOf(event, scope)) }),
-    )
+    const key = query.before == null ? `frame:${JSON.stringify([
+      session.name, scope, query.agentIds, query.limit, query.since, query.revision,
+      payload.cursor, payload.revision, payload.reset, payload.version, payload.capturedAt,
+      createHash("sha256").update(JSON.stringify([payload.agents, payload.specialists])).digest("base64url"),
+    ])}` : null
+    await sendThread(req, res, key, () => ({ ...payload, events: payload.events.map((event) => liteOf(event, scope)) }))
     return true
   }
 
@@ -659,7 +563,10 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!Number.isInteger(seq) || seq < 0) throw new ApiError(400, "invalid seq")
     const agent = session.agents.find((entry) => entry.paneId === paneId)
     if (!agent) throw new ApiError(404, "unknown pane in this session")
-    await sendJson(req, res, 200, detailOf(agent, seq))
+    const end = url.searchParams.get("chunkEnd")
+    const chunkEnd = end === null ? undefined : Number(end)
+    if (chunkEnd !== undefined && (!Number.isSafeInteger(chunkEnd) || chunkEnd <= 0)) throw new ApiError(400, "invalid chunkEnd")
+    await sendJson(req, res, 200, detailOf(agent, seq, chunkEnd))
     return true
   }
 

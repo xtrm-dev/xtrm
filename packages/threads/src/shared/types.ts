@@ -146,6 +146,8 @@ export interface ViewerEvent {
   agentName: string
   /** Monotonic index of the line in the session file. */
   seq: number
+  /** Byte boundary needed to re-read a historical event. */
+  chunkEnd?: number
   at: number
   kind: EventKind
   role: string | null
@@ -198,7 +200,7 @@ export interface ThreadPayload extends ThreadMeta {
   /** True when older turns exist before the first returned turn. */
   hasEarlier: boolean
   /** Cursor of the first returned event; use as `before` to load older turns. */
-  earlier: number | null
+  earlier: number | string | null
   /** Number of turns skipped before the returned window. */
   earlierTurns: number
   /**

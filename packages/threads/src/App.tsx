@@ -339,6 +339,7 @@ export default function App() {
   async function loadEarlier() {
     const active = view === "all" ? all : branch
     if (!sessionName || !active || active.earlier == null || earlierLoading) return
+    const streamAtRequest = stream.current
     setEarlierLoading(true)
     try {
       const payload = await fetchThread(sessionName, {
@@ -349,12 +350,13 @@ export default function App() {
         pane: scopePane,
         window: scopeWindow,
       })
+      if (stream.current !== streamAtRequest) return
       if (payload.reset) {
         setKick((value) => value + 1)
         return
       }
       const merge = (previous: ThreadPayload | null): ThreadPayload | null =>
-        previous
+        previous?.revision === payload.revision && previous.earlier === active.earlier
           ? {
               ...previous,
               events: mergeEvents(previous.events, payload.events),
@@ -366,9 +368,9 @@ export default function App() {
       if (view === "all") setAll(merge)
       else setBranch(merge)
     } catch (error) {
-      setThreadError(errorText(error))
+      if (stream.current === streamAtRequest) setThreadError(errorText(error))
     } finally {
-      setEarlierLoading(false)
+      if (stream.current === streamAtRequest) setEarlierLoading(false)
     }
   }
 

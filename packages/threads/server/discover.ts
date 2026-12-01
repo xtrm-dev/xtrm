@@ -19,6 +19,7 @@ import {
   type ClaudeTranscript,
 } from "./claude.ts"
 import { repoNameOf } from "./repo.ts"
+import { timed } from "./transcripts.ts"
 import { refreshSpecialists } from "./specialists.ts"
 import { applyHostStatus, finalizeHostStatus } from "./specialists-control.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
@@ -353,7 +354,8 @@ function resolveClaudePane(
   let parsed: ReturnType<typeof parseSessionFile> | null = null
   if (found.file) {
     try {
-      parsed = parseClaudeFile(found.file)
+      const file = found.file
+      parsed = timed("transcriptDelta", () => parseClaudeFile(file))
     } catch {
       parsed = null
     }
@@ -456,7 +458,8 @@ function resolvePaneAgent(
   let parsed: ReturnType<typeof parseSessionFile> | null = null
   if (chosen.file) {
     try {
-      parsed = parseSessionFile(chosen.file)
+      const file = chosen.file
+      parsed = timed("transcriptDelta", () => parseSessionFile(file))
     } catch (error) {
       console.warn(`[threads] transcript unreadable, agent left unknown: ${chosen.file}`, error instanceof Error ? error.message : error)
       parsed = null
@@ -561,7 +564,7 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
   // Specialist nests (XTRM-1062): the join reads the transcripts the agents already point at, so it
   // runs over the whole picture at once and costs a stat per settled activation (§6).
   const allAgents = sessions.flatMap((session) => session.agents)
-  const specialists = refreshSpecialists(allAgents)
+  const specialists = timed("specialistsJoin", () => refreshSpecialists(allAgents))
   for (const agent of allAgents) {
     const rows = specialists.byPane.get(agent.paneId)
     if (rows) agent.specialists = rows

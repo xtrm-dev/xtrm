@@ -1,4 +1,5 @@
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs"
+import { StringDecoder } from "node:string_decoder"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -59,7 +60,6 @@ interface Scan {
    *  offset carried from the old one would read the new file from the middle and see nothing. */
   file: string | null
   offset: number
-  carry: string
   calls: Map<string, DispatchCall>
   edges: Map<string, Edge>
   /** Every lifecycle event this transcript carried, keyed by the row's stable id. */
@@ -95,7 +95,7 @@ const DISPATCH_SLACK_MS = 120_000
 /* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
 
 function freshScan(): Scan {
-  return { file: null, offset: 0, carry: "", calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
+  return { file: null, offset: 0, calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
 }
 
 /**
@@ -126,31 +126,40 @@ function addRow(
   })
 }
 
-/** Lines appended since the last look. A shrunk file is a new transcript, so the cursor resets. */
-function appendedLines(file: string, scan: Scan): string[] {
+/** Stream the dispatcher log: lifecycle rows still derive from its entire history. */
+function* appendedLines(file: string, scan: Scan): Generator<string> {
   let size: number
   try {
     size = statSync(file).size
   } catch {
-    return []
+    return
   }
-  if (size < scan.offset) {
-    scan.offset = 0
-    scan.carry = ""
-  }
-  if (size === scan.offset) return []
-  const length = size - scan.offset
-  const buffer = Buffer.alloc(length)
+  if (size < scan.offset) scan.offset = 0
+  if (size === scan.offset) return
   const fd = openSync(file, "r")
   try {
-    readSync(fd, buffer, 0, length, scan.offset)
+    const buffer = Buffer.allocUnsafe(Math.min(size - scan.offset, 256 * 1024))
+    const decoder = new StringDecoder("utf8")
+    let position = scan.offset
+    let carry = ""
+    while (position < size) {
+      const count = readSync(fd, buffer, 0, Math.min(buffer.length, size - position), position)
+      if (count === 0) break
+      const data = buffer.subarray(0, count)
+      let start = 0
+      for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
+        const line = carry + decoder.end(data.subarray(start, end))
+        start = end + 1
+        scan.offset = position + start
+        carry = ""
+        yield line
+      }
+      if (start < count) carry += decoder.write(data.subarray(start))
+      position += count
+    }
   } finally {
     closeSync(fd)
   }
-  scan.offset = size
-  const parts = (scan.carry + buffer.toString("utf8")).split("\n")
-  scan.carry = parts.pop() ?? ""
-  return parts
 }
 
 function record(entry: Record<string, unknown>): Record<string, unknown> | null {

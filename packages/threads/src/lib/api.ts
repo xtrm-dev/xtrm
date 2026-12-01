@@ -87,7 +87,7 @@ export function fetchMeta(session: string): Promise<ThreadMeta> {
 export interface ThreadRequest {
   scope: "branch" | "all"
   limit?: number
-  before?: number | null
+  before?: number | string | null
   since?: number | null
   revision?: string | null
   /** The pane (%N) or window (@N, or an index) the thread is cut to; none means the whole session. */
@@ -133,12 +133,12 @@ export function fetchThread(session: string, options: ThreadRequest | "branch" |
 
 const detailCache = new Map<string, Promise<ViewerEvent>>()
 
-export function fetchEvent(session: string, paneId: string, seq: number): Promise<ViewerEvent> {
-  const key = `${session}:${paneId}:${seq}`
+export function fetchEvent(session: string, paneId: string, seq: number, chunkEnd?: number): Promise<ViewerEvent> {
+  const key = `${session}:${paneId}:${seq}:${chunkEnd ?? "tail"}`
   const cached = detailCache.get(key)
   if (cached) return cached
   const pending = request<ViewerEvent>(
-    `/api/event?session=${encodeURIComponent(session)}&paneId=${encodeURIComponent(paneId)}&seq=${seq}`,
+    `/api/event?session=${encodeURIComponent(session)}&paneId=${encodeURIComponent(paneId)}&seq=${seq}${chunkEnd === undefined ? "" : `&chunkEnd=${chunkEnd}`}`,
   )
   detailCache.set(key, pending)
   pending.catch(() => detailCache.delete(key))

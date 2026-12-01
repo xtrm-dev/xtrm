@@ -31,7 +31,7 @@ function EventRow({
   paired: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const detail = useDetail(session, event.agentId, event.seq, open)
+  const detail = useDetail(session, event.agentId, event.seq, open, event.chunkEnd)
 
   return (
     <div className="viewer-row">

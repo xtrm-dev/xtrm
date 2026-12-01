@@ -8,10 +8,10 @@ export function EarlierTurns({
   onLoad: () => void
 }) {
   const label = loading
-    ? "Loading earlier turns…"
+    ? "Loading previous messages…"
     : count > 0
       ? `Show ${count.toLocaleString()} earlier ${count === 1 ? "turn" : "turns"}`
-      : "Show earlier turns"
+      : "Load previous messages"
   return (
     <div className="flex justify-center pt-1 pb-2">
       <button

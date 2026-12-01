@@ -2,8 +2,10 @@ import type { ThreadPayload, ViewerAgent, ViewerEvent } from "../src/shared/type
 import { channelEvent, channelTurns } from "../src/lib/thread.ts"
 import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
-import { normalizeEvent, parseSessionFile, type NormalizeOptions } from "./session.ts"
+import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
+import { forget, previousRange, retain, retained, retainedKeys, timed, type TranscriptRange } from "./transcripts.ts"
+import type { ParsedFile } from "./session.ts"
 
 /**
  * Poll costs stay proportional to what actually changed:
@@ -25,9 +27,12 @@ const OPTIONS: NormalizeOptions = { raw: false }
 
 interface AgentEntry {
   key: string
+  generation: string
+  bytes: number
+  previousEnd: number
+  branchParent?: string | null
   events: ViewerEvent[]
   versions: number[]
-  branchIds: Set<string>
 }
 
 interface CachedEvent {
@@ -54,18 +59,19 @@ interface ScopeView {
   counter: number
   /** The session revision the view was cut from. */
   base: string
+  scope: ThreadQuery["scope"]
   /** The revision a client sees: the base, extended by the scope's agent-set tag. */
   revision: string
   sorted: ViewerEvent[]
   filtered: ViewerEvent[]
   pages: Map<string, ThreadPayload>
+  agentIds: readonly string[] | null
 }
 
 const VIEWS_MAX = 12
 const PAGES_MAX = 8
 
-const agentCache = new Map<string, AgentEntry>()
-const sessionCache = new Map<string, SessionCache>()
+const sessionKey = (name: string) => `thread:${name}`
 let revisionSeq = 0
 
 /**
@@ -74,20 +80,17 @@ let revisionSeq = 0
  * every viewer request into a 500; now that agent's turn contributes no new events and the rest of the
  * thread still renders. The next poll picks the file up again if it comes back.
  */
-function readTranscript<T extends { events: unknown[] }>(
-  file: string,
-  parse: (path: string) => T,
-  agent: ViewerAgent,
-): T {
+function readTranscript(agent: ViewerAgent, range?: TranscriptRange): ParsedFile | null {
+  if (!agent.sessionFile) return null
   try {
-    return parse(file)
+    const parse = agent.provider === "claude" ? parseClaudeFile : parseSessionFile
+    return parse(agent.sessionFile, range)
   } catch (error) {
     console.warn(
-      `[threads] transcript unreadable, thread left as it was: ${agent.name} ${file}`,
+      `[threads] transcript unreadable: ${agent.name} ${agent.sessionFile}`,
       error instanceof Error ? error.message : error,
     )
-    // An empty transcript is the honest degrade: no new events, no throw, no 500 for the reader.
-    return { events: [] } as unknown as T
+    return null
   }
 }
 
@@ -102,84 +105,69 @@ function agentKey(agent: ViewerAgent): string {
   ].join("|")
 }
 
-function updateAgent(agent: ViewerAgent): { entry: AgentEntry; changed: Set<string>; reset: boolean } {
-  const key = agentKey(agent)
-  const previous = agentCache.get(agent.id)
-  if (previous && previous.key === key) {
-    return { entry: previous, changed: new Set(), reset: false }
-  }
+// Keep legacy ordinals for short files; larger windows use disjoint byte-based sequences.
+const OFFSET_SEQ = 2 ** 40
 
-  const reset = Boolean(previous && previous.events.length > (agent.eventCount || 0))
+export function eventSeq(parsed: ParsedFile, index: number): number {
+  return parsed.positions ? OFFSET_SEQ + parsed.positions[index] : index
+}
+
+function normalizeEntry(agent: ViewerAgent, parsed: ParsedFile, index: number, end?: number): ViewerEvent {
+  const normalize = agent.provider === "claude" ? normalizeClaudeEvent : normalizeEvent
+  const raw = parsed.events[index]
+  const event = normalize(raw, agent, eventSeq(parsed, index),
+    typeof raw.id !== "string" || parsed.branchIds.has(raw.id), OPTIONS)
+  if (end !== undefined) event.chunkEnd = end
+  return event
+}
+
+function updateAgent(agent: ViewerAgent, previous?: AgentEntry): { entry: AgentEntry; changed: Set<string>; reset: boolean } {
+  const key = agentKey(agent)
+  if (previous?.key === key) return { entry: previous, changed: new Set(), reset: false }
+  const parsed = readTranscript(agent)
+  // Read errors have no events to merge. The next discovery can retry the same file.
+  if (!parsed && previous) return { entry: previous, changed: new Set(), reset: false }
+  const generation = JSON.stringify([agent.sessionFile, agent.provider, agent.name, parsed?.identity, parsed?.nominalStart])
+  const reset = Boolean(previous && (previous.generation !== generation || (parsed && previous.events.length > parsed.events.length)))
   const changed = new Set<string>()
   const versions: number[] = []
   const events: ViewerEvent[] = []
-  const previousById = new Map(previous?.events.map((event) => [event.id, event]) ?? [])
-  const base = { id: agent.id, name: agent.name }
-
-  if (agent.sessionFile) {
-    if (agent.provider === "claude") {
-      const parsed = readTranscript(agent.sessionFile, parseClaudeFile, agent)
-      const entryVersions = parsed.entryVersions ?? []
-      parsed.events.forEach((raw, index) => {
-        const version = entryVersions[index] ?? 0
-        versions.push(version)
-        const id = rawId(raw)
-        const onBranch = id ? parsed.branchIds.has(id) : true
-        const old = previousById.get(`${agent.id}:${index}`)
-        const changedEntry =
-          !old || onBranch !== old.onBranch || (previous?.versions[index] ?? -1) !== version
-        if (changedEntry) {
-          events.push(normalizeClaudeEvent(raw, base, index, onBranch, OPTIONS))
-          changed.add(events[events.length - 1].id)
-        } else {
-          events.push(old)
-        }
-      })
-    } else {
-      const parsed = readTranscript(agent.sessionFile, parseSessionFile, agent)
-      parsed.events.forEach((raw, index) => {
-        versions.push(0)
-        const id = rawId(raw)
-        const onBranch = id ? parsed.branchIds.has(id) : true
-        const old = previousById.get(`${agent.id}:${index}`)
-        if (!old || onBranch !== old.onBranch) {
-          events.push(normalizeEvent(raw, base, index, onBranch, OPTIONS))
-          changed.add(events[events.length - 1].id)
-        } else {
-          events.push(old)
-        }
-      })
+  const oldEvents = reset ? [] : previous?.events ?? []
+  let bytes = 512
+  if (parsed) for (let index = 0; index < parsed.events.length; index += 1) {
+    const raw = parsed.events[index]
+    const version = parsed.entryVersions?.[index] ?? 0
+    const onBranch = typeof raw.id !== "string" || parsed.branchIds.has(raw.id)
+    const old = oldEvents[index]
+    const event = old && old.onBranch === onBranch && previous?.versions[index] === version
+      ? old : normalizeEntry(agent, parsed, index)
+    if (event !== old) changed.add(event.id)
+    versions.push(version)
+    events.push(event)
+  }
+  const applied = changed.size ? applyIntercomResults(events) : events
+  for (let index = 0; index < applied.length; index += 1) {
+    const event = applied[index]
+    bytes += eventCost(event)
+    if (event.intercom || event.intercoms) {
+      const old = oldEvents[index]
+      if (!old || JSON.stringify([event.intercom, event.intercoms]) !== JSON.stringify([old.intercom, old.intercoms])) {
+        changed.add(event.id)
+      }
     }
   }
-
-  let applied = events
-  if (changed.size) {
-    applied = applyIntercomResults(events)
-    for (const event of applied) {
-      if (!event.intercom) continue
-      const old = previousById.get(event.id)
-      if (!old || JSON.stringify(old.intercom) !== JSON.stringify(event.intercom)) changed.add(event.id)
-    }
-  }
-
-  const entry: AgentEntry = {
-    key,
-    events: applied,
-    versions,
-    branchIds: new Set(),
-  }
-  agentCache.set(agent.id, entry)
-  return { entry, changed, reset }
+  return { entry: { key, generation, events: applied, versions, bytes, previousEnd: parsed?.previousEnd ?? 0, branchParent: parsed?.branchParent }, changed, reset }
 }
 
-function rawId(raw: unknown): string | null {
-  if (!raw || typeof raw !== "object") return null
-  const id = (raw as { id?: unknown }).id
-  return typeof id === "string" ? id : null
+function eventCost(event: ViewerEvent): number {
+  let chars = event.summary.length + (event.text?.length ?? 0) + (event.input?.length ?? 0) + (event.output?.length ?? 0)
+  for (const part of event.parts ?? []) chars += (part.text?.length ?? 0) + (part.input?.length ?? 0) + (part.summary?.length ?? 0) + 128
+  for (const item of event.intercoms ?? []) chars += item.body.length + 128
+  return 768 + 2 * (chars + (event.intercom?.body.length ?? 0))
 }
 
 function sessionOf(name: string): SessionCache {
-  let cache = sessionCache.get(name)
+  let cache = retained<SessionCache>(sessionKey(name))
   if (!cache) {
     cache = {
       revision: `${name}:${Date.now().toString(36)}:${++revisionSeq}`,
@@ -190,17 +178,13 @@ function sessionOf(name: string): SessionCache {
       agents: new Map(),
       views: new Map(),
     }
-    sessionCache.set(name, cache)
   }
   return cache
 }
 
 function rebuild(cache: SessionCache, agents: ViewerAgent[]) {
-  const reset = agents.some((agent) => {
-    const cached = agentCache.get(agent.id)
-    return cached && cached.events.length > 0 && !cache.agents.has(agent.id)
-  })
-  if (reset || cache.agents.size && [...cache.agents.keys()].some((id) => !agents.some((a) => a.id === id))) {
+  const changedSet = cache.agents.size && (cache.agents.size !== agents.length || agents.some((agent) => !cache.agents.has(agent.id)))
+  if (changedSet) {
     cache.events.clear()
     cache.counter = 0
     cache.dirty = true
@@ -209,12 +193,15 @@ function rebuild(cache: SessionCache, agents: ViewerAgent[]) {
   }
 
   for (const agent of agents) {
-    const { entry, changed, reset: agentReset } = updateAgent(agent)
+    const previous = cache.agents.get(agent.id)
+    const { entry, changed, reset: agentReset } = updateAgent(agent, previous)
+    if (entry === previous) continue
     cache.agents.set(agent.id, entry)
     if (agentReset) {
       for (const id of [...cache.events.keys()]) {
         if (id.startsWith(`${agent.id}:`)) cache.events.delete(id)
       }
+      cache.dirty = true
       cache.revision = `${cache.revision.split(":")[0]}:${Date.now().toString(36)}:${++revisionSeq}`
     }
     for (const event of entry.events) {
@@ -234,6 +221,7 @@ function sortedEvents(cache: SessionCache): ViewerEvent[] {
   cache.sorted = [...cache.events.values()]
     .map((item) => item.event)
     .sort((a, b) => a.at - b.at || a.agentId.localeCompare(b.agentId) || a.seq - b.seq)
+  cache.views.clear()
   cache.dirty = false
   return cache.sorted
 }
@@ -290,13 +278,15 @@ function page(
     events = [...byId.values()]
   }
   if (!events.length) {
-    events = filtered.slice(-Math.max(1, limit))
+    events = universe.slice(-Math.max(1, limit))
   }
   events.sort((a, b) => a.at - b.at || a.agentId.localeCompare(b.agentId) || a.seq - b.seq)
 
   const first = events[0]
-  const earlier = first ? cursorOf(cache, first) : null
-  const earlierTurns = Math.max(0, start)
+  const earlierTurns = Math.max(start, !turns.length ? universe.length - events.length : 0)
+  const history = historyCursor(view, cache, view.agentIds)
+  const earlier = earlierTurns && first ? cursorOf(cache, first) : history
+    ?? (first ? cursorOf(cache, first) : null)
   const result: ThreadPayload = {
     session: cache.revision.split(":")[0],
     serverId,
@@ -306,7 +296,7 @@ function page(
     events,
     cursor: cache.counter,
     revision: view.revision,
-    hasEarlier: earlierTurns > 0 || (before != null && boundary > 0 && start > 0),
+    hasEarlier: earlierTurns > 0 || history !== null,
     earlier,
     earlierTurns,
   }
@@ -323,10 +313,65 @@ function indexOfCursor(cache: SessionCache, events: ViewerEvent[], cursor: numbe
   return index >= 0 ? index : events.length
 }
 
+type HistoryPosition = [agentId: string, end: number, piAnchor: string | null]
+
+function encodeHistory(view: ScopeView, positions: HistoryPosition[]): string | null {
+  return positions.length ? `h.${Buffer.from(JSON.stringify([view.revision, view.scope, positions])).toString("base64url")}` : null
+}
+
+function historyCursor(view: ScopeView, cache: SessionCache, ids: readonly string[] | null): string | null {
+  const positions: HistoryPosition[] = []
+  for (const [id, entry] of cache.agents) {
+    if (entry.previousEnd > 0 && (!ids || ids.includes(id))) positions.push([id, entry.previousEnd, entry.branchParent ?? null])
+  }
+  return encodeHistory(view, positions)
+}
+
+function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], scope: ThreadQuery["scope"], cursor: string) {
+  if (!cursor.startsWith("h.") || cursor.length > 8_192) return null
+  let positions: unknown
+  try {
+    const [revision, cursorScope, entries] = JSON.parse(Buffer.from(cursor.slice(2), "base64url").toString("utf8"))
+    if (revision !== view.revision || cursorScope !== view.scope) return null
+    positions = entries
+  } catch {
+    return null
+  }
+  const bounded: HistoryPosition[] = []
+  if (!Array.isArray(positions) || positions.length > agents.length) return null
+  const seen = new Set<string>()
+  for (const position of positions) {
+    if (!Array.isArray(position) || position.length !== 3) return null
+    const [id, end, anchor] = position
+    const entry = typeof id === "string" && cache.agents.get(id)
+    if (!entry || seen.has(id) || (view.agentIds && !view.agentIds.includes(id)) ||
+        !Number.isSafeInteger(end) || end <= 0 || end > entry.previousEnd ||
+        (anchor !== null && typeof anchor !== "string")) return null
+    seen.add(id)
+    bounded.push([id, end, anchor])
+  }
+
+  // One bounded read per request, rotating through the panes that still have history.
+  const next = bounded.shift()
+  if (!next) return null
+  const [id, end, anchor] = next
+  const agent = agents.find((a) => a.id === id)
+  if (!agent) return null
+  const parsed = readTranscript(agent, previousRange(end))
+  if (!parsed) return null
+  const branch = agent.provider === "pi" ? piBranch(parsed.events, parsed.seqById, anchor) : null
+  const entries = branch ? { ...parsed, ...branch } : parsed
+  if (parsed.previousEnd) bounded.push([id, parsed.previousEnd, branch?.branchParent ?? null])
+  const earlier = encodeHistory(view, bounded)
+  const events = applyIntercomResults(entries.events.map((_, index) => normalizeEntry(agent, entries, index, end)))
+    .filter((event) => scope === "all" || channelEvent(event))
+  return { events, earlier, hasEarlier: earlier !== null, earlierTurns: 0 }
+}
+
 export interface ThreadQuery {
   scope: "branch" | "all"
   limit?: number
-  before?: number | null
+  before?: number | string | null
   since?: number | null
   revision?: string | null
   /**
@@ -368,10 +413,12 @@ function viewOf(cache: SessionCache, scope: "branch" | "all", agentIds: readonly
   const view: ScopeView = {
     counter: cache.counter,
     base: cache.revision,
+    scope,
     revision: tag ? `${cache.revision}~${tag}` : cache.revision,
     sorted,
     filtered,
     pages: new Map(),
+    agentIds: ids,
   }
   cache.views.delete(key)
   cache.views.set(key, view)
@@ -387,7 +434,7 @@ export function cachedThread(
   query: ThreadQuery,
 ): ThreadPayload & { reset?: boolean; unchanged?: boolean } {
   const cache = sessionOf(session.name)
-  rebuild(cache, session.agents)
+  timed("transcriptDelta", () => rebuild(cache, session.agents))
   const limit = Math.min(MAX_TURNS, Math.max(1, query.limit ?? DEFAULT_TURNS))
   const view = viewOf(cache, query.scope, query.agentIds ?? null)
   const reset = query.revision != null && query.revision !== view.revision
@@ -395,8 +442,16 @@ export function cachedThread(
   let result: ThreadPayload & { reset?: boolean; unchanged?: boolean }
   if (query.before != null || query.since == null || reset) {
     // The memoized page is shared between requests: copy before stamping per-request fields.
-    result = { ...page(cache, view, session.serverId, query.scope, limit, query.before ?? null) }
-    if (reset) result.reset = true
+    const older = !reset && typeof query.before === "string"
+      ? timed("transcriptDelta", () => backfill(cache, view, session.agents, query.scope, query.before as string))
+      : null
+    if (older) {
+      result = { session: session.name, serverId: session.serverId, agents: session.agents, version: session.version, capturedAt: session.capturedAt, cursor: cache.counter, revision: view.revision, ...older }
+    } else {
+      const before = !reset && typeof query.before === "number" ? query.before : null
+      result = { ...page(cache, view, session.serverId, query.scope, limit, before) }
+      if (reset || typeof query.before === "string") result.reset = true
+    }
   } else {
     const since = query.since
     const fresh =
@@ -424,13 +479,17 @@ export function cachedThread(
   result.session = session.name
   result.version = session.version
   result.agents = session.agents
-  result.capturedAt = Date.now()
+  result.capturedAt = session.capturedAt
   // The specialist lifecycle rows of this scope's dispatchers (docs/design/specialist-events.md).
   // Read from the pane state discovery keeps: a map walk, not a transcript read. The dispatcher's
   // name is already stamped there by the scan that produced the rows (XTRM-1208 review: one source
   // of truth, not two), so nothing is re-stamped here.
   const inScope = query.agentIds ? session.agents.filter((agent) => query.agentIds?.includes(agent.id)) : session.agents
   result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId))
+  // Views/pages index the same objects; the charge includes their reference arrays, not duplicate contents.
+  const indexBytes = cache.events.size * (64 + cache.views.size * 16)
+    + [...cache.views.values()].reduce((sum, view) => sum + [...view.pages.values()].reduce((cost, page) => cost + 512 + 8 * page.events.length, 0), 0)
+  retain(sessionKey(session.name), cache, 1024 + indexBytes + [...cache.agents.values()].reduce((sum, a) => sum + a.bytes, 0))
   return result
 }
 
@@ -457,33 +516,23 @@ function absent(key: string, drop: () => void): boolean {
   return true
 }
 
-export function pruneCaches(agentIds: Set<string>, sessionNames: Set<string>): number {
+export function pruneCaches(_agentIds: Set<string>, sessionNames: Set<string>): number {
   let dropped = 0
-  for (const id of agentCache.keys()) {
-    if (agentIds.has(id)) {
-      misses.delete(`a:${id}`)
-      continue
-    }
-    if (absent(`a:${id}`, () => agentCache.delete(id))) dropped += 1
-  }
-  for (const name of sessionCache.keys()) {
-    if (sessionNames.has(name)) {
-      misses.delete(`s:${name}`)
-      continue
-    }
-    // Two strikes: a pane that is momentarily missing from a listing must not reset the session's
-    // revision, which would make the client re-page a thread and lose its scroll position.
-    if (absent(`s:${name}`, () => sessionCache.delete(name))) dropped += 1
+  for (const name of sessionNames) misses.delete(`s:${name}`)
+  for (const key of retainedKeys("thread:")) {
+    const name = key.slice("thread:".length)
+    if (sessionNames.has(name)) continue
+    if (absent(`s:${name}`, () => forget(key))) dropped += 1
   }
   return dropped
 }
 
-/** Test hook: what the caches currently hold, so a prune test can assert membership, not a count. */
 export function cachedKeys(): { agents: string[]; sessions: string[] } {
-  return { agents: [...agentCache.keys()], sessions: [...sessionCache.keys()] }
+  const sessions = retainedKeys("thread:").map((key) => key.slice("thread:".length))
+  const agents = new Set(sessions.flatMap((name) => [...(retained<SessionCache>(sessionKey(name))?.agents.keys() ?? [])]))
+  return { agents: [...agents], sessions }
 }
 
-/** Test/ops hook: forget a cached session so the next request rebuilds. */
 export function invalidateThread(name: string) {
-  sessionCache.delete(name)
+  forget(sessionKey(name))
 }
