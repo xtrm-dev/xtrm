@@ -341,6 +341,8 @@ const DISCOVERY_STALE_MS = 6_000
 
 let snapshot: Discovery | null = null
 let snapshotAt = 0
+/** A seeded snapshot stands in for tmux: neither the timer nor a stale read may replace it with real panes. */
+let seeded = false
 let refreshing: Promise<Discovery> | null = null
 let discoveryTimer: ReturnType<typeof setTimeout> | null = null
 let lastRequestAt = 0
@@ -395,6 +397,7 @@ function scheduleDiscovery(): void {
 
 async function currentDiscovery(): Promise<Discovery> {
   lastRequestAt = Date.now()
+  if (seeded && snapshot) return snapshot
   scheduleDiscovery()
   // The timer keeps the snapshot a few seconds old at most; after an idle stop it may be older.
   if (!snapshot || Date.now() - snapshotAt > DISCOVERY_STALE_MS) return refreshDiscovery()
@@ -421,12 +424,17 @@ function writeDiscovery(): Promise<Discovery> {
 export function seedDiscovery(found: Discovery): void {
   snapshot = found
   snapshotAt = Date.now()
+  seeded = true
+  // A seeded run must not also poll tmux behind the test's back.
+  if (discoveryTimer) clearTimeout(discoveryTimer)
+  discoveryTimer = null
 }
 
 /** Test hook: forget the snapshot and stop the timer. */
 export function resetDiscovery(): void {
   snapshot = null
   snapshotAt = 0
+  seeded = false
   if (discoveryTimer) clearTimeout(discoveryTimer)
   discoveryTimer = null
   lastRequestAt = 0

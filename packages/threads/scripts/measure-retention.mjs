@@ -9,7 +9,7 @@
 // panes, one of them this transcript, and repeatedly reads every pane's thread: the RSS ceiling
 // check for a viewer host (XTRM-1225 validation). `--pi a,b,c` supply the other panes' transcripts.
 
-import { closeSync, openSync, readSync, statSync } from "node:fs"
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { basename } from "node:path"
 
 const args = process.argv.slice(2)
@@ -222,15 +222,13 @@ async function panesScenario() {
   const origin = `http://127.0.0.1:${panePort}`
   const times = { thread: [], sessions: [], history: [] }
   const rss = []
+  const vm = []
+  // The host ceiling is read from the kernel, not from the process's own accounting.
+  const vmRss = () => Number(/VmRSS:\s+(\d+) kB/.exec(readFileSync("/proc/self/status", "utf8"))?.[1] ?? 0) * 1024
   let cache = null
   let health = { body: { stages: {} } }
-  // The host's own 2 s refresh would otherwise replace the seeded snapshot with real tmux panes.
-  const reseed = setInterval(() => api.seedDiscovery(found), 1000)
   const read = async (path) => {
     const started = performance.now()
-    // Re-seed per request: a live host refreshes its snapshot every 2 s, and under budget pressure
-    // a round can take longer than the 6 s staleness window, which would fall through to real tmux.
-    api.seedDiscovery(found)
     const res = await fetch(origin + path)
     const text = await res.text()
     if (res.status !== 200) throw new Error(`${path} -> ${res.status} ${text.slice(0, 200)}`)
@@ -249,10 +247,10 @@ async function panesScenario() {
       times.sessions.push((await read("/api/sessions")).ms)
       health = await read("/api/health")
       rss.push(health.body.rss)
+      vm.push(vmRss())
       cache = health.body.cache
     }
   } finally {
-    clearInterval(reseed)
     api.resetDiscovery()
     await new Promise((resolve) => server.close(resolve))
   }
@@ -264,10 +262,11 @@ async function panesScenario() {
   out.push(`/api/sessions    p50 ${ms(percentile(times.sessions, 0.5))}  p95 ${ms(percentile(times.sessions, 0.95))}  n ${times.sessions.length}`)
   out.push(`rss              max ${mb(Math.max(...rss))}  last ${mb(rss[rss.length - 1])}  ceiling 400.0 MiB`)
   out.push(`rss per round    ${rss.map((value) => Math.round(value / 1048576)).join(" ")} MiB`)
+  out.push(`VmRSS max        ${mb(Math.max(...vm))} (/proc/self/status, ${vm.map((value) => Math.round(value / 1048576)).join(" ")} MiB per round)`)
   if (cache) {
     out.push(`cached bytes     ${mb(cache.bytes)} of a ${mb(cache.budget)} budget (${cache.chunks} chunks, ${mb(cache.projectionBytes ?? 0)} projections)`)
   }
-  out.push(`ceiling          ${rss.every((value) => value <= 400 * 1024 * 1024) ? "held on every round" : "EXCEEDED"}`)
+  out.push(`ceiling          ${vm.every((value) => value <= 400 * 1024 * 1024) ? "held on every round" : "EXCEEDED"}`)
   for (const [stage, sample] of Object.entries(health.body.stages ?? {})) {
     out.push(`  ${stage.padEnd(14)} p50 ${ms(sample.p50)}  p95 ${ms(sample.p95)}  n ${sample.count}`)
   }
