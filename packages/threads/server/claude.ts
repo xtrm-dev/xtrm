@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import type { ViewerEvent } from "../src/shared/types.ts"
 import { listOnce, statOnce } from "./stat-pass.ts"
-import { readChunk, type SourceRecord, type TranscriptRange } from "./transcripts.ts"
+import { readChunk, type ReadOptions, type SourceRecord, type TranscriptRange } from "./transcripts.ts"
 import {
   RAW_CAP,
   cap,
@@ -380,6 +380,8 @@ interface ClaudeState {
   /** Newest assistant usage block; context reads this, not the normalised entries. */
   usage: Raw | null
   queue: QueuedPrompt[]
+  /** Every on-disk locator registered by this parse, so a preview can check the file identity first. */
+  sources: SourceRecord[]
 }
 
 function freshState(positioned: boolean): ClaudeState {
@@ -392,6 +394,7 @@ function freshState(positioned: boolean): ClaudeState {
     openEntry: new Map(),
     toolNames: new Map(),
     lastTimestamp: null,
+    sources: [],
     customTitle: null,
     agentName: null,
     model: null,
@@ -427,6 +430,12 @@ function addEntry(state: ClaudeState, entry: Raw, record: Raw, sidechain: boolea
   const synthetic = record.type === "queue-operation" && !record.uuid
   if (source) {
     detailSources.set(entry, [synthetic ? JSON.stringify(record) : source])
+    if (!synthetic) state.sources.push(source)
+    // `positions` is also the client's byte cursor, so it has to stay a byte offset. Uniqueness is
+    // structural, not lucky: a record contributes one position per entry, every entry costs at least
+    // two bytes of its own record ("{}" plus a separator, and one comma per array item), so
+    // ordinal < record bytes and `offset + ordinal` stays below the next record's offset (XTRM-1225
+    // review, L4). Worst case measured on the 90 MB Claude transcript: 3 entries in a 900-byte record.
     state.positions?.push(source.offset + state.ordinal++)
   }
   state.entries.push(entry)
@@ -929,14 +938,15 @@ function hasPendingTail(entry: Raw | undefined): boolean {
   return !(message.content as Raw[]).some((block) => block.type === "toolCall")
 }
 
-export function parseClaudeFile(file: string, range?: TranscriptRange): ParsedFile {
+export function parseClaudeFile(file: string, range?: TranscriptRange, options?: ReadOptions): ParsedFile {
   const chunk = readChunk("claude", file, range, freshState, (state, record, source) => {
     if (SKIPPED_TYPES.has(asString(record.type) ?? "")) return
     state.source = source
     state.ordinal = 0
     ingest(state, record)
-  }, (state) => state.entries.length * 1000)
+  }, (state) => state.entries.length * 1000, options)
   const { state } = chunk
+  for (const source of state.sources) source.identity = chunk.identity
   const cached = state.parsed
   if (cached && cached.modifiedAt === chunk.mtimeMs && cached.size === chunk.size) return cached
 
@@ -1023,10 +1033,19 @@ function sourcePreview(sources: DetailSource[]): string {
       text += source
       continue
     }
+    // The locator was recorded by an earlier read. Prove the file still is the same file and still
+    // covers that range before trusting the offset: a rotation or a truncation would otherwise
+    // return another record's bytes, or nothing at all, as if it were this one (XTRM-1225 review, L3).
+    const stat = statOnce(source.file)
+    if ((source.identity && source.identity !== `${stat.dev}:${stat.ino}`) || source.offset + source.bytes > stat.size) {
+      throw new Error("transcript record moved since it was read")
+    }
     const fd = openSync(source.file, "r")
     try {
-      const buffer = Buffer.allocUnsafe(Math.min(source.bytes, 4 * (RAW_CAP + 1 - text.length)))
+      const wanted = Math.min(source.bytes, 4 * (RAW_CAP + 1 - text.length))
+      const buffer = Buffer.allocUnsafe(wanted)
       const read = readSync(fd, buffer, 0, buffer.length, source.offset)
+      if (read < wanted) throw new Error("transcript record is shorter than it was read")
       text += buffer.toString("utf8", 0, read).trimEnd()
     } finally {
       closeSync(fd)

@@ -274,7 +274,11 @@ function readerFor(agent: ViewerAgent): {
     : { parse: parseSessionFile, normalize: normalizeEvent }
 }
 
-/** `lite` is pure per event object; unchanged events keep their object across polls, so the summary is reused. */
+/**
+ * `lite` is pure per event object; unchanged events keep their object across polls, so the summary is
+ * reused. The copy is charged to the ledger through `eventCost` (thread-cache.ts), and the WeakMap
+ * holds it no longer than the event it shadows (XTRM-1225 review, L1).
+ */
 const liteMemo = { branch: new WeakMap<ViewerEvent, ViewerEvent>(), all: new WeakMap<ViewerEvent, ViewerEvent>() }
 
 function liteOf(event: ViewerEvent, scope: "branch" | "all"): ViewerEvent {
@@ -347,12 +351,32 @@ let refreshing: Promise<Discovery> | null = null
 let discoveryTimer: ReturnType<typeof setTimeout> | null = null
 let lastRequestAt = 0
 
+/**
+ * A pass that finds the same session keeps that session's capture time. `capturedAt` is part of the
+ * thread frame key, so stamping every pass re-keyed every frame: the ledger filled with dead
+ * projections and evicted the live transcript chunks it exists to keep (XTRM-1225 review, M1).
+ * Freshness of the snapshot itself is `/api/health`'s `snapshotAgeMs`, which is a clock, not a key.
+ */
+export function carryCapturedAt(previous: Discovery | null, found: Discovery): Discovery {
+  if (!previous) return found
+  const before = new Map(previous.sessions.map((session) => [session.name, session]))
+  for (const session of found.sessions) {
+    const earlier = before.get(session.name)
+    if (earlier && earlier.serverId === session.serverId &&
+        JSON.stringify(earlier.agents) === JSON.stringify(session.agents)) {
+      session.capturedAt = earlier.capturedAt
+    }
+  }
+  return found
+}
+
 /** One discovery at a time; concurrent callers share it. */
 export function refreshDiscovery(): Promise<Discovery> {
   if (refreshing) return refreshing
   const started = performance.now()
   refreshing = discoverAsync()
     .then((found) => {
+      carryCapturedAt(snapshot, found)
       snapshot = found
       snapshotAt = Date.now()
       // Keep both caches proportional to what is actually running (XTRM-1109, PR #512 review, Low).
@@ -418,6 +442,11 @@ export function overrideWriteDiscovery(source: (() => Promise<Discovery>) | null
 
 function writeDiscovery(): Promise<Discovery> {
   return writeDiscoveryOverride ? writeDiscoveryOverride() : refreshDiscovery()
+}
+
+/** Test hook: the snapshot the poll is answering from. */
+export function currentSnapshot(): Discovery | null {
+  return snapshot
 }
 
 /** Test hook: serve this discovery as the snapshot, with no tmux. */
@@ -487,7 +516,16 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   const method = req.method ?? "GET"
 
   if (url.pathname === "/api/health" && method === "GET") {
-    await sendJson(req, res, 200, { ok: true, pid: process.pid, rss: process.memoryUsage.rss(), cache: transcriptStats(), stages: stageStats() })
+    await sendJson(req, res, 200, {
+      ok: true,
+      pid: process.pid,
+      rss: process.memoryUsage.rss(),
+      // How old the picture behind the poll is. `capturedAt` is stable while the content is, so this
+      // is the field that tells an operator the server is still discovering (XTRM-1225 review, M1).
+      snapshotAgeMs: snapshot ? Date.now() - snapshotAt : null,
+      cache: transcriptStats(),
+      stages: stageStats(),
+    })
     return true
   }
 

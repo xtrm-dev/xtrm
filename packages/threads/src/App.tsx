@@ -875,6 +875,7 @@ export default function App() {
                           onDismissOptimistic={dismissOptimistic}
                           hasEarlier={branch.hasEarlier}
                           earlierTurns={branch.earlierTurns}
+                          skipped={branch.skipped}
                           earlierLoading={earlierLoading}
                           onLoadEarlier={() => void loadEarlier()}
                           onReply={replyToAgent}
@@ -892,6 +893,7 @@ export default function App() {
                           session={all.session}
                           hasEarlier={all.hasEarlier}
                           earlierTurns={all.earlierTurns}
+                          skipped={all.skipped}
                           earlierLoading={earlierLoading}
                           onLoadEarlier={() => void loadEarlier()}
                         />

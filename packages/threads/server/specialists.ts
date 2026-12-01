@@ -582,14 +582,17 @@ function shapeOf(parsed: ParsedFile): Shape {
 /** The project row: the dispatcher's facts, the transcript's shape, the runtime's precedence. */
 /** Test seam: the shape a real child transcript reports, through the same parser (§3.4). */
 export function shapeOfSessionFile(file: string) {
-  return shapeOf(parseSessionFile(file))
+  return shapeOf(parseSessionFile(file, undefined, { whole: true }))
 }
 
 function toActivation(edge: Edge, file: string | null): SpecialistActivation {
   let parsed: ParsedFile | null = null
   if (file) {
     try {
-      parsed = parseSessionFile(file)
+      // The activation's whole transcript, not a window: this row reports the activation's own shape
+      // (turns, model, phase), and a tail window silently under-counted the turns of a long one
+      // (XTRM-1225 review, B2). The chunk is cached and charged to the ledger like any other.
+      parsed = parseSessionFile(file, undefined, { whole: true })
     } catch {
       parsed = null
     }
@@ -770,7 +773,12 @@ export function activationOf(paneId: string, activationId: string): { activation
 export function activationEvents(file: string, activation: SpecialistActivation): ViewerEvent[] {
   let parsed: ParsedFile
   try {
-    parsed = parseSessionFile(file)
+    // The whole activation transcript: this is an operator-opened detail view, not a poll, and the
+    // pre-window behaviour was the whole file. Giving `ActivationPayload` a `hasEarlier` story would
+    // add a paging surface to a single-request panel; reading the file is the smaller change and it
+    // drops nothing. The read is charged to the shared ledger, so it cannot grow unbounded (XTRM-1225
+    // review, B2).
+    parsed = parseSessionFile(file, undefined, { whole: true })
   } catch {
     return []
   }

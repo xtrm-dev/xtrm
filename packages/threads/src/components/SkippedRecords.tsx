@@ -1,0 +1,29 @@
+import type { ThreadPayload } from "@/shared/types"
+
+function size(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/**
+ * A record longer than the read window cannot be shown by any window, so the reader steps over it
+ * and says so here. The alternative was an empty thread with a "load previous" control that could
+ * not make progress (XTRM-1225 review, B1): the operator saw nothing and had no way to learn why.
+ */
+export function SkippedRecords({ skipped }: { skipped?: ThreadPayload["skipped"] }) {
+  if (!skipped || skipped.records <= 0) return null
+  return (
+    <div
+      className="flex items-start gap-2 py-2 text-2xs text-ink-muted"
+      data-testid="skipped-records"
+      role="status"
+    >
+      <span className="shrink-0 rounded border border-line px-1.5 py-0.5">skipped</span>
+      <span>
+        {skipped.records === 1 ? "1 record" : `${skipped.records} records`} of {size(skipped.bytes)} exceeded the
+        read window and could not be shown. The rest of the transcript is complete.
+      </span>
+    </div>
+  )
+}

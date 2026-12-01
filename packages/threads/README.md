@@ -343,9 +343,11 @@ unchanged poll is a few bytes. A revision change (server restart, file shrink,
 agent set change) makes the client reload the window instead of merging across
 a broken cursor space. The Channel payload omits meta events; the inspection
 payload carries summaries only (and a 160-character intercom prefix for pairing).
-JSON responses are gzip-compressed when the client accepts it. Event detail uses
-an append-only normalized cache: the first expand of a revision normalizes the
-new entries, later expands resolve by `seq` in constant time.
+JSON responses are gzip-compressed when the client accepts it. Event detail is
+served from the window the server already holds: an expand re-reads that event's
+source bytes by offset and normalizes them on the spot, so it costs one bounded
+read and no extra copy, and a record that moved since it was read is reported as
+missing rather than shown as someone else's bytes.
 
 ## Retention bounds
 

@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs"
 import { basename } from "node:path"
 import { statOnce } from "./stat-pass.ts"
-import { dropTranscript, readChunk, retain, retained, retainedKeys, type Chunk, type TranscriptRange } from "./transcripts.ts"
+import { dropTranscript, readChunk, retain, retained, retainedKeys, type Chunk, type ReadOptions, type TranscriptRange } from "./transcripts.ts"
 
 import type { AgentStatus, EventKind, TurnEffect, ViewerEvent, ViewerPart } from "../src/shared/types.ts"
 import { isContextOverflow, resolveTurnState } from "../src/lib/turn-state.ts"
@@ -21,6 +21,8 @@ export interface ParsedFile {
   positions?: number[]
   range?: TranscriptRange
   previousEnd?: number
+  /** A record too large for one window, stepped over by this read (XTRM-1225 review, B1). */
+  skipped?: { start: number; end: number }
   identity?: string
   nominalStart?: number
   seqById: Map<string, number>
@@ -184,6 +186,7 @@ export function chunkFields(chunk: Chunk<unknown>) {
     range: { ...chunk.range }, previousEnd: chunk.previousEnd,
     nominalStart: chunk.nominalStart, identity: chunk.identity,
     modifiedAt: chunk.mtimeMs, size: chunk.size,
+    skipped: chunk.skipped,
   }
 }
 
@@ -211,7 +214,7 @@ interface PiState {
   parsed?: ParsedFile
 }
 
-export function parseSessionFile(file: string, range?: TranscriptRange): ParsedFile {
+export function parseSessionFile(file: string, range?: TranscriptRange, options?: ReadOptions): ParsedFile {
   const chunk = readChunk<PiState>("pi", file, range,
     (positioned) => ({ raw: [], positions: positioned ? [] : undefined }),
     (state, record, source) => {
@@ -219,6 +222,7 @@ export function parseSessionFile(file: string, range?: TranscriptRange): ParsedF
       state.positions?.push(source.offset)
     },
     (state) => state.raw.length * 800,
+    options,
   )
   const { state } = chunk
   const cached = state.parsed

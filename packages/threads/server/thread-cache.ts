@@ -33,6 +33,8 @@ interface AgentEntry {
   branchParent?: string | null
   events: ViewerEvent[]
   versions: number[]
+  /** A record too large for one window, stepped over while reading this agent (XTRM-1225 review, B1). */
+  skipped?: { start: number; end: number }
 }
 
 interface CachedEvent {
@@ -156,14 +158,27 @@ function updateAgent(agent: ViewerAgent, previous?: AgentEntry): { entry: AgentE
       }
     }
   }
-  return { entry: { key, generation, events: applied, versions, bytes, previousEnd: parsed?.previousEnd ?? 0, branchParent: parsed?.branchParent }, changed, reset }
+  return {
+    entry: {
+      key, generation, events: applied, versions, bytes,
+      previousEnd: parsed?.previousEnd ?? 0, branchParent: parsed?.branchParent, skipped: parsed?.skipped,
+    },
+    changed,
+    reset,
+  }
 }
 
+/**
+ * The session cache keeps one full event; `/api/thread` keeps a second, `lite` copy of the same
+ * display strings for the wire (api.ts `liteOf`). That copy lives exactly as long as the event it
+ * shadows, so it is charged here rather than left out of the ledger's arithmetic (XTRM-1225
+ * review, L1).
+ */
 function eventCost(event: ViewerEvent): number {
   let chars = event.summary.length + (event.text?.length ?? 0) + (event.input?.length ?? 0) + (event.output?.length ?? 0)
   for (const part of event.parts ?? []) chars += (part.text?.length ?? 0) + (part.input?.length ?? 0) + (part.summary?.length ?? 0) + 128
   for (const item of event.intercoms ?? []) chars += item.body.length + 128
-  return 768 + 2 * (chars + (event.intercom?.body.length ?? 0))
+  return 768 + 3 * (chars + (event.intercom?.body.length ?? 0))
 }
 
 function sessionOf(name: string): SessionCache {
@@ -277,6 +292,9 @@ function page(
     for (const event of meta) byId.set(event.id, event)
     events = [...byId.values()]
   }
+  // An empty page is only ever answered with a way back: `earlier` is null when nothing older is
+  // known, so the client never holds a "load previous" control that cannot make progress
+  // (XTRM-1225 review, B1).
   if (!events.length) {
     events = universe.slice(-Math.max(1, limit))
   }
@@ -327,7 +345,7 @@ function historyCursor(view: ScopeView, cache: SessionCache, ids: readonly strin
   return encodeHistory(view, positions)
 }
 
-function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], scope: ThreadQuery["scope"], cursor: string) {
+function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], scope: ThreadQuery["scope"], cursor: string, limit: number) {
   if (!cursor.startsWith("h.") || cursor.length > 8_192) return null
   let positions: unknown
   try {
@@ -357,15 +375,49 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   const [id, end, anchor] = next
   const agent = agents.find((a) => a.id === id)
   if (!agent) return null
-  const parsed = readTranscript(agent, previousRange(end))
+  // A window that lands inside an unreadable record answers nothing, so keep stepping back until a
+  // window has rows or the history runs out. The step is the record the reader skipped, so this
+  // cannot loop on one position (XTRM-1225 review, B1).
+  let windowEnd = end
+  let parsed = readTranscript(agent, previousRange(windowEnd))
+  for (let attempt = 0; attempt < 4 && parsed && !parsed.events.length && parsed.previousEnd && parsed.previousEnd < windowEnd; attempt += 1) {
+    windowEnd = parsed.previousEnd
+    parsed = readTranscript(agent, previousRange(windowEnd))
+  }
   if (!parsed) return null
   const branch = agent.provider === "pi" ? piBranch(parsed.events, parsed.seqById, anchor) : null
   const entries = branch ? { ...parsed, ...branch } : parsed
-  if (parsed.previousEnd) bounded.push([id, parsed.previousEnd, branch?.branchParent ?? null])
+  const rows = entries.events.map((_, index) => ({
+    offset: entries.positions?.[index] ?? 0,
+    event: normalizeEntry(agent, entries, index, windowEnd),
+  }))
+  const scoped = rows.filter((row) => scope === "all" || channelEvent(row.event))
+  // The window is a page like any other: honour the caller's page size, and keep the count label
+  // honest by naming the turns this window still holds back (XTRM-1225 review, M4).
+  const turns = channelTurns(scoped.map((row) => row.event))
+  const start = Math.max(0, turns.length - limit)
+  const ids = new Set<string>()
+  for (const turn of turns.slice(start)) includeTurn(ids, turn)
+  const kept = scoped.filter((row) => ids.has(row.event.id))
+  const events = applyIntercomResults(kept.map((row) => row.event))
+  if (scope === "all" && kept.length) {
+    // `page()` adds the meta rows the Channel view hides; a backfilled page must do the same or the
+    // view changes shape the moment the operator scrolls (XTRM-1225 review, M4).
+    const low = Math.min(...kept.map((row) => row.offset))
+    const high = Math.max(...kept.map((row) => row.offset))
+    const byId = new Map(events.map((event) => [event.id, event]))
+    for (const row of scoped) {
+      if (row.event.kind !== "meta" || row.offset < low || row.offset > high) continue
+      byId.set(row.event.id, row.event)
+    }
+    events.splice(0, events.length, ...byId.values())
+  }
+  // Where the next click starts: the dropped part of this window when it held more than a page,
+  // otherwise the window's own first record.
+  const nextEnd = start > 0 && kept.length ? Math.min(...kept.map((row) => row.offset)) : entries.previousEnd ?? 0
+  if (nextEnd) bounded.push([id, nextEnd, branch?.branchParent ?? null])
   const earlier = encodeHistory(view, bounded)
-  const events = applyIntercomResults(entries.events.map((_, index) => normalizeEntry(agent, entries, index, end)))
-    .filter((event) => scope === "all" || channelEvent(event))
-  return { events, earlier, hasEarlier: earlier !== null, earlierTurns: 0 }
+  return { events, earlier, hasEarlier: earlier !== null, earlierTurns: start }
 }
 
 export interface ThreadQuery {
@@ -443,7 +495,7 @@ export function cachedThread(
   if (query.before != null || query.since == null || reset) {
     // The memoized page is shared between requests: copy before stamping per-request fields.
     const older = !reset && typeof query.before === "string"
-      ? timed("transcriptDelta", () => backfill(cache, view, session.agents, query.scope, query.before as string))
+      ? timed("transcriptDelta", () => backfill(cache, view, session.agents, query.scope, query.before as string, limit))
       : null
     if (older) {
       result = { session: session.name, serverId: session.serverId, agents: session.agents, version: session.version, capturedAt: session.capturedAt, cursor: cache.counter, revision: view.revision, ...older }
@@ -486,6 +538,16 @@ export function cachedThread(
   // of truth, not two), so nothing is re-stamped here.
   const inScope = query.agentIds ? session.agents.filter((agent) => query.agentIds?.includes(agent.id)) : session.agents
   result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId))
+  // Records no window can hold: name them on the payload rather than let them vanish, so the view
+  // can say a message exists and is not shown instead of showing a shorter thread (XTRM-1225, B1).
+  const skipped = [...cache.agents.values()].reduce(
+    (total, entry) => entry.skipped
+      ? { records: total.records + 1, bytes: total.bytes + entry.skipped.end - entry.skipped.start }
+      : total,
+    { records: 0, bytes: 0 },
+  )
+  if (skipped.records) result.skipped = skipped
+  else delete result.skipped
   // Views/pages index the same objects; the charge includes their reference arrays, not duplicate contents.
   const indexBytes = cache.events.size * (64 + cache.views.size * 16)
     + [...cache.views.values()].reduce((sum, view) => sum + [...view.pages.values()].reduce((cost, page) => cost + 512 + 8 * page.events.length, 0), 0)

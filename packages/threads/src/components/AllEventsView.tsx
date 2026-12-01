@@ -4,9 +4,10 @@ import { Fragment, useMemo, useState } from "react"
 import { EarlierTurns } from "@/components/EarlierTurns"
 import { EventBody } from "@/components/EventDetail"
 import { RoleChip } from "@/components/RoleChip"
+import { SkippedRecords } from "@/components/SkippedRecords"
 import { useDetail } from "@/lib/details"
 import { clockWithSeconds, dayKey, dayLabel } from "@/lib/format"
-import type { ViewerAgent, ViewerEvent } from "@/shared/types"
+import type { ThreadPayload, ViewerAgent, ViewerEvent } from "@/shared/types"
 import { intercomPairKey } from "@/lib/thread"
 import { cn } from "@/lib/utils"
 
@@ -92,6 +93,7 @@ export function AllEventsView({
   hasEarlier = false,
   earlierTurns = 0,
   earlierLoading = false,
+  skipped,
   onLoadEarlier,
 }: {
   events: ViewerEvent[]
@@ -100,6 +102,8 @@ export function AllEventsView({
   hasEarlier?: boolean
   earlierTurns?: number
   earlierLoading?: boolean
+  /** Records the server had to step over because no window can hold them. */
+  skipped?: ThreadPayload["skipped"]
   onLoadEarlier?: () => void
 }) {
   const [filter, setFilter] = useState<string>("all")
@@ -184,6 +188,7 @@ export function AllEventsView({
         </div>
       )}
 
+      <SkippedRecords skipped={skipped} />
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}

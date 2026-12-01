@@ -215,6 +215,11 @@ export interface ThreadPayload extends ThreadMeta {
   reset?: boolean
   /** Incremental poll with no new events. */
   unchanged?: boolean
+  /**
+   * Records in scope that no window can hold: larger than `THREADS_TAIL_BYTES`, so the server steps
+   * over them instead of stalling. Their content is not shown and the view must say so.
+   */
+  skipped?: { records: number; bytes: number }
 }
 
 /** A live pane that some agent names as its parent but that runs no agent: an operator's shell. */
