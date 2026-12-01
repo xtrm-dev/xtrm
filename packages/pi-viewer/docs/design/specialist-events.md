@@ -380,8 +380,11 @@ derivation against a warm poll. Measured 2026-12-01 on the corefix Pi transcript
   the event stream, and it costs one array comparison per poll (0.030 ms measured above, rows
   included).
 - **Fix round (review after `be6a4467`), five changes.** (a) CodeQL opened a high-severity alert on
-  this PR: the mockup gallery did `(frames[frame] || frames.t1)()` on a query key, so `?f=constructor`
-  reached an inherited function. The key is allowlisted with `Object.hasOwn` now. (b) §4.1's "the dot
+  this PR: alert 25, `js/unvalidated-dynamic-method-call` (high), on the mockup gallery's
+  `(frames[frame] || frames.t1)()` call, where a query key reached an inherited function via
+  `?f=constructor`. `Object.hasOwn(frames, wanted)` did not satisfy that query: the computed read
+  `frames[wanted]` stays reachable behind the guard. The alert cleared only when the computed lookup
+  was removed; the frame is now selected by name, so no query key indexes an object. (b) §4.1's "the dot
   inside the 14 px slot" was not true of the first build: the dot was a *sibling* of the slot, and the
   gate measured the two widths independently, so it could not see the difference. The dot is inside the
   slot and the gate proves containment and centring; with the dot moved back out, 8 checks across the
@@ -391,7 +394,7 @@ derivation against a warm poll. Measured 2026-12-01 on the corefix Pi transcript
   grammar comes from `groupTokens` in the shared module, not a second copy in the component. (e) The
   dispatcher name is stamped once, by the scan that produced the rows; the `/api/thread` payload no
   longer re-stamps it (the fallback was unreachable, so it was a second source of truth for nothing).
-- **Rows are not windowed to the thread page** (recorded, not fixed here). `/api/thread` sends every
+- **Rows are not windowed to the thread page** (recorded, not fixed here; XTRM-1212). `/api/thread` sends every
   row of every dispatcher in scope, and the client merges the whole set into a timeline built from a
   windowed event page. On a dispatcher whose transcript predates the loaded window, those rows render
   above the earliest loaded turn and "Load earlier" never pages them. The gate's mock has one window,
