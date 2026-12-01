@@ -1,6 +1,6 @@
 // Shared settings model (XTRM-1101; design: docs/design/settings-research.md sections 3.2 and 3.9).
 // Framework-free on purpose: no React, no styling, no router, no imports outside this folder, so
-// threads (packages/pi-viewer) can import the same file through a path alias. Each key is flat and
+// threads (packages/threads) can import the same file through a path alias. Each key is flat and
 // named `<section>.<name>`; the section is the settings route that owns the key.
 
 /** Where a key is stored. `project` keys are stored on the host too (operator, 2026-11-27): the host
@@ -13,7 +13,7 @@ export type Theme = "system" | "light" | "dark";
 export type Density = "comfortable" | "compact";
 export type MotionPreference = "system" | "reduce" | "full";
 
-/** Threads' colour planes and text tones (packages/pi-viewer/src/lib/palette.ts). */
+/** Threads' colour planes and text tones (packages/threads/src/lib/palette.ts). */
 export type Plane = "threads" | "console" | "desktop";
 export type TextTone = "standard" | "soft";
 export interface Colours {
@@ -23,7 +23,7 @@ export interface Colours {
 }
 export type PalettePreset = "threads" | "threads-soft" | "console" | "console-soft" | "desktop";
 
-/** Threads' chat lane width (packages/pi-viewer/src/lib/chat-width.ts). */
+/** Threads' chat lane width (packages/threads/src/lib/chat-width.ts). */
 export type ChatWidth = { mode: "comfortable" } | { mode: "wide" } | { mode: "full" } | { mode: "custom"; rem: number };
 
 export type AgentScope = "all" | "repository";

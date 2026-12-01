@@ -39,7 +39,7 @@ const mapLayout: Mapper = (raw) => {
   return { "layout.sidebarOpen": p.sidebarOpen, "layout.sidebarWidth": p.sidebarWidth, "layout.inspectorWidth": p.inspectorWidth };
 };
 
-/** Threads' chat width string: `comfortable | wide | full | custom:<rem>` (pi-viewer/src/lib/chat-width.ts). */
+/** Threads' chat width string: `comfortable | wide | full | custom:<rem>` (threads/src/lib/chat-width.ts). */
 const mapChatWidth: Mapper = (raw) => {
   if (raw === "comfortable" || raw === "wide" || raw === "full") return { "appearance.chatWidth": { mode: raw } };
   const match = /^custom:(\d{1,4})$/.exec(raw);
@@ -66,7 +66,9 @@ export const LEGACY_KEYS: readonly LegacyKey[] = [
   { key: "xtrm.agent.names.v1", app: "console", store: "localStorage", feeds: ["layout.agentNames"], map: (raw) => ({ "layout.agentNames": json(raw) }) },
   // sessionStorage today, so it is lost on reload; the document promotes it to persistent device state.
   { key: "xtrm.agent.scope.v1", app: "console", store: "sessionStorage", feeds: ["layout.agentScope"], map: (raw) => ({ "layout.agentScope": raw }) },
-  // Threads (packages/pi-viewer).
+  // Threads (packages/threads). The `pi-viewer-` names are the pre-rename keys (XTRM-1219): Threads
+  // reads them once and copies each value to its `threads-` key, and leaves the old key in place, so this
+  // inventory keeps reading the same names an install that predates the rename still holds.
   // Threads reads anything but "light" as dark; only the two real values migrate, absence keeps the default.
   { key: "pi-viewer-theme", app: "threads", store: "localStorage", feeds: ["appearance.theme"], map: (raw) => ({ "appearance.theme": raw === "light" || raw === "dark" ? raw : undefined }) },
   { key: "pi-viewer-palette", app: "threads", store: "localStorage", feeds: ["appearance.palette"], map: (raw) => ({ "appearance.palette": PALETTE_PRESETS[raw as PalettePreset] }) },
