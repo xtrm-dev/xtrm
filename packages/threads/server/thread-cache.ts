@@ -4,7 +4,7 @@ import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
-import { forget, previousRange, retain, retained, retainedKeys, timed, type TranscriptRange } from "./transcripts.ts"
+import { forget, MAX_STEP_BACK, previousRange, retain, retained, retainedKeys, timed, type TranscriptRange } from "./transcripts.ts"
 import type { ParsedFile } from "./session.ts"
 
 /**
@@ -380,11 +380,18 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   // cannot loop on one position (XTRM-1225 review, B1).
   let windowEnd = end
   let parsed = readTranscript(agent, previousRange(windowEnd))
-  for (let attempt = 0; attempt < 4 && parsed && !parsed.events.length && parsed.previousEnd && parsed.previousEnd < windowEnd; attempt += 1) {
+  for (let attempt = 0; attempt < MAX_STEP_BACK && parsed && !parsed.events.length && parsed.previousEnd && parsed.previousEnd < windowEnd; attempt += 1) {
     windowEnd = parsed.previousEnd
     parsed = readTranscript(agent, previousRange(windowEnd))
   }
   if (!parsed) return null
+  if (!parsed.events.length) {
+    // Every window within the step budget held nothing but records no window can hold (each larger
+    // than THREADS_TAIL_BYTES). Answer the end of the history instead of an empty page that still
+    // says `hasEarlier`: a bounded walk is acceptable, a bounded walk that still promises a row is
+    // not (XTRM-1225 seconder, finding 3).
+    return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
+  }
   const branch = agent.provider === "pi" ? piBranch(parsed.events, parsed.seqById, anchor) : null
   const entries = branch ? { ...parsed, ...branch } : parsed
   const rows = entries.events.map((_, index) => ({

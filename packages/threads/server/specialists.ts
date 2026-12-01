@@ -582,17 +582,19 @@ function shapeOf(parsed: ParsedFile): Shape {
 /** The project row: the dispatcher's facts, the transcript's shape, the runtime's precedence. */
 /** Test seam: the shape a real child transcript reports, through the same parser (§3.4). */
 export function shapeOfSessionFile(file: string) {
-  return shapeOf(parseSessionFile(file, undefined, { whole: true }))
+  return shapeOf(parseSessionFile(file))
 }
 
 function toActivation(edge: Edge, file: string | null): SpecialistActivation {
   let parsed: ParsedFile | null = null
   if (file) {
     try {
-      // The activation's whole transcript, not a window: this row reports the activation's own shape
-      // (turns, model, phase), and a tail window silently under-counted the turns of a long one
-      // (XTRM-1225 review, B2). The chunk is cached and charged to the ledger like any other.
-      parsed = parseSessionFile(file, undefined, { whole: true })
+      // The tail window, not the whole file: this row is rebuilt by every discovery poll (see
+      // `refreshSpecialists`), and a whole-file chunk larger than `THREADS_CACHE_BYTES` is not
+      // retained, so it would be re-parsed from byte 0 on every pass — the hot-path work this PR
+      // removes. Phase, model and the newest turns are all in the tail; the operator-opened detail
+      // is the surface that must not drop rows, and it reads whole (`activationEvents`).
+      parsed = parseSessionFile(file)
     } catch {
       parsed = null
     }

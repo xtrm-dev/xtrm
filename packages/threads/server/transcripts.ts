@@ -174,11 +174,38 @@ function recordEnd(fd: number, position: number, size: number): number {
 }
 
 const skips = { records: 0, bytes: 0 }
+const counted = new Set<string>()
+/** A record met in one window comes back in the next one; count it once per file offset. */
+const COUNTED_LIMIT = 4096
 
-/** How many transcript records the server had to step over, for /api/health. */
+/**
+ * Report one record that no window can hold. Returns the skip so the caller carries it to the
+ * payload: a drop the page does not show is the defect this reports (XTRM-1225 review, B1).
+ */
+function reportSkip(file: string, start: number, end: number): ReadSkip {
+  const key = `${file}\0${start}`
+  if (counted.size < COUNTED_LIMIT && !counted.has(key)) {
+    counted.add(key)
+    skips.records += 1
+    skips.bytes += end - start
+    console.warn(
+      `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${end - start} bytes at ${start} of ${file}`,
+    )
+  }
+  return { start, end }
+}
+
+/** How many distinct transcript records the server had to step over, for /api/health. */
 export function skipStats(): { records: number; bytes: number } {
   return { ...skips }
 }
+
+/**
+ * How far a read may step back over unreadable records before it stops. A file with more
+ * contiguous oversized records than this answers the end of its history instead of an empty page
+ * that promises more (XTRM-1225 seconder, finding 3).
+ */
+export const MAX_STEP_BACK = 16
 
 /** Read complete records only; retain neither the input buffer nor a decoded line array. */
 export function readRecords(
@@ -200,8 +227,9 @@ export function readRecords(
     }
     const data = buffer.subarray(0, read)
     let i = prefix
-    /** Byte before which this window's leading partial record starts. */
+    /** Byte before which this window's leading partial record starts, and where that record ends. */
     let leading: number | null = null
+    let leadingEnd = 0
     if (prefix && data[0] !== 10) {
       const nl = data.indexOf(10, i)
       if (nl < 0) {
@@ -211,14 +239,10 @@ export function readRecords(
         const size = fstatSync(fd).size
         const recordAt = recordStart(fd, start)
         const recordAfter = recordEnd(fd, start, size)
-        skips.records += 1
-        skips.bytes += recordAfter - recordAt
-        console.warn(
-          `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${recordAfter - recordAt} bytes at ${recordAt} of ${file}`,
-        )
-        return { start: recordAt, offset: recordAfter, skipped: { start: recordAt, end: recordAfter } }
+        return { start: recordAt, offset: recordAfter, skipped: reportSkip(file, recordAt, recordAfter) }
       }
       leading = recordStart(fd, start)
+      leadingEnd = start + nl + 1 - prefix
       i = nl + 1
     }
     const first = start + i - prefix
@@ -239,21 +263,18 @@ export function readRecords(
       i = newline + 1
     }
     const offset = start + i - prefix
-    if (!visited && leading !== null) {
-      // Every byte of this window belongs to one record that started before the window. Return that
-      // record's own start, never the window edge, or the caller's history cursor lands mid-record
-      // and the next window is the same unreachable one (XTRM-1225 review, B1).
-      if (offset - leading > end - start) {
-        skips.records += 1
-        skips.bytes += offset - leading
-        console.warn(
-          `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${offset - leading} bytes at ${leading} of ${file}`,
-        )
-        return { start: leading, offset, skipped: { start: leading, end: offset } }
-      }
-      return { start: leading, offset }
+    if (leading === null) return { start: first, offset }
+    // The record this window began in is longer than a window, so no window can hold it, whichever
+    // side of the cut it lands on. Report it on both paths: the tail is the common mid-file case,
+    // and a tail page that silently drops it is the defect SUCCESS(1) forbids (XTRM-1225 seconder).
+    const oversized = leadingEnd - leading > windowBytes()
+    const skipped = oversized ? reportSkip(file, leading, leadingEnd) : undefined
+    if (!visited) {
+      // Nothing readable here: return the record's own start, never the window edge, or the caller's
+      // history cursor lands mid-record and the next window is the same unreachable one.
+      return { start: leading, offset, skipped }
     }
-    return { start: first, offset }
+    return { start: first, offset, skipped }
   } finally {
     closeSync(fd)
   }
@@ -266,9 +287,11 @@ export function previousRange(end: number): TranscriptRange {
 
 export interface ReadOptions {
   /**
-   * Read from byte 0 whatever the window size. Only for a surface an operator opens on demand
-   * (the activation detail): it is charged to the same ledger, so retention stays bounded, but
-   * nothing on the poll path uses it (XTRM-1225 review, B2).
+   * Read from byte 0 whatever the window size. Used by exactly one surface: the activation detail an
+   * operator opens on demand (`activationEvents`), which must not drop rows. It is charged to the
+   * same ledger, so retention stays bounded; it is never used by a discovery poll, where a window
+   * that does not fit the budget would be re-parsed from byte 0 on every pass (XTRM-1225 seconder,
+   * finding 2).
    */
   whole?: boolean
 }
@@ -315,7 +338,11 @@ export function readChunk<T>(
   // and read the messages before it, so a file with rows never renders as an empty thread; the
   // skipped record is reported instead of disappearing (XTRM-1225 review, B1).
   if (initial && !positioned) {
-    for (let attempt = 0; attempt < 4 && visited === 0 && read.skipped && read.skipped.start > 0; attempt += 1) {
+    // Each step ends the window at the unreadable record's own start, so `previousEnd` always lands
+    // on a record boundary and every further click consumes at least one record. MAX_STEP_BACK
+    // bounds one read; past it the page is empty, `previousEnd` still names a real record, and the
+    // earlier-turns control keeps making progress one record per click.
+    for (let attempt = 0; attempt < MAX_STEP_BACK && visited === 0 && read.skipped && read.skipped.start > 0; attempt += 1) {
       const tailEnd = read.skipped.start
       const tailStart = Math.max(0, tailEnd - width)
       chunk.nominalStart = tailStart

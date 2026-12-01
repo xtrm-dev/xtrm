@@ -9,6 +9,7 @@ import { after, test } from "node:test"
 import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { parseClaudeFile } from "../server/claude.ts"
 import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches } from "../server/session.ts"
+import { MAX_STEP_BACK } from "../server/transcripts.ts"
 import { previousRange, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
@@ -358,6 +359,11 @@ test("a record larger than the window is stepped over and reported, never an emp
   const seen = new Set<string>()
   let page = await get(route)
   assert.ok(page.events.length > 0, "the tail window shows the records after the oversized one")
+  // The tail window begins inside the oversized record and still visits the ones after it: that is
+  // the common mid-file shape, and the page must carry the drop or the view renders it silently
+  // (XTRM-1225 seconder, finding 1).
+  assert.ok((page.skipped?.records ?? 0) >= 1, "the tail page reports the record it stepped over")
+  assert.ok((page.skipped?.bytes ?? 0) >= 2 * 1024 * 1024)
   for (const event of page.events) seen.add(event.summary.split(" ")[1])
   // Three successive backfills: the pre-fix code answered [] with `hasEarlier` true on every one.
   for (let click = 0; click < 3 && page.hasEarlier; click += 1) {
@@ -374,4 +380,34 @@ test("a record larger than the window is stepped over and reported, never an emp
   const health = await get("/api/health") as unknown as { cache: ReturnType<typeof transcriptStats> }
   assert.ok(health.cache.skipped.records >= 1, "the skipped record is counted for /api/health")
   assert.ok(health.cache.skipped.bytes >= 2 * 1024 * 1024)
+})
+
+test("an exhausted step-back closes the history instead of promising rows it cannot show", async (t) => {
+  // MAX_STEP_BACK + 1 contiguous records, each larger than the window: no window can hold any of
+  // them, so the walk runs out. The page then answers the end of the history; what must never
+  // happen is an empty page that still says hasEarlier (XTRM-1225 seconder, finding 3).
+  const blocked = Array.from({ length: MAX_STEP_BACK + 1 }, (_, index) => JSON.stringify({
+    type: "message", id: `o${index}`, parentId: null, timestamp: 10 + index,
+    message: { role: "user", timestamp: 10 + index, content: [{ type: "text", text: "y".repeat(6 * 1024) }] },
+  }) + "\n").join("")
+  const file = join(dir, "blocked.jsonl")
+  writeFileSync(file, big("a", null, 1) + blocked + big("c", "a", 2) + big("d", "c", 3))
+  withBytes(t, FLOOR, 400_000)
+  seedDiscovery({ sessions: [{ name: "blocked", serverId: "test", capturedAt: 0, agents: [agent("%8", file)] }] })
+  const server = createServer((req, res) => void handleApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    resetDiscovery()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const route = "/api/thread?session=blocked&p=%258&scope=branch"
+  const first = await (await fetch(origin + route)).json() as ThreadPayload
+  assert.deepEqual(first.events.map((event) => event.summary.split(" ")[1]), ["c", "d"])
+  assert.ok(first.hasEarlier)
+  assert.ok(first.earlier !== null)
+  const page = await (await fetch(`${origin}${route}&before=${first.earlier}&revision=${first.revision}`)).json() as ThreadPayload
+  assert.equal(page.events.length, 0, "the walk found nothing readable")
+  assert.equal(page.hasEarlier, false, "and it says so instead of promising rows")
+  assert.equal(page.earlier, null)
 })
