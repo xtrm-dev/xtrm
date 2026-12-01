@@ -179,6 +179,8 @@ export interface ViewerEvent {
   onBranch: boolean
   /** Compact, capped JSON of the original line for inspection. */
   raw?: string
+  /** True when the source line has aged out of the retained window, so `raw` cannot be shown. */
+  rawMissing?: boolean
 }
 
 export interface ThreadMeta {

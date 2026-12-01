@@ -1000,8 +1000,15 @@ export function normalizeClaudeEvent(
   if (sources?.length) {
     try {
       event.raw = sourcePreview(sources)
-    } catch {
-      // Rotation between parse and expansion leaves the converted record available.
+    } catch (error) {
+      // The window was rotated or evicted between parsing and expansion. Say so: an operator who
+      // sees no detail cannot tell "nothing recorded" from "detail lost".
+      event.rawMissing = true
+      console.warn(
+        "[threads] transcript detail unavailable for",
+        `${agent.sessionFile}#${seq}`,
+        error instanceof Error ? error.message : error,
+      )
     }
   }
   return event

@@ -155,9 +155,12 @@ test("HTTP history follows the tail's Pi branch, retains readable detail, and ex
   }
   assert.deepEqual(history.map((e) => e.summary), ["message a with é😀", "message b with é😀", "message c with é😀"])
   assert.ok(history.every((e) => e.agentId === "%1" && e.chunkEnd))
-  // Clear a historic chunk under pressure without evicting the repeatedly touched session projection.
+  // Push the ledger past its budget and prove a historic chunk really goes, before re-reading it.
   await get(route)
-  retain("test-pressure", {}, 35_000)
+  assert.ok((transcriptStats().files[file]?.chunks ?? 0) >= 1, "the history chunk is cached")
+  retain("test-pressure", {}, transcriptStats().budget - 1)
+  assert.deepEqual(retainedKeys("chunk:"), [], "the pressure evicted every transcript chunk")
+  assert.equal(transcriptStats().files[file], undefined, "no chunk of this file survives the pressure")
   forget("test-pressure")
   const row = history[0]
   const detail = await get<ThreadPayload["events"][number]>(`/api/event?session=retention&paneId=%251&seq=${row.seq}&chunkEnd=${row.chunkEnd}`)
@@ -171,4 +174,75 @@ test("HTTP history follows the tail's Pi branch, retains readable detail, and ex
   for (const stage of [health.stages.transcriptDelta, health.stages.serialise]) {
     assert.ok(stage.count > 0 && stage.p95 >= stage.p50)
   }
+})
+
+async function serve(t: { after: (fn: () => unknown) => void }, session: { name: string; serverId: string; capturedAt: number; agents: ViewerAgent[] }) {
+  seedDiscovery({ sessions: [session] })
+  const server = createServer((req, res) => void handleApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    resetDiscovery()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return async function get<T>(path: string): Promise<T> {
+    const res = await fetch(origin + path)
+    const body = await res.text()
+    assert.equal(res.status, 200, `${path} -> ${res.status} ${body.slice(0, 200)}`)
+    return JSON.parse(body) as T
+  }
+}
+
+test("a tool call in the older chunk pairs with its result in the tail after backfill", async (t) => {
+  const preamble = record("intro", null, 0)
+  const call = JSON.stringify({
+    type: "message", id: "call-1", parentId: "intro", timestamp: 1,
+    message: { role: "assistant", timestamp: 1, content: [{ type: "toolCall", id: "call_1", name: "bash", arguments: { command: "ls" } }] },
+  }) + "\n"
+  const result = JSON.stringify({
+    type: "message", id: "res-1", parentId: "call-1", timestamp: 2,
+    message: { role: "toolResult", toolCallId: "call_1", toolName: "bash", timestamp: 2, content: [{ type: "text", text: "file.txt" }] },
+  }) + "\n"
+  const file = join(dir, "seam.jsonl")
+  // The cut falls between the call and its result: the tail holds only the result row.
+  withBytes(t, Buffer.byteLength(result) + 4)
+  writeFileSync(file, preamble + call + result)
+  const get = await serve(t, { name: "seam", serverId: "test", capturedAt: 0, agents: [agent("%1", file)] })
+  const route = "/api/thread?session=seam&p=%251&scope=branch"
+  const tail = await get<ThreadPayload>(route)
+  assert.deepEqual(tail.events.map((event) => event.kind), ["tool-result"])
+  assert.equal(tail.events[0].toolCallId, "call_1")
+  assert.ok(tail.earlier, "the tail has an older window to fetch")
+  const older = await get<ThreadPayload>(`${route}&before=${tail.earlier}&revision=${tail.revision}`)
+  assert.deepEqual(older.events.map((event) => event.kind), ["assistant"], "the call sits on the older side of the cut")
+  const call1 = older.events.find((event) => event.kind === "assistant")
+  assert.equal(call1?.parts?.find((part) => part.type === "tool-call")?.toolCallId, "call_1")
+  const merged = [...older.events, ...tail.events]
+  assert.equal(new Set(merged.map((event) => event.id)).size, merged.length, "no row repeats across the seam")
+  const calls = merged.flatMap((event) => event.parts ?? []).filter((part) => part.type === "tool-call")
+  const results = merged.filter((event) => event.kind === "tool-result")
+  assert.equal(calls.length, 1)
+  assert.equal(results.length, 1)
+  assert.equal(calls[0].toolCallId, results[0].toolCallId, "the call and its result still pair after backfill")
+})
+
+test("the same history cursor twice returns the same rows, not duplicates", async (t) => {
+  const rows = [record("a", null, 1), record("b", "a", 2), record("c", "b", 3), record("d", "c", 4)]
+  const file = join(dir, "idempotent.jsonl")
+  withBytes(t, Buffer.byteLength(rows.slice(-1).join("")) + 4)
+  writeFileSync(file, rows.join(""))
+  const get = await serve(t, { name: "idempotent", serverId: "test", capturedAt: 0, agents: [agent("%1", file)] })
+  const route = "/api/thread?session=idempotent&p=%251&scope=branch"
+  const first = await get<ThreadPayload>(route)
+  assert.deepEqual(first.events.map((event) => event.summary), ["message d with é😀"])
+  const older = `${route}&before=${first.earlier}&revision=${first.revision}`
+  const once = await get<ThreadPayload>(older)
+  const twice = await get<ThreadPayload>(older)
+  assert.deepEqual(twice.events.map((event) => event.summary), once.events.map((event) => event.summary))
+  const ids = once.events.map((event) => event.id)
+  assert.equal(new Set(ids).size, ids.length, "one page holds one row per id")
+  assert.equal(twice.earlier, once.earlier, "the cursor does not move on a repeat request")
+  const merged = new Map<string, string>()
+  for (const event of [...once.events, ...twice.events]) merged.set(event.id, event.summary)
+  assert.equal(merged.size, once.events.length, "merging by id yields no duplicated rows")
 })

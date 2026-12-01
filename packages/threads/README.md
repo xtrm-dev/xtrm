@@ -347,6 +347,49 @@ JSON responses are gzip-compressed when the client accepts it. Event detail uses
 an append-only normalized cache: the first expand of a revision normalizes the
 new entries, later expands resolve by `seq` in constant time.
 
+## Retention bounds
+
+A transcript can be hundreds of megabytes and grows while the viewer reads it. The
+server does not hold a whole transcript. Two environment variables bound it, and both
+are read on every call, so a host can be tuned without a code change:
+
+| Variable | Shipped default | Meaning |
+| --- | --- | --- |
+| `THREADS_TAIL_BYTES` | `1048576` (1 MiB) | Bytes of the transcript tail parsed into the visible window. |
+| `THREADS_CACHE_BYTES` | `134217728` (128 MiB) | Global ledger budget for every cached chunk and projection, all agents and all sessions, with LRU eviction. |
+
+The visible window is the tail plus any pages the browser asked for with
+`before=<cursor>`; older pages are re-read from disk on demand and are never pinned.
+`GET /api/health` reports `rss`, `cache.bytes`, `cache.budget`, per-file chunk count,
+and p50/p95 for the discovery, transcript-delta, specialists-join and serialise stages,
+so retention is observable from a running host.
+
+Measured cost of a seeded eight-pane host (one 90.9 MB Claude transcript plus seven Pi
+transcripts, 151 MB total, twelve rounds per pass, RSS read from `VmRSS` in
+`/proc/self/status`):
+
+| Tail | Ledger | Peak RSS | Thread p50 / p95 |
+| --- | --- | --- | --- |
+| 4 MiB | 256 MiB | 441.3 MiB | not recorded |
+| 4 MiB | 128 MiB | 435.5 MiB | not recorded |
+| 1 MiB | 96 MiB | 390.6 MiB | — / 296 ms (thrash) |
+| 1 MiB | 128 MiB | 231.5 MiB | 3.6 / 18.8 ms |
+
+The 1 MiB tail with the 128 MiB ledger is the shipped pair because it is the only
+measured row under the 400 MB per-host ceiling that keeps the thread p95 flat. Reproduce
+a row by pinning both variables for the run:
+
+```bash
+cd packages/threads
+THREADS_TAIL_BYTES=1048576 THREADS_CACHE_BYTES=134217728 \
+  node scripts/measure-retention.mjs ~/.claude/projects/<project>/<session>.jsonl \
+  --panes 8 --port 5210 --iterations 12 --pi <a.jsonl>,<b.jsonl>,<c.jsonl>,<d.jsonl>,<e.jsonl>,<f.jsonl>,<g.jsonl>
+```
+
+The operator's per-host ceiling (currently 400 MB RSS with eight panes) outranks the
+design-time defaults above: set the variables to the smaller pair when a host must stay
+below a tighter ceiling.
+
 ## Layout
 
 ```
