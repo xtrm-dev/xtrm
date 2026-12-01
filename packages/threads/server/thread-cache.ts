@@ -423,7 +423,11 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   }
   if (!parsed) return null
   if (!parsed.events.length) {
-    if (budget <= 0 && windowEnd > 0 && windowEnd < end) {
+    // Two ways to run out on the way down: no records left to step over (budget), or too many
+    // windows that parsed to nothing (guard). Both must answer the down-page: falling through to the
+    // clean end while readable rows sit below is the defect this walk exists to prevent
+    // (XTRM-1225 review 6142409931).
+    if ((budget <= 0 || guard <= 0) && windowEnd > 0 && windowEnd < end) {
       // The request's budget went on stepping over the run and the window it reached still holds
       // only unreadable records. Answer an empty page that points DOWN instead of claiming the end
       // of the history: the cursor strictly decreases, the skip this read recorded is on the page,

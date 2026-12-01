@@ -1217,3 +1217,80 @@ test("a tail that finalised stops reporting itself as unterminated", (t) => {
   assert.equal(third.unterminated, undefined, "a later read keeps saying so")
   assert.deepEqual(third.events.map((event) => event.id), ["a"], "the readable record is untouched")
 })
+
+test("an unreadable record that keeps growing is counted once, not once per scan cap", (t) => {
+  // XTRM-1225 round 7, MAJOR: the distance between two marks was doing the work of evidence. A
+  // record that grows past the scan cap moves its end by more than a cap, so a distance rule booked
+  // the same record again on every growth; the byte at the mark cannot be fooled that way. The walk
+  // is the path that sees an unreadable record while the tail read still calls it unfinished.
+  const file = join(dir, "growing-unreadable.jsonl")
+  const head = record("a", null, 1)
+  const payload = (bytes: number) =>
+    '{"type":"message","id":"r1","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' +
+    "x".repeat(bytes) + '"}]}}'
+  writeFileSync(file, head + payload(68 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const floor = 64 * 1024 * 1024 + 1
+  const counted = transcriptStats().skipped
+  const size = statSync(file).size
+  const first = walkBoundary(file, size, 8)
+  assert.equal(first.end, UNREADABLE, "the record's start is beyond the scan cap")
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "the first walk books it once")
+  assert.equal(transcriptStats().skipped.bytes - counted.bytes, floor, "and books the floor of its length")
+  const once = transcriptStats().skipped
+  walkBoundary(file, size, 8)
+  assert.deepEqual(transcriptStats().skipped, once, "a second walk at the same size adds nothing")
+  // The same record, still unterminated, now grown by another scan cap: its end moved by more than a
+  // cap, which is exactly the case a distance threshold gets wrong.
+  appendFileSync(file, "x".repeat(68 * 1024 * 1024))
+  const grown = statSync(file).size
+  walkBoundary(file, grown, 8)
+  walkBoundary(file, grown, 8)
+  assert.deepEqual(transcriptStats().skipped, once, "a record that grew is still one record")
+})
+
+test("a run of windows that parse to nothing points down instead of ending the history", async (t) => {
+  // XTRM-1225 round 7, MINOR: the backfill loop could run out of attempts rather than out of budget,
+  // and that exhaustion fell through to the clean-end answer while readable rows sat below it. Blank
+  // records fit a window and parse to no event, so each attempt costs one window and no records.
+  const file = join(dir, "blank-run.jsonl")
+  const blank = " ".repeat(99) + "\n"
+  const body = record("a", null, 1) + record("b", "a", 1) + blank.repeat(50_000) + record("e", null, 1) + record("f", "e", 1)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "blanks", serverId: "test", capturedAt: 0, agents: [agent("%19", file)] })
+  const route = "/api/thread?session=blanks&p=%2519&scope=branch"
+  let page = await get<ThreadPayload>(route)
+  const seen: string[] = page.events.map((event) => event.summary.split(" ")[1])
+  let ended = false
+  for (let click = 0; click < 32; click += 1) {
+    if (page.events.length === 0) {
+      const explained = page.hasEarlier === true || page.unreadableEarlier === true
+      assert.equal(explained, true, `an empty page after ${click} clicks must point down or say why (${page.hasEarlier})`)
+    }
+    if (page.earlier === null) {
+      ended = true
+      break
+    }
+    page = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}`)
+    seen.push(...page.events.map((event) => event.summary.split(" ")[1]))
+  }
+  assert.equal(ended, true, "the walk reaches a terminal answer")
+  assert.deepEqual(seen.slice(0, 2), ["e", "f"], "the rows above the run are shown first")
+  assert.deepEqual(seen.slice(-2), ["a", "b"], "and the rows behind the run stay reachable")
+})
+
+test("a short run of blank records still pages back one window at a time", async (t) => {
+  // The control for the test above: 80 blank records are two windows of blanks, well inside the
+  // attempt bound, and the walk must not turn that into a down-page or a lost row.
+  const file = join(dir, "short-blank-run.jsonl")
+  const body = record("a", null, 1) + (" ".repeat(99) + "\n").repeat(80) + record("c", null, 1) + record("d", "c", 1)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "shortblanks", serverId: "test", capturedAt: 0, agents: [agent("%20", file)] })
+  const route = "/api/thread?session=shortblanks&p=%2520&scope=branch"
+  const page = await get<ThreadPayload>(route)
+  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["c", "d"])
+  const back = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}`)
+  assert.deepEqual(back.events.map((event) => event.summary.split(" ")[1]), ["a"], "one click reaches the record behind the blanks")
+})

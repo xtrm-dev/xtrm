@@ -220,6 +220,22 @@ function recordEnd(fd: number, position: number, size: number): number {
  * still being written: no window can hold it yet, but it is not unreachable (XTRM-1225 review
  * 6140806903, item 5).
  */
+/** The byte at `position`, or -1 when the file cannot be read there. One byte of evidence decides
+ * whether the mark left by an unreadable record sits on its newline or inside its payload, which is
+ * the difference between "this record grew" and "another record started". */
+function byteAt(file: string, position: number): number {
+  let fd: number | undefined
+  try {
+    fd = openSync(file, "r")
+    const buffer = Buffer.allocUnsafe(1)
+    return readSync(fd, buffer, 0, 1, position) === 1 ? buffer[0] : -1
+  } catch {
+    return -1
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 function terminated(fd: number, size: number): boolean {
   if (size <= 0) return true
   const buffer = Buffer.allocUnsafe(1)
@@ -299,12 +315,25 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
     // 6140806903, B1). Count it, book the floor of its length, and dedupe repeats by the boundary it
     // ends at, so a second walk over the same record adds nothing (XTRM-1240).
     const floor = SCAN_LIMIT + 1
-    // A record's end moves the moment its newline arrives: the same unreadable record is met once as
-    // `[start, end)` and once as `[start, end + 1)`. Counting on any advance booked it twice — one byte
-    // arrived and the totals doubled (XTRM-1225 review 6141790232). Two DIFFERENT unreadable records
-    // end more than one scan cap apart by definition, because each is longer than the cap, so a
-    // threshold of one cap separates "this record grew a newline" from "this is another record".
-    if (end > coverage.blind + SCAN_LIMIT) {
+    // Whether the mark was passed by a new record or by the same record growing is decided by the
+    // byte at the mark, not by the distance: distance cannot tell them apart, because a record that
+    // grows past the scan cap also moves its end by more than a cap (review 6141790232 booked one
+    // record twice that way). The evidence is one byte: when the record that ended at the mark was
+    // terminated, that byte is its newline; when the same record merely grew, the byte at the mark is
+    // still payload.
+    //   - nothing booked yet: this is the first unreadable record, count it
+    //   - the byte at the mark is not a newline: the same record grew, move the mark only
+    //   - the byte is a newline and `end === mark + 1`: only that newline arrived, move the mark
+    //   - the byte is a newline and something lies beyond it: another unreadable record, count it
+    // The mark is the position just past the last booked record, so the byte that says whether that
+    // record was terminated is the one before it.
+    const grew = (): boolean => {
+      if (end <= coverage.blind) return false
+      if (coverage.blind === 0) return true
+      if (byteAt(file, coverage.blind - 1) !== 0x0a) return false
+      return end > coverage.blind + 1
+    }
+    if (grew()) {
       coverage.records += 1
       coverage.bytes += floor
       skips.records += 1
