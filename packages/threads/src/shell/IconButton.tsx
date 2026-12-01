@@ -8,7 +8,12 @@ import { Icon, type IconName } from "./icon"
 
 /**
  * Console `IconButton` (packages/xtrm-app/src/ui/primitives.tsx, XTRM-1044): a 28px square, glyph at the
- * `xs` size (14px, the sidebar row's glyph, XTRM-1155), `text-icon-ink` with the hover and pressed fills.
+ * `sm` size (16px, 0.57 of the box), `text-icon-ink` with the hover and pressed fills.
+ *
+ * The glyph was briefly `xs` (14px, XTRM-1155's row alignment). The console's own control takes `sm` and
+ * its comment rejects a shrunken glyph in a 28px box (the operator, 2026-11-24: "the icons ... are way too
+ * small and disproportionate"); a chrome control reads by its glyph, and parity with the console wins
+ * (operator, 2026-11-30). The row's text stays 13px: a 16px glyph in a 44px row centres on the same line.
  * The tooltip is the console's label plus a keyboard hint; it uses the viewer's Radix tooltip because the
  * console's base-ui one is not a dependency here.
  */
@@ -52,7 +57,7 @@ export function IconButton({
             className,
           )}
         >
-          <Icon name={icon} size="xs" />
+          <Icon name={icon} size="sm" />
         </button>
       </Tooltip.Trigger>
       <Tooltip.Portal>

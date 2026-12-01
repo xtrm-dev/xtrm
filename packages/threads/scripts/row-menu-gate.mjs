@@ -63,10 +63,12 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     // Desktop shots are cropped to the sidebar and its menus, so no transcript text lands in a PR.
     const shot = async (name) => out && (await p.screenshot({ path: `${out}/xtrm-1160-${name}-${tag}.png`, ...(narrow ? {} : { clip: { x: 0, y: 0, width: 640, height: 480 } }) }))
 
-    // The Sessions header "+": always visible, live since P2 (XTRM-1163), out of the tab order.
-    const hp = p.locator('[data-testid="sessions-header"] [data-plus]')
-    check(`${tag} Sessions header + visible`, await hp.isVisible())
-    check(`${tag} Sessions header + live, tabindex -1, labelled`, (await hp.getAttribute("aria-disabled")) === null && (await hp.getAttribute("tabindex")) === "-1" && (await hp.getAttribute("aria-label")) === "New thread in new session")
+    // The "+ New thread" row (operator, 2026-11-30): its own row under the header, in the tab order, labelled
+    // by its text. It replaced the header's 20px "+" affordance, so the header carries no button at all.
+    const hp = p.locator('[data-testid="new-thread-row"]')
+    check(`${tag} New-thread row visible`, await hp.isVisible())
+    check(`${tag} New-thread row is a real button, labelled by its text`, (await hp.getAttribute("aria-disabled")) === null && (await hp.getAttribute("tabindex")) === null && (await hp.textContent())?.trim() === "New thread")
+    check(`${tag} the Sessions header carries no button`, await p.evaluate(() => !document.querySelector('[data-testid="sessions-header"] button')))
 
     // No "+" on agent rows; one per session and window row.
     const kinds = await p.evaluate(() =>
@@ -81,14 +83,15 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     check(`${tag} the gate data has a multi-pane window row`, (await windowRow.count()) > 0)
 
     if (!narrow) {
-      // Hover: the "+" replaces the count in its slot; the row and the slot's right edge do not move.
+      // Hover: the "+" appears in the slot the count used to fill (operator removed the count, 2026-11-30);
+      // the row and the slot's right edge do not move, and nothing takes the old count's place.
       for (const [name, row] of [["session", session], ["window", windowRow]]) {
         await p.mouse.move(w - 10, h - 10)
-        const before = await row.evaluate((r) => ({ w: r.getBoundingClientRect().width, h: r.getBoundingClientRect().height, slot: r.querySelector("[data-count-slot]").getBoundingClientRect().right, count: getComputedStyle(r.querySelector("[data-count]")).visibility, plus: getComputedStyle(r.querySelector("[data-plus]")).visibility }))
+        const before = await row.evaluate((r) => ({ w: r.getBoundingClientRect().width, h: r.getBoundingClientRect().height, slot: r.querySelector("[data-count-slot]").getBoundingClientRect().right, count: r.querySelector("[data-count]") ? getComputedStyle(r.querySelector("[data-count]")).visibility : null, plus: getComputedStyle(r.querySelector("[data-plus]")).visibility }))
         await row.hover()
-        const after = await row.evaluate((r) => ({ w: r.getBoundingClientRect().width, h: r.getBoundingClientRect().height, slot: r.querySelector("[data-count-slot]").getBoundingClientRect().right, count: getComputedStyle(r.querySelector("[data-count]")).visibility, plus: getComputedStyle(r.querySelector("[data-plus]")).visibility }))
-        check(`${tag} ${name} row: + hidden, count shown at rest`, before.plus === "hidden" && before.count === "visible", JSON.stringify(before))
-        check(`${tag} ${name} row: + shown, count hidden on hover`, after.plus === "visible" && after.count === "hidden", JSON.stringify(after))
+        const after = await row.evaluate((r) => ({ w: r.getBoundingClientRect().width, h: r.getBoundingClientRect().height, slot: r.querySelector("[data-count-slot]").getBoundingClientRect().right, count: r.querySelector("[data-count]") ? getComputedStyle(r.querySelector("[data-count]")).visibility : null, plus: getComputedStyle(r.querySelector("[data-plus]")).visibility }))
+        check(`${tag} ${name} row: + hidden at rest, no count beside it`, before.plus === "hidden" && before.count === null, JSON.stringify(before))
+        check(`${tag} ${name} row: + shown on hover`, after.plus === "visible" && after.count === null, JSON.stringify(after))
         check(`${tag} ${name} row: no layout shift on hover`, before.w === after.w && before.h === after.h && before.slot === after.slot, JSON.stringify([before, after]))
         if (name === "window") {
           await row.locator("[data-plus]").hover()
@@ -134,9 +137,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
       check(`${tag} the ContextMenu key opens the agent row menu`, await pm.isVisible())
       await p.keyboard.press("Escape")
 
-      // The Sessions header menu by Shift+F10.
-      await p.getByTestId("sessions-header").focus()
-      await p.keyboard.press("Shift+F10")
+      // The Sessions header menu by right-click: the header is static since New thread became a row
+      // (operator, 2026-11-30), so it is no longer a focus stop and Shift+F10 has no target there.
+      await p.getByTestId("sessions-header").click({ button: "right" })
       const hm = p.locator('[data-row-menu="sessions"]')
       await hm.waitFor()
       const ht = await hm.innerText()

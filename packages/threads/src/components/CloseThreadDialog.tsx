@@ -80,7 +80,7 @@ function CommandLine({ command, onNotice }: { command: string; onNotice: (messag
         {command}
       </code>
       <button type="button" className="shrink-0 text-ink-muted hover:text-ink" aria-label="Copy the command" onClick={() => void copyText(command, onNotice)}>
-        <Icon name="copy" size="xs" />
+        <Icon name="copy" size="micro" />
       </button>
     </div>
   )

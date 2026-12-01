@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 
 import { Icon } from "@/shell/icon"
-import { ActivityDisclosure } from "@/components/ActivityDisclosure"
+import { ActivityRun } from "@/components/ActivityDisclosure"
 import { EarlierTurns } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
@@ -20,6 +20,7 @@ import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
 import type { ChannelItem, Turn } from "@/lib/thread"
 import type { SpecialistEventRow } from "@/shared/specialist-events"
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
+import { turnBlocks } from "@/lib/fold"
 import { cn } from "@/lib/utils"
 import type { ViewerAgent, ViewerEvent } from "@/shared/types"
 
@@ -89,9 +90,9 @@ function CopyButton({ text, label }: { text: string; label: string }) {
           // Clipboard access can be denied; the text stays selectable.
         }
       }}
-      className="shrink-0 rounded-sm p-0.5 text-ink-muted hover:bg-hover hover:text-ink"
+      className="shrink-0 rounded-sm p-0.5 text-ink-muted transition-colors hover:bg-hover hover:text-ink"
     >
-      <Icon name={copied ? "check" : "copy"} size="text" />
+      <Icon name={copied ? "check" : "copy"} size="micro" />
     </button>
   )
 }
@@ -227,6 +228,7 @@ const TurnView = memo(function TurnView({
   const status = agent?.status ?? "unknown"
   const finalText = turn.final?.text?.trim() ?? ""
   const at = turn.final?.at ?? turn.start
+  const blocks = turnBlocks(turn)
 
   return (
     <div className="viewer-turn group/row flex flex-col gap-4">
@@ -239,7 +241,28 @@ const TurnView = memo(function TurnView({
             <StatusDot status={turn.final ? status : "working"} />
           </div>
 
-          <ActivityDisclosure turn={turn} session={session} pending={!turn.final} />
+          {blocks.map((block) =>
+            block.kind === "prose" ? (
+              // Narration between tool calls, in the flow, as the agent wrote it (operator, 2026-11-30).
+              <Markdown key={block.key} text={block.text} />
+            ) : (
+              <ActivityRun
+                key={block.key}
+                turn={turn}
+                items={block.items}
+                session={session}
+                start={block.start}
+                end={block.end}
+                pending={!turn.final}
+              />
+            ),
+          )}
+
+          {!turn.final && blocks.length === 0 ? (
+            <div className="flex items-center py-1 text-xs text-ink-muted">
+              <span className="viewer-fade">Working…</span>
+            </div>
+          ) : null}
 
           {turn.final ? (
             finalText ? (

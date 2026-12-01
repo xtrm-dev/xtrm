@@ -97,7 +97,7 @@ const shot = async (p, name, tag) => out && (await p.screenshot({ path: `${out}/
   await p.waitForSelector('[data-testid="sidebar-empty"]')
 
   // (c) New session: the draft row at the top; launched with pi.
-  await p.locator('[data-testid="sessions-header"] [data-plus]').click()
+  await p.locator('[data-testid="new-thread-row"]').click()
   await p.waitForSelector('[data-testid="new-thread-draft"]')
   let at = await draftRow(p)
   check(`${tag} New session: the draft row is at the top, idle`, !!at && at.level === 1 && at.after === null && at.state === "idle", JSON.stringify(at))
@@ -156,7 +156,7 @@ const shot = async (p, name, tag) => out && (await p.screenshot({ path: `${out}/
   await p.getByLabel("Close the draft").click()
 
   // A failed launch keeps the draft (and its row, idle again); closing it removes the row.
-  await p.locator('[data-testid="sessions-header"] [data-plus]').click()
+  await p.locator('[data-testid="new-thread-row"]').click()
   await p.waitForSelector('[data-testid="new-thread-draft"]')
   await setField(p, "Name", "Thread name", "g1168c")
   await p.locator("[data-draft-input]").press("Enter")

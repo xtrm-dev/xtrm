@@ -703,7 +703,7 @@ export function NewThreadDraft({
                 onClick={() => void copyText(shellLine(argv), onNotice).then((ok) => ok && (setCopied(true), window.setTimeout(() => setCopied(false), 1500)))}
                 className="shrink-0 rounded-sm p-0.5 text-ink-muted hover:bg-hover hover:text-ink"
               >
-                {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+                {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
               </button>
             </div>
           ) : null}

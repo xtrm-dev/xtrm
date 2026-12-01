@@ -13,8 +13,8 @@ import { memo, useMemo, useState } from "react"
 import { CodeBlock } from "@/components/CodeBlock"
 import { Shimmer } from "@/components/Shimmer"
 import { useDetail } from "@/lib/details"
-import { foldLine, groupActivity } from "@/lib/fold"
-import { clock } from "@/lib/format"
+import { clock, duration } from "@/lib/format"
+import { groupActivity, type FoldLine } from "@/lib/fold"
 import type { ActivityItem, Turn } from "@/lib/thread"
 import { cn } from "@/lib/utils"
 
@@ -181,25 +181,44 @@ function GroupRow({
   )
 }
 
-export const ActivityDisclosure = memo(function ActivityDisclosure({
+/** The fold line of one run: its own duration, its own tool count. */
+function runLine(items: ActivityItem[], start: number, end: number): FoldLine {
+  const tools = items.filter((item) => item.kind === "tool" || item.kind === "bash").length
+  const failed = items.filter((item) => item.isError).length
+  const span = Math.max(0, end - start)
+  const label =
+    span >= 1000 ? `Worked for ${duration(span)}` : `${items.length} ${items.length === 1 ? "step" : "steps"}`
+  return { label, detail: tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "", steps: items.length, tools, failed }
+}
+
+/**
+ * One run of steps: the work between two pieces of narration, or the whole turn when the agent
+ * never narrated. Rows live under a single fold line so a run stays one line at rest.
+ */
+export const ActivityRun = memo(function ActivityRun({
   turn,
+  items,
   session,
+  start,
+  end,
   pending,
 }: {
   turn: Turn
+  items: ActivityItem[]
   session: string
+  start: number
+  end: number
   pending?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const isPending = Boolean(pending && !turn.final)
-  const hasActivity = turn.activity.length > 0
-  const rows = useMemo(() => groupActivity(turn.activity), [turn.activity])
+  const rows = useMemo(() => groupActivity(items), [items])
+  const label = useMemo(() => runLine(items, start, end), [items, start, end])
 
-  if (!hasActivity && !isPending) return null
-
-  if (!hasActivity) {
+  if (items.length === 0) {
+    if (!isPending) return null
     return (
       <div className="mt-0.5 flex items-center py-1 text-xs text-ink-muted">
         <span className="viewer-fade text-ink-muted">Working…</span>
@@ -207,7 +226,7 @@ export const ActivityDisclosure = memo(function ActivityDisclosure({
     )
   }
 
-  const line = foldLine(turn)
+  const line = label
 
   function toggle(key: string) {
     setExpanded((previous) => {
@@ -271,5 +290,33 @@ export const ActivityDisclosure = memo(function ActivityDisclosure({
         </div>
       ) : null}
     </div>
+  )
+})
+
+/**
+ * A whole turn's steps in one fold. Kept for the surfaces that show a settled turn out of its
+ * body order (a stopped turn); the channel renders per-run blocks from `turnBlocks`.
+ */
+export const ActivityDisclosure = memo(function ActivityDisclosure({
+  turn,
+  session,
+  pending,
+}: {
+  turn: Turn
+  session: string
+  pending?: boolean
+}) {
+  const items = turn.activity.filter((item) => item.kind !== "text")
+  const start = items[0]?.at ?? turn.start
+  const end = items[items.length - 1]?.at ?? turn.end
+  return (
+    <ActivityRun
+      turn={turn}
+      items={items}
+      session={session}
+      start={start}
+      end={end}
+      pending={pending}
+    />
   )
 })

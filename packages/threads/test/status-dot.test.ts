@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 
-import { SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, STATUS_DOT, STATUS_WORD, sidebarDotLabel } from "../src/lib/status-dot.ts"
+import { SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, SIDEBAR_MARK, STATUS_DOT, STATUS_WORD, sidebarDotLabel } from "../src/lib/status-dot.ts"
 import type { AgentStatus } from "../src/shared/types.ts"
 
 const STATUSES: AgentStatus[] = ["working", "attention", "quiet", "waiting", "error", "idle", "unknown"]
@@ -106,7 +106,7 @@ test("each state keeps the shared dot's colour and animation", () => {
 test("the sidebar dot: one class and one label per state", () => {
   assert.deepEqual(SIDEBAR_DOT, {
     working: "bg-accent viewer-pulse",
-    attention: "bg-accent viewer-fade",
+    attention: "bg-danger viewer-fade",
     quiet: "bg-ink-muted",
     waiting: "bg-ink-muted/75",
     error: "bg-danger",
@@ -125,6 +125,17 @@ test("the sidebar dot: one class and one label per state", () => {
     unknown: true,
   })
   assert.deepEqual(Object.keys(SIDEBAR_DOT_SHOWN).sort(), [...STATUSES].sort())
+  // The one state that is not a dot: `needs you` draws the permission card's shield (operator, 2026-12-01).
+  assert.deepEqual(SIDEBAR_MARK, {
+    working: "dot",
+    attention: "shield",
+    quiet: "dot",
+    waiting: "dot",
+    error: "dot",
+    idle: "dot",
+    unknown: "dot",
+  })
+  assert.deepEqual(Object.keys(SIDEBAR_MARK).sort(), [...STATUSES].sort())
   assert.equal(sidebarDotLabel("working"), "Working")
   assert.equal(sidebarDotLabel("attention"), "Needs you")
   assert.equal(sidebarDotLabel("waiting"), "Waiting")

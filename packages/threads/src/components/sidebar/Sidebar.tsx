@@ -6,20 +6,20 @@ import { modShortcut } from "@/shell/layout"
 import type { Scope } from "@/lib/scope"
 import { fetchTopology, type TopologyPayload } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
-import { plusLabel, type MenuAction } from "@/lib/menus"
+import { type MenuAction } from "@/lib/menus"
 import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import { readStored, writeStored } from "@/lib/storage"
 import { buildTree, flatten } from "@/lib/tree"
 import type { LaunchPlacement } from "@/shared/launch"
 import type { MoveRequest } from "@/shared/move"
+import type { ChatWidth } from "@/lib/chat-width"
 import type { ViewerSession } from "@/shared/types"
 
-import { openMenuFromKeyboard } from "./menu-keys"
 import { loadRowMenu, MenuRow, onRowMenuFailure, useRowMenuIdlePreload } from "./MenuRow"
 import { DraftRow } from "./DraftRow"
-import { GraphAffordance } from "./GraphAffordance"
-import { PlusAffordance } from "./PlusAffordance"
+import { ActionRow } from "./ActionRow"
 import { SessionTree } from "./SessionTree"
+import { SystemFooter } from "./SystemFooter"
 
 const STORAGE_KEY = "threads-sidebar"
 
@@ -59,6 +59,10 @@ export function Sidebar({
   graphOpen = false,
   activationKey = null,
   onSelectActivation,
+  theme,
+  onThemeChange,
+  chatWidth,
+  onChatWidthChange,
 }: {
   sessions: ViewerSession[]
   scope: Scope | null
@@ -85,6 +89,11 @@ export function Sidebar({
   activationKey?: string | null
   /** Selects an activation: the main pane shows its transcript read-only. */
   onSelectActivation?: (paneId: string, activationId: string) => void
+  /** The theme and the appearance settings: the bottom popover owns them since 2026-12-01. */
+  theme: "light" | "dark"
+  onThemeChange: (theme: "light" | "dark") => void
+  chatWidth: ChatWidth
+  onChatWidthChange: (width: ChatWidth) => void
 }) {
   const [closed, setClosed] = useState<Set<string>>(() => readKeys("closed"))
   // The nests the operator opened explicitly (design note §5.1). A nest is open by default while a child
@@ -109,8 +118,6 @@ export function Sidebar({
       live = false
     }
   }, [sessions])
-  const total = useMemo(() => tree.reduce((sum, session) => sum + session.count, 0), [tree])
-
   const toggleGroup = useCallback((key: string, opened: boolean) => {
     setClosed((previous) => {
       const next = new Set(previous)
@@ -156,24 +163,25 @@ export function Sidebar({
         <HalfSwitch />
         <IconButton data-testid="sidebar-collapse" tooltipSide="right" icon="sidebar" label="Collapse sidebar" shortcut={modShortcut("B")} aria-expanded onClick={onCollapse} />
       </div>
+      {/* Two action rows above the tree, not two 20px affordances on the header (operator, 2026-11-30):
+          the "+" and the graph button each take a row of their own, in the header row's weight. */}
+      {onNewThread ? <ActionRow testId="new-thread-row" icon="plus" label="New thread" onClick={() => onNewThread({ kind: "session" })} /> : null}
+      {onToggleGraph ? <ActionRow testId="graph-button" icon="network" label="Agent graph" pressed={graphOpen} onClick={onToggleGraph} /> : null}
+      {/* A half row of air between the actions and the tree's header (operator, 2026-11-30). */}
+      <div data-testid="sidebar-actions-gap" aria-hidden className="h-2 shrink-0" />
+      {/* The header is static since the New-thread row carries the create path (operator, 2026-11-30):
+          the console's section header, text-xs in the secondary ink, and no count. It is not in the tab
+          order and draws no affordance; a right-click or a long press still opens the session-scope
+          menu, which is where Collapse all and Expand all live. */}
       <MenuRow
         anchor="sessions-header"
         target={{ kind: "sessions" }}
         onAction={onMenuAction}
         trigger={
-          <div
-            data-testid="sessions-header"
-            tabIndex={0}
-            aria-label="Sessions, context menu with Shift+F10"
-            onKeyDown={(event) => void openMenuFromKeyboard(event)}
-            className="mx-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md pr-1.5 pl-2 outline-none focus-visible:bg-hover"
-          >
-            {/* The console header row (xtrm-app AgentSidebar.tsx:223-224): text-sm medium in ink, count text-xs faint. */}
-            <h2 className="text-sm font-medium text-ink">Sessions</h2>
-            <span className="text-xs text-ink-faint tabular">{total || ""}</span>
-            {/* Always visible (operator ruling 2026-11-28): the "+" on the fixed header adds a session. */}
-            {onToggleGraph ? <GraphAffordance open={graphOpen} onActivate={onToggleGraph} /> : null}
-            <PlusAffordance label={plusLabel("sessions")} className={onToggleGraph ? undefined : "ml-auto"} onActivate={onNewThread && (() => onNewThread({ kind: "session" }))} />
+          <div data-testid="sessions-header" className="mx-1 flex h-8 shrink-0 items-center px-2">
+            {/* The console's SectionHeader (`packages/xtrm-app/src/ui/section.tsx:57`): text-xs medium.
+                One step stronger ink than its faint: faint does not clear 4.5:1 on the sidebar plane. */}
+            <h2 className="text-xs font-medium text-ink-muted">Sessions</h2>
           </div>
         }
       />
@@ -197,10 +205,13 @@ export function Sidebar({
           />
         ) : (
           <p data-testid="sidebar-empty" className="px-3 py-2 text-xs text-ink-faint">
-            {emptyText ?? "No pi or claude agent in tmux."} Start one with New session (+ above).
+            {emptyText ?? "No pi or claude agent in tmux."} Start one with New thread above.
           </p>
         )}
       </div>
+      {/* The console's bottom popover (packages/xtrm-app SourceFooter): the appearance settings the
+          top bar used to carry now live at the foot of the sidebar (operator, 2026-12-01). */}
+      <SystemFooter theme={theme} onThemeChange={onThemeChange} chatWidth={chatWidth} onChatWidthChange={onChatWidthChange} />
     </aside>
   )
 }

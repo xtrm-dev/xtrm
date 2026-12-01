@@ -49,6 +49,45 @@ export function groupActivity(items: ActivityItem[]): FoldRow[] {
   return rows
 }
 
+/**
+ * One block of a turn body, in order: narration the agent wrote stays in the flow, and the work
+ * between two pieces of narration folds into its own run (operator, 2026-11-30: intermediate
+ * messages must not be skipped).
+ */
+export type TurnBlock =
+  | { kind: "prose"; key: string; text: string; at: number }
+  | { kind: "run"; key: string; items: ActivityItem[]; start: number; end: number }
+
+export function turnBlocks(turn: Turn): TurnBlock[] {
+  const blocks: TurnBlock[] = []
+  // The settled reply's own text parts are the reply, rendered by the turn, not narration.
+  const finalId = turn.final?.id
+  let run: ActivityItem[] = []
+
+  function flushRun(last: number) {
+    if (run.length === 0) return
+    blocks.push({
+      kind: "run",
+      key: `run:${run[0].key}`,
+      items: run,
+      start: run[0].at,
+      end: last,
+    })
+    run = []
+  }
+
+  turn.activity.forEach((item, index) => {
+    if (item.kind !== "text" || item.event.id === finalId) {
+      if (item.kind !== "text") run.push(item)
+      return
+    }
+    flushRun(index > 0 ? turn.activity[index - 1].at : item.at)
+    blocks.push({ kind: "prose", key: item.key, text: item.text ?? item.summary, at: item.at })
+  })
+  flushRun(turn.activity.length ? turn.activity[turn.activity.length - 1].at : turn.end)
+  return blocks
+}
+
 export interface FoldLine {
   /** `Worked for 1m 12s`, or a step count when the turn has no usable duration. */
   label: string

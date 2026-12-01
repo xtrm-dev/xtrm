@@ -246,7 +246,35 @@ function sessionFiles(dir: string): Array<{ file: string; mtimeMs: number }> {
   return files
 }
 
-export function resolveSessionFile(cwd: string, titleName: string | null): string | null {
+/**
+ * The session file a pane's agent process owns.
+ *
+ * A pane is titled with its agent's name (`π - xtrm-xt-pi-specnest-events-build`), and pi records that
+ * name in `session_info`, so the name looks like the identity — but every run of the same pane writes a
+ * NEW file and only the old files keep the name (`-s` names the session, not the process). Matching by
+ * name alone therefore pinned a restarted agent to its previous run's file: the tree showed it quiet for
+ * minutes while its terminal was working (operator, 2026-12-01). A file last written before the process
+ * started cannot be that process's, so the pool is filtered by the process start first, and only then
+ * is the name preferred; the newest living file is the fallback.
+ */
+export function pickSessionFile(
+  files: Array<{ file: string; mtimeMs: number }>,
+  titleName: string | null,
+  sinceMs: number | null,
+  nameOf: (file: string) => string | null = readSessionName,
+): string | null {
+  if (!files.length) return null
+  const living = sinceMs === null ? files : files.filter((entry) => entry.mtimeMs >= sinceMs)
+  const pool = living.length ? living : files
+  if (titleName) {
+    for (const entry of pool.slice(0, 8)) {
+      if (nameOf(entry.file) === titleName) return entry.file
+    }
+  }
+  return pool[0].file
+}
+
+export function resolveSessionFile(cwd: string, titleName: string | null, sinceMs: number | null = null): string | null {
   const candidates = new Set<string>([cwd])
   try {
     candidates.add(realpathSync(cwd))
@@ -255,14 +283,8 @@ export function resolveSessionFile(cwd: string, titleName: string | null): strin
   }
 
   for (const candidate of candidates) {
-    const files = sessionFiles(join(SESSIONS_ROOT, encodeCwd(candidate)))
-    if (!files.length) continue
-    if (titleName) {
-      for (const entry of files.slice(0, 8)) {
-        if (readSessionName(entry.file) === titleName) return entry.file
-      }
-    }
-    return files[0].file
+    const file = pickSessionFile(sessionFiles(join(SESSIONS_ROOT, encodeCwd(candidate))), titleName, sinceMs)
+    if (file) return file
   }
 
   // The worktree may have been renamed, or pi may run with a different resolved cwd.
@@ -274,7 +296,9 @@ export function resolveSessionFile(cwd: string, titleName: string | null): strin
   try {
     for (const dirName of readdirSync(SESSIONS_ROOT)) {
       if (!dirName.toLowerCase().includes(needle.replace(/[/\\:]/g, "-"))) continue
-      for (const entry of sessionFiles(join(SESSIONS_ROOT, dirName)).slice(0, 6)) {
+      const living = sessionFiles(join(SESSIONS_ROOT, dirName)).slice(0, 6)
+      for (const entry of living) {
+        if (sinceMs !== null && entry.mtimeMs < sinceMs) continue
         if (titleName && readSessionName(entry.file) !== titleName) continue
         if (!best || entry.mtimeMs > best.mtimeMs) best = entry
       }
@@ -420,7 +444,7 @@ function resolvePaneAgent(
   for (const proc of candidates) {
     const cwd = readProcCwd(proc.pid) ?? pane.cwd
     if (!cwd) continue
-    const file = resolveSessionFile(cwd, wanted)
+    const file = resolveSessionFile(cwd, wanted, readProcStart(proc.pid).ms)
     if (!chosen || (file && !chosen.file)) chosen = { proc, cwd, file }
     if (file) break
   }

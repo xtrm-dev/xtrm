@@ -1,3 +1,4 @@
+import type { PermissionAction } from "@/lib/permission"
 import type { ActivationPayload, SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
 
 /**
@@ -165,6 +166,20 @@ export async function stopAgent(paneId: string): Promise<void> {
   await request<{ ok: boolean }>("/api/stop", {
     method: "POST",
     body: JSON.stringify({ paneId }),
+  })
+}
+
+/**
+ * Answer the permission prompt open on one agent's pane (XTRM-1192). The server re-reads the pane and
+ * refuses when the prompt has closed, so a click never types into a running agent's prompt field.
+ */
+export async function answerPermission(
+  paneId: string,
+  action: PermissionAction,
+): Promise<{ ok: boolean; cleared: boolean }> {
+  return request<{ ok: boolean; cleared: boolean }>("/api/attention/answer", {
+    method: "POST",
+    body: JSON.stringify({ paneId, action }),
   })
 }
 

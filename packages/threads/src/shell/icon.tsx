@@ -1,4 +1,4 @@
-import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Monitor, Moon, MousePointer2, MoveHorizontal, Network, PanelLeft, Plus, Reply, Server, Sun, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react"
+import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Monitor, Moon, MousePointer2, MoveHorizontal, Network, PanelLeft, Plus, Reply, Server, Settings, Sun, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react"
 
 /**
  * The console's icon component, copied from packages/xtrm-app/src/ui/icon.tsx (XTRM-1044).
@@ -16,6 +16,8 @@ const registry = {
   /** The breadcrumb separator (top bar, XTRM-1155). */
   chevronRight: ChevronRight,
   copy: Copy,
+  /** The sidebar's settings row (operator, 2026-12-01): the gear, as the console's settings entry. */
+  settings: Settings,
   /** The console registers lucide Folder too (xtrm-app src/ui/icon.tsx). */
   folder: Folder,
   /** The sidebar's host glyph (XTRM-1155): this machine, and another host. */

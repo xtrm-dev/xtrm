@@ -22,6 +22,8 @@ import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
 import { activationEvents, activationOf } from "./specialists.ts"
 import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from "./specialists-control.ts"
 import { stopPlan } from "./stop.ts"
+import { answerPlan } from "./permission-answer.ts"
+import { capturePane, detectPermissionPrompt } from "./attention.ts"
 import { cachedThread, pruneCaches } from "./thread-cache.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { audit } from "./audit.ts"
@@ -795,6 +797,75 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       throw new ApiError(status, response.error?.message ?? "activation action refused", { code })
     }
     await sendJson(req, res, 200, { ok: true, action, activationId, data: response.data ?? null, at: Date.now() })
+    return true
+  }
+
+  // Answer a permission prompt from the viewer (XTRM-1192). One key, resolved per provider, and only
+  // when a fresh capture still shows the prompt: a key sent after the dialog closed would type into the
+  // agent's prompt field. The pane is checked against a discovery, the cached one first: a forced
+  // refresh is seconds of tmux plus ps on a busy machine, and the operator is staring at a spinner
+  // (XTRM-1192, 2026-12-01). The refresh is kept for a pane the cache has never seen.
+  if (url.pathname === "/api/attention/answer" && method === "POST") {
+    requireWrite(req)
+    const raw = await readBody(req)
+    let body: unknown
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      throw new ApiError(400, "invalid JSON body")
+    }
+    if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body")
+    const record = body as Record<string, unknown>
+    const paneId = typeof record.paneId === "string" ? record.paneId : ""
+    if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
+    const started = Date.now()
+    const cached = (await currentDiscovery()).sessions.flatMap((session) => session.agents)
+    const screen = await capturePane(paneId)
+    const planOn = (agents: ViewerAgent[]) =>
+      answerPlan(
+        agents.map((agent) => ({ paneId: agent.paneId, provider: agent.provider })),
+        paneId,
+        record.action,
+        screen,
+      )
+    let agents = cached
+    let plan = planOn(agents)
+    // The cached discovery is one poll old at worst, which is the latency this route used to spend on
+    // tmux plus ps. It is still only a cache: when it cannot answer — a pane it has never seen, or a
+    // provider that does not match the dialog on screen — read the fleet once and ask again.
+    if (!plan.ok) {
+      agents = (await writeDiscovery()).sessions.flatMap((session) => session.agents)
+      plan = planOn(agents)
+    }
+    if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    try {
+      await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new ApiError(502, `tmux answer failed: ${message}`)
+    }
+    // The key is one resolved character, never prompt text; the line records who answered what, where.
+    await audit({
+      at: new Date(started).toISOString(),
+      route: "/api/attention/answer",
+      argv: plan.argv,
+      cwd: null,
+      paneId: plan.paneId,
+      outcome: { status: "ok", reason_code: null, summary: `permission ${plan.action}`, exit: null },
+      ms: Date.now() - started,
+    })
+    // Read the screen again right away: `cleared` tells the card whether the dialog actually closed,
+    // so it can keep showing progress instead of vanishing into a stale poll (XTRM-1192).
+    const provider = agents.find((agent) => agent.paneId === plan.paneId)?.provider ?? null
+    const after = await capturePane(plan.paneId)
+    const cleared = after === null || provider === null || detectPermissionPrompt(after, provider) === null
+    await sendJson(req, res, 200, {
+      ok: true,
+      paneId: plan.paneId,
+      action: plan.action,
+      at: Date.now(),
+      cleared,
+    })
     return true
   }
 

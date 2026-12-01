@@ -26,11 +26,11 @@ Every `--x-*` colour token in the viewer already equals the console's, with one 
 |---|---|---|---|
 | Page canvas, thread, presence line, composer margin, header bar | `deep` | `surface` | `shell/AppShell.tsx:82` (`bg-surface`); the top bar has no fill, `shell/AppShell.tsx:25` |
 | Sidebar plane | `sidebar` | `sidebar` | `shell/AppShell.tsx:93` (`bg-sidebar`) |
-| Composer fill | `--x-composer-fill` = `surface`, one step up from the canvas; focus rises to `raised` | `--x-composer-fill` = `raised` (the canvas is `surface` here, so the box steps up); focus keeps that fill and deepens the shadow | `styles.css:110-111`, `:188-189`; `.xtrm-composer-box` `styles.css:780-786` (Desktop dark focus takes `control`: `--x-composer-focus`, `styles.css:216`) |
-| Composer elevation (XTRM-1087) | no border and no ring in any palette, preset, theme or state; a slight drop shadow (`--x-composer-shadow`) sets the box above the canvas, and focus deepens it (`--x-composer-shadow-focus`) | same | `styles.css:117-118`, `:169-170`; `.xtrm-composer-box` `styles.css:780-786`. The console's own composer (`agent/Composer.tsx:279`) still carries a border; the viewer no longer mirrors it |
-| Composer box | `rounded-lg`; 56px high at one line (a 32px textarea: 24px line plus 8px of text padding, inside a 12px inset); no border and no ring, a drop shadow instead | same | `components/Composer.tsx:254` (row inset), `:261` (`min-h-[calc(1lh+0.5rem)]`, `leading-6`), `.xtrm-composer-box` `styles.css:780-786` |
+| Composer fill | `--x-composer-fill` = `surface`, one step up from the canvas; focus rises to `raised` | `--x-composer-fill` = `raised` (the canvas is `surface` here, so the box steps up); focus keeps that fill and deepens the shadow | `styles.css:114-115`, `:188-189`; `.xtrm-composer-box` `styles.css:774-780` (Desktop dark focus takes `control`: `--x-composer-focus`, `styles.css:222`) |
+| Composer elevation (XTRM-1087) | no border and no ring in any palette, preset, theme or state; a slight drop shadow (`--x-composer-shadow`) sets the box above the canvas, and focus deepens it (`--x-composer-shadow-focus`) | same | `styles.css:121-122`, `:169-170`; `.xtrm-composer-box` `styles.css:774-780`. The console's own composer (`agent/Composer.tsx:279`) still carries a border; the viewer no longer mirrors it |
+| Composer box | `rounded-lg`; 56px high at one line (a 32px textarea: 24px line plus 8px of text padding, inside a 12px inset); no border and no ring, a drop shadow instead | same | `components/Composer.tsx:254` (row inset), `:261` (`min-h-[calc(1lh+0.5rem)]`, `leading-6`), `.xtrm-composer-box` `styles.css:774-780` |
 | Composer input | transparent | transparent | `agent/Composer.tsx:296` (`bg-transparent`) |
-| Rendered code frame | `surface`; hairline in light only | `deep`; `border-muted` in both | `styles.css:472-484` (`.xtrm-prose pre`) |
+| Rendered code frame | `surface`; hairline in light only | `deep`; `border-muted` in both | `styles.css:476-488` (`.xtrm-prose pre`) |
 | Quiet panels in the thread (activity detail, intercom card) | `surface` at 40 / 70% | `control` at 40 / 70% | no console counterpart; chosen so the panel stays visible when canvas = surface |
 | Popovers, presence panel, tooltips | `raised` + `shadow-float` | unchanged | `shell/ContextSidebar.tsx:54`, `shell/InspectorDock.tsx:122` (`bg-raised`) |
 
@@ -38,35 +38,35 @@ Every `--x-*` colour token in the viewer already equals the console's, with one 
 
 | Token | Threads | Console | Console source |
 |---|---|---|---|
-| `--x-canvas` | `var(--x-deep)` = `#0d0d0d` | `var(--x-surface)` = `#151515` | `styles.css:109`, `:187` |
-| `--x-sidebar` | `#181818` | `#232323` | `styles.css:134`, `:195` |
-| `--x-surface` | `#151515` | `#151515` | `styles.css:135` |
-| `--x-raised` | `#1e1e1e` | `#1e1e1e` | `styles.css:136` |
-| `--x-control` | `#262626` | `#262626` | `styles.css:137` |
-| `--x-composer-fill` | `var(--x-surface)` = `#151515` | `var(--x-raised)` = `#1e1e1e` | `styles.css:110`, `:188` |
-| `--x-composer-focus` | `var(--x-raised)` = `#1e1e1e` (focus rises one plane) | `var(--x-raised)` = `#1e1e1e` (no plane left: the shadow deepens) | `styles.css:111`, `:189` |
-| `--x-composer-shadow` | `0 6px 22px -10px rgb(0 0 0 / .38)` | same | `styles.css:169` |
-| `--x-composer-shadow-focus` | `0 8px 26px -10px rgb(0 0 0 / .48)` | same | `styles.css:170` |
+| `--x-canvas` | `var(--x-deep)` = `#0d0d0d` | `var(--x-surface)` = `#151515` | `styles.css:113`, `:187` |
+| `--x-sidebar` | `#181818` | `#232323` | `styles.css:138`, `:195` |
+| `--x-surface` | `#151515` | `#151515` | `styles.css:139` |
+| `--x-raised` | `#1e1e1e` | `#1e1e1e` | `styles.css:140` |
+| `--x-control` | `#262626` | `#262626` | `styles.css:141` |
+| `--x-composer-fill` | `var(--x-surface)` = `#151515` | `var(--x-raised)` = `#1e1e1e` | `styles.css:114`, `:188` |
+| `--x-composer-focus` | `var(--x-raised)` = `#1e1e1e` (focus rises one plane) | `var(--x-raised)` = `#1e1e1e` (no plane left: the shadow deepens) | `styles.css:115`, `:189` |
+| `--x-composer-shadow` | `0 6px 22px -10px rgb(0 0 0 / .38)` | same | `styles.css:175` |
+| `--x-composer-shadow-focus` | `0 8px 26px -10px rgb(0 0 0 / .48)` | same | `styles.css:176` |
 | `--x-inset` | `var(--x-surface)` | `var(--x-control)` = `#262626` | viewer role |
-| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#0d0d0d` | `styles.css:191` |
-| `--x-code-edge` | `transparent` | `var(--x-border-muted)` = `rgb(255 255 255 / .08)` | `styles.css:121`, `:192` |
+| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#0d0d0d` | `styles.css:197` |
+| `--x-code-edge` | `transparent` | `var(--x-border-muted)` = `rgb(255 255 255 / .08)` | `styles.css:125`, `:192` |
 
 ### Tokens, light
 
 | Token | Threads | Console | Console source |
 |---|---|---|---|
-| `--x-canvas` | `var(--x-deep)` = `#f4f4f5` | `var(--x-surface)` = `#ffffff` | `styles.css:109`, `:187` |
+| `--x-canvas` | `var(--x-deep)` = `#f4f4f5` | `var(--x-surface)` = `#ffffff` | `styles.css:113`, `:187` |
 | `--x-sidebar` | `#f4f4f5` | `#f4f4f5` | `styles.css:37` |
 | `--x-surface` | `#ffffff` | `#ffffff` | `styles.css:38` |
 | `--x-raised` | `#ffffff` | `#ffffff` | `styles.css:39` |
 | `--x-control` | `#efeff1` | `#efeff1` | `styles.css:40` |
-| `--x-composer-fill` | `var(--x-surface)` = `#ffffff` | `var(--x-raised)` = `#ffffff` | `styles.css:110`, `:188` |
-| `--x-composer-focus` | `var(--x-raised)` = `#ffffff` (white is the ceiling: focus deepens the shadow) | `var(--x-raised)` = `#ffffff` (no fill step on white: the shadow deepens) | `styles.css:111`, `:189` |
-| `--x-composer-shadow` | `0 6px 20px -10px rgb(15 15 20 / .12)` | same | `styles.css:117` |
-| `--x-composer-shadow-focus` | `0 8px 24px -10px rgb(15 15 20 / .16)` | same | `styles.css:118` |
+| `--x-composer-fill` | `var(--x-surface)` = `#ffffff` | `var(--x-raised)` = `#ffffff` | `styles.css:114`, `:188` |
+| `--x-composer-focus` | `var(--x-raised)` = `#ffffff` (white is the ceiling: focus deepens the shadow) | `var(--x-raised)` = `#ffffff` (no fill step on white: the shadow deepens) | `styles.css:115`, `:189` |
+| `--x-composer-shadow` | `0 6px 20px -10px rgb(15 15 20 / .12)` | same | `styles.css:121` |
+| `--x-composer-shadow-focus` | `0 8px 24px -10px rgb(15 15 20 / .16)` | same | `styles.css:122` |
 | `--x-inset` | `var(--x-surface)` | `var(--x-control)` = `#efeff1` | viewer role |
-| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#f4f4f5` | `styles.css:191` |
-| `--x-code-edge` | `var(--x-border-muted)` | `var(--x-border-muted)` = `rgb(15 15 20 / .07)` | `styles.css:121`, `:192` |
+| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#f4f4f5` | `styles.css:197` |
+| `--x-code-edge` | `var(--x-border-muted)` | `var(--x-border-muted)` = `rgb(15 15 20 / .07)` | `styles.css:125`, `:192` |
 
 The text, border, accent, danger and success tokens are identical in both palettes and in the console
 (`styles.css:34-127`, `:186-243`), so no text or border token is swapped.
@@ -103,7 +103,7 @@ row). Both equal `ink` and `hover` in Threads and Console, so nothing changes th
 | base | `#1f1f1f` | `--x-deep` (so `--x-canvas`: page, header, thread, presence line) |
 | sidebar | `#242424` | `--x-sidebar` |
 | surface | `#333333` | `--x-surface` and `--x-raised` (cards, composer fill, quiet panels, popovers) |
-| selected | `#454545` | `--x-selected` (sidebar row) and `--x-segment` (selected segment of the two switches) |
+| selected | `#454545` | `--x-selected` (sidebar row); the two switches compose `--x-segment` (surface) on the control track |
 | input | `#383838` | `--x-control`, and the focused composer fill (`--x-composer-focus`) |
 | composer | `#333333` | `--x-composer-fill` on the `#1f1f1f` base: one step up, no border (XTRM-1054) |
 | text primary | `#e4e4e4` | `--x-ink` (names, titles, selected rows) |
@@ -122,7 +122,7 @@ row). Both equal `ink` and `hover` in Threads and Console, so nothing changes th
 | `--x-surface` | `#151515` | `#151515` | `#333333` |
 | `--x-raised` | `#1e1e1e` | `#1e1e1e` | `#333333` |
 | `--x-control` | `#262626` | `#262626` | `#383838` |
-| `--x-segment` | `#4d4d4d` | `#4d4d4d` | `#454545` |
+| `--x-segment` | surface `#151515` | surface `#151515` | surface `#333333` |
 | `--x-selected` | hover wash | hover wash | `#454545` |
 | `--x-ink` | `#ececef` | `#ececef` | `#e4e4e4` |
 | `--x-read` | ink `#ececef` | ink `#ececef` | `#c8c8c8` |
@@ -149,9 +149,9 @@ Not supplied, so left as in Threads and **inferred**: `border-muted`, `border-su
 inferred change: `#f07171` is 4.1:1 on the focused composer fill, so Desktop uses `#f58f8f` (5.1:1). The code
 frame is a well cut into the canvas (deep plus the border), as in Console.
 
-The adapter's two segmented controls and the sidebar need no Desktop rule: their `in-data-[palette=console]`
-classes do not match, so they take the Threads behaviour with the Desktop planes (pill `#454545` on the
-pressed track).
+The adapter's two segmented controls and the sidebar need no Desktop rule: all three palettes compose the
+switches the same way (Mercury `.ml-seg`), so the pill is the palette's own `--x-surface` on its `--x-control`
+track, ringed in `--x-border-muted`.
 
 ### Contrast, Desktop dark (`npm run test:contrast`)
 

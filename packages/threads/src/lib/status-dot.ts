@@ -35,7 +35,7 @@ export const STATUS_WORD: Record<AgentStatus, string> = {
  * The sidebar's dot. Same shape and the same accent/danger hues as the shared dot; the classes differ
  * because the sidebar is a small plane and every dot must keep the 3:1 non-text minimum against it
  * (`--x-sidebar`), which `ink-faint` misses at 2.74:1 in light and 2.93:1 in the console dark plane.
- *   working    accent, pulsing        attention  accent, flashing (the row needs the operator)
+ *   working    accent, pulsing        attention  the shield mark, danger (see SIDEBAR_MARK)
  *   quiet      ink-muted, solid       idle/waiting ink-muted at 75%, faint and static
  *   error      danger, solid          unknown    a hollow ring, not a filled dot
  * `bg-*` overrides are merged over STATUS_DOT by `cn` (tailwind-merge), so the shared table stays the
@@ -43,12 +43,28 @@ export const STATUS_WORD: Record<AgentStatus, string> = {
  */
 export const SIDEBAR_DOT: Record<AgentStatus, string> = {
   working: "bg-accent viewer-pulse",
-  attention: "bg-accent viewer-fade",
+  attention: "bg-danger viewer-fade",
   quiet: "bg-ink-muted",
   waiting: "bg-ink-muted/75",
   error: "bg-danger",
   idle: "bg-ink-muted/75",
   unknown: "border border-ink-muted/75 bg-transparent",
+}
+
+/**
+ * Which mark the sidebar draws in the dot slot. `attention` is the only state that is not a dot: it
+ * draws the shield the permission card answers with, in `danger` (operator, 2026-12-01 — a worker that
+ * needs approval has to be unmistakable at a glance, and an accent dot is also the "working" hue).
+ * Every other state keeps the dot, so the tree still reads as one language with one exception.
+ */
+export const SIDEBAR_MARK: Record<AgentStatus, "dot" | "shield"> = {
+  working: "dot",
+  attention: "shield",
+  quiet: "dot",
+  waiting: "dot",
+  error: "dot",
+  idle: "dot",
+  unknown: "dot",
 }
 
 /**
