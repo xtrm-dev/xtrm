@@ -1,7 +1,8 @@
 # Palettes: Threads, Console, Desktop and the soft-text versions (XTRM-1046, XTRM-1051, XTRM-1053)
 
 The header has a Colours control (palette glyph, 16px): **Colours: Threads | Threads · soft text | Console | Console · soft text | Desktop**. Default Threads,
-persisted in `localStorage` under `pi-viewer-palette`, applied as `data-palette` on `<html>` (set before
+persisted in `localStorage` under `threads-palette` (a `pi-viewer-palette` value is read once and copied
+forward, XTRM-1219), applied as `data-palette` on `<html>` (set before
 first paint by `index.html`). Switching rewrites CSS variables only; no component forks, no reload, no scroll change.
 Operator ruling (XTRM-1024 seq 17): all five palettes stay as the base for theming, and Threads is the default.
 This document records what each one is. Console and Threads are described first, Desktop (XTRM-1051) and the soft-text versions (XTRM-1053) in their own sections below.
