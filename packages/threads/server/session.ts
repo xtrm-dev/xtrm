@@ -368,6 +368,7 @@ export function normalizeEvent(
   const at = atOf(entry)
   const base: Pick<ViewerEvent, "id" | "agentId" | "agentName" | "seq" | "at" | "onBranch" | "effect" | "overflow"> & {
     raw?: string
+    rawMissing?: boolean
   } = {
     id: `${agent.id}:${seq}`,
     agentId: agent.id,
@@ -379,13 +380,18 @@ export function normalizeEvent(
   }
   if (entryOverflow(entry)) base.overflow = true
   if (options.raw !== false) {
-    let json = ""
     try {
-      json = JSON.stringify(entry)
-    } catch {
-      json = String(entry)
+      base.raw = cap(JSON.stringify(entry), RAW_CAP).text
+    } catch (error) {
+      // The record cannot yield its own source line. Say so: a "[object Object]" panel claims a raw
+      // event exists, and an empty panel claims none was recorded. Both are wrong.
+      base.rawMissing = true
+      console.warn(
+        "[threads] transcript detail unavailable for",
+        `${agent.id}#${seq}`,
+        error instanceof Error ? error.message : error,
+      )
     }
-    base.raw = cap(json, RAW_CAP).text
   }
 
   const intercoms = intercomsFromEntry(entry, agent)

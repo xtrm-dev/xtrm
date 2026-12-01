@@ -8,7 +8,7 @@ import { after, test } from "node:test"
 
 import { handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { parseClaudeFile } from "../server/claude.ts"
-import { cachedFiles, parseSessionFile, pruneFileCaches } from "../server/session.ts"
+import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches } from "../server/session.ts"
 import { previousRange, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
@@ -245,4 +245,22 @@ test("the same history cursor twice returns the same rows, not duplicates", asyn
   const merged = new Map<string, string>()
   for (const event of [...once.events, ...twice.events]) merged.set(event.id, event.summary)
   assert.equal(merged.size, once.events.length, "merging by id yields no duplicated rows")
+})
+
+test("a Pi record that cannot yield its source line marks the detail missing instead of faking it", (t) => {
+  const entry: Record<string, unknown> = { type: "message", id: "loop", message: { role: "user", timestamp: 1, content: [] } }
+  entry.self = entry
+  const warnings: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
+  t.after(() => { console.warn = warn })
+  const event = normalizeEvent(entry, { id: "%9", name: "loop" }, 3, true)
+  assert.equal(event.raw, undefined, "no fabricated raw line")
+  assert.equal(event.rawMissing, true, "the operator is told the detail is missing")
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /%9#3/, "the warning names the agent and the row, not a session path")
+  assert.doesNotMatch(warnings[0], /\//, "no transcript path is logged")
+  const poll = normalizeEvent(entry, { id: "%9", name: "loop" }, 3, true, { raw: false })
+  assert.equal(poll.rawMissing, undefined, "the poll path carries no detail flags")
+  assert.equal(poll.raw, undefined)
 })
