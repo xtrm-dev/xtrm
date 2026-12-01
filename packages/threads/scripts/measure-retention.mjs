@@ -13,9 +13,21 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { basename } from "node:path"
 
 const args = process.argv.slice(2)
+const USAGE = [
+  "usage:",
+  "  single file:  node --expose-gc scripts/measure-retention.mjs <transcript.jsonl> [--runs N] [--provider pi|claude] [--url URL]",
+  "  eight panes:  node scripts/measure-retention.mjs <transcript.jsonl> --panes 8 [--port 5210] [--iterations 12] [--pi a.jsonl,b.jsonl,...]",
+  "",
+  "  --panes N       start one in-process API server on --port and read every seeded pane's thread,",
+  "                  one history backfill each, plus /api/sessions and /api/health, N rounds (--iterations)",
+  "  --pi a,b,c      the other panes' transcripts; --panes 8 needs 7 of them",
+  "  --port N        port for the seeded server (default 5210)",
+  "  --iterations N  rounds to measure and to hold the RSS ceiling for (default 12)",
+].join("\n")
+
 const file = args.find((value) => !value.startsWith("--"))
 if (!file) {
-  console.error("usage: node scripts/measure-retention.mjs <transcript.jsonl> [--runs N] [--provider pi|claude] [--url URL]")
+  console.error(USAGE)
   process.exit(2)
 }
 
