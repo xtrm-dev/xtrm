@@ -299,7 +299,12 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
     // 6140806903, B1). Count it, book the floor of its length, and dedupe repeats by the boundary it
     // ends at, so a second walk over the same record adds nothing (XTRM-1240).
     const floor = SCAN_LIMIT + 1
-    if (end > coverage.blind) {
+    // A record's end moves the moment its newline arrives: the same unreadable record is met once as
+    // `[start, end)` and once as `[start, end + 1)`. Counting on any advance booked it twice — one byte
+    // arrived and the totals doubled (XTRM-1225 review 6141790232). Two DIFFERENT unreadable records
+    // end more than one scan cap apart by definition, because each is longer than the cap, so a
+    // threshold of one cap separates "this record grew a newline" from "this is another record".
+    if (end > coverage.blind + SCAN_LIMIT) {
       coverage.records += 1
       coverage.bytes += floor
       skips.records += 1
@@ -310,6 +315,10 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
         `unreadable:${file}:${end}`,
         `[threads] transcript record ending at ${end} of ${file} is longer than the ${SCAN_LIMIT}-byte scan cap; counted, and its length booked as at least ${floor} bytes`,
       )
+    } else if (end > coverage.blind) {
+      // The same record, now terminated. Move the mark without counting it again.
+      coverage.blind = end
+      skipsByFile.set(file, coverage)
     }
     return { start, end }
   }
@@ -598,6 +607,10 @@ export function readChunk<T>(
     // Step back by RECORD boundary, over records no window can hold, until the window ends on a
     // record that fits: a run of 40 unreadable records costs 40 boundary seeks, not 40 windows, and
     // the readable rows behind the run stay reachable (XTRM-1225 review 6140428814, blocker).
+    // The budget passed down counts ITERATIONS here, not records stepped: `walked` bounds this loop,
+    // and the shared budget that limits how many records one request walks is applied by the backfill
+    // walk in `thread-cache`. Sharing it here too would cost a second counter that the loop does not
+    // need, so the asymmetry is deliberate (XTRM-1225 review 6141790232).
     for (let walked = 0; walked < MAX_SKIP_RECORDS && visited === 0; walked += 1) {
       const edge = read.skipped && read.skipped.start > 0 ? read.skipped.start : read.start < end ? read.start : 0
       const tailEnd = edge > 0 ? readableBoundary(file, edge, MAX_SKIP_RECORDS - walked) : 0

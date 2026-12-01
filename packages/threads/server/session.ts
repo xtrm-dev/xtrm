@@ -232,7 +232,23 @@ export function parseSessionFile(file: string, range?: TranscriptRange, options?
   )
   const { state } = chunk
   const cached = state.parsed
-  if (cached && cached.modifiedAt === chunk.mtimeMs && cached.size === chunk.size) return cached
+  if (cached && cached.modifiedAt === chunk.mtimeMs && cached.size === chunk.size) {
+    // The chunk clears `tailOpen` when a tail is finalised, and the file's size and write time then
+    // stay the same, so a cached parse would report `unterminated: true` for ever and every discovery
+    // poll would re-merge the file (XTRM-1225 review 6141790232). Derive the flag from the chunk this
+    // read produced, and keep the corrected parse for the next call.
+    const open = chunk.tailOpen !== undefined
+    if ((cached.unterminated === true) === open) return cached
+    if (open) {
+      const reopened: ParsedFile = { ...cached, unterminated: true }
+      state.parsed = reopened
+      return reopened
+    }
+    const { unterminated: _finalised, ...rest } = cached
+    const finalised: ParsedFile = rest
+    state.parsed = finalised
+    return finalised
+  }
   const raw = state.raw
   let sessionName: string | null = cached?.sessionName ?? null
   let model: string | null = null

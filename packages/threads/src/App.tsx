@@ -365,6 +365,9 @@ export default function App() {
               hasEarlier: payload.hasEarlier,
               earlier: payload.earlier,
               earlierTurns: payload.earlierTurns,
+              // Once a click reaches the unreadable record, the view keeps saying so: history is
+              // append-only, so a later page that lands on readable rows does not retract it. Harmless,
+              // and named under limitations in the PR body (XTRM-1225 review 6141790232).
               unreadableEarlier: payload.unreadableEarlier ?? previous.unreadableEarlier,
             }
           : previous

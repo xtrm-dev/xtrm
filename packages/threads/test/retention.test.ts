@@ -512,6 +512,14 @@ function cursorEnds(cursor: string | number): number[] {
   return parsed[2].map(([, end]) => end)
 }
 
+/** The same history cursor, moved to another position: revision and scope are kept, each agent's end is
+ * replaced. A bare offset is not a cursor the route accepts, so a deep link has to be rewritten. */
+function cursorAt(cursor: string, end: number): string {
+  const parsed = JSON.parse(Buffer.from(cursor.slice(2), "base64url").toString()) as [string, string, [string, number, string | null][]]
+  const positions = parsed[2].map(([id, , anchor]) => [id, end, anchor] as [string, number, string | null])
+  return "h." + Buffer.from(JSON.stringify([parsed[0], parsed[1], positions])).toString("base64url")
+}
+
 /** A record the window can never hold: 2 MiB of text against a 4 KiB window. */
 function huge(id: string, parentId: string | null, at: number) {
   return JSON.stringify({
@@ -1103,4 +1111,108 @@ test("an unfinished record whose start is past the scan cap books the floor, not
   assert.equal(health.cache.skipped.records, counted + 1, "/api/health agrees")
   // The process totals carry earlier tests' figures, so the floor is checked as a delta.
   assert.equal(health.cache.skipped.bytes - countedBytes, 64 * 1024 * 1024 + 1, "and books the same floor, not a zero-length span")
+})
+
+test("a newline arriving on an unreadable tail does not count it a second time", async (t) => {
+  // XTRM-1225 review 6141790232, item 1: `coverage.blind` deduped on the record's END, so the same
+  // 65 MiB record was booked once as `[start, end)` and again as `[start, end + 1)` when its newline
+  // arrived — two records, 134,217,730 bytes for one. The end of a DIFFERENT unreadable record is more
+  // than one scan cap away, which is what the threshold now separates.
+  const file = join(dir, "unreadable-newline.jsonl")
+  writeFileSync(file, record("a", null, 1))
+  appendFileSync(file, Buffer.alloc(65 * 1024 * 1024, 0x78))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "newline", serverId: "test", capturedAt: 0, agents: [agent("%16", file)] })
+  const route = "/api/thread?session=newline&p=%2516&scope=branch"
+  const floor = 64 * 1024 * 1024 + 1
+  const counted = transcriptStats().skipped
+  await get<ThreadPayload>(route)
+  const stable = await get<ThreadPayload>(route)
+  assert.equal(stable.skipped?.records, 1, "the final record is counted once")
+  assert.equal(stable.skipped?.bytes, floor, "and booked at the floor")
+  // The one byte that completes the record, and the discovery change a poll would see with it.
+  appendFileSync(file, "\n")
+  seedDiscovery({
+    sessions: [{
+      name: "newline", serverId: "test", capturedAt: 0,
+      agents: [{ ...agent("%16", file), modifiedAt: statSync(file).mtimeMs, eventCount: 2 }],
+    }],
+  })
+  const completed = await get<ThreadPayload>(route)
+  assert.equal(completed.skipped?.records, 1, "the same record, now terminated, is still one record")
+  assert.equal(completed.skipped?.bytes, floor, "and its booked length does not double")
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "/api/health counted one record too")
+  assert.equal(transcriptStats().skipped.bytes - counted.bytes, floor, "and booked one floor, not two")
+})
+
+test("two unreadable records a cap apart are counted as two", (t) => {
+  // The other half of item 1: the threshold must not swallow a genuinely different record. Two
+  // unreadable records are each longer than the cap, so their ends are more than a cap apart.
+  const file = join(dir, "two-unreadable.jsonl")
+  const big = (id: string, at: number) => JSON.stringify({
+    type: "message", id, parentId: null, timestamp: at,
+    message: { role: "user", timestamp: at, content: [{ type: "text", text: "x".repeat(65 * 1024 * 1024) }] },
+  }) + "\n"
+  const first = big("r1", 2)
+  writeFileSync(file, record("a", null, 1) + first + big("r2", 3))
+  withBytes(t, FLOOR, 4_000_000)
+  const r1Start = Buffer.byteLength(record("a", null, 1))
+  const floor = 64 * 1024 * 1024 + 1
+  // A window deep inside R1 first, then one deep inside R2: ascending ends, as an ascending walk. The
+  // scan cap is measured BACKWARD from the window, so a record's start is only unmeasurable when the
+  // window sits more than a cap past that start.
+  const r1End = r1Start + Buffer.byteLength(first)
+  readRecords(file, r1End - 2000, r1End - 1000, () => {})
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: floor }, "the first unreadable record is counted")
+  const r2End = Buffer.byteLength(record("a", null, 1) + first + big("r2", 3))
+  readRecords(file, r2End - 2000, r2End - 1000, () => {})
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: floor * 2 }, "and the one behind it is counted as its own")
+})
+
+test("a backfill that meets an unreadable record inside its walk says so too", async (t) => {
+  // XTRM-1225 review 6141790232, item 2: only the FIRST step of the backfill walk guarded the
+  // unreadable case, so an unreadable record met after an empty parse fell through to the clean-end
+  // answer while readable rows sat below it. An empty parse needs a window that holds no complete
+  // record: here it starts inside one record longer than the window, whose own start is the boundary
+  // the walk then steps below — and the record below that is longer than the scan cap.
+  const file = join(dir, "unreadable-in-walk.jsonl")
+  const big = JSON.stringify({
+    type: "message", id: "r1", parentId: null, timestamp: 1,
+    message: { role: "user", timestamp: 1, content: [{ type: "text", text: "x".repeat(65 * 1024 * 1024) }] },
+  }) + "\n"
+  const head = record("a", null, 1)
+  const body = head + big + sized("x", "a", 5, 8000) + record("c", null, 3) + record("d", "c", 4)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "walking", serverId: "test", capturedAt: 0, agents: [agent("%17", file)] })
+  const route = "/api/thread?session=walking&p=%2517&scope=branch"
+  const page = await get<ThreadPayload>(route)
+  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["c", "d"], "the tail page shows the rows above the run")
+  assert.equal(page.hasEarlier, true, "and it offers the click")
+  // One window inside the 8000-byte record: no complete record, so the walk steps below its own start.
+  const boundary = Buffer.byteLength(head + big) + 4096
+  // The cursor carries revision, scope and one position per agent, so it is rewritten rather than built:
+  // a bare offset is not a cursor the route accepts, and it lands the reader back on the tail page.
+  const click = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(cursorAt(String(page.earlier), boundary))}`)
+  assert.equal(click.events.length, 0, "nothing readable is left behind the unreadable record")
+  assert.equal(click.hasEarlier, false, "so there is no cursor to offer")
+  assert.equal(click.unreadableEarlier, true, "but the page says why, instead of reading as the start of the transcript")
+})
+
+test("a tail that finalised stops reporting itself as unterminated", (t) => {
+  // XTRM-1225 review 6141790232, item 3: the cached parse was returned on unchanged metadata, so a
+  // stale `unterminated: true` survived the read that cleared the chunk's open tail — and the row's
+  // `tailOpen` then made every discovery poll re-merge the file.
+  const file = join(dir, "tail-flag.jsonl")
+  const full = sized("final", "a", 2, 6000)
+  writeFileSync(file, record("a", null, 1) + full.slice(0, full.length - 1))
+  withBytes(t, FLOOR, 4_000_000)
+  const first = parseSessionFile(file)
+  assert.equal(first.unterminated, true, "a record still being written is open")
+  const second = parseSessionFile(file)
+  assert.equal(second.unterminated, undefined, "the read that finalised the tail says so")
+  assert.notEqual(second, first, "and the stale parse is not handed out again")
+  const third = parseSessionFile(file)
+  assert.equal(third.unterminated, undefined, "a later read keeps saying so")
+  assert.deepEqual(third.events.map((event) => event.id), ["a"], "the readable record is untouched")
 })

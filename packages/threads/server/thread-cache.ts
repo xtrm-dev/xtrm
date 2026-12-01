@@ -411,6 +411,12 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   // Step to the next readable boundary below rather than answering the end of the history.
   while (parsed && !parsed.events.length && budget > 0 && guard-- > 0) {
     const below = step(parsed.previousEnd ?? 0)
+    // The first step guards this case; every later one must too, or a run of unreadable records met
+    // inside the loop falls through to the clean-end answer while readable rows sit below it
+    // (XTRM-1225 review 6141790232).
+    if (below === UNREADABLE) {
+      return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0, unreadableEarlier: true }
+    }
     if (below <= 0) break
     windowEnd = below
     parsed = readTranscript(agent, previousRange(windowEnd))
