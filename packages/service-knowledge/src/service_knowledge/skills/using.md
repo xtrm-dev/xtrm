@@ -97,10 +97,10 @@ with the **GitNexus knowledge graph** for anything cross-cutting:
 
 | Question | Use |
 |---|---|
-| "What else breaks if I change this symbol?" | `gitnexus impact <symbol> --direction upstream` |
-| "Who calls / is called by this?" | `gitnexus context <symbol>` |
-| "Which service owns this execution flow?" | `gitnexus query "<concept>"` (process-grouped) |
-| "Trace the full flow end to end" | `READ gitnexus://repo/<repo>/process/<name>` |
+| "What else breaks if I change this symbol?" | `codegraph impact <symbol>` (gate: `codegraph status --strict`) |
+| "Who calls / is called by this?" | `codegraph callers <symbol>` / `codegraph callees <symbol>`; ast-grep when the index is behind |
+| "Which service owns this execution flow?" | `codegraph query "<concept>"` / `codegraph explore "<question>"` |
+| "Trace the full flow end to end" | `codegraph explore "<flow name>"` (no MCP resources exist) |
 
 This matters when a task spans services: the registry tells you *which* skills exist; the
 graph tells you which ones a change actually **touches**. Cross-service drift signals in a
