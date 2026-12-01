@@ -226,11 +226,19 @@ const frames = {
     </div>`,
 };
 
-// The frame is chosen by a query key, so it is allowlisted: a bare `frames[key]` would also reach
-// inherited members (`?f=constructor`) and invoke them (CodeQL js/unvalidated-dynamic-method-call).
-const wanted = q.get("f") || "t1";
-const picked = Object.hasOwn(frames, wanted) ? frames[wanted] : frames.t1;
-document.getElementById("stage").innerHTML = picked();
+// The frame is chosen by a query key, so it is selected by name and never indexed by it: a computed
+// `frames[key]` (even behind `Object.hasOwn`) still reads as an unvalidated dynamic method call to
+// CodeQL (js/unvalidated-dynamic-method-call, alert 25), and inherited members such as
+// `?f=constructor` are not reachable at all this way.
+const stage = document.getElementById("stage");
+const wanted = q.get("f");
+if (wanted === "t2") {
+  stage.innerHTML = frames.t2();
+} else if (wanted === "m1") {
+  stage.innerHTML = frames.m1();
+} else {
+  stage.innerHTML = frames.t1();
+}
 </script>
 </body>
 </html>
