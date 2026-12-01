@@ -22,7 +22,7 @@ export function SkippedRecords({ skipped }: { skipped?: ThreadPayload["skipped"]
       <span className="shrink-0 rounded border border-line px-1.5 py-0.5">skipped</span>
       <span>
         {skipped.records === 1 ? "1 record" : `${skipped.records} records`} of {size(skipped.bytes)} exceeded the
-        read window and could not be shown. The rest of the transcript is complete.
+        read window and could not be shown. They are counted under cache.skipped in /api/health.
       </span>
     </div>
   )

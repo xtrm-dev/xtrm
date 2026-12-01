@@ -68,7 +68,7 @@ function budgetBytes(): number {
   return value
 }
 
-const budget = budgetBytes
+export const budget = budgetBytes
 
 export function retained<T>(key: string): T | undefined {
   const entry = lru.get(key)
@@ -185,8 +185,11 @@ const skips = { records: 0, bytes: 0 }
 // (XTRM-1225 seconder round: the page said 1 record while health had counted 2).
 const skipsByFile = new Map<string, { records: number; bytes: number }>()
 const counted = new Set<string>()
-/** A record met in one window comes back in the next one; count it once per file offset. */
-const COUNTED_LIMIT = 4096
+/**
+ * The ceiling of the per-offset dedupe, not of the accounting: the set costs memory, so it stops
+ * filling, and the totals keep moving past it (XTRM-1225 review, minor).
+ */
+export const COUNTED_LIMIT = 4096
 
 /**
  * Report one record that no window can hold. Returns the skip so the caller carries it to the
@@ -194,17 +197,28 @@ const COUNTED_LIMIT = 4096
  */
 function reportSkip(file: string, start: number, end: number): ReadSkip {
   const key = `${file}\0${start}`
-  if (counted.size < COUNTED_LIMIT && !counted.has(key)) {
-    counted.add(key)
+  if (!counted.has(key)) {
+    // Totals always move. A counter that freezes at the dedupe ceiling reads as "the loss
+    // stopped", which is the opposite of what reaching the ceiling means.
     skips.records += 1
     skips.bytes += end - start
     const lost = skipsByFile.get(file) ?? { records: 0, bytes: 0 }
     lost.records += 1
     lost.bytes += end - start
     skipsByFile.set(file, lost)
-    console.warn(
-      `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${end - start} bytes at ${start} of ${file}`,
-    )
+    if (counted.size < COUNTED_LIMIT) {
+      counted.add(key)
+      console.warn(
+        `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${end - start} bytes at ${start} of ${file}`,
+      )
+    } else {
+      // Say once that the dedupe has stopped, so the totals above the ceiling are read as an upper
+      // bound and not as exact.
+      warnOnce(
+        "skip-dedupe",
+        `[threads] more than ${COUNTED_LIMIT} distinct transcript records exceed one window; they are now counted per read, so the totals can over-report where they used to freeze`,
+      )
+    }
   }
   return { start, end }
 }
@@ -216,19 +230,49 @@ export function skipStats(): { records: number; bytes: number } {
 
 /**
  * What one transcript lost, for the page that renders it. A page reports every record any of its
- * agents stepped over, not the last one: `COUNTED_LIMIT` distinct records is the ceiling of this
- * accounting too, and anything beyond it was already announced on the first `COUNTED_LIMIT`.
+ * agents stepped over, not the last one. Past `COUNTED_LIMIT` distinct records the per-offset
+ * dedupe stops and each read counts again, so these totals can over-report; they never freeze.
  */
 export function skipStatsFor(file: string | null | undefined): { records: number; bytes: number } {
   return file ? { ...(skipsByFile.get(file) ?? { records: 0, bytes: 0 }) } : { records: 0, bytes: 0 }
 }
 
 /**
- * How far a read may step back over unreadable records before it stops. A file with more
- * contiguous oversized records than this answers the end of its history instead of an empty page
- * that promises more (XTRM-1225 seconder, finding 3).
+ * How many unreadable records one read may step over. The bound is on records, not on re-windows
+ * and not on bytes: stepping over a record costs one boundary seek, so the walk crosses a whole
+ * run of them instead of retrying the same window (XTRM-1225 review 6140428814, blocker). Past the
+ * bound the caller keeps its position and the next click continues, so no page ever claims the end
+ * of a history that still holds readable rows.
  */
-export const MAX_STEP_BACK = 16
+export const MAX_SKIP_RECORDS = 1024
+
+/**
+ * The end of the nearest record at or before `end` that one window can hold, stepping back over
+ * records too large to be held (each one reported as a skip). Returns 0 when nothing readable is
+ * left behind `end`. Every step lands on a record boundary, so a run of N unreadable records costs
+ * N boundary seeks rather than N windows.
+ */
+export function readableBoundary(file: string, end: number, limit = MAX_SKIP_RECORDS): number {
+  if (end <= 0) return 0
+  const width = windowBytes()
+  const fd = openSync(file, "r")
+  try {
+    let position = end
+    for (let walked = 0; walked < limit; walked += 1) {
+      // `end` is a record boundary, so the record that ends there starts at `recordStart(end - 1)`.
+      const start = recordStart(fd, position - 1)
+      if (position - start <= width) return position
+      reportSkip(file, start, position)
+      position = start
+      if (position <= 0) return 0
+    }
+    // Bound reached: answer the boundary already walked to. The caller reads from there and keeps a
+    // cursor below it, so the next click continues instead of the page claiming the end.
+    return position
+  } finally {
+    closeSync(fd)
+  }
+}
 
 /** Read complete records only; retain neither the input buffer nor a decoded line array. */
 export function readRecords(
@@ -361,12 +405,13 @@ export function readChunk<T>(
   // and read the messages before it, so a file with rows never renders as an empty thread; the
   // skipped record is reported instead of disappearing (XTRM-1225 review, B1).
   if (initial && !positioned) {
-    // Each step ends the window at the unreadable record's own start, so `previousEnd` always lands
-    // on a record boundary and every further click consumes at least one record. MAX_STEP_BACK
-    // bounds one read; past it the page is empty, `previousEnd` still names a real record, and the
-    // earlier-turns control keeps making progress one record per click.
-    for (let attempt = 0; attempt < MAX_STEP_BACK && visited === 0 && read.skipped && read.skipped.start > 0; attempt += 1) {
-      const tailEnd = read.skipped.start
+    // Step back by RECORD boundary, over records no window can hold, until the window ends on a
+    // record that fits: a run of 40 unreadable records costs 40 boundary seeks, not 40 windows, and
+    // the readable rows behind the run stay reachable (XTRM-1225 review 6140428814, blocker).
+    for (let walked = 0; walked < MAX_SKIP_RECORDS && visited === 0; walked += 1) {
+      const edge = read.skipped && read.skipped.start > 0 ? read.skipped.start : read.start < end ? read.start : 0
+      const tailEnd = edge > 0 ? readableBoundary(file, edge, MAX_SKIP_RECORDS - walked) : 0
+      if (!tailEnd) break
       const tailStart = Math.max(0, tailEnd - width)
       chunk.nominalStart = tailStart
       chunk.range = { start: tailStart, end: tailEnd }

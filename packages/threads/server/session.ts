@@ -313,6 +313,50 @@ export function readSessionName(file: string): string | null {
   }
 }
 
+/**
+ * The `session` header — the first record of the file — without parsing the transcript. The header
+ * carries `cwd`, which is the activation's worktree; no window that starts past byte 0 holds it, so
+ * the activation row reads it directly instead of reporting the worktree as unknown (XTRM-1225
+ * review 6140428814, major). Retained per inode: the header is written once and never moves.
+ */
+export function readSessionHeader(file: string): { worktree: string | null } {
+  try {
+    const stat = statOnce(file)
+    const key = `header:${file}`
+    const version = `${stat.dev}:${stat.ino}`
+    const cached = retained<{ version: string; worktree: string | null }>(key)
+    if (cached?.version === version) return cached
+    const limit = Math.min(stat.size, 512 * 1024)
+    const fd = openSync(file, "r")
+    let text = ""
+    try {
+      const buffer = Buffer.alloc(limit)
+      const read = readSync(fd, buffer, 0, limit, 0)
+      text = buffer.subarray(0, read).toString("utf8")
+    } finally {
+      closeSync(fd)
+    }
+    let worktree: string | null = null
+    for (const line of text.split("\n")) {
+      if (!line.includes('"cwd"')) continue
+      try {
+        const parsed: unknown = JSON.parse(line)
+        if (isRecord(parsed) && parsed.type === "session" && typeof parsed.cwd === "string") {
+          worktree = parsed.cwd
+          break
+        }
+      } catch {
+        // a partial record inside the header limit is not the header
+      }
+    }
+    const value = { version, worktree }
+    retain(key, value, 128 + (worktree?.length ?? 0) * 2, file)
+    return value
+  } catch {
+    return { worktree: null }
+  }
+}
+
 function metaDetail(entry: Raw): { kind: EventKind; summary: string; text?: string } {
   const type = typeof entry.type === "string" ? entry.type : "event"
   if (type === "session") {

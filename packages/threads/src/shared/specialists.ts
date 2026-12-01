@@ -59,6 +59,12 @@ export interface SpecialistActivation {
   thinkingLevel: string | null
   turns: number
   tokens: ActivationTokens | null
+  /**
+   * The counts above cover a window of the transcript, not the whole file, so they are lower bounds.
+   * The row prints them with a `+` rather than as totals; the operator-opened detail reads whole
+   * (XTRM-1225 review 6140428814, major).
+   */
+  partial?: boolean
   /** The settlement's status, when the activation settled: completed | failed | uncertain. */
   resultStatus: "completed" | "failed" | "uncertain" | null
   /** A one-line outcome or error the settlement carried, for the header. */
@@ -152,7 +158,16 @@ export function activationMetrics(activation: SpecialistActivation, now: number 
   const idle = idleS(activation, now)
   if (isActive(activation.phase) && idle !== null && idle > ACTIVATION_IDLE_AFTER_S) return `idle ${formatElapsed(idle)}`
   const elapsed = Math.max(0, Math.floor(((activation.resultStatus ? activation.lastActivityAt : now) - activation.dispatchedAt) / 1000))
-  return [formatElapsed(elapsed), formatTurns(activation.turns), formatSpend(activation.tokens)].filter(Boolean).join(" ")
+  // A windowed row does not know the totals, so it says what it does know: `10+ turns 20k+` for a
+  // transcript whose first half is outside the window (XTRM-1225 review 6140428814, major).
+  const plus = activation.partial === true ? "+" : ""
+  const turns = formatTurns(activation.turns)
+  const spend = formatSpend(activation.tokens)
+  return [
+    formatElapsed(elapsed),
+    turns ? turns + plus : "",
+    spend ? spend + plus : "",
+  ].filter(Boolean).join(" ")
 }
 
 /** `specialist:act:…` as the runtime's expanded card prints it. */

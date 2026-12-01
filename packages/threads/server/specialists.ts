@@ -13,7 +13,7 @@ import {
 } from "../src/shared/specialists.ts"
 import type { SpecialistEventRow, SpecialistVerb } from "../src/shared/specialist-events.ts"
 import type { ViewerAgent, ViewerEvent } from "../src/shared/types.ts"
-import { normalizeEvent, parseSessionFile, sessionIdFromFile, type ParsedFile } from "./session.ts"
+import { normalizeEvent, parseSessionFile, readSessionHeader, sessionIdFromFile, type ParsedFile } from "./session.ts"
 
 /**
  * The dispatcher → activation join (XTRM-1062, docs/design/specialists.md §3).
@@ -585,8 +585,24 @@ export function shapeOfSessionFile(file: string) {
   return shapeOf(parseSessionFile(file))
 }
 
+/**
+ * Test seam: what the ROW claims about a transcript, built through the same `toActivation` path the
+ * 10 s poll takes. A row reads the tail window plus the session header; `shapeOfSessionFile` reads
+ * the whole file, so the two differ exactly when the row's numbers are lower bounds (XTRM-1225
+ * review 6140428814, majors).
+ */
+export function rowOfSessionFile(file: string) {
+  const edge: Edge = {
+    id: "act:seam", specialist: "executor", work: null, dispatchedAt: 0, order: 0,
+    stopped: false, resumedAt: null, settled: null, ask: null, result: null,
+  }
+  const row = toActivation(edge, file)
+  return { turns: row.turns, tokens: row.tokens, worktree: row.worktree, partial: row.partial === true }
+}
+
 function toActivation(edge: Edge, file: string | null): SpecialistActivation {
   let parsed: ParsedFile | null = null
+  let worktree: string | null = null
   if (file) {
     try {
       // The tail window, not the whole file: this row is rebuilt by every discovery poll (see
@@ -598,8 +614,17 @@ function toActivation(edge: Edge, file: string | null): SpecialistActivation {
     } catch {
       parsed = null
     }
+    // The header is a separate, bounded read: `cwd` lives only in the first record, which no tail
+    // window holds, so a windowed parse reports the worktree as unknown (XTRM-1225 review
+    // 6140428814, major). One 512 KiB read per inode, retained beside the chunks.
+    worktree = readSessionHeader(file).worktree
   }
   const shape = parsed ? shapeOf(parsed) : null
+  // The row's turn count and token spend come from the tail window, so on a transcript longer than
+  // one window they are LOWER BOUNDS, not totals. The row carries that fact instead of printing
+  // half a transcript's numbers plainly: the operator-opened detail reads whole, this row does not
+  // (XTRM-1225 review 6140428814, major).
+  const partial = parsed ? (parsed.range?.start ?? 0) > 0 : false
 
   let phase: ActivationPhase = shape?.phase ?? "starting"
   let askedAt = shape?.askedAt ?? null
@@ -640,11 +665,12 @@ function toActivation(edge: Edge, file: string | null): SpecialistActivation {
     askKind,
     sessionFile: file,
     sessionId: file ? sessionIdFromFile(file) : null,
-    worktree: shape?.worktree ?? null,
+    worktree: worktree ?? shape?.worktree ?? null,
     model: shape?.model ?? null,
     thinkingLevel: shape?.thinkingLevel ?? null,
     turns: shape?.turns ?? 0,
     tokens: shape?.tokens ?? null,
+    partial,
     resultStatus: edge.settled ? edge.settled.outcome : edge.result,
     note: failedNote,
   }

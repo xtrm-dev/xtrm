@@ -364,7 +364,16 @@ The visible window is the tail plus any pages the browser asked for with
 `before=<cursor>`; older pages are re-read from disk on demand and are never pinned.
 A record too large for the window cannot be rendered: the page names it (`skipped`) and
 `GET /api/health` counts it under `cache.skipped`, both read from one per-file
-accumulation, so a page can never report fewer records than the process counted.
+accumulation, so a page can never report fewer records than the process counted. The
+reader steps back over a run of such records one record boundary at a time, so a
+history page keeps making progress behind the run instead of stopping after a fixed
+number of attempts; a page answers "end of history" only when no readable record is
+left behind the cursor.
+An activation row in the specialists panel reads a tail window like everything else.
+When the activation transcript is longer than one window, the row prints its turn count
+and token spend as lower bounds (`10+ turns`), and it reads the worktree from the file's
+first `session` record, which no tail window holds. Opening the activation reads the
+whole file.
 `GET /api/health` reports `rss`, `cache.bytes`, `cache.budget`, per-file chunk count,
 and p50/p95 for the discovery, transcript-delta, specialists-join and serialise stages,
 so retention is observable from a running host.

@@ -4,7 +4,7 @@ import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
-import { forget, MAX_STEP_BACK, previousRange, retain, retained, retainedKeys, skipStatsFor, timed, type TranscriptRange } from "./transcripts.ts"
+import { forget, MAX_SKIP_RECORDS, previousRange, readableBoundary, retain, retained, retainedKeys, skipStatsFor, timed, type TranscriptRange } from "./transcripts.ts"
 import type { ParsedFile } from "./session.ts"
 
 /**
@@ -373,21 +373,27 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   const [id, end, anchor] = next
   const agent = agents.find((a) => a.id === id)
   if (!agent) return null
-  // A window that lands inside an unreadable record answers nothing, so keep stepping back until a
-  // window has rows or the history runs out. The step is the record the reader skipped, so this
-  // cannot loop on one position (XTRM-1225 review, B1).
-  let windowEnd = end
+  // A window that lands inside an unreadable record answers nothing, so find the nearest record
+  // boundary below the cursor whose record a window can hold. The walk steps over unreadable
+  // records one boundary at a time, so a run of them costs a seek each and the readable rows behind
+  // the run stay reachable (XTRM-1225 review 6140428814, blocker); it never claims the end of the
+  // history while a readable record remains behind the cursor.
+  if (!agent.sessionFile) return null
+  let windowEnd = readableBoundary(agent.sessionFile, end)
+  if (!windowEnd) return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   let parsed = readTranscript(agent, previousRange(windowEnd))
-  for (let attempt = 0; attempt < MAX_STEP_BACK && parsed && !parsed.events.length && parsed.previousEnd && parsed.previousEnd < windowEnd; attempt += 1) {
-    windowEnd = parsed.previousEnd
+  let guard = MAX_SKIP_RECORDS
+  // The boundary holds a record that fits, so an empty answer here means that record did not parse.
+  // Step to the next readable boundary below rather than answering the end of the history.
+  while (parsed && !parsed.events.length && guard-- > 0) {
+    const below = readableBoundary(agent.sessionFile, parsed.previousEnd ?? 0)
+    if (!below) break
+    windowEnd = below
     parsed = readTranscript(agent, previousRange(windowEnd))
   }
   if (!parsed) return null
   if (!parsed.events.length) {
-    // Every window within the step budget held nothing but records no window can hold (each larger
-    // than THREADS_TAIL_BYTES). Answer the end of the history instead of an empty page that still
-    // says `hasEarlier`: a bounded walk is acceptable, a bounded walk that still promises a row is
-    // not (XTRM-1225 seconder, finding 3).
+    // Nothing readable is left behind the cursor: this is the one honest end of the history.
     return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   }
   // The cursor's anchor names a record in a NEWER window, which is how the branch walk continues

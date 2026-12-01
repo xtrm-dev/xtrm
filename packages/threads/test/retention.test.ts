@@ -9,7 +9,7 @@ import { after, test } from "node:test"
 import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "../server/claude.ts"
 import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches } from "../server/session.ts"
-import { MAX_STEP_BACK, windowBytes } from "../server/transcripts.ts"
+import { budget, COUNTED_LIMIT, readableBoundary, windowBytes } from "../server/transcripts.ts"
 import { previousRange, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
@@ -449,34 +449,58 @@ test("two records too large for a window are counted twice, on the page and in /
   assert.equal(health.cache.skipped.records, transcriptStats().skipped.records, "the page and health read one accounting")
 })
 
-test("an exhausted step-back closes the history instead of promising rows it cannot show", async (t) => {
-  // MAX_STEP_BACK + 1 contiguous records, each larger than the window: no window can hold any of
-  // them, so the walk runs out. The page then answers the end of the history; what must never
-  // happen is an empty page that still says hasEarlier (XTRM-1225 seconder, finding 3).
-  const blocked = Array.from({ length: MAX_STEP_BACK + 1 }, (_, index) => JSON.stringify({
-    type: "message", id: `o${index}`, parentId: null, timestamp: 10 + index,
-    message: { role: "user", timestamp: 10 + index, content: [{ type: "text", text: "y".repeat(6 * 1024) }] },
+test("a long run of unreadable records does not hide the readable rows behind it", async (t) => {
+  // The reviewer's blocker: the walk stepped back one WINDOW per attempt and gave up after 16, so a
+  // run of 20 or 40 contiguous records too large for one window left an empty page with
+  // `hasEarlier: false` and every row behind the run unreachable. The bound is now on records, and
+  // each step lands on a record boundary, so the whole run costs one seek per record and the rows
+  // behind it stay reachable. The earlier version of this test pinned the loss as intended.
+  for (const run of [20, 40]) {
+    const blocked = Array.from({ length: run }, (_, index) => JSON.stringify({
+      type: "message", id: `o${index}`, parentId: null, timestamp: 10 + index,
+      message: { role: "user", timestamp: 10 + index, content: [{ type: "text", text: "y".repeat(6 * 1024) }] },
+    }) + "\n").join("")
+    const file = join(dir, `blocked-${run}.jsonl`)
+    writeFileSync(file, big("a", null, 1) + big("b", "a", 2) + blocked + big("c", "b", 3) + big("d", "c", 4))
+    withBytes(t, FLOOR, 4_000_000)
+    const get = await serveThreads(t, {
+      name: `blocked${run}`, serverId: "test", capturedAt: 0, agents: [agent(`%2${run}`, file)],
+    })
+    const route = `/api/thread?session=blocked${run}&p=%252${run}&scope=branch`
+    const seen: string[] = []
+    let page = await get<ThreadPayload>(route)
+    assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["c", "d"], `${run} unreadable records: the newest rows show`)
+    for (let click = 0; click < 6 && page.hasEarlier; click += 1) {
+      const cursor = page.earlier
+      assert.ok(cursor !== null)
+      page = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(cursor))}&revision=${encodeURIComponent(page.revision)}`)
+      if (!page.events.length) {
+        assert.equal(page.hasEarlier, false, "an empty page is only ever answered with no way back")
+      }
+      seen.push(...page.events.map((event) => event.summary.split(" ")[1]))
+    }
+    for (const id of ["a", "b"]) assert.ok(seen.includes(id), `${run} unreadable records: record ${id} stays reachable`)
+    const health = await get<{ cache: ReturnType<typeof transcriptStats> }>("/api/health")
+    assert.ok(health.cache.skipped.records >= run, `${run} unreadable records are counted, not silently dropped`)
+  }
+})
+
+test("a record boundary walk answers 0 only when nothing readable is left", (t) => {
+  // The unit under the HTTP test above: `readableBoundary` returns the end of the nearest record a
+  // window can hold, reports each unreadable record it steps over, and returns 0 at the file start.
+  const unreadable = Array.from({ length: 20 }, (_, index) => JSON.stringify({
+    type: "message", id: `o${index}`, parentId: null, timestamp: index,
+    message: { role: "user", timestamp: index, content: [{ type: "text", text: "z".repeat(6 * 1024) }] },
   }) + "\n").join("")
-  const file = join(dir, "blocked.jsonl")
-  writeFileSync(file, big("a", null, 1) + blocked + big("c", "a", 2) + big("d", "c", 3))
-  withBytes(t, FLOOR, 400_000)
-  seedDiscovery({ sessions: [{ name: "blocked", serverId: "test", capturedAt: 0, agents: [agent("%8", file)] }] })
-  const server = createServer((req, res) => void handleApi(req, res))
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  t.after(() => {
-    resetDiscovery()
-    return new Promise<void>((resolve) => server.close(() => resolve()))
-  })
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const route = "/api/thread?session=blocked&p=%258&scope=branch"
-  const first = await (await fetch(origin + route)).json() as ThreadPayload
-  assert.deepEqual(first.events.map((event) => event.summary.split(" ")[1]), ["c", "d"])
-  assert.ok(first.hasEarlier)
-  assert.ok(first.earlier !== null)
-  const page = await (await fetch(`${origin}${route}&before=${first.earlier}&revision=${first.revision}`)).json() as ThreadPayload
-  assert.equal(page.events.length, 0, "the walk found nothing readable")
-  assert.equal(page.hasEarlier, false, "and it says so instead of promising rows")
-  assert.equal(page.earlier, null)
+  const file = join(dir, "boundary.jsonl")
+  writeFileSync(file, big("a", null, 1) + unreadable)
+  withBytes(t, FLOOR)
+  const end = Buffer.byteLength(big("a", null, 1) + unreadable)
+  assert.equal(readableBoundary(file, end), Buffer.byteLength(big("a", null, 1)), "the run is stepped over in one call")
+  assert.equal(readableBoundary(file, Buffer.byteLength(big("a", null, 1))), Buffer.byteLength(big("a", null, 1)), "a record that fits is its own answer")
+  const only = join(dir, "boundary-all.jsonl")
+  writeFileSync(only, unreadable)
+  assert.equal(readableBoundary(only, Buffer.byteLength(unreadable)), 0, "nothing readable means 0, not a wrong boundary")
 })
 
 /** The offsets a `before` cursor carries: the property the UI depends on. A single-agent view
@@ -629,6 +653,62 @@ test("an unusable retention value is refused and named, not swapped for the defa
   assert.equal(warnings.length, 4, "the same refused value is not repeated on every request")
   delete process.env[key]
   assert.ok(windowBytes() > FLOOR, "an unset variable still means the shipped default")
+})
+
+test("an unusable cache budget is refused and named too, not only the window", (t) => {
+  // The seconder's scope item: only THREADS_TAIL_BYTES had the invalid-value test, so the same
+  // silently-swapped-default defect could live on the knob that bounds the whole ledger.
+  const warnings: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
+  t.after(() => { console.warn = warn })
+  const old = process.env.THREADS_CACHE_BYTES
+  t.after(() => { if (old === undefined) delete process.env.THREADS_CACHE_BYTES; else process.env.THREADS_CACHE_BYTES = old })
+  // A raised budget can also draw the separate "smaller than one window" warning; the refusal is the
+  // line this test is about, so count those.
+  const refusals = () => warnings.filter((line) => line.includes("refused and raised to"))
+  for (const value of ["0", "abc", "-1", "12"]) {
+    process.env.THREADS_CACHE_BYTES = value
+    assert.equal(budget(), FLOOR, `${value} is raised to the floor`)
+  }
+  assert.equal(refusals().length, 4, "each refused value is named once, with the value that was set")
+  assert.match(refusals()[1], /THREADS_CACHE_BYTES=abc/)
+  process.env.THREADS_CACHE_BYTES = "abc"
+  assert.equal(budget(), FLOOR)
+  assert.equal(refusals().length, 4, "the same refused value is not repeated on every request")
+  delete process.env.THREADS_CACHE_BYTES
+  assert.ok(budget() > FLOOR, "an unset variable still means the shipped default")
+})
+
+test("the skip totals keep moving past the dedupe ceiling instead of freezing", async (t) => {
+  // The reviewer's minor: past COUNTED_LIMIT distinct records the accounting stopped, so the totals
+  // read as "the loss stopped" while the comment claimed the excess had been announced. The totals
+  // now always move and the ceiling itself is announced once.
+  const warnings: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
+  t.after(() => { console.warn = warn })
+  const run = COUNTED_LIMIT + 40
+  const blocked = Array.from({ length: run }, (_, index) => JSON.stringify({
+    type: "message", id: `o${index}`, parentId: null, timestamp: index,
+    message: { role: "user", timestamp: index, content: [{ type: "text", text: "w".repeat(5 * 1024) }] },
+  }) + "\n").join("")
+  const file = join(dir, "ceiling.jsonl")
+  writeFileSync(file, big("a", null, 1) + blocked + big("z", "a", 2))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "ceiling", serverId: "test", capturedAt: 0, agents: [agent("%9", file)] })
+  const route = "/api/thread?session=ceiling&p=%259&scope=branch"
+  let page = await get<ThreadPayload>(route)
+  // Each request crosses at most MAX_SKIP_RECORDS records, so reaching the row behind the run needs
+  // several clicks: the point is that they keep making progress.
+  for (let click = 0; click < 10 && page.hasEarlier && !page.events.some((event) => event.summary.split(" ")[1] === "a"); click += 1) {
+    page = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}&revision=${encodeURIComponent(page.revision)}`)
+  }
+  assert.ok(page.events.some((event) => event.summary.split(" ")[1] === "a"), "the row behind the run is reachable")
+  assert.ok(transcriptStats().skipped.records > COUNTED_LIMIT, `the total passed the ceiling: ${transcriptStats().skipped.records}`)
+  assert.ok(warnings.some((line) => line.includes(`more than ${COUNTED_LIMIT} distinct`)), "and the ceiling is announced once")
+  const health = await get<{ cache: ReturnType<typeof transcriptStats> }>("/api/health")
+  assert.equal(health.cache.skipped.records, transcriptStats().skipped.records, "health reads the same total")
 })
 
 test("a clean thread sends no skipped field, and a skipped one sends the shape the view reads", async (t) => {
