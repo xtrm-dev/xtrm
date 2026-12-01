@@ -1,7 +1,7 @@
 import { ChevronRightIcon } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"
 
-import { EarlierTurns } from "@/components/EarlierTurns"
+import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { EventBody } from "@/components/EventDetail"
 import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
@@ -93,6 +93,7 @@ export function AllEventsView({
   hasEarlier = false,
   earlierTurns = 0,
   earlierLoading = false,
+  unreadableEarlier = false,
   skipped,
   onLoadEarlier,
 }: {
@@ -102,6 +103,8 @@ export function AllEventsView({
   hasEarlier?: boolean
   earlierTurns?: number
   earlierLoading?: boolean
+  /** The history ends at a record larger than the server's scan cap, not at the transcript's start. */
+  unreadableEarlier?: boolean
   /** Records the server had to step over because no window can hold them. */
   skipped?: ThreadPayload["skipped"]
   onLoadEarlier?: () => void
@@ -189,6 +192,7 @@ export function AllEventsView({
       )}
 
       <SkippedRecords skipped={skipped} />
+      {unreadableEarlier ? <UnreadableEarlier /> : null}
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}

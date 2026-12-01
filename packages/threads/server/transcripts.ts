@@ -131,9 +131,24 @@ export interface SourceRecord {
   /** `dev:ino` recorded when the record was read, so a preview can prove the offset still holds. */
   identity?: string
 }
-/** A record longer than one window: no window can hold it, so it is stepped over and reported. */
+/**
+ * A record longer than one window: no window can hold it, so it is stepped over and reported.
+ * `start` is `UNREADABLE` when the record is longer than the scan cap and its start cannot be found;
+ * the accounting then books the cap plus one byte, an explicit lower bound rather than a measurement
+ * (XTRM-1225 review 6140806903, B1 / XTRM-1240).
+ */
 export interface ReadSkip { start: number; end: number }
-export interface ReadOutcome { start: number; offset: number; skipped?: ReadSkip }
+export interface ReadOutcome {
+  start: number
+  offset: number
+  skipped?: ReadSkip
+  /**
+   * Byte where the file's last record begins, set only when the read reached a file whose last byte is
+   * not a newline — a record still being written. The reader suppresses it while the file grows and
+   * reports it once the size has stopped moving (XTRM-1225 review 6140806903, item 5).
+   */
+  open?: number
+}
 export interface Chunk<T> {
   state: T
   identity: string
@@ -150,6 +165,13 @@ export interface Chunk<T> {
    * (XTRM-1225 review 6140806903, major 1).
    */
   skipped?: ReadSkip
+  /**
+   * Where the unfinished tail record began on the last read, and the size the file had then. Carried on
+   * the chunk so the next read can tell a growing file (retry, say nothing) from one that stopped
+   * growing (a process died mid-write, so the record is final and must be named).
+   */
+  tailOpen?: number
+  tailSize?: number
 }
 
 const SCAN_BYTES = 1 << 20
@@ -193,6 +215,28 @@ function recordEnd(fd: number, position: number, size: number): number {
   return size
 }
 
+/**
+ * Whether the file's last byte is a newline, so its last record is complete. An unterminated record is
+ * still being written: no window can hold it yet, but it is not unreachable (XTRM-1225 review
+ * 6140806903, item 5).
+ */
+function terminated(fd: number, size: number): boolean {
+  if (size <= 0) return true
+  const buffer = Buffer.allocUnsafe(1)
+  return readSync(fd, buffer, 0, 1, size - 1) === 1 && buffer[0] === 10
+}
+
+/**
+ * Where the file's unfinished last record begins, when this read reached the end of a file whose last
+ * byte is not a newline. `undefined` for every other read: a window that ends before EOF is not looking
+ * at the tail, and a terminated file has no unfinished record. The caller retries it while the file
+ * grows and reports it once the size stops moving (XTRM-1225 review 6140806903, item 5).
+ */
+function unfinished(fd: number, end: number, start: number): number | undefined {
+  const stat = fstatSync(fd)
+  return end === stat.size && !terminated(fd, stat.size) ? start : undefined
+}
+
 const skips = { records: 0, bytes: 0 }
 interface Coverage {
   /** Every record start at or below this one has been accounted for. */
@@ -203,6 +247,12 @@ interface Coverage {
   bytes: number
   /** `dev:ino` of the file these watermarks describe: a replaced file is a different file. */
   identity: string | null
+  /**
+   * The highest end of a record whose start could not be found. Such a record cannot be placed on the
+   * interval, so its repeats are deduped by this watermark instead: a second walk that reaches the
+   * same unreadable record adds nothing, and a located record below it is still counted (XTRM-1240).
+   */
+  blind: number
 }
 // Per file as well as in total: a page names what its own agents lost, /api/health totals the
 // process. Both read accounts from this one place, so the two cannot drift (XTRM-1225 seconder
@@ -223,13 +273,14 @@ const skipsByFile = new Map<string, Coverage>()
 export const COUNTED_LIMIT = 4096
 
 /**
- * Forget the watermarks of a file that was replaced. A new `dev:ino` is a different file, so its
- * skips are its own (XTRM-1225 review 6140806903, item 2).
+ * Forget the watermarks of one file. The only caller is `readChunk`, and it calls this when the file's
+ * `dev:ino` changed: a replaced file is a different file, so its skips are its own. There is no identity
+ * parameter to compare — the caller already made that decision, and the previous version carried a
+ * parameter nothing passed whose branch was inverted against its own name (XTRM-1225 review
+ * 6140806903, item 6).
  */
-export function resetSkips(file: string, identity?: string): void {
-  const seen = skipsByFile.get(file)
-  if (!seen) return
-  if (identity === undefined || seen.identity === identity) skipsByFile.delete(file)
+export function resetSkips(file: string): void {
+  skipsByFile.delete(file)
 }
 
 /**
@@ -240,8 +291,28 @@ export function resetSkips(file: string, identity?: string): void {
  */
 function reportSkip(file: string, start: number, end: number, from = end, identity?: string): ReadSkip {
   const seen = skipsByFile.get(file)
-  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, identity: identity ?? null }
+  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, identity: identity ?? null, blind: 0 }
   const coverage = seen && (!identity || seen.identity === identity) ? seen : fresh
+  if (start === UNREADABLE) {
+    // The start is beyond the scan cap, so the span cannot be measured and no watermark may claim it:
+    // a claimed range would dedupe a record inside it and lose that record for good (XTRM-1225 review
+    // 6140806903, B1). Count it, book the floor of its length, and dedupe repeats by the boundary it
+    // ends at, so a second walk over the same record adds nothing (XTRM-1240).
+    const floor = SCAN_LIMIT + 1
+    if (end > coverage.blind) {
+      coverage.records += 1
+      coverage.bytes += floor
+      skips.records += 1
+      skips.bytes += floor
+      coverage.blind = end
+      skipsByFile.set(file, coverage)
+      warnOnce(
+        `unreadable:${file}:${end}`,
+        `[threads] transcript record ending at ${end} of ${file} is longer than the ${SCAN_LIMIT}-byte scan cap; counted, and its length booked as at least ${floor} bytes`,
+      )
+    }
+    return { start, end }
+  }
   // One skip per record: a start inside the covered interval was accounted already, by this walk,
   // by a re-read, or by the activation view walking the same file from the other end.
   if (start < coverage.oldest || start >= coverage.newest) {
@@ -279,7 +350,10 @@ export function skipStats(): { records: number; bytes: number } {
  * number of re-reads or interleaved readers (XTRM-1225 review 6140806903, item 2).
  */
 export function skipStatsFor(file: string | null | undefined): { records: number; bytes: number } {
-  return file ? { ...(skipsByFile.get(file) ?? { records: 0, bytes: 0 }) } : { records: 0, bytes: 0 }
+  const seen = file ? skipsByFile.get(file) : undefined
+  // Only the two fields the page and /api/health read: the coverage bookkeeping above is internal, and
+  // a caller that compared whole objects would otherwise see the watermarks as part of the answer.
+  return seen ? { records: seen.records, bytes: seen.bytes } : { records: 0, bytes: 0 }
 }
 
 /**
@@ -322,7 +396,7 @@ export function walkBoundary(file: string, end: number, limit = MAX_SKIP_RECORDS
         // The record below is longer than the scan cap: this walk cannot see past it, so it says so
         // instead of answering the file start and letting the caller claim a clean end of history
         // (XTRM-1225 review 6140806903, item 5).
-        reportSkip(file, 0, position, position, identity)
+        reportSkip(file, UNREADABLE, position, position, identity)
         return { end: UNREADABLE, walked: walked + 1 }
       }
       if (position - start <= width) return { end: position, walked }
@@ -365,6 +439,7 @@ export function readRecords(
     let i = prefix
     /** Byte before which this window's leading partial record starts, and where that record ends. */
     let leading: number | null = null
+    let leadingUnknown = false
     let leadingEnd = 0
     if (prefix && data[0] !== 10) {
       const nl = data.indexOf(10, i)
@@ -376,16 +451,29 @@ export function readRecords(
         const recordAt = recordStart(fd, start)
         const recordAfter = recordEnd(fd, start, stat.size)
         const identity = `${stat.dev}:${stat.ino}`
+        // A record still being written is retried on the next poll, so it is not reported: booking it
+        // would print a lower bound on a chunk that later holds the whole record (item 5 of this
+        // review, above). Only a complete record longer than a window is unreachable for good.
+        if (!terminated(fd, stat.size)) {
+          return {
+            start: recordAt === UNREADABLE ? 0 : recordAt,
+            offset: recordAfter,
+            open: unfinished(fd, end, recordAt === UNREADABLE ? recordAfter : recordAt),
+          }
+        }
         if (recordAt === UNREADABLE) {
-          // Above the scan cap there is no record start to step to: report the span this read could
-          // not account for and answer the file start, so the caller ends the history WITH a skip
-          // instead of claiming nothing was lost (XTRM-1225 review 6140806903, item 5).
-          return { start: 0, offset: recordAfter, skipped: reportSkip(file, 0, recordAfter, recordAfter, identity) }
+          // Above the scan cap there is no record start to step to: count the record without claiming
+          // any span, because a claimed span would dedupe a readable record inside it (XTRM-1225
+          // review 6140806903, B1 / XTRM-1240).
+          return { start: 0, offset: recordAfter, skipped: reportSkip(file, UNREADABLE, recordAfter, recordAfter, identity) }
         }
         return { start: recordAt, offset: recordAfter, skipped: reportSkip(file, recordAt, recordAfter, recordAfter, identity) }
       }
       const leadingStart = recordStart(fd, start)
-      leading = leadingStart === UNREADABLE ? 0 : leadingStart
+      // Keep the sentinel: a record whose start is beyond the scan cap is unmeasurable, and calling it
+      // 0 would book the whole prefix of the file as its length (XTRM-1225 review 6140806903, B1).
+      leadingUnknown = leadingStart === UNREADABLE
+      leading = leadingUnknown ? 0 : leadingStart
       leadingEnd = start + nl + 1 - prefix
       i = nl + 1
     }
@@ -407,19 +495,29 @@ export function readRecords(
       i = newline + 1
     }
     const offset = start + i - prefix
-    if (leading === null) return { start: first, offset }
+    if (leading === null) {
+      return { start: first, offset, open: unfinished(fd, end, offset) }
+    }
     // The record this window began in is longer than a window, so no window can hold it, whichever
     // side of the cut it lands on. Report it on both paths: the tail is the common mid-file case,
     // and a tail page that silently drops it is the defect SUCCESS(1) forbids (XTRM-1225 seconder).
-    const oversized = leadingEnd - leading > windowBytes()
     const stat = fstatSync(fd)
-    const skipped = oversized ? reportSkip(file, leading, leadingEnd, end, `${stat.dev}:${stat.ino}`) : undefined
+    // Only a COMPLETE record longer than a window is unreachable for good. A record still being
+    // written is retried on the next poll, so reporting it would leave a lower bound printed on a
+    // chunk that later holds the whole record (XTRM-1225 review 6140806903, item 5).
+    const sized = leadingUnknown || leadingEnd - leading > windowBytes()
+    const oversized = sized && terminated(fd, stat.size)
+    // The coverage upper bound is the record the read accounted, not the window edge: claiming the
+    // window would dedupe a second oversized record inside it and lose that record (XTRM-1225 review
+    // 6140806903, item 1). An unmeasurable start passes the sentinel, so the accounting counts the
+    // record and books a floor instead of claiming a span it never measured (B1 / XTRM-1240).
+    const skipped = oversized ? reportSkip(file, leadingUnknown ? UNREADABLE : leading, leadingEnd, leadingEnd, `${stat.dev}:${stat.ino}`) : undefined
     if (!visited) {
       // Nothing readable here: return the record's own start, never the window edge, or the caller's
       // history cursor lands mid-record and the next window is the same unreachable one.
-      return { start: leading, offset, skipped }
+      return { start: leading, offset, skipped, open: unfinished(fd, end, offset) }
     }
-    return { start: first, offset, skipped }
+    return { start: first, offset, skipped, open: unfinished(fd, end, offset) }
   } finally {
     closeSync(fd)
   }
@@ -472,7 +570,9 @@ export function readChunk<T>(
       range: { start, end }, offset: start, size: -1, mtimeMs: -1, previousEnd: 0,
     }
   }
-  if (chunk.size !== -1 && (positioned || unchanged)) return chunk
+  // An open tail keeps the chunk re-readable: the next pass has to look at the same size twice before
+  // it can call an unfinished record final (XTRM-1225 review 6140806903, item 5).
+  if (chunk.size !== -1 && (positioned || unchanged) && chunk.tailOpen === undefined) return chunk
   const initial = chunk.size === -1
   let visited = 0
   const visit = (record: Record<string, unknown>, source: SourceRecord) => {
@@ -480,11 +580,17 @@ export function readChunk<T>(
     ingest(chunk!.state, record, source)
   }
   let read = readRecords(file, chunk.offset, end, visit)
+  // The retarget read below ends before the file's tail, so it cannot see an unfinished record: carry
+  // the first read's answer, or a torn tail would be forgotten the moment the window steps back.
+  const open = read.open
   // A window that stepped over a record is a partial view of the file, and the row that reads it
   // must say so. Keep the marker for the chunk's lifetime: an EOF-dropped record leaves
   // `range.start` at 0, so the row cannot re-derive this from the window edge (XTRM-1225 review
   // 6140806903, major 1).
-  if (read.skipped) chunk.skipped = read.skipped
+  // First skip wins for the chunk's lifetime: the retarget read below starts at an earlier range and
+  // drops nothing, which must not unmark the record this chunk already stepped over. An unterminated
+  // record is never reported, so a chunk cannot be marked for a record that is still being written.
+  chunk.skipped ??= read.skipped
   // A tail window that lands inside one record can never render it. End the window at that record
   // and read the messages before it, so a file with rows never renders as an empty thread; the
   // skipped record is reported instead of disappearing (XTRM-1225 review, B1).
@@ -501,7 +607,7 @@ export function readChunk<T>(
       chunk.range = { start: tailStart, end: tailEnd }
       chunk.offset = tailStart
       read = readRecords(file, tailStart, tailEnd, visit)
-      if (read.skipped) chunk.skipped = read.skipped
+      chunk.skipped ??= read.skipped
     }
   }
   if (initial) {
@@ -511,6 +617,24 @@ export function readChunk<T>(
   } else if (chunk.range.start === chunk.offset && chunk.previousEnd === chunk.nominalStart) {
     chunk.previousEnd = read.start === end ? chunk.nominalStart : read.start
     chunk.range.start = read.start
+  }
+  // A record still being written is retried, never reported: booking it would print a lower bound on a
+  // chunk that later holds the whole record. Once the file has stopped growing across two reads, that
+  // record is final — a process died mid-write — and a record no window can hold must be named rather
+  // than swallowed (XTRM-1225 review 6140806903, item 5).
+  if (chunk.tailOpen !== undefined && chunk.tailSize === stat.size) {
+    const at = chunk.tailOpen
+    // The record is measured here: its start is known and the file end is known, so the length is real
+    // unless the start could not be found at all, which the accounting books as a floor.
+    chunk.skipped ??= reportSkip(file, at, stat.size, stat.size, identity)
+    chunk.tailOpen = undefined
+    chunk.tailSize = undefined
+  } else if (open !== undefined) {
+    chunk.tailOpen = open
+    chunk.tailSize = stat.size
+  } else {
+    chunk.tailOpen = undefined
+    chunk.tailSize = undefined
   }
   chunk.offset = read.offset
   chunk.range.end = end

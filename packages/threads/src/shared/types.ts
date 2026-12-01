@@ -216,6 +216,12 @@ export interface ThreadPayload extends ThreadMeta {
   /** Incremental poll with no new events. */
   unchanged?: boolean
   /**
+   * The history ends at a record larger than the server's scan cap, so nothing below it can be read.
+   * `hasEarlier: false` alone would read as "the transcript begins here"; this field says which it
+   * is, and is absent when the end is an ordinary one (XTRM-1225 review 6140806903, B2).
+   */
+  unreadableEarlier?: boolean
+  /**
    * Records in scope that no window can hold: larger than `THREADS_TAIL_BYTES`, so the server steps
    * over them instead of stalling. Their content is not shown and the view must say so.
    */

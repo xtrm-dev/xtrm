@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 
 import { Icon } from "@/shell/icon"
 import { ActivityRun } from "@/components/ActivityDisclosure"
-import { EarlierTurns } from "@/components/EarlierTurns"
+import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
@@ -327,6 +327,7 @@ export function ChannelView({
   hasEarlier = false,
   earlierTurns = 0,
   earlierLoading = false,
+  unreadableEarlier = false,
   skipped,
   onLoadEarlier,
   onReply,
@@ -344,6 +345,8 @@ export function ChannelView({
   hasEarlier?: boolean
   earlierTurns?: number
   earlierLoading?: boolean
+  /** The history ends at a record larger than the server's scan cap, not at the transcript's start. */
+  unreadableEarlier?: boolean
   /** Records the server had to step over because no window can hold them. */
   skipped?: ThreadPayload["skipped"]
   onLoadEarlier?: () => void
@@ -439,6 +442,7 @@ export function ChannelView({
   return (
     <>
       <SkippedRecords skipped={skipped} />
+      {unreadableEarlier ? <UnreadableEarlier /> : null}
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}

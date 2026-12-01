@@ -23,6 +23,11 @@ export interface ParsedFile {
   previousEnd?: number
   /** A record too large for one window, stepped over by this read (XTRM-1225 review, B1). */
   skipped?: { start: number; end: number }
+  /**
+   * The file's last record is still being written, so this read stopped in front of it. The cache uses
+   * this to look at the same size once more before it calls the record final.
+   */
+  unterminated?: boolean
   identity?: string
   nominalStart?: number
   seqById: Map<string, number>
@@ -187,6 +192,7 @@ export function chunkFields(chunk: Chunk<unknown>) {
     nominalStart: chunk.nominalStart, identity: chunk.identity,
     modifiedAt: chunk.mtimeMs, size: chunk.size,
     ...(chunk.skipped ? { skipped: { ...chunk.skipped } } : {}),
+    ...(chunk.tailOpen !== undefined ? { unterminated: true } : {}),
   }
 }
 
@@ -314,57 +320,119 @@ export function readSessionName(file: string): string | null {
   }
 }
 
+/** How much of the file the header read may look at before it calls the header unread. */
+const HEADER_BYTES = 512 * 1024
+
+interface HeaderMemo {
+  /** `dev:ino:size:mtimeMs`, the validation for a header with no complete first record. */
+  version: string
+  /** The first record's text, compared on every call; `null` when it does not end inside the bound. */
+  first: string | null
+  worktree: string | null
+  partial: boolean
+}
+
 /**
  * The `session` header — the first record of the file — without parsing the transcript. The header
  * carries `cwd`, which is the activation's worktree; no window that starts past byte 0 holds it, so
  * the activation row reads it directly instead of reporting the worktree as unknown (XTRM-1225
- * review 6140428814, major). Retained per inode: the header is written once and never moves.
+ * review 6140428814, major). The memo is validated against the first record's own text on every
+ * call, so a file whose header was rewritten in place is re-read even when its inode, size and write
+ * time all look unchanged.
  */
 export function readSessionHeader(file: string): { worktree: string | null; partial: boolean } {
   const key = `header:${file}`
+  const limit = HEADER_BYTES
   try {
     const stat = statOnce(file)
-    // `dev:ino` alone leaves a stale cwd after an in-place rewrite (the same inode keeps its
-    // identity), so the version carries the size and write time too — the same rule the chunk cache
-    // uses (XTRM-1225 review 6140806903, item 4).
     const version = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`
-    const cached = retained<{ version: string; worktree: string | null; partial: boolean }>(key)
-    if (cached?.version === version) return cached
-    const limit = Math.min(stat.size, 512 * 1024)
-    const fd = openSync(file, "r")
-    let text = ""
-    try {
-      const buffer = Buffer.alloc(limit)
-      const read = readSync(fd, buffer, 0, limit, 0)
-      text = buffer.subarray(0, read).toString("utf8")
-    } finally {
-      closeSync(fd)
+    const cached = retained<HeaderMemo>(key)
+    // Validate the memo against the record it was built from, not against the file's metadata: the
+    // file is append-only, so size and write time change on every turn while the header never moves,
+    // and a per-poll re-read of the header would cost 512 KiB per activation per pass
+    // (XTRM-1225 review 6140806903, item 4). A header that has no newline inside the bound cannot be
+    // compared by content — there is no complete record to compare — so that one case keeps the
+    // metadata check.
+    if (cached && (cached.first === null ? cached.version === version : true)) {
+      const first = readFirstRecord(file, Math.min(stat.size, limit))
+      if (first === cached.first) return cached
     }
+    const first = readFirstRecord(file, Math.min(stat.size, limit))
     let worktree: string | null = null
-    for (const line of text.split("\n")) {
-      if (!line.includes('"cwd"')) continue
-      try {
-        const parsed: unknown = JSON.parse(line)
-        if (isRecord(parsed) && parsed.type === "session" && typeof parsed.cwd === "string") {
-          worktree = parsed.cwd
-          break
+    if (first !== null || stat.size > 0) {
+      const text = readPrefix(file, Math.min(stat.size, limit))
+      for (const line of text.split("\n")) {
+        if (!line.includes('"cwd"')) continue
+        try {
+          const parsed: unknown = JSON.parse(line)
+          if (isRecord(parsed) && parsed.type === "session" && typeof parsed.cwd === "string") {
+            worktree = parsed.cwd
+            break
+          }
+        } catch {
+          // a partial record inside the header limit is not the header
         }
-      } catch {
-        // a partial record inside the header limit is not the header
       }
     }
     // The header record itself is longer than the bound: the worktree is not "absent", it is
     // unread, and a row that hides the difference shows a state that never happened
     // (XTRM-1225 review 6140806903, item 4).
     const partial = worktree === null && stat.size > limit
-    const value = { version, worktree, partial }
-    retain(key, value, 128 + (worktree?.length ?? 0) * 2, file)
+    const value: HeaderMemo = { version, first, worktree, partial }
+    retain(key, value, 128 + (worktree?.length ?? 0) * 2 + (first?.length ?? 0) * 2, file)
     return value
   } catch {
     // Cache and charge the failure too, so a file that cannot be read is not re-read on every poll.
-    const value = { version: "unreadable", worktree: null, partial: true }
+    const value: HeaderMemo = { version: "unreadable", first: null, worktree: null, partial: true }
     retain(key, value, 128, file)
     return value
+  }
+}
+
+/** The first 512 KiB of a file, or all of it when shorter: the header record lives at the top. */
+function readPrefix(file: string, limit: number): string {
+  const fd = openSync(file, "r")
+  try {
+    const buffer = Buffer.alloc(limit)
+    let read = 0
+    while (read < limit) {
+      const count = readSync(fd, buffer, read, limit - read, read)
+      if (count <= 0) break
+      read += count
+    }
+    return buffer.subarray(0, read).toString("utf8")
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * The file's first record, without reading further than its newline: the memo is validated against
+ * this text, so the cost is one small read (a header is a few hundred bytes) rather than the bound.
+ * `null` means no newline within the bound, so there is no complete first record to compare.
+ */
+function readFirstRecord(file: string, limit: number): string | null {
+  const fd = openSync(file, "r")
+  try {
+    const block = Buffer.allocUnsafe(4096)
+    let read = 0
+    const parts: Buffer[] = []
+    while (read < limit) {
+      const want = Math.min(block.length, limit - read)
+      const buffer = block.subarray(0, want)
+      const count = readSync(fd, buffer, 0, want, read)
+      if (count <= 0) break
+      const newline = buffer.subarray(0, count).indexOf(10)
+      if (newline >= 0) {
+        parts.push(buffer.subarray(0, newline))
+        return Buffer.concat(parts).toString("utf8")
+      }
+      parts.push(Buffer.from(buffer.subarray(0, count)))
+      read += count
+    }
+    return null
+  } finally {
+    closeSync(fd)
   }
 }
 

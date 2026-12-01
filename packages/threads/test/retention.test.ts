@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -9,8 +9,8 @@ import { after, test } from "node:test"
 import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "../server/claude.ts"
 import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches, readSessionHeader } from "../server/session.ts"
-import { budget, COUNTED_LIMIT, MAX_SKIP_RECORDS, UNREADABLE, readableBoundary, walkBoundary, windowBytes } from "../server/transcripts.ts"
-import { previousRange, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
+import { budget, COUNTED_LIMIT, MAX_SKIP_RECORDS, UNREADABLE, readableBoundary, skipStatsFor, walkBoundary, windowBytes } from "../server/transcripts.ts"
+import { previousRange, readRecords, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "threads-retention-"))
@@ -764,7 +764,7 @@ test("a second walk over the same unreadable run does not count it again", (t) =
   assert.equal(transcriptStats().skipped.records, afterFirst, "a second walk counts nothing again")
 })
 
-test("a record longer than the scan cap ends the history with a skip, not a clean end", (t) => {
+test("a record longer than the scan cap is counted once, without claiming the span above it", (t) => {
   // The reviewer's item 5: `recordStart` answered 0 both at the file start and at its 64 MiB cap, so
   // one record above the cap made the caller report the end of the history while readable rows sat
   // below it. The cap is a sentinel now and the skip is recorded.
@@ -778,8 +778,12 @@ test("a record longer than the scan cap ends the history with a skip, not a clea
   const before = transcriptStats().skipped.records
   const walked = walkBoundary(file, Buffer.byteLength(body), 8)
   assert.equal(walked.end, UNREADABLE, "the walk names the cap instead of the file start")
-  assert.ok(transcriptStats().skipped.records > before, "and records the skip it could not read past")
-  assert.equal(MAX_SKIP_RECORDS > 0, true)
+  // Exact, not a proxy: one record, booked as the floor of its length (the cap plus one byte), and a
+  // second walk over it adds nothing (XTRM-1225 review 6140806903, B1 / XTRM-1240).
+  assert.equal(transcriptStats().skipped.records, before + 1, "the unreadable record is counted once")
+  const afterFirst = transcriptStats().skipped
+  assert.ok(walkBoundary(file, Buffer.byteLength(body), 8).walked >= 1)
+  assert.deepEqual(transcriptStats().skipped, afterFirst, "a repeat walk counts nothing again")
 })
 
 test("a header record beyond the read bound is unread, not absent", () => {
@@ -798,4 +802,245 @@ test("a header record beyond the read bound is unread, not absent", () => {
   assert.equal(beyond.worktree, null)
   assert.equal(beyond.partial, true, "a header past the bound is unread, not missing")
   assert.equal(readSessionHeader(bulged), beyond, "the unread answer is memoised, not re-read")
+})
+
+/** A record padded to exactly `bytes` bytes of source, newline included, so a window cut can be placed. */
+function sized(id: string, parentId: string | null, at: number, bytes: number): string {
+  const skeleton = (pad: number) =>
+    JSON.stringify({ type: "message", id, parentId, timestamp: at, message: { role: "user", timestamp: at, content: [{ type: "text", text: `message ${id} ${"s".repeat(pad)}` }] } })
+  const line = skeleton(Math.max(0, bytes - Buffer.byteLength(skeleton(0)) - 1))
+  assert.equal(Buffer.byteLength(line) + 1, bytes, "the fixture is exactly the size it says")
+  return line + "\n"
+}
+
+test("a read books only the record it measured, so the record it walked past is still counted", (t) => {
+  // The seconder's item 1, reproduced: two oversized records A [0,6992) and B [6992,11984). A window
+  // over [5000,9096) meets A as its leading record and books it; the coverage upper bound used to be
+  // the WINDOW edge, so it claimed [0,9096) and the later read of B was deduped for ever. Passing the
+  // boundary the read accounted leaves B countable.
+  const file = join(dir, "two-oversized-coverage.jsonl")
+  const body = sized("a", null, 1, 6992) + sized("b", "a", 2, 4992)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const first = readRecords(file, 5000, 9096, () => {})
+  assert.deepEqual(first.skipped, { start: 0, end: 6992 }, "the page names the record it stepped over")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 6992 }, "booked exactly what it measured")
+  const second = readRecords(file, 7000, 11000, () => {})
+  assert.deepEqual(second.skipped, { start: 6992, end: 11984 })
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 6992 + 4992 }, "the second record is counted too")
+})
+
+test("a record whose start is beyond the scan cap counts once and claims no span", (t) => {
+  // The reviewer's B1: N0 139 B, R0 5_257 B, R1 73_400_457 B, N1 139 B, a 4096-byte window and the
+  // tail read. R1 is longer than the 64 MiB scan cap, so its start cannot be found; the old accounting
+  // booked [0, position), which deduped R0 — a located record — and lost it for ever.
+  const file = join(dir, "scan-span.jsonl")
+  // 148 is the smallest record this fixture builder makes, so it plays the reviewer's 139-byte N0.
+  const n0 = sized("n0", null, 1, 148)
+  const r0 = sized("r0", "n0", 2, 5257)
+  const body = n0 + r0 + sized("r1", "r0", 3, 73_400_457) + sized("n1", "r1", 4, 148)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const size = Buffer.byteLength(body)
+  const r0Start = Buffer.byteLength(n0)
+  const r1Start = r0Start + 5257
+  assert.equal(size, r1Start + 73_400_457 + 148, "the fixture has the reviewer's shape")
+  const read = readRecords(file, size - 4096, size, () => {})
+  assert.equal(read.skipped?.start, UNREADABLE, "the page names the record it could not measure")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 64 * 1024 * 1024 + 1 }, "counted, length booked as a floor")
+  const walk = walkBoundary(file, r1Start, 8)
+  assert.equal(walk.end, r0Start, "the walk lands on the readable record above the unreadable one")
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 64 * 1024 * 1024 + 1 + 5257 }, "R0 is counted, not absorbed")
+  assert.equal(walkBoundary(file, r1Start, 8).end, r0Start)
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 64 * 1024 * 1024 + 1 + 5257 }, "a repeat walk adds nothing")
+})
+
+test("a history that ends at an unreadable record says so instead of answering a clean end", async (t) => {
+  // The reviewer's B2: `hasEarlier: false` was the only answer, which reads as "the transcript begins
+  // here" while a 64 MiB record sits where the readable rows end. The payload carries the reason and
+  // the view prints it (src/components/EarlierTurns.tsx `UnreadableEarlier`).
+  const file = join(dir, "unreadable-earlier.jsonl")
+  const body = sized("n0", null, 1, 148) + sized("r0", "n0", 2, 5257) + sized("r1", "r0", 3, 65 * 1024 * 1024) +
+    sized("e", "r1", 4, 700) + sized("f", "e", 5, 700)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "unreadable", serverId: "test", capturedAt: 0, agents: [agent("%8", file)] })
+  const route = "/api/thread?session=unreadable&p=%258&scope=branch"
+  const page = await get<ThreadPayload>(route)
+  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["e", "f"], "the tail is readable")
+  assert.equal(page.hasEarlier, true, "the tail still has history below it")
+  const click = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}&revision=${encodeURIComponent(page.revision)}`)
+  assert.deepEqual(click.events, [], "nothing below the unreadable record can be read")
+  assert.equal(click.hasEarlier, false)
+  assert.equal(click.unreadableEarlier, true, "and the payload says why, instead of a clean end")
+  assert.ok((click.skipped?.records ?? 0) >= 1, "the record is still counted on the page")
+})
+
+test("the header memo is validated against the record, not against the file's metadata", () => {
+  // The reviewer's M1: `dev:ino:size:mtimeMs` invalidates on every append, so a per-poll read of the
+  // header cost 512 KiB per activation per pass. The memo now compares the first record's own text, so
+  // an append costs one small read and an in-place rewrite is still caught — even when the inode, size
+  // AND write time are all unchanged.
+  const file = join(dir, "header-rewrite.jsonl")
+  const cwd = "/home/example/dev/xtrm/.xtrm/worktrees/xtrm-xt-pi-one"
+  const other = "/home/example/dev/xtrm/.xtrm/worktrees/xtrm-xt-pi-two"
+  assert.equal(Buffer.byteLength(cwd), Buffer.byteLength(other), "the rewrite keeps the file the same size")
+  const header = (worktree: string) => JSON.stringify({ type: "session", version: 3, id: "h", timestamp: "2026-12-01T10:00:00.000Z", cwd: worktree }) + "\n"
+  const stamp = 1_700_000_000
+  writeFileSync(file, header(cwd) + record("a", null, 1))
+  utimesSync(file, stamp, stamp)
+  assert.equal(readSessionHeader(file).worktree, cwd)
+  appendFileSync(file, record("b", "a", 2))
+  // The stamp goes back on BEFORE the read that refreshes the memo, so the memo's metadata describes
+  // exactly the state the rewrite below reproduces: same inode, size and write time.
+  utimesSync(file, stamp, stamp)
+  assert.equal(readSessionHeader(file).worktree, cwd, "an append does not forget the header")
+  const before = statSync(file)
+  writeFileSync(file, header(other) + record("a", null, 1) + record("b", "a", 2))
+  utimesSync(file, stamp, stamp)
+  const after = statSync(file)
+  assert.equal(after.size, before.size, "same size")
+  assert.equal(after.mtimeMs, stamp * 1000, "same write time, so metadata alone cannot detect the rewrite")
+  assert.equal(before.mtimeMs, after.mtimeMs)
+  assert.equal(readSessionHeader(file).worktree, other, "the rewritten header is read, not the memo")
+})
+
+test("an unfinished tail record is not reported as a skip, and completing it reports it once", async (t) => {
+  // The seconder's item 5: a torn tail used to be booked as a skip, so the page kept printing a lower
+  // bound after the record was complete. An unterminated record is retried on the next poll instead;
+  // once it is complete and still larger than a window it is reported, exactly once.
+  const file = join(dir, "torn-tail.jsonl")
+  const full = sized("torn", "a", 2, 6000)
+  const body = full.slice(0, full.length - 1)
+  writeFileSync(file, record("a", null, 1) + body.slice(0, body.length - 1))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "torn", serverId: "test", capturedAt: 0, agents: [agent("%9", file)] })
+  const route = "/api/thread?session=torn&p=%259&scope=branch"
+  const counted = transcriptStats().skipped.records
+  const torn = await get<ThreadPayload>(route)
+  assert.deepEqual(torn.events.map((event) => event.summary.split(" ")[1]), ["a"], "the readable row is shown")
+  assert.equal("skipped" in torn, false, "an unfinished record is not a loss and is not reported")
+  const health = await get<{ cache: ReturnType<typeof transcriptStats> }>("/api/health")
+  assert.equal(health.cache.skipped.records, counted, "and the process total does not move for it")
+  // Still growing: two reads with different sizes are not evidence of a final record, so silence holds
+  // even though the reader has now seen the same unfinished record twice (XTRM-1225 review 6140806903).
+  appendFileSync(file, body.slice(body.length - 1))
+  seedDiscovery({
+    sessions: [{
+      name: "torn", serverId: "test", capturedAt: 0,
+      agents: [{ ...agent("%9", file), modifiedAt: statSync(file).mtimeMs, eventCount: 6 }],
+    }],
+  })
+  const growing = await get<ThreadPayload>(route)
+  assert.equal("skipped" in growing, false, "a tail that is still growing is not reported")
+  appendFileSync(file, "\n")
+  // The cache re-reads a file only when discovery reports it changed (`agentKey` carries `modifiedAt`
+  // and `eventCount`), so a seeded snapshot must be refreshed the way the 2 s poll would: without
+  // this, the reader would answer from a snapshot that still describes the torn file.
+  seedDiscovery({
+    sessions: [{
+      name: "torn", serverId: "test", capturedAt: 0,
+      agents: [{ ...agent("%9", file), modifiedAt: statSync(file).mtimeMs, eventCount: 2 }],
+    }],
+  })
+  const done = await get<ThreadPayload>(route)
+  assert.deepEqual(done.events.map((event) => event.summary.split(" ")[1]), ["a"])
+  assert.equal(done.skipped?.records, 1, "the completed record is larger than a window, so it is named")
+  assert.ok((done.skipped?.bytes ?? 0) >= 6000)
+  const again = await get<ThreadPayload>(route)
+  assert.equal(again.skipped?.records, 1, "and it is named once, not once per read")
+})
+
+test("a tail that stopped growing is reported instead of swallowed", async (t) => {
+  // The other half of item 5 (XTRM-1225 review 6140806903): silence is right only while the file grows —
+  // the record is being written and the next poll retries it. A size that does not move across two reads
+  // means the writer died mid-record, and a record no window can hold must then be named.
+  const file = join(dir, "stable-tail.jsonl")
+  const full = sized("final", "a", 2, 6000)
+  writeFileSync(file, record("a", null, 1) + full.slice(0, full.length - 1))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "stable", serverId: "test", capturedAt: 0, agents: [agent("%11", file)] })
+  const route = "/api/thread?session=stable&p=%2511&scope=branch"
+  const counted = transcriptStats().skipped.records
+  const growing = await get<ThreadPayload>(route)
+  assert.deepEqual(growing.events.map((event) => event.summary.split(" ")[1]), ["a"], "the readable row is shown")
+  assert.equal("skipped" in growing, false, "while the file may still be growing, nothing is claimed")
+  // No discovery change here on purpose: the reader itself looks at an open tail once more, so a single
+  // size across two reads is what turns an unfinished record into a final one.
+  const stable = await get<ThreadPayload>(route)
+  assert.equal(stable.skipped?.records, 1, "a tail that stopped growing is reported")
+  assert.ok((stable.skipped?.bytes ?? 0) >= 5999, "and the bytes are measured, not a floor")
+  assert.deepEqual(stable.events.map((event) => event.summary.split(" ")[1]), ["a"], "and the readable row is still there")
+  const again = await get<ThreadPayload>(route)
+  assert.equal(again.skipped?.records, 1, "reported once, not once per poll")
+  assert.equal(transcriptStats().skipped.records, counted + 1, "and counted once")
+})
+
+test("a growing tail inside a live chunk stays silent, and stops being silent when it stops growing", async (t) => {
+  // The size check that turns "still writing" into "final" is only reached when the chunk survives the
+  // growth, which needs a file long enough that the chunk is not reset (XTRM-1225 review 6140806903).
+  const file = join(dir, "grown-tail.jsonl")
+  let text = ""
+  for (let index = 0; index < 200; index += 1) text += record(`r${index}`, index ? `r${index - 1}` : null, index + 1)
+  const tail = sized("would-be", "r199", 500, 500)
+  const body = tail.slice(0, tail.length - 1)
+  writeFileSync(file, text + body.slice(0, body.length - 1))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "grown", serverId: "test", capturedAt: 0, agents: [agent("%13", file)] })
+  const route = "/api/thread?session=grown&p=%2513&scope=branch"
+  const grow = async (bytes: string) => {
+    appendFileSync(file, bytes)
+    seedDiscovery({
+      sessions: [{
+        name: "grown", serverId: "test", capturedAt: 0,
+        agents: [{ ...agent("%13", file), modifiedAt: statSync(file).mtimeMs, eventCount: 201 }],
+      }],
+    })
+  }
+  const first = await get<ThreadPayload>(route)
+  assert.equal("skipped" in first, false, "an unfinished record is not reported")
+  // Nine body bytes: less than the tail margin, so the chunk keeps its position instead of resetting.
+  await grow(body.slice(body.length - 9, body.length - 1))
+  const growing = await get<ThreadPayload>(route)
+  assert.equal("skipped" in growing, false, "a file that grew between two reads is still being written")
+  const stable = await get<ThreadPayload>(route)
+  assert.equal(stable.skipped?.records, 1, "the same size across two reads makes the record final")
+  assert.ok((stable.skipped?.bytes ?? 0) >= 499, "and its length is measured")
+  const after = await get<ThreadPayload>(route)
+  assert.equal(after.skipped?.records, 1, "reported once, not once per poll")
+  assert.equal(after.events.length, first.events.length, "and the readable rows are untouched")
+})
+
+test("a click that spends its whole budget points down instead of ending the history", async (t) => {
+  // The seconder's other half of item 5: the down-page the budget exhaustion takes had no test. A run
+  // longer than one request's budget must answer an empty page that still offers a cursor DOWN, never
+  // the clean end of a history that holds readable rows behind the run.
+  const file = join(dir, "budget-run.jsonl")
+  const run = MAX_SKIP_RECORDS + 76
+  let body = record("a", null, 1) + record("b", "a", 2)
+  for (let i = 0; i < run; i += 1) body += sized(`w${i}`, "b", 3 + i, 5 * 1024)
+  body += record("e", `w${run - 1}`, 9_000) + record("f", "e", 9_001)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 8_000_000)
+  const get = await serveThreads(t, { name: "budget", serverId: "test", capturedAt: 0, agents: [agent("%10", file)] })
+  const route = "/api/thread?session=budget&p=%2510&scope=branch"
+  let page = await get<ThreadPayload>(route)
+  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["e", "f"])
+  let sawDownPage = false
+  let ends: number[] = []
+  for (let click = 0; click < 6 && page.hasEarlier; click += 1) {
+    const next = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}&revision=${encodeURIComponent(page.revision)}`)
+    const nextEnds = cursorEnds(next.earlier ?? 0)
+    for (const end of nextEnds) assert.ok(ends.length === 0 || end <= Math.max(...ends), "the cursor only moves down")
+    ends = nextEnds
+    if (next.events.length === 0) {
+      sawDownPage = true
+      assert.equal(next.hasEarlier, true, "an empty page that spends its budget still offers a cursor down")
+      assert.notEqual(next.earlier, null, "and carries it")
+    }
+    page = next
+  }
+  assert.ok(sawDownPage, "the run is longer than one request's budget, so a down-page was reached")
+  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["a", "b"], "the rows behind the run are still reachable")
+  assert.equal(page.hasEarlier, false, "and only the file start ends the history")
 })

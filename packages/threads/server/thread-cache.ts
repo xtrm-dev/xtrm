@@ -33,6 +33,8 @@ interface AgentEntry {
   branchParent?: string | null
   events: ViewerEvent[]
   versions: number[]
+  /** The file ended in an unfinished record on the last read, so the next pass looks at it again. */
+  tailOpen?: boolean
 }
 
 interface CachedEvent {
@@ -123,10 +125,16 @@ function normalizeEntry(agent: ViewerAgent, parsed: ParsedFile, index: number, e
 
 function updateAgent(agent: ViewerAgent, previous?: AgentEntry): { entry: AgentEntry; changed: Set<string>; reset: boolean } {
   const key = agentKey(agent)
-  if (previous?.key === key) return { entry: previous, changed: new Set(), reset: false }
+  // A file that ended in an unfinished record is read once more even when discovery reports nothing new:
+  // an unchanged size on that second read is what proves the record final, and a record no window can
+  // hold must be named rather than swallowed (XTRM-1225 review 6140806903, item 5).
+  if (previous?.key === key && !previous.tailOpen) return { entry: previous, changed: new Set(), reset: false }
   const parsed = readTranscript(agent)
-  // Read errors have no events to merge. The next discovery can retry the same file.
-  if (!parsed && previous) return { entry: previous, changed: new Set(), reset: false }
+  // Read errors have no events to merge. The next discovery can retry the same file — and the second
+  // look at an open tail is given up here, so a file that cannot be read is not re-opened on every poll.
+  if (!parsed && previous) {
+    return { entry: previous.tailOpen ? { ...previous, tailOpen: false } : previous, changed: new Set(), reset: false }
+  }
   const generation = JSON.stringify([agent.sessionFile, agent.provider, agent.name, parsed?.identity, parsed?.nominalStart])
   const reset = Boolean(previous && (previous.generation !== generation || (parsed && previous.events.length > parsed.events.length)))
   const changed = new Set<string>()
@@ -160,6 +168,7 @@ function updateAgent(agent: ViewerAgent, previous?: AgentEntry): { entry: AgentE
     entry: {
       key, generation, events: applied, versions, bytes,
       previousEnd: parsed?.previousEnd ?? 0, branchParent: parsed?.branchParent,
+      tailOpen: parsed?.unterminated === true,
     },
     changed,
     reset,
@@ -389,9 +398,12 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   }
   let windowEnd = step(end)
   // `UNREADABLE` means the record below is longer than the scan cap, so nothing below it can be
-  // read: answer the end of the history WITH the skip this read recorded, never as a clean end
-  // (XTRM-1225 review 6140806903, item 5).
-  if (windowEnd === UNREADABLE) return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
+  // read: the history does end here, but not cleanly, and a reader that only sees `hasEarlier: false`
+  // reads it as "this transcript began at the top". The payload says which it is, so the view prints
+  // the reason instead of a control that would never progress (XTRM-1225 review 6140806903, B2).
+  if (windowEnd === UNREADABLE) {
+    return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0, unreadableEarlier: true }
+  }
   if (!windowEnd) return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   let parsed = readTranscript(agent, previousRange(windowEnd))
   let guard = MAX_SKIP_RECORDS
