@@ -15,16 +15,6 @@
         "x-api-key": "${EXA_API_KEY}"
       }
     },
-    "gitnexus": {
-      "type": "stdio",
-      "command": "npx",
-      "args": [
-        "-y",
-        "gitnexus",
-        "mcp"
-      ],
-      "env": {}
-    },
     "specialists": {
       "command": "specialists",
       "args": []
@@ -32,12 +22,18 @@
     "shadcn": {
       "type": "stdio",
       "command": "sh",
-      "args": ["-c", "cd packages/xtrm-app && exec npx -y shadcn@latest mcp"]
+      "args": [
+        "-c",
+        "cd packages/xtrm-app && exec npx -y shadcn@latest mcp"
+      ]
     },
     "spectrum-ui": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@spectrumui/mcp"]
+      "args": [
+        "-y",
+        "@spectrumui/mcp"
+      ]
     },
     "livekit-docs": {
       "type": "http",

@@ -108,10 +108,10 @@ together* — this is what grounds the **Data Flows**, **Failure Modes**, and
 
 | What you need | GitNexus tool |
 |---|---|
-| Producer→transformer→sink data paths | `gitnexus query "<service concept>"` → process-grouped flows |
-| Callers/callees/flows for a symbol | `gitnexus context <symbol>` |
-| Blast radius of a symbol (cross-service reach) | `gitnexus impact <symbol> --direction upstream` |
-| Whole-service execution traces | `READ gitnexus://repo/<repo>/process/<name>` |
+| Producer→transformer→sink data paths | `codegraph explore "<service concept>"` |
+| Callers/callees/flows for a symbol | `codegraph callers <symbol>` |
+| Blast radius of a symbol (cross-service reach) | `codegraph impact <symbol>` |
+| Whole-service execution traces | `codegraph explore "<flow name>"` (no MCP resources exist) |
 
 Use `impact` to find which *other* services this one can break — that populates the
 **Cross-Service Health Check**. Use `query`/process traces to draw **Data Flows** (the
@@ -157,7 +157,7 @@ semantic block).
 
 **Cross-Service Health Check** (devops, runnable) — provide a real command/script block
 that checks this service against its dependents and shared infra. Use
-`gitnexus impact <entrypoint> --direction upstream` to learn which services depend on it,
+`codegraph impact <entrypoint>` to learn which services depend on it,
 then write a check that actually exercises that boundary (not just a container ping). If a
 runnable check can't be verified yet, mark it `[PENDING RESEARCH - not runnable yet]`
 rather than shipping a fake green check.

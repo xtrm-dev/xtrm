@@ -165,10 +165,10 @@ understand cross-service reach. Once an expert is active, navigate with the **Gi
 
 | Question | Use |
 |---|---|
-| "What else breaks if I change this symbol?" | `gitnexus impact <symbol> --direction upstream` |
-| "Who calls / is called by this?" | `gitnexus context <symbol>` |
-| "Which service owns this execution flow?" | `gitnexus query "<concept>"` |
-| "Trace the full flow end to end" | `READ gitnexus://repo/<repo>/process/<name>` |
+| "What else breaks if I change this symbol?" | `codegraph impact <symbol>` (gate: `codegraph status --strict`) |
+| "Who calls / is called by this?" | `codegraph callers <symbol>` / `codegraph callees <symbol>`; ast-grep when the index is behind |
+| "Which service owns this execution flow?" | `codegraph query "<concept>"` / `codegraph explore "<question>"` |
+| "Trace the full flow end to end" | `codegraph explore "<flow name>"` (no MCP resources exist) |
 
 **Fallback:** with no GitNexus index, route by registry globs + `cross_territory` hints in drift
 output. The graph is an enhancement, never a hard dependency.
@@ -198,7 +198,7 @@ All machinery scripts live together under `scripts/` (no cross-skill imports):
 
 | Script | Role |
 |---|---|
-| `bootstrap.py` | Path/registry resolvers (`get_project_root`, `get_pack_path`, `get_registry_path`), gitnexus helpers |
+| `bootstrap.py` | Path/registry resolvers (`get_project_root`, `get_pack_path`, `get_registry_path`), graph helpers |
 | `scaffolder.py` | Phase-1 skeleton from compose/Dockerfile/deps |
 | `deep_dive.py` | Service-type classification + Phase-2 research agenda |
 | `drift_detector.py` | GitNexus-aware drift scan / sync / `check-hook` |

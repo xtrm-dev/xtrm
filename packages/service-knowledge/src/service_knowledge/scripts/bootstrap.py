@@ -21,6 +21,7 @@ Skills location: .xtrm/skills/<pack>/service-skills/services/<service-id>/
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
@@ -422,7 +423,11 @@ def _kill_process_tree(proc: "subprocess.Popen") -> None:
 
 
 def run_gitnexus_json(args: list[str], timeout: float = 2.0, repo_name: str | None = None) -> dict[str, Any] | list[Any] | None:
-    cmd = ["npx", "gitnexus", *args]
+    # --no-install: never let npx download the retired package from the registry.
+    # Without it, `npx gitnexus` silently fetches GitNexus on a machine where it was
+    # reaped, so is_gitnexus_available() reports True and drift tiering believes it has
+    # a graph it does not have. With it, an absent binary is observable (exit 127).
+    cmd = ["npx", "--no-install", "gitnexus", *args]
     tool_name = _gitnexus_tool_name(args)
     if tool_name and "--repo" not in args:
         cmd.extend(["--repo", repo_name or _gitnexus_repo_name()])
@@ -459,6 +464,11 @@ def run_gitnexus_json(args: list[str], timeout: float = 2.0, repo_name: str | No
 def is_gitnexus_available(timeout: float = 2.0) -> tuple[bool, str]:
     if os.environ.get("GITNEXUS_DISABLE"):
         return False, "disabled by GITNEXUS_DISABLE"
+    # GitNexus was reaped 2026-12-01. Check the binary BEFORE shelling out: `npx gitnexus`
+    # resolves from a global/npm-cache install even when the project has no binary, so the
+    # probe would otherwise report a graph the machine no longer has.
+    if shutil.which("gitnexus") is None:
+        return False, "absent"
     try:
         probe = run_gitnexus_json(["detect_changes", "--scope", "unstaged"], timeout=timeout)
     except Exception as exc:
