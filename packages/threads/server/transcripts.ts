@@ -3,7 +3,7 @@ import { statOnce } from "./stat-pass.ts"
 
 const warned = new Set<string>()
 
-function warnOnce(tag: string, message: string): void {
+export function warnOnce(tag: string, message: string): void {
   if (warned.has(tag)) return
   warned.add(tag)
   console.warn(message)
@@ -18,11 +18,19 @@ function warnOnce(tag: string, message: string): void {
  */
 const MIN_WINDOW = 4 * 1024
 
+/**
+ * One rule for both knobs: a value that is not a safe integer ≥ the floor is refused, named once,
+ * and raised to the floor. Falling back to a default silently made `0`, `abc` and `-5` look like an
+ * accepted setting while `1` was reported, which is the same class of quiet disagreement this PR
+ * removes elsewhere (XTRM-1225 review, M3). An unset or empty variable still means "use the
+ * default": nothing was asked for, so nothing is refused.
+ */
 function bytesFromEnv(key: string, fallback: number, floor = 1): number {
-  const value = Number(process.env[key])
-  if (!Number.isSafeInteger(value) || value <= 0) return fallback
-  if (value < floor) {
-    warnOnce(`${key}:${floor}`, `[threads] ${key}=${value} raised to ${floor}: a smaller value cannot hold a record`)
+  const raw = process.env[key]
+  if (raw === undefined || raw.trim() === "") return fallback
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < floor) {
+    warnOnce(`${key}:${raw}`, `[threads] ${key}=${raw} refused and raised to ${floor}: a window must be a whole number of bytes, at least ${floor}`)
     return floor
   }
   return value
@@ -135,8 +143,6 @@ export interface Chunk<T> {
   size: number
   mtimeMs: number
   previousEnd: number
-  /** A record this chunk stepped over because it does not fit a window. */
-  skipped?: ReadSkip
 }
 
 const SCAN_BYTES = 1 << 20
@@ -174,6 +180,10 @@ function recordEnd(fd: number, position: number, size: number): number {
 }
 
 const skips = { records: 0, bytes: 0 }
+// Per file as well as in total: a page names what its own agents lost, /api/health totals the
+// process. Both read counts accumulated from this one place, so the two cannot drift
+// (XTRM-1225 seconder round: the page said 1 record while health had counted 2).
+const skipsByFile = new Map<string, { records: number; bytes: number }>()
 const counted = new Set<string>()
 /** A record met in one window comes back in the next one; count it once per file offset. */
 const COUNTED_LIMIT = 4096
@@ -188,6 +198,10 @@ function reportSkip(file: string, start: number, end: number): ReadSkip {
     counted.add(key)
     skips.records += 1
     skips.bytes += end - start
+    const lost = skipsByFile.get(file) ?? { records: 0, bytes: 0 }
+    lost.records += 1
+    lost.bytes += end - start
+    skipsByFile.set(file, lost)
     console.warn(
       `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${end - start} bytes at ${start} of ${file}`,
     )
@@ -198,6 +212,15 @@ function reportSkip(file: string, start: number, end: number): ReadSkip {
 /** How many distinct transcript records the server had to step over, for /api/health. */
 export function skipStats(): { records: number; bytes: number } {
   return { ...skips }
+}
+
+/**
+ * What one transcript lost, for the page that renders it. A page reports every record any of its
+ * agents stepped over, not the last one: `COUNTED_LIMIT` distinct records is the ceiling of this
+ * accounting too, and anything beyond it was already announced on the first `COUNTED_LIMIT`.
+ */
+export function skipStatsFor(file: string | null | undefined): { records: number; bytes: number } {
+  return file ? { ...(skipsByFile.get(file) ?? { records: 0, bytes: 0 }) } : { records: 0, bytes: 0 }
 }
 
 /**
@@ -351,7 +374,6 @@ export function readChunk<T>(
       read = readRecords(file, tailStart, tailEnd, visit)
     }
   }
-  chunk.skipped = read.skipped
   if (initial) {
     // If the entire slice is inside one oversized line, make progress without reading that line.
     chunk.previousEnd = read.start === end ? chunk.nominalStart : read.start

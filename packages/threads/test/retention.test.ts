@@ -7,9 +7,9 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 
 import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
-import { parseClaudeFile } from "../server/claude.ts"
+import { normalizeClaudeEvent, parseClaudeFile } from "../server/claude.ts"
 import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches } from "../server/session.ts"
-import { MAX_STEP_BACK } from "../server/transcripts.ts"
+import { MAX_STEP_BACK, windowBytes } from "../server/transcripts.ts"
 import { previousRange, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
@@ -329,6 +329,37 @@ test("a Pi record that cannot yield its source line marks the detail missing ins
   const poll = normalizeEvent(entry, { id: "%9", name: "loop" }, 3, true, { raw: false })
   assert.equal(poll.rawMissing, undefined, "the poll path carries no detail flags")
   assert.equal(poll.raw, undefined)
+  // The same record comes back through the normalizer after its chunk was evicted and re-read;
+  // the loss is one loss, so the stderr line must stay one line (XTRM-1225 seconder round).
+  const again = normalizeEvent(entry, { id: "%9", name: "loop" }, 3, true)
+  assert.equal(again.rawMissing, true)
+  assert.equal(warnings.length, 1, "a re-read of the same record does not repeat the warning")
+  normalizeEvent(entry, { id: "%9", name: "loop" }, 4, true)
+  assert.equal(warnings.length, 2, "a different row is a different loss and is announced")
+})
+
+test("a Claude detail that moved warns once across a rotation and re-read", (t) => {
+  const file = join(dir, "claude-rotation.jsonl")
+  writeFileSync(file, JSON.stringify({
+    type: "assistant", uuid: "a1", timestamp: new Date(1).toISOString(),
+    message: { id: "m1", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "done" }] },
+  }) + "\n")
+  const parsed = parseClaudeFile(file)
+  assert.equal(parsed.events.length, 1)
+  const entry = parsed.events[0]
+  // Rotate under the stored locator: the offset still points past the end, so the detail cannot be
+  // produced and the panel must say so instead of showing nothing (XTRM-1225 review, L3).
+  writeFileSync(file, "")
+  const warnings: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
+  t.after(() => { console.warn = warn })
+  const first = normalizeClaudeEvent(entry, { id: "%12", name: "c" }, 0, true)
+  const second = normalizeClaudeEvent(entry, { id: "%12", name: "c" }, 0, true)
+  assert.equal(first.rawMissing, true, "the detail is marked missing, not empty")
+  assert.equal(second.rawMissing, true)
+  assert.equal(warnings.length, 1, "one lost detail, one warning")
+  assert.match(warnings[0], /%12#0/)
 })
 
 test("a record larger than the window is stepped over and reported, never an empty thread", async (t) => {
@@ -382,6 +413,42 @@ test("a record larger than the window is stepped over and reported, never an emp
   assert.ok(health.cache.skipped.bytes >= 2 * 1024 * 1024)
 })
 
+test("two records too large for a window are counted twice, on the page and in /api/health", async (t) => {
+  // The page used to keep one skip per agent, so two oversized records in one file read as one
+  // (XTRM-1225 seconder round). Both counters now come from the reader's per-file accounting.
+  const small = [record("a", null, 1), record("b", "a", 2), record("c", "b", 3), record("d", "c", 4)]
+  const huge = (id: string) => JSON.stringify({
+    type: "message", id, parentId: "b", timestamp: 25,
+    message: { role: "user", timestamp: 25, content: [{ type: "text", text: "x".repeat(2 * 1024 * 1024) }] },
+  }) + "\n"
+  const file = join(dir, "two-oversized.jsonl")
+  writeFileSync(file, small[0] + small[1] + huge("huge1") + small[2] + huge("huge2") + small[3])
+  withBytes(t, FLOOR, 400_000)
+  seedDiscovery({ sessions: [{ name: "two", serverId: "test", capturedAt: 0, agents: [agent("%7", file)] }] })
+  const server = createServer((req, res) => void handleApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    resetDiscovery()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const get = async (path: string) => {
+    const res = await fetch(origin + path)
+    assert.equal(res.status, 200)
+    return res.json() as Promise<ThreadPayload>
+  }
+  const route = "/api/thread?session=two&p=%257&scope=branch"
+  let page = await get(route)
+  for (let click = 0; click < 6 && page.hasEarlier; click += 1) {
+    page = await get(`${route}&before=${page.earlier}&revision=${page.revision}`)
+  }
+  const settled = await get(route)
+  assert.equal(settled.skipped?.records, 2, "both oversized records reach the page")
+  assert.ok((settled.skipped?.bytes ?? 0) >= 4 * 1024 * 1024)
+  const health = await get("/api/health") as unknown as { cache: ReturnType<typeof transcriptStats> }
+  assert.equal(health.cache.skipped.records, transcriptStats().skipped.records, "the page and health read one accounting")
+})
+
 test("an exhausted step-back closes the history instead of promising rows it cannot show", async (t) => {
   // MAX_STEP_BACK + 1 contiguous records, each larger than the window: no window can hold any of
   // them, so the walk runs out. The page then answers the end of the history; what must never
@@ -410,4 +477,180 @@ test("an exhausted step-back closes the history instead of promising rows it can
   assert.equal(page.events.length, 0, "the walk found nothing readable")
   assert.equal(page.hasEarlier, false, "and it says so instead of promising rows")
   assert.equal(page.earlier, null)
+})
+
+/** The offsets a `before` cursor carries: the property the UI depends on. A single-agent view
+ * sends a bare offset; a multi-position cursor is `h.` plus base64url JSON of those positions. */
+function cursorEnds(cursor: string | number): number[] {
+  if (typeof cursor === "number") return [cursor]
+  if (!cursor.startsWith("h.")) return [Number(cursor)]
+  const parsed = JSON.parse(Buffer.from(cursor.slice(2), "base64url").toString()) as [string, string, [string, number, string | null][]]
+  return parsed[2].map(([, end]) => end)
+}
+
+/** A record the window can never hold: 2 MiB of text against a 4 KiB window. */
+function huge(id: string, parentId: string | null, at: number) {
+  return JSON.stringify({
+    type: "message", id, parentId, timestamp: at,
+    message: { role: "user", timestamp: at, content: [{ type: "text", text: "x".repeat(2 * 1024 * 1024) }] },
+  }) + "\n"
+}
+
+async function serveThreads(
+  t: { after: (fn: () => unknown) => void },
+  session: Parameters<typeof seedDiscovery>[0]["sessions"][number],
+) {
+  seedDiscovery({ sessions: [session] })
+  const server = createServer((req, res) => void handleApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    resetDiscovery()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return async function get<T>(path: string): Promise<T> {
+    const res = await fetch(origin + path)
+    assert.equal(res.status, 200)
+    return res.json() as Promise<T>
+  }
+}
+
+test("the newest record, too large for a window, is named on a page that looks complete", async (t) => {
+  // The reviewer's B1a: the tail page answered [a,b,c,d] with `skipped: null` and `hasEarlier: false`
+  // while /api/health counted one record, because the retry overwrote the first attempt's skip. The
+  // newest record is the one an operator most wants, and it must never go missing unannounced.
+  const file = join(dir, "newest-oversized.jsonl")
+  writeFileSync(file, record("a", null, 1) + record("b", "a", 2) + record("c", "b", 3) + record("d", "c", 4) + huge("newest", "d", 5))
+  withBytes(t, FLOOR, 400_000)
+  const get = await serveThreads(t, { name: "newest", serverId: "test", capturedAt: 0, agents: [agent("%5", file)] })
+  const route = "/api/thread?session=newest&p=%255&scope=branch"
+  const page = await get<ThreadPayload>(route)
+  // The four small records fit one window, so the tail steps back once and shows all of them; the
+  // 2 MiB record can never be shown and must be named instead of dropped (B1a).
+  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["a", "b", "c", "d"])
+  assert.equal(page.skipped?.records, 1, "the record the tail had to step over is on the page")
+  assert.ok((page.skipped?.bytes ?? 0) >= 2 * 1024 * 1024)
+  const health = await get<{ cache: ReturnType<typeof transcriptStats> }>("/api/health")
+  assert.ok(health.cache.skipped.records >= page.skipped!.records, "health counted at least what the page names")
+})
+
+test("a record met only by a backfill click still reaches the payload", async (t) => {
+  // The reviewer's B1b: the payload aggregation read tail-chunk skips only, so a record first met on
+  // a history page was counted in health and never named. One accumulation closes both halves.
+  const tailRows = Array.from({ length: 8 }, (_, i) => big(`c${i}`, i ? `c${i - 1}` : "middle", 10 + i))
+  const file = join(dir, "backfill-oversized.jsonl")
+  writeFileSync(file, record("a", null, 1) + record("b", "a", 2) + huge("middle", "b", 3) + tailRows.join(""))
+  withBytes(t, FLOOR, 800_000)
+  const get = await serveThreads(t, { name: "backfill", serverId: "test", capturedAt: 0, agents: [agent("%6", file)] })
+  const route = "/api/thread?session=backfill&p=%256&scope=branch"
+  const pages: ThreadPayload[] = [await get<ThreadPayload>(route)]
+  assert.equal(pages[0].skipped, undefined, "the tail window never met the oversized record")
+  let clicks = 0
+  while (pages[pages.length - 1].hasEarlier && clicks < 10) {
+    clicks += 1
+    const last = pages[pages.length - 1]
+    pages.push(await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(last.earlier))}&revision=${encodeURIComponent(last.revision)}`))
+  }
+  const named = pages.filter((page) => page.skipped?.records)
+  assert.equal(named.length > 0, true, "the click that met the oversized record names it")
+  assert.equal(Math.max(...pages.map((page) => page.skipped?.records ?? 0)), 1)
+  const seen = pages.flatMap((page) => page.events.map((event) => event.summary.split(" ")[1]))
+  const expected = ["a", "b", ...tailRows.map((_, i) => `c${i}`)]
+  assert.deepEqual(pages.flatMap((page) => page.events.map((event) => event.summary.split(" ")[1])).sort(), [...expected].sort(),
+    "every readable record comes back; the oversized one is the only one missing")
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("a page size below one window loses no turn", async (t) => {
+  // The reviewer's M4: with `limit=1` over 12 turn pairs the walk returned u11,u10,u9,u8,u5,u4,u1,u0
+  // and dropped u2,u3,u6,u7 for good, because the branch anchor carried the window's oldest record
+  // instead of the oldest row the page showed.
+  const file = join(dir, "small-pages.jsonl")
+  let body = ""
+  let parent: string | null = null
+  const expected: string[] = []
+  for (let i = 0; i < 12; i += 1) {
+    for (const role of ["user", "assistant"]) {
+      const id = `u${i}-${role[0]}`
+      expected.push(id)
+      body += JSON.stringify({
+        type: "message", id, parentId: parent, timestamp: 1_000 + (i * 2 + (role === "user" ? 0 : 1)) * 100,
+        message: { role, timestamp: 1, content: [{ type: "text", text: `${role} ${id} ${"q".repeat(700)}` }] },
+      }) + "\n"
+      parent = id
+    }
+  }
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 400_000)
+  const get = await serveThreads(t, { name: "pages", serverId: "test", capturedAt: 0, agents: [agent("%4", file)] })
+  const route = "/api/thread?session=pages&p=%254&scope=branch&limit=1"
+  assert.equal(expected.length, 24)
+  const pages: ThreadPayload[] = [await get<ThreadPayload>(route)]
+  let clicks = 0
+  while (pages[pages.length - 1].hasEarlier && clicks < 40) {
+    clicks += 1
+    const last = pages[pages.length - 1]
+    pages.push(await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(last.earlier))}&revision=${encodeURIComponent(last.revision)}`))
+  }
+  const seen = pages.flatMap((page) => page.events.map((event) => event.summary.split(" ")[1]))
+  assert.deepEqual(pages.slice().reverse().flatMap((page) => page.events.map((event) => event.summary.split(" ")[1])), expected,
+    "every turn comes back exactly once, newest first")
+  // The three properties the view rests on, now that the cursor carries `firstKept.parentId` instead
+  // of the window's oldest row.
+  // The first cursor is the compact single-position form the view starts from; every ordered `h.`
+  // cursor after it must step strictly back or the walk can revisit a page.
+  const ordered = pages.map((page) => page.earlier).filter((cursor): cursor is string => typeof cursor === "string")
+  const ends = ordered.flatMap((cursor) => cursorEnds(cursor))
+  for (let i = 1; i < ends.length; i += 1) assert.ok(ends[i] < ends[i - 1], `cursor walks back: ${ends[i - 1]} then ${ends[i]}`)
+  const repeat = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(pages[0].earlier))}&revision=${encodeURIComponent(pages[0].revision)}`)
+  assert.deepEqual(repeat.events.map((event) => event.summary), pages[1].events.map((event) => event.summary),
+    "the same cursor returns the same page")
+  assert.equal(new Set(seen).size, seen.length, "no turn is served twice")
+})
+
+test("an unusable retention value is refused and named, not swapped for the default", (t) => {
+  // The reviewer's M3: 1 was raised to the floor with a warning, but 0, abc and -5 fell back to the
+  // 1 MiB default in silence, so a wrong value looked like an accepted setting.
+  const warnings: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
+  t.after(() => { console.warn = warn })
+  const key = "THREADS_TAIL_BYTES"
+  const old = process.env[key]
+  t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old })
+  for (const value of ["0", "abc", "-5", "1"]) {
+    process.env[key] = value
+    assert.equal(windowBytes(), FLOOR, `${value} is raised to the floor`)
+  }
+  assert.equal(warnings.length, 4, "each refused value is named once, with the value that was set")
+  assert.match(warnings[1], /THREADS_TAIL_BYTES=abc/)
+  process.env[key] = "abc"
+  assert.equal(windowBytes(), FLOOR)
+  assert.equal(warnings.length, 4, "the same refused value is not repeated on every request")
+  delete process.env[key]
+  assert.ok(windowBytes() > FLOOR, "an unset variable still means the shipped default")
+})
+
+test("a clean thread sends no skipped field, and a skipped one sends the shape the view reads", async (t) => {
+  // The client renders `SkippedRecords` from `payload.skipped`. The accounting moved from a chunk
+  // field to a per-file count; what crosses the wire must not move with it.
+  const clean = join(dir, "wire-clean.jsonl")
+  const dirty = join(dir, "wire-dirty.jsonl")
+  writeFileSync(clean, record("a", null, 1) + record("b", "a", 2))
+  writeFileSync(dirty, record("a", null, 1) + record("b", "a", 2) + huge("c", "b", 3))
+  withBytes(t, FLOOR, 400_000)
+  const get = await serveThreads(t, {
+    name: "wire",
+    serverId: "test",
+    capturedAt: 0,
+    agents: [agent("%3", clean), { ...agent("%7", dirty), windowIndex: 1, paneIndex: 1 }],
+  })
+  const plain = await get<ThreadPayload>("/api/thread?session=wire&p=%253&scope=branch")
+  assert.equal("skipped" in plain, false, "a clean thread carries no skipped field at all")
+  assert.deepEqual(plain.events.map((event) => event.summary.split(" ")[1]), ["a", "b"])
+  const lossy = await get<ThreadPayload>("/api/thread?session=wire&p=%257&scope=branch")
+  assert.deepEqual(lossy.events.map((event) => event.summary.split(" ")[1]), ["a", "b"])
+  assert.deepEqual(Object.keys(lossy.skipped ?? {}).sort(), ["bytes", "records"], "the view reads exactly these two names")
+  assert.equal(typeof lossy.skipped?.records, "number")
+  assert.equal(typeof lossy.skipped?.bytes, "number")
 })

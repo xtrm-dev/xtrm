@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import type { ViewerEvent } from "../src/shared/types.ts"
 import { listOnce, statOnce } from "./stat-pass.ts"
-import { readChunk, type ReadOptions, type SourceRecord, type TranscriptRange } from "./transcripts.ts"
+import { readChunk, warnOnce, type ReadOptions, type SourceRecord, type TranscriptRange } from "./transcripts.ts"
 import {
   RAW_CAP,
   cap,
@@ -1014,11 +1014,11 @@ export function normalizeClaudeEvent(
       // The window was rotated or evicted between parsing and expansion. Say so: an operator who
       // sees no detail cannot tell "nothing recorded" from "detail lost".
       event.rawMissing = true
-      console.warn(
-        "[threads] transcript detail unavailable for",
-        `${agent.id}#${seq}`,
-        error instanceof Error ? error.message : error,
-      )
+      // Once per record: the same record is normalised again after its chunk is evicted and
+      // re-read, and a repeated line would let an operator infer damage that is not happening
+      // (XTRM-1225 seconder round).
+      warnOnce(`raw:${agent.id}#${seq}:claude`,
+        `[threads] transcript detail unavailable for ${agent.id}#${seq}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   return event

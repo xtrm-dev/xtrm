@@ -4,7 +4,7 @@ import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
-import { forget, MAX_STEP_BACK, previousRange, retain, retained, retainedKeys, timed, type TranscriptRange } from "./transcripts.ts"
+import { forget, MAX_STEP_BACK, previousRange, retain, retained, retainedKeys, skipStatsFor, timed, type TranscriptRange } from "./transcripts.ts"
 import type { ParsedFile } from "./session.ts"
 
 /**
@@ -33,8 +33,6 @@ interface AgentEntry {
   branchParent?: string | null
   events: ViewerEvent[]
   versions: number[]
-  /** A record too large for one window, stepped over while reading this agent (XTRM-1225 review, B1). */
-  skipped?: { start: number; end: number }
 }
 
 interface CachedEvent {
@@ -161,7 +159,7 @@ function updateAgent(agent: ViewerAgent, previous?: AgentEntry): { entry: AgentE
   return {
     entry: {
       key, generation, events: applied, versions, bytes,
-      previousEnd: parsed?.previousEnd ?? 0, branchParent: parsed?.branchParent, skipped: parsed?.skipped,
+      previousEnd: parsed?.previousEnd ?? 0, branchParent: parsed?.branchParent,
     },
     changed,
     reset,
@@ -392,11 +390,18 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
     // not (XTRM-1225 seconder, finding 3).
     return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   }
-  const branch = agent.provider === "pi" ? piBranch(parsed.events, parsed.seqById, anchor) : null
+  // The cursor's anchor names a record in a NEWER window, which is how the branch walk continues
+  // across pages. When that record is not in this window — typically because it is the oversized
+  // record the reader had to step over — the walk cannot start, every row here looks off-branch,
+  // and the page answers empty while `hasEarlier` goes false: readable rows silently lost. Fall
+  // back to the window's own leaf, which is what a window without an anchor does anyway.
+  const anchorHere = anchor !== null && parsed.seqById.has(anchor) ? anchor : undefined
+  const branch = agent.provider === "pi" ? piBranch(parsed.events, parsed.seqById, anchorHere) : null
   const entries = branch ? { ...parsed, ...branch } : parsed
-  const rows = entries.events.map((_, index) => ({
+  const rows = entries.events.map((raw, index) => ({
     offset: entries.positions?.[index] ?? 0,
     event: normalizeEntry(agent, entries, index, windowEnd),
+    parentId: typeof raw.parentId === "string" ? raw.parentId : null,
   }))
   const scoped = rows.filter((row) => scope === "all" || channelEvent(row.event))
   // The window is a page like any other: honour the caller's page size, and keep the count label
@@ -421,8 +426,16 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   }
   // Where the next click starts: the dropped part of this window when it held more than a page,
   // otherwise the window's own first record.
-  const nextEnd = start > 0 && kept.length ? Math.min(...kept.map((row) => row.offset)) : entries.previousEnd ?? 0
-  if (nextEnd) bounded.push([id, nextEnd, branch?.branchParent ?? null])
+  const truncated = start > 0 && kept.length > 0
+  const nextEnd = truncated ? Math.min(...kept.map((row) => row.offset)) : entries.previousEnd ?? 0
+  // The branch anchor must name the parent of the OLDEST ROW THIS PAGE SHOWS, not the parent of the
+  // window's oldest row. With `limit` below one window the two differ by exactly the turns this page
+  // dropped, and carrying the window's anchor excluded those dropped turns from the next window's
+  // branch walk, so they were never shown and never counted: turns u2/u3/u6/u7 vanished with
+  // limit=1 (XTRM-1225 review, M4). The parent of the first kept row keeps them on the branch.
+  const firstKept = truncated ? kept.reduce((low, row) => row.offset < low.offset ? row : low) : null
+  const anchorNext = truncated ? firstKept?.parentId ?? null : branch?.branchParent ?? null
+  if (nextEnd) bounded.push([id, nextEnd, anchorNext])
   const earlier = encodeHistory(view, bounded)
   return { events, earlier, hasEarlier: earlier !== null, earlierTurns: start }
 }
@@ -547,12 +560,17 @@ export function cachedThread(
   result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId))
   // Records no window can hold: name them on the payload rather than let them vanish, so the view
   // can say a message exists and is not shown instead of showing a shorter thread (XTRM-1225, B1).
-  const skipped = [...cache.agents.values()].reduce(
-    (total, entry) => entry.skipped
-      ? { records: total.records + 1, bytes: total.bytes + entry.skipped.end - entry.skipped.start }
-      : total,
-    { records: 0, bytes: 0 },
-  )
+  // The count comes from the reader's own per-file accounting, the same source /api/health reads,
+  // so the page cannot report fewer records than the process counted (XTRM-1225 seconder round).
+  const skippedFiles = new Set<string>()
+  const skipped = { records: 0, bytes: 0 }
+  for (const agent of inScope) {
+    if (!agent.sessionFile || skippedFiles.has(agent.sessionFile)) continue
+    skippedFiles.add(agent.sessionFile)
+    const lost = skipStatsFor(agent.sessionFile)
+    skipped.records += lost.records
+    skipped.bytes += lost.bytes
+  }
   if (skipped.records) result.skipped = skipped
   else delete result.skipped
   // Views/pages index the same objects; the charge includes their reference arrays, not duplicate contents.

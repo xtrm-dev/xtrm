@@ -157,9 +157,17 @@ function mb(bytes) {
 }
 
 const pick = (key) => samples.map((sample) => sample[key])
+// The fixture the numbers came from, printed with them: a body that quotes a fixture size has to be
+// reproducible from the run, not remembered (XTRM-1225 seconder round).
+const fixtureText = (files) => {
+  const total = files.reduce((sum, path) => sum + statSync(path).size, 0)
+  const largest = files.reduce((big, path) => Math.max(big, statSync(path).size), 0)
+  return `${files.length} file${files.length === 1 ? "" : "s"}, ${total.toLocaleString()} bytes (${mb(total)}), largest ${mb(largest)}`
+}
 const lines = []
 lines.push(`# retention ${file}`)
 lines.push(`provider        ${provider}`)
+lines.push(`fixture         ${fixtureText([file])}`)
 lines.push(`file            ${mb(size)} (${size.toLocaleString()} bytes)`)
 lines.push(`records         ${records.toLocaleString()} on disk`)
 lines.push(`events          ${events.toLocaleString()} viewer events`)
@@ -257,6 +265,7 @@ async function panesScenario() {
   const out = []
   out.push("")
   out.push(`# ${paneCount} panes on 127.0.0.1:${panePort}, ${iterations} rounds, ${files.length} transcripts`)
+  out.push(`fixture          ${fixtureText(files)}`)
   out.push(`thread read      p50 ${ms(percentile(times.thread, 0.5))}  p95 ${ms(percentile(times.thread, 0.95))}  n ${times.thread.length}`)
   out.push(`history backfill p50 ${ms(percentile(times.history, 0.5))}  p95 ${ms(percentile(times.history, 0.95))}  n ${times.history.length}`)
   out.push(`/api/sessions    p50 ${ms(percentile(times.sessions, 0.5))}  p95 ${ms(percentile(times.sessions, 0.95))}  n ${times.sessions.length}`)

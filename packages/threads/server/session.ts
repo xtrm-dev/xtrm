@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs"
 import { basename } from "node:path"
 import { statOnce } from "./stat-pass.ts"
-import { dropTranscript, readChunk, retain, retained, retainedKeys, type Chunk, type ReadOptions, type TranscriptRange } from "./transcripts.ts"
+import { dropTranscript, readChunk, retain, retained, retainedKeys, warnOnce, type Chunk, type ReadOptions, type TranscriptRange } from "./transcripts.ts"
 
 import type { AgentStatus, EventKind, TurnEffect, ViewerEvent, ViewerPart } from "../src/shared/types.ts"
 import { isContextOverflow, resolveTurnState } from "../src/lib/turn-state.ts"
@@ -186,7 +186,6 @@ export function chunkFields(chunk: Chunk<unknown>) {
     range: { ...chunk.range }, previousEnd: chunk.previousEnd,
     nominalStart: chunk.nominalStart, identity: chunk.identity,
     modifiedAt: chunk.mtimeMs, size: chunk.size,
-    skipped: chunk.skipped,
   }
 }
 
@@ -390,11 +389,10 @@ export function normalizeEvent(
       // The record cannot yield its own source line. Say so: a "[object Object]" panel claims a raw
       // event exists, and an empty panel claims none was recorded. Both are wrong.
       base.rawMissing = true
-      console.warn(
-        "[threads] transcript detail unavailable for",
-        `${agent.id}#${seq}`,
-        error instanceof Error ? error.message : error,
-      )
+      // Once per record: a re-read after eviction normalises it again, and a second line would
+      // suggest a second loss (XTRM-1225 seconder round).
+      warnOnce(`raw:${agent.id}#${seq}:pi`,
+        `[threads] transcript detail unavailable for ${agent.id}#${seq}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 

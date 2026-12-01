@@ -596,6 +596,10 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const key = query.before == null ? `frame:${JSON.stringify([
       session.name, scope, query.agentIds, query.limit, query.since, query.revision,
       payload.cursor, payload.revision, payload.reset, payload.version, payload.capturedAt,
+      // The skipped records are part of the answer: a later read that meets another one must not
+      // serve the frame cut before it, or the page keeps saying "1 record" after health counted 2
+      // (XTRM-1225 seconder round, found by the two-record test).
+      payload.skipped?.records ?? 0, payload.skipped?.bytes ?? 0,
       createHash("sha256").update(JSON.stringify([payload.agents, payload.specialists])).digest("base64url"),
     ])}` : null
     await sendThread(req, res, key, () => ({ ...payload, events: payload.events.map((event) => liteOf(event, scope)) }))

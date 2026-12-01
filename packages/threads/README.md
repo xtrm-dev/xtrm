@@ -362,12 +362,15 @@ are read on every call, so a host can be tuned without a code change:
 
 The visible window is the tail plus any pages the browser asked for with
 `before=<cursor>`; older pages are re-read from disk on demand and are never pinned.
+A record too large for the window cannot be rendered: the page names it (`skipped`) and
+`GET /api/health` counts it under `cache.skipped`, both read from one per-file
+accumulation, so a page can never report fewer records than the process counted.
 `GET /api/health` reports `rss`, `cache.bytes`, `cache.budget`, per-file chunk count,
 and p50/p95 for the discovery, transcript-delta, specialists-join and serialise stages,
 so retention is observable from a running host.
 
 Measured cost of a seeded eight-pane host (one 90.9 MB Claude transcript plus seven Pi
-transcripts, 151 MB total, twelve rounds per pass, RSS read from `VmRSS` in
+transcripts, 200.5 MiB total, twelve rounds per pass, RSS read from `VmRSS` in
 `/proc/self/status`):
 
 | Tail | Ledger | Peak RSS | Thread p50 / p95 |
@@ -376,6 +379,12 @@ transcripts, 151 MB total, twelve rounds per pass, RSS read from `VmRSS` in
 | 4 MiB | 128 MiB | 435.5 MiB | not recorded |
 | 1 MiB | 96 MiB | 390.6 MiB | — / 296 ms (thrash) |
 | 1 MiB | 128 MiB | 231.5 MiB | 3.6 / 18.8 ms |
+
+Both variables are validated the same way: a value that is not a whole number of bytes
+and at least `4096` is refused, named once on stderr with the value that was set, and
+raised to `4096`. An unset or empty variable uses the shipped default. The rule matters
+because a smaller window cannot hold a record: it would render an empty thread with no
+trace of why.
 
 The 1 MiB tail with the 128 MiB ledger is the shipped pair because it is the only
 measured row under the 400 MB per-host ceiling that keeps the thread p95 flat. Reproduce
