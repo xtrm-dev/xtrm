@@ -6,8 +6,13 @@ function bytesFromEnv(key: string, fallback: number): number {
   return Number.isSafeInteger(value) && value > 0 ? value : fallback
 }
 
+// Defaults are set by the per-host memory ceiling (XTRM-1225): one viewer host with eight live
+// panes, one of them a 90 MB transcript, must stay under 400 MB RSS. A 4 MB tail costs about
+// 44 MB of parsed heap per pane, so eight panes alone crossed the ceiling; 1 MB keeps the whole
+// host near 240 MB and the older window is still one backfill request away.
+// Measured with `scripts/measure-retention.mjs --panes 8`.
 export function windowBytes(): number {
-  return bytesFromEnv("THREADS_TAIL_BYTES", 4 * 1024 * 1024)
+  return bytesFromEnv("THREADS_TAIL_BYTES", 1 * 1024 * 1024)
 }
 
 interface Retained {
@@ -18,7 +23,11 @@ interface Retained {
 
 const lru = new Map<string, Retained>()
 let bytes = 0
-const budget = () => bytesFromEnv("THREADS_CACHE_BYTES", 256 * 1024 * 1024)
+// The ledger charges the parsed source bytes of a window, which is roughly a third of what the
+// window costs in heap. 128 MB of ledger held eight panes and their history chunks at 233 MB RSS;
+// a tighter budget evicted the same windows every round and pushed RSS *up*, because each re-parse
+// leaves heap behind that V8 does not return.
+const budget = () => bytesFromEnv("THREADS_CACHE_BYTES", 128 * 1024 * 1024)
 
 export function retained<T>(key: string): T | undefined {
   const entry = lru.get(key)

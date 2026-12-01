@@ -5,6 +5,9 @@
 // Pass --expose-gc for comparable RSS deltas between runs.
 //
 //   node --expose-gc scripts/measure-retention.mjs <transcript.jsonl> [--runs 5] [--provider pi|claude] [--url URL]
+// `--panes N` instead starts one in-process API server on `--port` (default 5210) with N seeded
+// panes, one of them this transcript, and repeatedly reads every pane's thread: the RSS ceiling
+// check for a viewer host (XTRM-1225 validation). `--pi a,b,c` supply the other panes' transcripts.
 
 import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { basename } from "node:path"
@@ -24,6 +27,10 @@ function flag(name, fallback) {
 const runs = Math.max(1, Number(flag("runs", 1)))
 const explicitProvider = flag("provider", null)
 const healthUrl = flag("url", null)
+const paneCount = Math.max(1, Number(flag("panes", 1)))
+const panePort = Number(flag("port", 5210))
+const iterations = Math.max(1, Number(flag("iterations", 12)))
+const piFiles = String(flag("pi", "") || "").split(",").filter(Boolean)
 
 /** Claude and Pi transcripts are distinguishable by their record types in the first records. */
 function detectProvider(path) {
@@ -193,3 +200,78 @@ if (healthUrl) {
 }
 
 console.log(lines.join("\n"))
+
+/** The 8-pane host check: one in-process server, every pane read repeatedly, RSS against the ceiling. */
+async function panesScenario() {
+  const { createServer } = await import("node:http")
+  const api = await import("../server/api.ts")
+  const files = [file, ...piFiles].slice(0, paneCount)
+  if (files.length < paneCount) throw new Error(`--panes ${paneCount} needs ${paneCount - 1} --pi files`)
+  const agents = files.map((path, index) => ({
+    id: `%${index + 1}`, paneId: `%${index + 1}`, panePid: 1000 + index, piPid: 2000 + index,
+    provider: detectProvider(path), tmuxSession: "measure", windowIndex: index, windowId: `@${index + 1}`,
+    windowName: `pane-${index + 1}`, paneIndex: 0, name: `pane-${index + 1}`, title: `pane-${index + 1}`,
+    cwd: "/tmp/measure", role: null, sessionFile: path, sessionId: `pane-${index + 1}`,
+    sessionName: `pane-${index + 1}`, model: null, thinkingLevel: null, modifiedAt: Date.now(),
+    lastWriteAt: Date.now(), eventCount: 0, status: "idle", statusNote: null,
+  }))
+  const found = { sessions: [{ name: "measure", serverId: "measure:tmux", agents }] }
+  api.seedDiscovery(found)
+  const server = createServer((req, res) => void api.handleApi(req, res))
+  await new Promise((resolve) => server.listen(panePort, "127.0.0.1", resolve))
+  const origin = `http://127.0.0.1:${panePort}`
+  const times = { thread: [], sessions: [], history: [] }
+  const rss = []
+  let cache = null
+  let health = { body: { stages: {} } }
+  // The host's own 2 s refresh would otherwise replace the seeded snapshot with real tmux panes.
+  const reseed = setInterval(() => api.seedDiscovery(found), 1000)
+  const read = async (path) => {
+    const started = performance.now()
+    // Re-seed per request: a live host refreshes its snapshot every 2 s, and under budget pressure
+    // a round can take longer than the 6 s staleness window, which would fall through to real tmux.
+    api.seedDiscovery(found)
+    const res = await fetch(origin + path)
+    const text = await res.text()
+    if (res.status !== 200) throw new Error(`${path} -> ${res.status} ${text.slice(0, 200)}`)
+    return { body: JSON.parse(text), ms: performance.now() - started }
+  }
+  try {
+    for (let round = 0; round < iterations; round += 1) {
+      for (const agent of agents) {
+        const route = `/api/thread?session=measure&p=${encodeURIComponent(agent.paneId)}&scope=branch&limit=50`
+        const { body, ms: took } = await read(route)
+        times.thread.push(took)
+        if (agent.sessionFile === file && body.earlier != null) {
+          times.history.push((await read(`${route}&before=${encodeURIComponent(body.earlier)}&revision=${encodeURIComponent(body.revision)}`)).ms)
+        }
+      }
+      times.sessions.push((await read("/api/sessions")).ms)
+      health = await read("/api/health")
+      rss.push(health.body.rss)
+      cache = health.body.cache
+    }
+  } finally {
+    clearInterval(reseed)
+    api.resetDiscovery()
+    await new Promise((resolve) => server.close(resolve))
+  }
+  const out = []
+  out.push("")
+  out.push(`# ${paneCount} panes on 127.0.0.1:${panePort}, ${iterations} rounds, ${files.length} transcripts`)
+  out.push(`thread read      p50 ${ms(percentile(times.thread, 0.5))}  p95 ${ms(percentile(times.thread, 0.95))}  n ${times.thread.length}`)
+  out.push(`history backfill p50 ${ms(percentile(times.history, 0.5))}  p95 ${ms(percentile(times.history, 0.95))}  n ${times.history.length}`)
+  out.push(`/api/sessions    p50 ${ms(percentile(times.sessions, 0.5))}  p95 ${ms(percentile(times.sessions, 0.95))}  n ${times.sessions.length}`)
+  out.push(`rss              max ${mb(Math.max(...rss))}  last ${mb(rss[rss.length - 1])}  ceiling 400.0 MiB`)
+  out.push(`rss per round    ${rss.map((value) => Math.round(value / 1048576)).join(" ")} MiB`)
+  if (cache) {
+    out.push(`cached bytes     ${mb(cache.bytes)} of a ${mb(cache.budget)} budget (${cache.chunks} chunks, ${mb(cache.projectionBytes ?? 0)} projections)`)
+  }
+  out.push(`ceiling          ${rss.every((value) => value <= 400 * 1024 * 1024) ? "held on every round" : "EXCEEDED"}`)
+  for (const [stage, sample] of Object.entries(health.body.stages ?? {})) {
+    out.push(`  ${stage.padEnd(14)} p50 ${ms(sample.p50)}  p95 ${ms(sample.p95)}  n ${sample.count}`)
+  }
+  console.log(out.join("\n"))
+}
+
+if (paneCount > 1) await panesScenario()
