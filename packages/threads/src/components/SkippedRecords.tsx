@@ -21,8 +21,13 @@ export function SkippedRecords({ skipped }: { skipped?: ThreadPayload["skipped"]
     >
       <span className="shrink-0 rounded border border-line px-1.5 py-0.5">skipped</span>
       <span>
+        {skipped.partial ? "At least " : ""}
         {skipped.records === 1 ? "1 record" : `${skipped.records} records`} of {size(skipped.bytes)} exceeded the
-        read window and could not be shown. They are counted under cache.skipped in /api/health.
+        read window and could not be shown.
+        {skipped.partial
+          ? " The count is a lower bound: a gap wider than the server's scan cap is booked as one record."
+          : ""}{" "}
+        They are counted under cache.skipped in /api/health.
       </span>
     </div>
   )

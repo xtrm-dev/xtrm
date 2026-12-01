@@ -364,7 +364,12 @@ The visible window is the tail plus any pages the browser asked for with
 `before=<cursor>`; older pages are re-read from disk on demand and are never pinned.
 A record too large for the window cannot be rendered: the page names it (`skipped`) and
 `GET /api/health` counts it under `cache.skipped`, both read from one per-file
-accumulation, so a page can never report fewer records than the process counted. The
+accumulation, so a page can never report fewer records than the process counted. Two
+figures there can be floors rather than counts: when a gap between records is wider than
+the 64 MiB scan cap its boundaries are unreachable, so the gap is booked as one record
+with the cap as its minimum length. The page then carries `skipped.partial: true` and
+prints "at least", and `/api/health` reports the same floor, so an operator reading the
+numbers knows a gap may hold more records than it says. The
 reader steps back over a run of such records one record boundary at a time, so a
 history page keeps making progress behind the run instead of stopping after a fixed
 number of attempts; a page answers "end of history" only when no readable record is
@@ -372,8 +377,11 @@ left behind the cursor.
 An activation row in the specialists panel reads a tail window like everything else.
 When the activation transcript is longer than one window, the row prints its turn count
 and token spend as lower bounds (`10+ turns`), and it reads the worktree from the file's
-first `session` record, which no tail window holds. Opening the activation reads the
-whole file.
+first `session` record, which no tail window holds. The same marker covers a header the
+server could not reach: when the file is larger than the 512 KiB header read and no
+`session` record appears inside it, the row is marked partial too, so a missing worktree
+reads as "not in the part we read", never as "this activation has none". Opening the
+activation reads the whole file.
 `GET /api/health` reports `rss`, `cache.bytes`, `cache.budget`, per-file chunk count,
 and p50/p95 for the discovery, transcript-delta, specialists-join and serialise stages,
 so retention is observable from a running host.
@@ -388,6 +396,11 @@ transcripts, 200.5 MiB total, twelve rounds per pass, RSS read from `VmRSS` in
 | 4 MiB | 128 MiB | 435.5 MiB | not recorded |
 | 1 MiB | 96 MiB | 390.6 MiB | — / 296 ms (thrash) |
 | 1 MiB | 128 MiB | 231.5 MiB | 3.6 / 18.8 ms |
+
+Peak RSS is the one figure in that table that depends on the host as well as on the code:
+repeated runs of this workload across the branch read between 225 and 245 MiB, so the row
+above is one pointed measurement and not a best case. The thread p95 moves with it (17–59
+ms across runs); p50 stays within 3–13 ms because it does not see the queue.
 
 Both variables are validated the same way: a value that is not a whole number of bytes
 and at least `4096` is refused, named once on stderr with the value that was set, and

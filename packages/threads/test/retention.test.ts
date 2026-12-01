@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -9,7 +9,7 @@ import { after, test } from "node:test"
 import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "../server/claude.ts"
 import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches, readSessionHeader } from "../server/session.ts"
-import { budget, COUNTED_LIMIT, MAX_SKIP_RECORDS, UNREADABLE, readableBoundary, skipStatsFor, walkBoundary, windowBytes } from "../server/transcripts.ts"
+import { budget, COUNTED_LIMIT, MAX_SKIP_RECORDS, NO_BYTE, skipIsFloor, UNREADABLE, readableBoundary, setByteProbe, skipStatsFor, walkBoundary, windowBytes } from "../server/transcripts.ts"
 import { previousRange, readRecords, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
@@ -1293,4 +1293,165 @@ test("a short run of blank records still pages back one window at a time", async
   assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["c", "d"])
   const back = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}`)
   assert.deepEqual(back.events.map((event) => event.summary.split(" ")[1]), ["a"], "one click reaches the record behind the blanks")
+})
+
+test("a second unreadable record behind a terminated one is counted, not read as the first still growing", async (t) => {
+  // Review 6142345901: the mark was booked while the record was still unterminated, so `mark - 1` was
+  // payload for ever and every later record read as "the same record is still growing". The terminator
+  // can arrive after the booking, exactly at the mark, and then the evidence is the byte AT the mark.
+  const file = join(dir, "terminator-at-mark.jsonl")
+  const payload = (bytes: number) =>
+    '{"type":"message","id":"r' + bytes + '","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' + "x".repeat(bytes) + '"}]}}'
+  writeFileSync(file, record("a", null, 1) + payload(68 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "term", serverId: "test", capturedAt: 0, agents: [agent("%9", file)] })
+  const counted = transcriptStats().skipped
+  const booked = (): number => transcriptStats().skipped.records - counted.records
+
+  const first = statSync(file).size
+  walkBoundary(file, first, 8)
+  assert.equal(booked(), 1, "the unterminated record is booked once")
+
+  appendFileSync(file, "\n")
+  walkBoundary(file, statSync(file).size, 8)
+  assert.equal(booked(), 1, "the terminator landing at the mark is not a second record")
+
+  appendFileSync(file, payload(66 * 1024 * 1024))
+  const third = statSync(file).size
+  walkBoundary(file, third, 8)
+  walkBoundary(file, third, 8)
+  assert.equal(booked(), 2, "the record written after the terminator is counted")
+
+  assert.equal(skipStatsFor(file).records, 2, "the page reads two records for that file")
+  const page = await get<ThreadPayload>("/api/thread?session=term&p=%259&scope=branch")
+  assert.equal(page.skipped?.records, 2, "and the page agrees with the counter")
+  assert.equal(transcriptStats().skipped.records - counted.records, 2, "health agrees with the page")
+})
+
+test("a blind gap spanning two unreadable records is counted once, with the floor for its length", async (t) => {
+  // Review 6142429474: the tail books ONE blind skip for the whole gap, because a record whose start is
+  // more than the scan cap behind the window has no boundary to count. Two terminated, unreadable
+  // records therefore read as one record. The number is asserted here as the floor it is, and the
+  // payload says so, instead of a comment claiming exactness the code cannot deliver.
+  const file = join(dir, "blind-gap.jsonl")
+  const payload = (bytes: number) =>
+    '{"type":"message","id":"g' + bytes + '","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' + "x".repeat(bytes) + '"}]}}'
+  writeFileSync(file, record("a", null, 1) + payload(65 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const counted = transcriptStats().skipped
+  const first = parseSessionFile(file)
+  assert.equal(first?.skipped, undefined, "an unterminated record is not booked yet")
+  assert.equal(transcriptStats().skipped.records, counted.records, "and the process count agrees")
+  // One write: the terminator, the second record, the second terminator. No read in between.
+  appendFileSync(file, "\n" + payload(65 * 1024 * 1024) + "\n")
+  const second = parseSessionFile(file)
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "the gap is one record, not two")
+  assert.equal(transcriptStats().skipped.bytes - counted.bytes, 64 * 1024 * 1024 + 1, "and its length is the floor")
+  assert.equal(second?.skipped?.start, UNREADABLE, "the read names the gap it could not measure")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 67_108_865 }, "one record for the whole gap, floor for its length")
+  assert.equal(skipIsFloor(file), true, "and says the number is a floor")
+  // The payload carries the flag, so a client never has to infer a floor from a comment.
+  const get = await serveThreads(t, { name: "blind", serverId: "test", capturedAt: 0, agents: [agent("%7", file)] })
+  const page = await get<ThreadPayload>("/api/thread?session=blind&p=%257&scope=branch")
+  assert.equal(page.skipped?.records, 1, "the page reports the one booked record")
+  assert.equal(page.skipped?.partial, true, "and marks it as a lower bound")
+})
+
+test("a located unreadable record is counted, not floored", (t) => {
+  // The counterpart: when the reader reaches the boundary, the count is a count and the flag is off.
+  const file = join(dir, "located.jsonl")
+  writeFileSync(file, record("a", null, 1) + sized("b", "a", 2, 7000) + record("c", "a", 3))
+  withBytes(t, FLOOR, 4_000_000)
+  const counted = transcriptStats().skipped
+  parseSessionFile(file)
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "the oversized record is counted once")
+  assert.equal(skipIsFloor(file), false, "a located skip does not make the count a floor")
+})
+
+test("a terminator and the next record arriving in one poll are still two records", (t) => {
+  // Review 6142345901, the case a lone terminator hides: when the terminator and the next record are
+  // appended between two reports, the byte before the mark is payload at the moment of the report and
+  // the evidence is the byte AT the mark. Without that byte the second record was never counted.
+  const file = join(dir, "terminator-and-next.jsonl")
+  const payload = (bytes: number) =>
+    '{"type":"message","id":"q' + bytes + '","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' + "x".repeat(bytes) + '"}]}}'
+  writeFileSync(file, record("a", null, 1) + payload(68 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const counted = transcriptStats().skipped
+  walkBoundary(file, statSync(file).size, 8)
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "the unterminated record is booked")
+  appendFileSync(file, "\n" + payload(66 * 1024 * 1024))
+  const grown = statSync(file).size
+  walkBoundary(file, grown, 8)
+  walkBoundary(file, grown, 8)
+  assert.equal(transcriptStats().skipped.records - counted.records, 2, "the record behind the terminator is counted")
+})
+
+test("a terminator that lands exactly at the mark advances the mark and counts nothing", (t) => {
+  // The mark must move when only the terminator arrived, or the next report is asked the same
+  // question and gets the same answer for ever.
+  const file = join(dir, "lone-terminator.jsonl")
+  const payload = (bytes: number) =>
+    '{"type":"message","id":"r' + bytes + '","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' + "x".repeat(bytes) + '"}]}}'
+  writeFileSync(file, record("a", null, 1) + payload(68 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const counted = transcriptStats().skipped
+  walkBoundary(file, statSync(file).size, 8)
+  const afterFirst = transcriptStats().skipped
+  assert.equal(afterFirst.records - counted.records, 1)
+  appendFileSync(file, "\n")
+  const terminated = statSync(file).size
+  walkBoundary(file, terminated, 8)
+  walkBoundary(file, terminated, 8)
+  assert.deepEqual(transcriptStats().skipped, afterFirst, "the lone terminator counts nothing, twice over")
+  // The advance is observable in the work it removes: after it the byte before the mark is the
+  // terminator, so one probe answers the next report. Without the advance the same mark is examined
+  // twice for every record that follows.
+  const real = (path: string, position: number): number => {
+    const fd = openSync(path, "r")
+    try {
+      const one = Buffer.allocUnsafe(1)
+      return readSync(fd, one, 0, 1, position) === 1 ? one[0] : -1
+    } finally {
+      closeSync(fd)
+    }
+  }
+  let probes = 0
+  setByteProbe((path, position) => {
+    probes += 1
+    return real(path, position)
+  })
+  t.after(() => setByteProbe(null))
+  appendFileSync(file, payload(66 * 1024 * 1024))
+  walkBoundary(file, statSync(file).size, 8)
+  assert.equal(probes, 1, `the advanced mark answers the next report with one probe, took ${probes}`)
+  assert.equal(transcriptStats().skipped.records - counted.records, 2, "the next record is still counted")
+})
+
+test("a probe that cannot read counts the record and says so once, instead of assuming the record continued", (t) => {
+  // A failed read is not evidence. `byteAt` answered -1 and the caller read that as "not a newline",
+  // which is the silence this series exists to remove.
+  const file = join(dir, "probe-failure.jsonl")
+  const payload = (bytes: number) =>
+    '{"type":"message","id":"p' + bytes + '","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' + "x".repeat(bytes) + '"}]}}'
+  writeFileSync(file, record("a", null, 1) + payload(68 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const counted = transcriptStats().skipped
+  walkBoundary(file, statSync(file).size, 8)
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "the first record is booked with a working probe")
+
+  const warnings: string[] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
+  t.after(() => { console.warn = original; setByteProbe(null) })
+  setByteProbe(() => NO_BYTE)
+
+  appendFileSync(file, "x".repeat(1024 * 1024))
+  const grown = statSync(file).size
+  walkBoundary(file, grown, 8)
+  assert.equal(transcriptStats().skipped.records - counted.records, 2, "an unreadable probe counts the record")
+  walkBoundary(file, grown, 8)
+  assert.equal(transcriptStats().skipped.records - counted.records, 2, "and does not count it again")
+  const probed = warnings.filter((line) => line.includes("could not read the byte"))
+  assert.equal(probed.length, 1, `one warning for one unknowable record, got ${JSON.stringify(warnings)}`)
 })

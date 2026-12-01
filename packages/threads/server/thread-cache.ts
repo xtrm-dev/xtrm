@@ -4,7 +4,7 @@ import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
-import { forget, MAX_SKIP_RECORDS, previousRange, retain, retained, retainedKeys, skipStatsFor, timed, UNREADABLE, walkBoundary, type TranscriptRange } from "./transcripts.ts"
+import { forget, MAX_SKIP_RECORDS, previousRange, retain, retained, retainedKeys, skipIsFloor, skipStatsFor, timed, UNREADABLE, walkBoundary, type TranscriptRange } from "./transcripts.ts"
 import type { ParsedFile } from "./session.ts"
 
 /**
@@ -613,13 +613,14 @@ export function cachedThread(
   // The count comes from the reader's own per-file accounting, the same source /api/health reads,
   // so the page cannot report fewer records than the process counted (XTRM-1225 seconder round).
   const skippedFiles = new Set<string>()
-  const skipped = { records: 0, bytes: 0 }
+  const skipped: { records: number; bytes: number; partial?: boolean } = { records: 0, bytes: 0 }
   for (const agent of inScope) {
     if (!agent.sessionFile || skippedFiles.has(agent.sessionFile)) continue
     skippedFiles.add(agent.sessionFile)
     const lost = skipStatsFor(agent.sessionFile)
     skipped.records += lost.records
     skipped.bytes += lost.bytes
+    if (skipIsFloor(agent.sessionFile)) skipped.partial = true
   }
   if (skipped.records) result.skipped = skipped
   else delete result.skipped

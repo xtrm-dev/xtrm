@@ -225,7 +225,11 @@ export interface ThreadPayload extends ThreadMeta {
    * Records in scope that no window can hold: larger than `THREADS_TAIL_BYTES`, so the server steps
    * over them instead of stalling. Their content is not shown and the view must say so.
    */
-  skipped?: { records: number; bytes: number }
+  /**
+   * Records the reader had to step over. `partial` means `records` is a lower bound: a gap whose
+   * boundaries both lie beyond the scan cap is booked as one record.
+   */
+  skipped?: { records: number; bytes: number; partial?: boolean }
 }
 
 /** A live pane that some agent names as its parent but that runs no agent: an operator's shell. */

@@ -223,14 +223,44 @@ function recordEnd(fd: number, position: number, size: number): number {
 /** The byte at `position`, or -1 when the file cannot be read there. One byte of evidence decides
  * whether the mark left by an unreadable record sits on its newline or inside its payload, which is
  * the difference between "this record grew" and "another record started". */
+/**
+ * A probe that could not read answers `NO_BYTE`, and `NO_BYTE` is not evidence: a read that failed
+ * says nothing about whether the record at that offset ended. Callers must treat it as unknown.
+ *
+ * Not `-1`: that is {@link UNREADABLE}, the sentinel for a record whose start is beyond the scan cap,
+ * and one value for two meanings invites a caller to confuse "no byte" with "no start".
+ */
+export const NO_BYTE = -2
+
+type ByteProbe = (file: string, position: number) => number
+
+let probeOverride: ByteProbe | null = null
+
+/**
+ * Test seam: replace the one-byte probe. A read failure is not reproducible on demand, and the caller
+ * must count an unknowable record rather than stay silent, so the test has to be able to fail the
+ * probe. Production never sets this.
+ */
+export function setByteProbe(probe: ByteProbe | null): void {
+  probeOverride = probe
+}
+
+function warnUnknownProbe(file: string, position: number): void {
+  warnOnce(
+    `probe:${file}:${position}`,
+    `[threads] could not read the byte at ${position} of ${file}, so a record that may end there is counted as a skip rather than passed over in silence`,
+  )
+}
+
 function byteAt(file: string, position: number): number {
+  if (probeOverride !== null) return probeOverride(file, position)
   let fd: number | undefined
   try {
     fd = openSync(file, "r")
     const buffer = Buffer.allocUnsafe(1)
-    return readSync(fd, buffer, 0, 1, position) === 1 ? buffer[0] : -1
+    return readSync(fd, buffer, 0, 1, position) === 1 ? buffer[0] : NO_BYTE
   } catch {
-    return -1
+    return NO_BYTE
   } finally {
     if (fd !== undefined) closeSync(fd)
   }
@@ -261,6 +291,12 @@ interface Coverage {
   newest: number
   records: number
   bytes: number
+  /**
+   * How many of {@link records} were counted from an unmeasurable start, i.e. as one record for a gap
+   * whose boundaries both lie beyond the scan cap. Those counts are floors: a gap that spans more than
+   * one record is booked once, with `SCAN_LIMIT + 1` bytes for its length.
+   */
+  blindRecords: number
   /** `dev:ino` of the file these watermarks describe: a replaced file is a different file. */
   identity: string | null
   /**
@@ -307,7 +343,7 @@ export function resetSkips(file: string): void {
  */
 function reportSkip(file: string, start: number, end: number, from = end, identity?: string): ReadSkip {
   const seen = skipsByFile.get(file)
-  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, identity: identity ?? null, blind: 0 }
+  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, identity: identity ?? null, blind: 0 }
   const coverage = seen && (!identity || seen.identity === identity) ? seen : fresh
   if (start === UNREADABLE) {
     // The start is beyond the scan cap, so the span cannot be measured and no watermark may claim it:
@@ -315,27 +351,49 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
     // 6140806903, B1). Count it, book the floor of its length, and dedupe repeats by the boundary it
     // ends at, so a second walk over the same record adds nothing (XTRM-1240).
     const floor = SCAN_LIMIT + 1
-    // Whether the mark was passed by a new record or by the same record growing is decided by the
-    // byte at the mark, not by the distance: distance cannot tell them apart, because a record that
-    // grows past the scan cap also moves its end by more than a cap (review 6141790232 booked one
-    // record twice that way). The evidence is one byte: when the record that ended at the mark was
-    // terminated, that byte is its newline; when the same record merely grew, the byte at the mark is
-    // still payload.
-    //   - nothing booked yet: this is the first unreadable record, count it
-    //   - the byte at the mark is not a newline: the same record grew, move the mark only
-    //   - the byte is a newline and `end === mark + 1`: only that newline arrived, move the mark
-    //   - the byte is a newline and something lies beyond it: another unreadable record, count it
-    // The mark is the position just past the last booked record, so the byte that says whether that
-    // record was terminated is the one before it.
+    // Whether the mark was passed by a new record or by the same record growing is decided by bytes
+    // near the mark, not by the distance: distance cannot tell them apart, because a record that grows
+    // past the scan cap also moves its end by more than a cap (review 6141790232 booked one record
+    // twice that way).
+    //
+    // The mark is the position just past the last booked record. The region before the mark is
+    // immutable, but the bytes after it are not, so the evidence that the booked record terminated can
+    // arrive at two different offsets (review 6142345901):
+    //   - `byteAt(mark - 1)` is a newline: the record we booked ended inside the extent already
+    //     booked, so a new record exists when anything lies beyond the mark.
+    //   - `byteAt(mark - 1)` is payload and `byteAt(mark)` is a newline: the terminator was written
+    //     after the booking, exactly at the mark. A new record exists when something lies beyond the
+    //     mark; when nothing does, only the terminator arrived, and the mark advances by one so the
+    //     next report is not asked the same question with the same answer.
+    //   - neither byte is a newline: the same record continues.
+    //   - nothing is booked yet: this is the first unreadable record.
+    //   - a probe that could not read is not a newline and not a `false` answer: unknown counts, and
+    //     the failure is named once, because silence is the defect this whole series closes.
+    //
+    // The mark is moved in one place below, to `end`, for both answers, so the terminator case needs
+    // no separate step: after it the byte before the mark is the newline, and the next report is asked
+    // once.
     const grew = (): boolean => {
       if (end <= coverage.blind) return false
       if (coverage.blind === 0) return true
-      if (byteAt(file, coverage.blind - 1) !== 0x0a) return false
+      const before = byteAt(file, coverage.blind - 1)
+      if (before === NO_BYTE) {
+        warnUnknownProbe(file, coverage.blind - 1)
+        return true
+      }
+      if (before === 0x0a) return end > coverage.blind + 1
+      const at = byteAt(file, coverage.blind)
+      if (at === NO_BYTE) {
+        warnUnknownProbe(file, coverage.blind)
+        return true
+      }
+      if (at !== 0x0a) return false
       return end > coverage.blind + 1
     }
     if (grew()) {
       coverage.records += 1
       coverage.bytes += floor
+      coverage.blindRecords += 1
       skips.records += 1
       skips.bytes += floor
       coverage.blind = end
@@ -384,9 +442,30 @@ export function skipStats(): { records: number; bytes: number } {
 
 /**
  * What one transcript lost, for the page that renders it. A page reports every record any of its
- * agents stepped over, not the last one. The count is exact: one skip per record, whatever the
- * number of re-reads or interleaved readers (XTRM-1225 review 6140806903, item 2).
+ * agents stepped over, not the last one, and one record is counted once whatever the number of
+ * re-reads or interleaved readers (XTRM-1225 review 6140806903, item 2).
+ *
+ * What the count proves and what it does not. A record whose start the reader could locate is counted
+ * exactly once, at the first report that observes its end — before the mark or at it — so one still
+ * growing is counted when its terminator is seen, not when it was written (review 6142345901).
+ *
+ * A blind gap is different, and this is where the count is a floor. When a record's start is more than
+ * `SCAN_LIMIT` bytes behind the window, no boundary is reachable, so the gap between the mark and the
+ * window is booked as ONE record with `SCAN_LIMIT + 1` bytes, however many records it holds. Layout
+ * that shows it: a header, then a 65 MiB record with no newline, then a read; then in one write
+ * `"\n" + 65 MiB + "\n"`, then a read again — two terminated, unreadable records are reported as one
+ * record and 67,108,865 bytes. Both figures are honest lower bounds there, and `skipIsFloor` says so
+ * per file; `grew()` never runs on that path, because there is no boundary for it to examine.
+ *
+ * {@link ThreadPayload.skipped} carries `partial` for exactly this, so the flag and this comment say
+ * one thing: partial means "records is a lower bound", never "the window was cut".
  */
+/** True when {@link skipStatsFor} answers a floor rather than a count, i.e. a gap was booked blind. */
+export function skipIsFloor(file: string | null | undefined): boolean {
+  const seen = file ? skipsByFile.get(file) : undefined
+  return (seen?.blindRecords ?? 0) > 0
+}
+
 export function skipStatsFor(file: string | null | undefined): { records: number; bytes: number } {
   const seen = file ? skipsByFile.get(file) : undefined
   // Only the two fields the page and /api/health read: the coverage bookkeeping above is internal, and
