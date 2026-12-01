@@ -86,7 +86,6 @@ function GroupRow({
   onMenuAction: (action: MenuAction) => void
 }) {
   const isSession = node.kind === "session"
-  const count = node.kind === "session" ? node.count : node.panes.length
   return (
     <>
       <span className="flex min-w-0 items-center gap-1" style={{ marginLeft: "var(--row-indent)" }}>
@@ -113,12 +112,11 @@ function GroupRow({
       >
         <Icon name="chevronDown" size="xs" className={cn("transition-transform", !row.expanded && "-rotate-90")} />
       </span>
-      {/* The count slot (design note §5.1): on hover or keyboard focus the row's "+" takes the count's place,
-          absolutely positioned on the same right edge, so the row never shifts or widens. */}
+      {/* The hover slot (design note §5.1): the row's "+" takes the trailing edge on hover or keyboard
+          focus. It held the agent count until the operator removed it (2026-11-30): the tree is scoped
+          by tmux, and the count repeated what the rows under it already show. The slot stays so the
+          row never shifts when the "+" appears. */}
       <span data-count-slot="" className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
-        <span data-count="" className="text-xs text-ink-muted tabular group-hover/row:invisible group-focus-visible/row:invisible">
-          {count}
-        </span>
         {/* b: a session's "+" adds a window; a: a window's "+" adds a pane to it (design note §5.1). */}
         <PlusAffordance
           label={plusLabel(isSession ? "session" : "window")}

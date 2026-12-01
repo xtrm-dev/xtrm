@@ -3,6 +3,7 @@ import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffec
 import { ActivationView } from "@/components/ActivationView"
 import { ChannelView } from "@/components/ChannelView"
 import { Composer } from "@/components/Composer"
+import { PermissionCard } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
@@ -19,7 +20,7 @@ import {
 } from "@/components/ui/message-scroller"
 import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
 import { specialistKey } from "@/lib/tree"
-import { fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
+import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
 import type { LaunchPlacement } from "@/shared/launch"
@@ -437,6 +438,19 @@ export default function App() {
     [agents, targetPaneId, scope],
   )
   const label = useMemo(() => describeScope(scope, agents), [scope, agents])
+  /**
+   * The prompt waiting for an answer: the selected agent's own, or the first one elsewhere in the
+   * fleet. A gated command blocks its agent, so it cannot be left to whoever happens to be selected
+   * (operator, 2026-11-30: it fired in the terminal and the card never appeared, because another
+   * agent was in view).
+   */
+  const awaiting = useMemo(
+    () =>
+      (target && target.status === "attention" && target.statusDetail ? target : null) ??
+      liveSessions.flatMap((session) => session.agents).find((agent) => agent.status === "attention" && agent.statusDetail) ??
+      null,
+    [target, liveSessions],
+  )
   const trail = useMemo(() => scopeTrail(scope, agents), [scope, agents])
 
   // The running agents of the scope, shown by the presence line above the composer (XTRM-1035).
@@ -703,6 +717,10 @@ export default function App() {
           emptyText={discoveryError}
           onToggleGraph={toggleGraph}
           graphOpen={graphOpen}
+          theme={theme}
+          onThemeChange={(next) => setTheme(next)}
+          chatWidth={chatWidth}
+          onChatWidthChange={setChatWidth}
         />
       }
     >
@@ -733,10 +751,6 @@ export default function App() {
         onScopeSelect={select}
         view={view}
         onViewChange={setView}
-        theme={theme}
-        onToggleTheme={() => setTheme((value) => (value === "dark" ? "light" : "dark"))}
-        chatWidth={chatWidth}
-        onChatWidthChange={setChatWidth}
         sidebarOpen={shell.open}
         onOpenSidebar={() => shell.setOpen(true)}
         onNewThread={() => openDraft(defaultPlacement(scope))}
@@ -906,6 +920,22 @@ export default function App() {
               }
             />
           </div>
+
+          {awaiting ? (
+            <PermissionCard
+              agent={awaiting}
+              onAnswer={async (action) => {
+                const answer = await answerPermission(awaiting.paneId, action)
+                // A session poll is 10 s, so the card would sit answered-but-open for the rest of it.
+                // Read once now, then a few more times while the pane settles (XTRM-1192).
+                reloadSessions.current()
+                const settle = answer.cleared ? 2 : 5
+                for (let step = 1; step <= settle; step += 1) {
+                  window.setTimeout(() => reloadSessions.current(), 250 * step)
+                }
+              }}
+            />
+          ) : null}
 
           <Composer
             agents={agents}

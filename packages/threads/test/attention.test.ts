@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url"
 
 import {
   CAPTURE_AFTER_MS,
-  CAPTURE_EVERY_MS,
   MAX_READS_IN_FLIGHT,
   detectPermissionPrompt,
   panePrompt,
@@ -371,7 +370,7 @@ function agent(over: Partial<ViewerAgent> = {}): ViewerAgent {
   }
 }
 
-test("the pane is read in the background for a working or quiet agent silent for 5 s, at most once per 2 s", async () => {
+test("the pane is read in the background for a working or quiet agent past the silence guard, at most once per cadence", async () => {
   const reads: string[] = []
   const capture = async (id: string) => {
     reads.push(id)
@@ -379,7 +378,10 @@ test("the pane is read in the background for a working or quiet agent silent for
   }
   assert.equal(panePrompt(agent({ status: "waiting" }), NOW, capture), null)
   assert.equal(panePrompt(agent({ status: "idle" }), NOW, capture), null)
-  assert.equal(panePrompt(agent({ modifiedAt: NOW - 1_000 }), NOW, capture), null)
+  // Literals, not the exported constants: the operator's promise is half a second of silence and four
+  // fifths of a second per read, and a test that reads the constant it checks cannot catch a widening
+  // back to the 5 s guard that delivered the card after the human had already answered (review XTRM-1207).
+  assert.equal(panePrompt(agent({ modifiedAt: NOW - 500 + 1 }), NOW, capture), null)
   assert.equal(reads.length, 0, "no read for a waiting or idle agent or a fresh write")
 
   // The first call starts a read and answers from the (empty) cache: nothing waits on tmux.
@@ -387,9 +389,9 @@ test("the pane is read in the background for a working or quiet agent silent for
   assert.equal(panePrompt(agent(), NOW, capture), null)
   assert.equal(reads.length, 1, "a read in flight is not started twice")
   await settlePaneReads()
-  assert.equal(panePrompt(agent(), NOW + CAPTURE_EVERY_MS - 1, capture)?.tool, "Bash")
-  assert.equal(reads.length, 1, "a call inside 2 s uses the cached read")
-  panePrompt(agent(), NOW + CAPTURE_EVERY_MS, capture)
+  assert.equal(panePrompt(agent(), NOW + 800 - 1, capture)?.tool, "Bash")
+  assert.equal(reads.length, 1, "a call inside the cadence uses the cached read")
+  panePrompt(agent(), NOW + 800, capture)
   await settlePaneReads()
   assert.equal(reads.length, 2)
 })
@@ -458,4 +460,27 @@ test("at most four reads run at once; reads of panes that are gone are dropped",
   assert.equal(panePrompt(agent({ paneId: "%1" }), NOW + 2, capture), null)
   assert.equal(panePrompt(agent({ paneId: "%2" }), NOW + 2, capture)?.tool, "Bash")
   await settlePaneReads()
+})
+
+test("the silence guard is half a second and the cadence four fifths, as promised", async () => {
+  // Pinned with literals on purpose (review XTRM-1207): the shipped promise is 500 ms of silence and
+  // one read per 800 ms. A test written against the exported constants widens with them, so it could
+  // not catch the 5 s guard that delivered the card after the operator had answered in the terminal.
+  const reads: string[] = []
+  const capture = async (id: string) => {
+    reads.push(id)
+    return pane("claude-bash.txt")
+  }
+  assert.equal(panePrompt(agent({ modifiedAt: NOW - 499 }), NOW, capture), null)
+  assert.equal(reads.length, 0, "a write 499 ms old has not passed the guard")
+  panePrompt(agent({ modifiedAt: NOW - 500 }), NOW, capture)
+  await settlePaneReads()
+  assert.equal(reads.length, 1, "a write 500 ms old is read")
+
+  panePrompt(agent(), NOW + 799, capture)
+  await settlePaneReads()
+  assert.equal(reads.length, 1, "a call 799 ms after the last read uses the cache")
+  panePrompt(agent(), NOW + 800, capture)
+  await settlePaneReads()
+  assert.equal(reads.length, 2, "a call 800 ms after the last read reads again")
 })

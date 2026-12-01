@@ -80,7 +80,7 @@ const shot = async (p, name, tag) => out && (await p.screenshot({ path: `${out}/
   check("no agent on the private server: the sidebar says how to start one", /Start one with New session/.test(await p.getByTestId("sidebar-empty").innerText()))
 
   // (c): the Sessions header "+".
-  await p.locator('[data-testid="sessions-header"] [data-plus]').click()
+  await p.locator('[data-testid="new-thread-row"]').click()
   await p.waitForSelector('[data-testid="new-thread-draft"]')
   check("(c) the Sessions header + opens the draft with New session", (await picker(p, "Placement").innerText()).includes("New session"))
   check("the draft row shows in the sidebar", await p.getByTestId("draft-row").isVisible())
@@ -122,7 +122,7 @@ const shot = async (p, name, tag) => out && (await p.screenshot({ path: `${out}/
 
   // The failure card: the same name again, so xt refuses the taken branch (CORE-2828: no outcome object).
   await p.waitForSelector(`[data-key="p:${c?.paneId}"]`, { timeout: 15_000 }).catch(() => undefined)
-  await p.locator('[data-testid="sessions-header"] [data-plus]').click()
+  await p.locator('[data-testid="new-thread-row"]').click()
   await p.waitForSelector('[data-testid="new-thread-draft"]')
   await setField(p, "Name", "Thread name", "g1165c")
   await p.locator("[data-draft-input]").press("Enter")
@@ -214,7 +214,7 @@ const shot = async (p, name, tag) => out && (await p.screenshot({ path: `${out}/
   // A refused target: the window is gone between choosing it and Enter. The route refuses; nothing starts.
   tmuxRun(["new-window", "-d", "-t", "probe:", "-n", "doomed", "sleep", "3600"])
   check("the gate made a window to remove (probe:doomed)", windowNames().includes("probe:doomed"), JSON.stringify(windowNames()))
-  await p.locator('[data-testid="sessions-header"] [data-plus]').click()
+  await p.locator('[data-testid="new-thread-row"]').click()
   await p.waitForSelector('[data-testid="new-thread-draft"]')
   await picker(p, "Placement").click()
   const doomed = menu(p, "Placement").locator('[data-row^="p:probe:"]', { hasText: "doomed" })
@@ -267,7 +267,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     const { ctx, p, errors } = await page(w, h, theme)
     await p.waitForSelector('[data-testid="top-bar"]')
     if (w < 768) await p.getByTestId("top-bar-new-thread").click()
-    else await p.locator('[data-testid="sessions-header"] [data-plus]').click()
+    else await p.locator('[data-testid="new-thread-row"]').click()
     await p.waitForSelector('[data-testid="new-thread-draft"]')
     await p.locator("[data-draft-command] > button").click()
     const fits = await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)

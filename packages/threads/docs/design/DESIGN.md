@@ -95,8 +95,8 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:809-831` |
-| palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:186-243` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:813-835` |
+| palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:190-247` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
 
@@ -154,7 +154,7 @@ Every token below is declared in `src/styles.css:34-127` (light) and `:129-180` 
 | `--x-surface` | `#ffffff` | `#151515` | cards, composer, quiet panels |
 | `--x-raised` | `#ffffff` | `#1e1e1e` | popovers, presence panel |
 | `--x-control` | `#efeff1` | `#262626` | controls, operator bubble, code chips |
-| `--x-segment` | `#ffffff` | `#4d4d4d` | selected segment of a segmented control |
+| `--x-segment` | `--x-surface` | `--x-surface` | selected segment: surface on a control track, ringed in `--x-border-muted` (Mercury Library `.ml-seg`) |
 | `--x-hover` | `rgb(15 15 20 / 0.045)` | `rgb(255 255 255 / 0.03)` | hover wash, selected row in list |
 | `--x-pressed` | `rgb(15 15 20 / 0.08)` | `rgb(255 255 255 / 0.06)` | pressed state, track |
 | `--x-ink` | `#18181b` | `#ececef` | primary text |
@@ -223,7 +223,7 @@ step and the drop shadow are its only separation, and focus either rises a plane
 #### 4.1.3 Console — differences from Threads
 
 The console palette changes assignments and the dark sidebar only; every other token already equals the
-console's (`src/styles.css:186-193`). Light: canvas becomes the surface `#ffffff`, the composer steps up
+console's (`src/styles.css:190-197`). Light: canvas becomes the surface `#ffffff`, the composer steps up
 to `#ffffff` with a barely visible hairline (`--x-border-muted`), inset panels become `--x-control`
 `#efeff1`, and the code frame becomes the deep plane `#f4f4f5`. Dark: sidebar `#232323`, canvas
 `#151515`, composer `#1e1e1e` with no hairline, inset `#262626`, code `#0d0d0d`.
@@ -253,7 +253,7 @@ Not supplied by the operator and therefore inherited from the dark base, marked 
 `docs/design/palette-console.md`: `--x-border-muted`, `--x-border-subtle`, `--x-border-strong`,
 `--x-ink-faint`, `--x-hover`, `--x-pressed`, `--x-accent`, `--x-danger`. The danger value above is the
 one inference that changed: `#f07171` measured 4.1:1 on the focused composer fill `#383838`, so the
-palette uses `#f58f8f` at 5.1:1 (`src/styles.css:215`).
+palette uses `#f58f8f` at 5.1:1 (`src/styles.css:221`).
 
 #### 4.1.5 Soft text — one text-only layer
 
@@ -312,10 +312,10 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `6px` vertically on a pane row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:809-831` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:836-848` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
-Radii come from three tokens (`src/styles.css:313-315`): `--radius-sm` 6px, `--radius-md` 8px,
+Radii come from three tokens (`src/styles.css:317-319`): `--radius-sm` 6px, `--radius-md` 8px,
 `--radius-lg` 10px. In use: sidebar rows and menu items 8px; the operator bubble, the composer box, the
 popover panels and the shell's diagram card 10px; chips, buttons and code chips 6px. The operator ruled
 the bubble and composer radius at 10px against t3code's 16px (XTRM-1024 seq2).
@@ -351,13 +351,13 @@ Every animation, its reason, and its reduced-motion branch. All of it is in `src
 | `presence-in` | `150ms ease-out`, opacity 0→1 | a presence row that starts | none |
 | `xtrm-shimmer` | `2.2s steps(30) infinite` | a stepped sweep over muted text while a step runs; pauses off-screen via `data-paused` | none |
 | `xtrm-fade-in` | `600ms ease-out both` | a block that arrives after first paint; never replays on reopen | none |
-| `.xtrm-meta` | `200ms ease-out` opacity | hover reveal of row metadata | no transition |
+| `.xtrm-meta` | — | row metadata, always visible (the hover reveal left an empty gap; operator, 2026-12-01) | — |
 | composer box | `150ms` background and drop shadow | focus state | none needed (not motion) |
 | shell resize | `250ms cubic-bezier(0.32, 0.72, 0, 1)` | the sidebar plane and its collapse, never during a drag | none needed (a user gesture) |
 | fold fade | static mask, 4rem eased stops | the cut of a folded message | none needed (not motion) |
 
 The fold fade is a mask, not an overlay colour, so no colour has to match the bubble or card behind it
-and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:747-760`). Its stops are eased over
+and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:737-750`). Its stops are eased over
 `4rem`: `0.92`, `0.74`, `0.48`, `0.22`, `0.06`, transparent.
 
 ### 4.6 Status colour
@@ -365,10 +365,15 @@ and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:747-760`). I
 Status is carried by a dot, never by a word. The mapping is one table per surface, both in
 `src/lib/status-dot.ts`.
 
+Sidebar `attention` is the one state that is not a dot: the row draws the permission card's own
+`ShieldAlert` in `danger` on the dot's 14px slot (operator, 2026-12-01 — a worker waiting for approval
+must be unmistakable, and the accent hue is also `working`'s). Every other state keeps the dot, so the
+tree still reads as one language with a single, earned exception.
+
 | state | thread and presence (`STATUS_DOT` `:13`) | sidebar (`SIDEBAR_DOT` `:44`) | word (`:24`, `:71`) |
 |---|---|---|---|
 | working | `bg-accent viewer-pulse` | `bg-accent viewer-pulse` | Working |
-| attention | `bg-accent` | `bg-accent viewer-fade` | Needs you |
+| attention | `bg-accent` | the shield mark (`SIDEBAR_MARK`), `danger` | Needs you |
 | quiet | `bg-ink-faint` | `bg-ink-muted` | Quiet, plus the age from the server's note |
 | waiting | `bg-success` | `bg-ink-muted/75`, no dot drawn | Waiting |
 | idle | `bg-ink-faint/50` | no dot drawn | Idle |
@@ -404,7 +409,7 @@ how long" without opening the presence panel.
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:809-831`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:813-835`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -444,7 +449,8 @@ Purpose: the tree of sessions, windows and panes, and the scope picker.
 States: expanded or collapsed plane; overlay on a narrow screen; selected scope; focused row; hovered
 row; and a per-agent status dot with the seven states of §4.6, `idle` and `waiting` drawing nothing.
 
-Rows: a session or window row is one 28px line — name, chevron, agent count; a window with one pane has
+Rows: a session or window row is one 28px line — name, chevron, and on hover the row's own `+`; a window
+with one pane has
 no row of its own. A pane row is two lines: the agent name on line 1; the role, the runtime word and the
 folder-plus-repo on line 2, with the status dot at the right
 (`src/components/sidebar/SessionTree.tsx:88`). Line 2 is `text-xs` in `ink-muted` and carries no state
@@ -495,9 +501,46 @@ the same day because it repeats the count the sidebar shows. With no resolved sc
 in the leaf's place.
 
 **One row, one geometry.** The bar is the sidebar's row (operator ruling 2026-11-28: "imagine an Excel
-sheet and a row on it"): 44px high, 13px text in a 20px line box, 14px glyphs, every mark centred on the
-row's centre line. It reaches the tablist, the crumbs, the icon buttons and the Colours trigger, and
+sheet and a row on it"): 44px high, 13px text in a 20px line box, every mark centred on the row's centre
+line. Two ladders share that line: a chrome control's glyph is the console's 16px (`IconButton`, size `sm`,
+the console's own 28px box with a 16px glyph — operator ruling 2026-11-30 that the viewer's chrome matches
+the console's), and the chevrons inside the trail are row glyphs at 14px (`xs`). The rule reaches the
+tablist, the crumbs, the icon buttons, the Colours trigger and the chat-width control, and
 `scripts/sidebar-gate.mjs` asserts it by measurement rather than by reading class names.
+
+**The sidebar's action rows.** Above the Sessions header the sidebar draws two action rows of its own:
+`+ New thread` and `Agent graph`, in that order, with a half row of air between the actions and the header
+(`src/components/sidebar/ActionRow.tsx`; operator ruling 2026-11-30, which moved them above the header from
+their first placement below it). Their labels paint in the reading role, so they follow Standard/Soft
+with the tree (operator ruling 2026-11-30). Each
+is a 28px row in the tree's geometry (`geometry.ts` `ROW_BASE`/`ROW_ONE_LINE`), labelled in the console
+sidebar header's weight (`text-sm font-medium text-ink`, xtrm-app `AgentSidebar.tsx:238`), with a 14px
+leading glyph in `ink-muted`; the graph row carries `aria-pressed` while the graph is open. They replaced
+the 20px `+` and graph affordances that sat on the Sessions header itself, so the header now carries no
+button. Both rows are real buttons in the tab order, unlike the pointer-only affordances they replace, and
+each row's `data-testid` (`new-thread-row`, `graph-button`) is what the launch, draft-row, row-menu and
+graph gates drive.
+
+**The settings row.** The foot of the sidebar carries the appearance settings, in the console's
+`SourceFooter` shape (`packages/xtrm-app/src/shell/ContextSidebar.tsx`, the `ExpandPopover` in
+`ui/expand-popover.tsx`): one 28px `bg-strip` row with the gear, the word *Settings*, the value it
+currently holds and a chevron that flips when it opens. The row's copy is drawn again inside the
+popover as its header, so the panel grows out of the row's outer edge: same width, same corners, and
+the console's two strip shadows (the row rests at `shadow-strip`, the open panel lifts to
+`shadow-strip-open`). The panel holds Theme, the five palette presets, the Mix rows (Sidebar, Chat,
+Text) and Chat width, so the top bar carries no appearance control at all; that is the point of the
+move, and what lets the two sidebars converge when the apps merge (operator, 2026-12-01). Every
+control in it is the same segmented composition the top bar's switcher uses.
+
+**The Sessions header.** A static section header, not a control: the console's `SectionHeader` type
+(`text-xs` medium, `packages/xtrm-app/src/ui/section.tsx:57`) in a 32px box whose 12px text offset matches
+the action rows, in `--x-ink-muted` rather than the console's `--x-ink-faint`, because faint is 3.31:1 on
+the sidebar plane and the header is 11.52px text. It carries no count — the agent count left the rows and
+the header on 2026-11-30, since the tree's own rows say what a fold holds and the count repeated it — and no
+focus stop: it is out of the tab order and draws no hover. A right-click or a long press still opens the
+session-scope menu (`Collapse all`, `Expand all`), which is now its only entry point. Simulation:
+`scripts/sidebar-gate.mjs` asserts the 11.52px size, the weight, the muted ink against the row's own role,
+`tabIndex -1`, zero child spans, and that no `[data-count]` survives in the tree.
 
 ### 6.3 The resize split
 
@@ -522,12 +565,12 @@ States:
 | state | what shows | source |
 |---|---|---|
 | at rest | bubble, and one meta line: time `·` `to <agent>` `·` delivery mark, all visible | `src/components/ChannelView.tsx:167-190` |
-| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:728-737` |
+| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:732-741` |
 | sending | spinner in place of the mark, `animate-spin` with `motion-reduce:animate-none` | `src/components/ChannelView.tsx:56-70` |
 | seen | double check in `ink-muted` | same |
 | replied | double check in `accent-ink` | same |
 | not sent | danger mark plus the reason as text, and a `dismiss` action | `src/components/ChannelView.tsx:48-54`, `:183-190` |
-| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:763-766`, `src/components/ChannelView.tsx:160-165` |
+| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:753-756`, `src/components/ChannelView.tsx:160-165` |
 | joined | consecutive messages share an edge: the later one loses its outer corner on the joined side | `src/components/ChannelView.tsx:146-152` |
 
 The meta line is visible at rest on every operator message, because a mark alone looked like a floating
@@ -564,6 +607,15 @@ one tool call, `GroupRow` groups repeats as `label ×N`, and all three line kind
 
 A settled turn's detail opens inside the thread as `--x-inset` panels; the thread itself never navigates.
 
+**Narration stays in the flow.** An assistant message that carries text and a tool call in one record
+narrates while it works; that text used to be dropped, so the channel showed only tools, thinking and the
+settled reply (defect fixed 2026-11-30). `addPart` now records a `text` activity item
+(`src/lib/thread.ts:112-126`), and `turnBlocks` splits the turn body at each narration into prose and runs
+(`src/lib/fold.ts:24-64`): the narration renders as ordinary prose, and each run keeps its own fold line
+with its own duration and tool count. The settled reply's own text parts are excluded, so nothing is
+repeated. The operator asked for narration inline rather than folded, because it is the agent saying what
+it is doing, not another tool.
+
 ### 6.7 Intercom cards
 
 Purpose: peer traffic shown as a card, not folded into tool noise (`README.md:177`).
@@ -573,8 +625,11 @@ with `Show less`; failed (danger mark, the reason as text); reply requested (an 
 requested`); and the ordinary accepted state.
 
 Layout: a 24px monogram, then `from → to`, a delivery mark and the time on the same line, then the body,
-then the optional footer (`src/components/IntercomCard.tsx:84-140`). The card shows `Sent` or `Received`
+then the optional footer (`src/components/IntercomCard.tsx:84-142`). The card shows `Sent` or `Received`
 as the mark's label.
+
+Width: the bubble hugs its text and caps at `80%` of the row, the operator bubble's own cap, so a peer
+message reads as a message and not as a full-width panel (operator, 2026-11-30).
 
 The message id and the runtime are transport detail, not reading content, so the footer no longer carries
 them (operator ruling 2026-11-26; `src/components/IntercomCard.tsx:82`). The peer is a resolved session
@@ -583,7 +638,45 @@ name, never a socket path (`server/peers.ts`).
 When both sides of one message are present, one card is shown: the send keeps its timestamp and position,
 the receiver supplies the message id (`src/lib/thread.ts`, `README.md:177`).
 
-### 6.8 Presence line and panel
+### 6.8 Answering a permission prompt
+
+Purpose: a gated command is answered from the viewer, not from the terminal (operator, 2026-11-30).
+
+Where: a card above the composer, shown while any agent's pane holds an open permission prompt — the
+same detection that paints the row `needs you` (`server/attention.ts`) — naming the agent that is
+waiting. A gated command blocks its agent, so the card follows the prompt rather than the selection; the
+first live test showed a prompt raised in the terminal and never surfaced, because another agent was in
+view. The pane is read after 0.5 s of silence and at most every 0.8 s (was 5 s and then 1.2 s): a dialog waits for input, so it is silent the
+moment it opens, and the slower guard delivered the card after the operator had already answered in the
+terminal. The card carries the
+tool, the command the prompt is about, and four answers: `Allow`, `Always`, `Deny`, `Deny & stop`
+(`src/components/PermissionCard.tsx`, mounted in `src/App.tsx`).
+
+Look: the danger ink, not the accent, because the row it answers is `needs you` and the threat is the
+command (operator, 2026-11-30: the panel is right, the rendering was not — too loud, wrong colours,
+shapes too big). One header line at 13px (`danger` mark, `Needs you`, `· Bash`, the command in mono), one
+action line at 24px — the activity row's rhythm, not a control row — and `Deny & stop` the only action in
+`danger`. The command is extracted from the captured dialog by `permissionCommand`
+(`src/lib/permission.ts`), so the card never pastes the terminal's frame; the captured dialog itself is
+detail and sits behind `Show prompt`, the same affordance the tool fold uses.
+
+Safety: the server never sends a key blind. `/api/attention/answer` re-discovers the pane, re-captures its
+screen, and refuses with 409 unless the prompt is still open, because a key sent after the dialog closed
+would type into a running agent's prompt field (`server/permission-answer.ts`, `server/api.ts`). The key
+is provider dialog detail, so it lives on the server: Pi answers `y`/`a`/`n`/`s`, Claude Code answers the
+number of the option whose own text says `Yes`, `Yes, and don't ask again` or `No`, and an action the
+dialog does not offer is refused. Every answer writes one audit line with the action, the pane and no
+prompt text. The route is a write: it needs the same-machine verdict, exactly like a send.
+
+Speed: the route resolves the pane from the cached discovery and reads the fleet again only when that
+cache cannot answer, because a forced `tmux` plus `ps` sweep is seconds spent behind a spinner
+(operator, 2026-12-01). After the key it captures the screen once more and returns `cleared`, so the card
+knows whether the dialog actually closed instead of waiting for the next poll to guess. The card itself
+holds three states — idle, sending, answered-and-waiting — with a spinner on the pressed answer, a pulse
+in the progress line, and, after six seconds still open, the sentence that says so. A session poll is ten
+seconds; an answer reads again immediately and a few more times while the pane settles.
+
+### 6.9 Presence line and panel
 
 Purpose: what is running right now, above the composer, without a spinner in the thread
 (`docs/design/working-presence.md`).
@@ -596,7 +689,7 @@ flashes), quiet (static muted), narrow screen (44px rows). The line's text is de
 (`src/components/presence/PresenceLine.tsx:407`). Monogram pills wear a 2px `ring-canvas`, so they read as
 cut-outs against any palette's canvas (`docs/design/palette-console.md`).
 
-### 6.9 Composer, target row and menus
+### 6.10 Composer, target row and menus
 
 Purpose: send one operator message to one agent, and answer a specific agent without retyping.
 
@@ -604,7 +697,7 @@ Geometry: a 56px one-line box that grows to `max-h-52` (`208px`), no border and 
 state, a fill one step above the canvas, a slight drop shadow, `16px/24px` prompt, a 32px bare send glyph
 at the box's bottom right, and an empty attach slot on the left for a control that does not exist yet
 (`src/components/Composer.tsx:225-319`). The box carries `--x-composer-fill`, `--x-composer-focus`,
-`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:780-786`), so
+`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:774-780`), so
 a palette decides the step, the elevation and the focus signal without touching the component.
 
 The two controls are bare glyphs (XTRM-1149). Send is a `16px` `CornerDownLeftIcon` — a return arrow, the
@@ -653,7 +746,7 @@ agent list; Escape clears the reply bar before it clears the draft (`src/lib/rep
 flatten to spaces for this version (`README.md:121`). The optimistic user row disappears when the matching
 user event appears in the transcript.
 
-### 6.10 Scroll pill, new-since divider and the follow policy
+### 6.11 Scroll pill, new-since divider and the follow policy
 
 Purpose: keep a reader's place, and show what arrived while they were away.
 
@@ -670,7 +763,7 @@ time. The baseline is frozen for the visit, so the divider does not walk away wh
 (`src/components/ChannelView.tsx`, `src/lib/readstate.ts:69-103`). Operator rows never count as unseen
 (`unseenTimelineItems`, `:92`).
 
-### 6.11 All-events view
+### 6.12 All-events view
 
 Purpose: the raw event log, for debugging rather than reading.
 
@@ -878,6 +971,9 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | 2026-11-28 | The top bar names the scope as a trail (session, window, agent): the leaf is text with `aria-current="page"`, every step above it is a button that selects that scope's level, and the host glyph and the agent count leave the bar because the sidebar carries both | XTRM-1155 |
 | 2026-11-28 | The bar takes the sidebar row's geometry — 44px, 13px text in a 20px line box, 14px glyphs, every mark on the row's centre line — so the bar and the tree read as rows of one table | XTRM-1155 |
 | 2026-11-28 | Tone alignment: every sidebar name takes the reading role, so the tree follows Standard/Soft like the chat; a standalone chrome-mark role (`--x-icon-ink`, `#a0a0a8` standard / `#8e8e8e` soft, 3:1) carries the header icon buttons, the collapse control and the host glyph, because the muted text role cannot dim past Desktop's 4.5:1 floor; the row counters are text, so they leave the 3.31:1 faint step for `--x-ink-muted` (4.54:1 on Desktop's control) | XTRM-1155 |
+| 2026-11-30 | The sidebar's `+` and graph affordances become two action rows (`+ New thread`, then `Agent graph`) ABOVE the Sessions header, in the console sidebar header's weight, 28px in the tree's geometry, both in the tab order; the header keeps only its label and count | operator ruling |
+| 2026-11-30 | The agent count leaves the tree rows and the Sessions header, and the header becomes static: the console's `SectionHeader` type (11.52px medium) in `--x-ink-muted`, no count, no focus stop, no button; a right-click or long press still opens the session-scope menu, its only remaining entry point | operator ruling |
+| 2026-11-30 | The viewer's chrome glyphs return to the console's 16px in its 28px box (the 14px step stays on the trail's chevrons and the tree's rows): parity with the console wins over the row-alignment attempt of 2026-11-28 | operator ruling |
 
 ## 11. Open questions
 
@@ -936,3 +1032,10 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | status dot | the one mark that carries an agent's state, with a label but no visible word in the sidebar |
 | strip | the persistent control strip at the foot of the console sidebar |
 | turn | one agent response cycle: opened by a record, moved by steps, settled, aborted or failed |
+| 2026-11-30 | Narration renders inline between runs, not folded: an agent's own words are not tool noise, and a turn that narrates now shows what it said. |
+| 2026-11-30 | A peer message caps at 80% like the operator bubble: full width read as a panel, not a message. |
+| 2026-11-30 | Permission prompts are answered in the viewer through a re-captured pane and a per-provider key map; no key is ever sent to a dialog that already closed. |
+| 2026-12-01 | The appearance settings move out of the top bar into the sidebar's bottom popover, in the console's SourceFooter shape: one row in, one shell out, a gear, the word Settings and the current value. |
+| 2026-11-30 | The permission card speaks danger, not accent: red mark and border, a 13px header line, the command on one line, 24px text answers, and the raw dialog behind a disclosure. |
+| 2026-12-01 | `needs you` leads with the permission card's shield in `danger`, not an accent dot: a worker waiting for approval must be unmistakable, and accent is also `working`'s hue. |
+| 2026-12-01 | The permission card shows its own progress: the answer route reads the cached discovery (a forced sweep only when the cache cannot answer) and reports `cleared`, the card spins on the pressed answer and says it is waiting until it goes, and a session poll no longer decides when an answer looks finished. |

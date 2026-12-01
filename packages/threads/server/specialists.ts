@@ -55,6 +55,9 @@ export interface Edge {
 
 /** The incremental cursor over one dispatcher transcript. */
 interface Scan {
+  /** The transcript this cursor belongs to. A pane that restarts writes a NEW session file, and an
+   *  offset carried from the old one would read the new file from the middle and see nothing. */
+  file: string | null
   offset: number
   carry: string
   calls: Map<string, DispatchCall>
@@ -92,7 +95,7 @@ const DISPATCH_SLACK_MS = 120_000
 /* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
 
 function freshScan(): Scan {
-  return { offset: 0, carry: "", calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
+  return { file: null, offset: 0, carry: "", calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
 }
 
 /**
@@ -324,8 +327,16 @@ function ingest(scan: Scan, entry: Record<string, unknown>, provider: "pi" | "cl
 function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
   const state = paneState(agent.paneId)
   if (!agent.sessionFile) return state.edges
-  const scan = scans.get(agent.paneId) ?? freshScan()
-  scans.set(agent.paneId, scan)
+  let scan = scans.get(agent.paneId)
+  if (!scan || scan.file !== agent.sessionFile) {
+    // Keep the edges the pane's earlier transcript established (a restarted dispatcher still owns its
+    // waiting specialists); only the incremental cursor starts over.
+    const edges = new Map(scan?.edges ?? [])
+    const calls = new Map(scan?.calls ?? [])
+    const rows = new Map(scan?.rows ?? [])
+    scan = { ...freshScan(), file: agent.sessionFile, edges, calls, rows, order: scan?.order ?? 0 }
+    scans.set(agent.paneId, scan)
+  }
   for (const line of appendedLines(agent.sessionFile, scan)) {
     let parsed: unknown
     try {

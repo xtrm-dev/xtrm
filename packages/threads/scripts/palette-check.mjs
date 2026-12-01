@@ -171,7 +171,7 @@ const paint = (page) =>
   })
 
 async function choose(page, name) {
-  await page.getByRole("button", { name: /^Colours:/ }).click()
+  await page.getByRole("button", { name: /^Settings: / }).click()
   await page.getByRole("radiogroup", { name: "Colours" }).getByRole("radio", { name, exact: true }).click()
   await page.keyboard.press("Escape")
 }
@@ -221,7 +221,7 @@ try {
 
       // Independent mix (operator, 2026-11-26): Desktop sidebar, Threads chat, standard text. Each region keeps
       // its own plane, the trigger reads Custom, and the mix survives a reload.
-      await page.getByRole("button", { name: /^Colours:/ }).click()
+      await page.getByRole("button", { name: /^Settings: / }).click()
       await page.getByRole("radiogroup", { name: "Sidebar" }).getByRole("radio", { name: "Desktop", exact: true }).click()
       await page.getByRole("radiogroup", { name: "Chat" }).getByRole("radio", { name: "Threads", exact: true }).click()
       await page.getByRole("radiogroup", { name: "Text" }).getByRole("radio", { name: "Standard", exact: true }).click()
@@ -241,12 +241,12 @@ try {
         if (width >= 1024) {
           assert.equal(mix.sidebar, theme === "dark" ? "rgb(36, 36, 36)" : EXPECT[`threads ${theme}`].sidebar, `${tag}: the sidebar is Desktop's in dark, the shared light sidebar in light`)
         }
-        assert.match(await page.getByRole("button", { name: /^Colours:/ }).getAttribute("aria-label"), /Custom$/, `${tag}: the trigger names the mix Custom`)
+        assert.match(await page.getByRole("button", { name: /^Settings: / }).getAttribute("aria-label"), /Custom$/, `${tag}: the trigger names the mix Custom`)
         assert.equal(mix.overflow, 0, `${tag}: no horizontal overflow`)
       }
 
       // And back; the choice list offers all three.
-      await page.getByRole("button", { name: /^Colours:/ }).click()
+      await page.getByRole("button", { name: /^Settings: / }).click()
       const names = await page.getByRole("radiogroup", { name: "Colours" }).getByRole("radio").allTextContents()
       assert.deepEqual(names.map((name) => name.replace(/dark only$/, "").trim()), ["Threads", "Threads · soft text", "Console", "Console · soft text", "Desktop"])
       await page.keyboard.press("Escape")

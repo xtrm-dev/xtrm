@@ -9,10 +9,13 @@ import { tmuxArgs } from "./tmux.ts"
  * (operator ruling on XTRM-1026, 2026-11-25: read-only, no attach, no keys) and recognises
  * the prompts of Claude Code and of the Pi permission gate.
  *
- * Bounds: only an agent that is `working` or `quiet` and has written nothing for 5 s is read;
- * reads run in the background (never on the request path), one pane at most once per 2 s, at
- * most four at once; only the last 60 lines of the visible screen are matched; the prompt text
- * sent to the browser is capped; reads of panes that are gone are dropped.
+ * Bounds: only an agent that is `working` or `quiet` and has written nothing for
+ * `CAPTURE_AFTER_MS` (half a second) is read; reads run in the background (never on the request
+ * path), one pane at most once per `CAPTURE_EVERY_MS` (four fifths of a second), at most four at
+ * once; only the last 60 lines of the visible screen are matched; the prompt text sent to the
+ * browser is capped; reads of panes that are gone are dropped. The two constants are the
+ * operator's promise (XTRM-1192) and a test pins them with literals, so this prose names them
+ * rather than repeating numbers that can drift.
  */
 
 export interface PanePrompt {
@@ -26,8 +29,8 @@ const SCREEN_LINES = 60
 /** The prompt must sit in the bottom part of the screen, where an open dialog is drawn. */
 const PROMPT_WINDOW = 30
 const TEXT_CAP = 1_500
-export const CAPTURE_AFTER_MS = 5_000
-export const CAPTURE_EVERY_MS = 2_000
+export const CAPTURE_AFTER_MS = 500
+export const CAPTURE_EVERY_MS = 800
 
 /** A rule or box edge: three or more line glyphs at the start, an optional label after. */
 const BORDER = /^\s*[─━═╭╮╰╯┌┐└┘╌┄]{3,}/
@@ -211,8 +214,9 @@ const READ_WHILE = new Set<ViewerAgent["status"]>(["working", "quiet"])
 /**
  * The permission prompt open on an agent's pane, from the last read, or null. The pane is read
  * in the background, never on the caller's path: only for a working or quiet agent that has been
- * silent for 5 s, at most once per 2 s per pane, and with at most four reads in flight. A
- * prompt found by one read is reported by the next discovery (about one poll later).
+ * silent for `CAPTURE_AFTER_MS`, at most once per `CAPTURE_EVERY_MS` per pane, and with at most
+ * four reads in flight. A prompt found by one read is reported by the next discovery (about one
+ * poll later).
  */
 export function panePrompt(
   agent: Pick<ViewerAgent, "paneId" | "provider" | "status" | "modifiedAt">,

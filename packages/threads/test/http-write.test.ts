@@ -54,9 +54,13 @@ const SESSION = { name: "probe", serverId: "1:probe", agents: [AGENT] } as unkno
  */
 const fakeDir = mkdtempSync(join(tmpdir(), "threads-tmux-"))
 const logFile = join(fakeDir, "calls.log")
+const screenFile = join(fakeDir, "screen.txt")
 writeFileSync(
   join(fakeDir, "tmux"),
-  `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> "${logFile}"; done\nprintf '<<end>>\\n' >> "${logFile}"\n`,
+  // A capture answers with the fixture screen and is not logged, so the recorded calls stay the
+  // writes; every other call is logged as an argv block. A send-keys can also close the dialog, but
+  // only when a test asks for that: the route's `cleared` field needs both outcomes (XTRM-1192).
+  `#!/bin/sh\ncase "$*" in *capture-pane*) [ -f "${screenFile}" ] && cat "${screenFile}"; exit 0;; esac\nfor a in "$@"; do printf '%s\\n' "$a" >> "${logFile}"; done\nprintf '<<end>>\\n' >> "${logFile}"\ncase "$*" in *send-keys*) [ -f "${fakeDir}/clear-on-send" ] && printf ' Running bash…\\n' > "${screenFile}";; esac\nexit 0\n`,
 )
 chmodSync(join(fakeDir, "tmux"), 0o755)
 const previousPath = process.env.PATH
@@ -129,6 +133,7 @@ const SAME_ORIGIN = {
 
 test.beforeEach(() => {
   writeFileSync(logFile, "")
+  rmSync(screenFile, { force: true })
   resetDiscovery()
   seedDiscovery({ sessions: [SESSION] })
   overrideWriteDiscovery(async () => ({ sessions: [SESSION] }))
@@ -349,4 +354,111 @@ test("a message that is only breaks and controls is refused as empty", async () 
   const answer = await call({ url: "/api/send", body: { paneId: PANE, text: "\r\n\u0007\r" }, headers: SAME_ORIGIN })
   assert.equal(answer.status, 400, JSON.stringify(answer.body))
   assert.deepEqual(calls(), [])
+})
+
+// ── answering a permission prompt from the viewer (XTRM-1192) ──
+
+const PI_SCREEN = [
+  " Running bash…",
+  "────────────────────────────────────────",
+  " Dangerous Command Detected",
+  "",
+  " This command contains recursive delete:",
+  "────────────────────────────────────────",
+  "  1 rm -rf /home/u/.cache/build",
+  "────────────────────────────────────────",
+  " Allow execution?",
+  "",
+  " ↑/↓ or j/k: scroll • y/enter: allow • a: session • n/esc: deny • s: decline & stop",
+  "────────────────────────────────────────",
+  "",
+].join("\n")
+
+test("a cross-site POST to /api/attention/answer is refused with 403 and never reaches tmux", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: CROSS_SITE })
+  assert.equal(answer.status, 403)
+  assert.deepEqual(calls(), [])
+})
+
+test("no prompt on the pane is a 409 and nothing is sent", async () => {
+  writeFileSync(screenFile, " Running bash…\n")
+  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 409)
+  assert.match(String(answer.body.error), /no permission prompt/)
+  assert.deepEqual(calls(), [], "a key may not reach a pane whose dialog has closed")
+})
+
+test("an allow on an open Pi prompt sends exactly one literal key", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.action, "allow")
+  assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "y"]])
+})
+
+test("an answer reports the dialog still open, so the card can keep showing progress", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.cleared, false, "the shim leaves the prompt on screen, so the route must not claim it closed")
+})
+
+test("an answer reports the dialog closed when the key closes it", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  writeFileSync(join(fakeDir, "clear-on-send"), "")
+  try {
+    const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+    assert.equal(answer.status, 200, JSON.stringify(answer.body))
+    assert.equal(answer.body.cleared, true)
+  } finally {
+    rmSync(join(fakeDir, "clear-on-send"), { force: true })
+  }
+})
+
+/** The same pane, claimed by Claude Code: the detector and the keys are chosen per provider. */
+function asClaude(): void {
+  const claude = { ...AGENT, provider: "claude" } as unknown as ViewerAgent
+  overrideWriteDiscovery(async () => ({ sessions: [{ ...SESSION, agents: [claude] } as unknown as ViewerSession] }))
+}
+
+test("an action the prompt does not offer is refused", async () => {
+  asClaude()
+  writeFileSync(
+    screenFile,
+    [
+      " Bash command",
+      "",
+      "   npm test",
+      "",
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      "   2. No, and tell Claude what to do differently (esc)",
+      "",
+    ].join("\n"),
+  )
+  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "always" }, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 409)
+  assert.deepEqual(calls(), [])
+})
+
+test("an allow on an open Claude prompt sends the option digit", async () => {
+  asClaude()
+  writeFileSync(
+    screenFile,
+    [
+      " Bash command",
+      "",
+      "   npm test",
+      "",
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      "   2. Yes, and don't ask again for npm test commands",
+      "   3. No, and tell Claude what to do differently (esc)",
+      "",
+    ].join("\n"),
+  )
+  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "always" }, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "2"]])
 })

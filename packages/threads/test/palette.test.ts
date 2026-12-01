@@ -192,7 +192,7 @@ test("the soft text values are Desktop's text set and Desktop's surfaces are unc
     surface: "#333333",
     raised: "#333333",
     control: "#383838",
-    segment: "#454545",
+    segment: "var(--x-surface)",
     selected: "#454545",
     border: "#383838",
     danger: "#f58f8f",

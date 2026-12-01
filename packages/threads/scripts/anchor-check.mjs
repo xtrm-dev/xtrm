@@ -398,8 +398,8 @@ try {
   })
   assert.equal(widthBefore.lane, "46rem", "default lane is Comfortable 46rem")
   assert.ok(Math.abs(widthBefore.contentInner - 736) < 1 && Math.abs(widthBefore.composer - 736) < 1, `Comfortable lane ${widthBefore.contentInner}px and composer ${widthBefore.composer}px are not both 46rem`)
-  await page.getByRole("button", { name: /Chat width/ }).click()
-  await page.getByRole("radio", { name: /Wide/ }).click()
+  await page.getByRole("button", { name: /^Settings: / }).click()
+  await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click()
   await page.waitForTimeout(700)
   const widthAfter = await page.evaluate(() => {
     const viewport = document.querySelector('[data-slot="message-scroller-viewport"]')

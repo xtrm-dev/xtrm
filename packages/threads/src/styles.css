@@ -39,7 +39,7 @@
   --x-raised: #ffffff;
   --x-control: #efeff1;
   /* The selected segment of a segmented control (Work/Threads, Channel/All events). Light: the white surface. */
-  --x-segment: #ffffff;
+  --x-segment: var(--x-surface); /* Mercury composes a selected segment as surface on a control track */
   --x-hover: rgb(15 15 20 / 0.045);
   --x-pressed: rgb(15 15 20 / 0.08);
   --x-ink: #18181b;
@@ -94,6 +94,10 @@
   /* Panel elevation without a hairline: the inspector carries no border (no-borders policy), so the
      ring inside --x-shadow-float would outline it in a colour that is not its background. */
   --x-shadow-panel: 0 10px 30px -12px rgb(15 15 20 / 0.22);
+  /* The sidebar's bottom popover keeps the console's two strip shadows (xtrm-app styles.css:61-62):
+     the resting row casts less, the open panel more, so the panel reads as the row lifting. */
+  --x-shadow-strip: 0 3px 6px rgb(15 15 20 / 0.2), 0 14px 30px -6px rgb(15 15 20 / 0.34);
+  --x-shadow-strip-open: 0 6px 16px -4px rgb(15 15 20 / 0.24), 0 24px 56px -16px rgb(15 15 20 / 0.38);
   /* Persistent control at the foot of the sidebar (§15.1): a raised chip in light, the operator's
      near-black plane in dark. One token set, so the strip and its drop-up can never diverge. */
   --x-strip: var(--x-raised);
@@ -136,7 +140,7 @@
   --x-raised: #1e1e1e;
   --x-control: #262626;
   /* Dark: lighter than the pressed track (#262626 or #303030 in the console palette) by at least 1.5:1; text-ink on it is 7:1. */
-  --x-segment: #4d4d4d;
+  --x-segment: var(--x-surface);
   --x-hover: rgb(255 255 255 / 0.03);
   --x-pressed: rgb(255 255 255 / 0.06);
   --x-ink: #ececef;
@@ -164,6 +168,8 @@
   --x-role-lead-ink: #5ccb8a;
   --x-shadow-float: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.08);
   --x-shadow-panel: 0 18px 44px -12px rgb(0 0 0 / 0.72);
+  --x-shadow-strip: 0 3px 6px rgb(0 0 0 / 0.5), 0 14px 30px -6px rgb(0 0 0 / 0.7);
+  --x-shadow-strip-open: 0 6px 16px -4px rgb(0 0 0 / 0.6), 0 24px 56px -16px rgb(0 0 0 / 0.82);
   /* The composer's drop shadow in dark: the same two-part shape as light, at the alpha dark needs
      before it reads at all (XTRM-1087). */
   --x-composer-shadow: 0 6px 22px -10px rgb(0 0 0 / 0.38);
@@ -209,7 +215,7 @@
   --x-surface: #333333; /* cards, composer, quiet panels, code frame */
   --x-raised: #333333; /* popovers, presence panel */
   --x-control: #383838; /* input */
-  --x-segment: #454545; /* selected segment */
+  --x-segment: var(--x-surface); /* selected segment: surface on the control track */
   --x-selected: #454545; /* selected row */
   --x-border: #383838;
   --x-danger: #f58f8f; /* inferred: #f07171 is 4.1:1 on the focused composer fill (#383838); this is 5.1:1 */
@@ -316,6 +322,8 @@
 
   --shadow-float: var(--x-shadow-float);
   --shadow-panel: var(--x-shadow-panel);
+  --shadow-strip: var(--x-shadow-strip);
+  --shadow-strip-open: var(--x-shadow-strip-open);
   --color-strip: var(--x-strip);
   --color-strip-open: var(--x-strip-open);
   --color-strip-ink: var(--x-strip-ink);
@@ -725,20 +733,10 @@
 }
 
 /* Metadata is quiet until the row is hovered or focused; pinned rows stay visible. */
+/* Always visible (operator, 2026-12-01): the row hid on hover and left an empty gap, while the rest of
+   the row's line stayed put, so the copy action read as a missing control rather than a quiet one. */
 .xtrm-meta {
-  opacity: 0;
-  transition: opacity 200ms ease-out;
-}
-.group\/row:hover .xtrm-meta,
-.group\/row:focus-within .xtrm-meta,
-.xtrm-meta[data-pinned="true"],
-.xtrm-meta:focus-within {
   opacity: 1;
-}
-@media (pointer: coarse) {
-  .xtrm-meta {
-    opacity: 1;
-  }
 }
 
 /* The fade of a folded message (operator, 2026-11-26): the text itself fades out through an eased mask,
@@ -796,8 +794,35 @@
   .xtrm-fade-in {
     animation: none;
   }
-  .xtrm-meta {
-    transition: none;
+}
+
+/* ── Expanding popover (ported from packages/xtrm-app, 2026-12-01) ─────────────
+   The trigger row is rendered again as the panel header, so the panel grows out of the trigger's
+   own edge. The shell's height animates with grid-template-rows (no scaleY) and opacity in the same
+   180ms ease-out; the starting/ending values come from Base UI. */
+[data-expand-popover] {
+  transition: opacity 180ms ease-out;
+}
+[data-expand-popover][data-starting-style],
+[data-expand-popover][data-ending-style] {
+  opacity: 0;
+}
+[data-expand-popover-surface] {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms ease-out;
+}
+[data-expand-popover][data-open] [data-expand-popover-surface] {
+  grid-template-rows: 1fr;
+}
+[data-expand-popover][data-starting-style] [data-expand-popover-surface],
+[data-expand-popover][data-ending-style] [data-expand-popover-surface] {
+  grid-template-rows: 0fr;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-expand-popover],
+  [data-expand-popover-surface] {
+    transition-duration: 0s;
   }
 }
 

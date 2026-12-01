@@ -35,7 +35,7 @@ const paint = (page) =>
     }
   })
 async function choose(page, name) {
-  await page.getByRole("button", { name: /^Colours:/ }).click()
+  await page.getByRole("button", { name: /^Settings: / }).click()
   await page.getByRole("radiogroup", { name: "Colours" }).getByRole("radio", { name, exact: true }).click()
   await page.keyboard.press("Escape")
 }

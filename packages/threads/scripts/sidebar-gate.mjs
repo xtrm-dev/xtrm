@@ -69,9 +69,12 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const dot = row.querySelector('[data-testid=sidebar-dot]')
         const slot = row.querySelector('[data-testid=sidebar-dot-slot]')
         const mark = dot?.firstElementChild
+        const svg = !!mark && mark.tagName.toLowerCase() === 'svg'
         const cs = mark ? getComputedStyle(mark) : null
-        const fill = cs?.backgroundColor || 'rgb(0, 0, 0)'
-        const hollow = px(fill)[3] === 0
+        // A dot paints its background; the shield paints its stroke through `color`. Both must clear the
+        // 3:1 non-text minimum against the plane, so the reader resolves whichever this row draws.
+        const fill = svg ? (cs?.color || 'rgb(0, 0, 0)') : (cs?.backgroundColor || 'rgb(0, 0, 0)')
+        const hollow = !svg && px(fill)[3] === 0
         const [r, gg, b, a] = px(hollow ? cs.borderTopColor : fill)
         const colour = [r, gg, b].map((v, i) => Math.round(v * a + plane[i] * (1 - a)))
         return {
@@ -81,6 +84,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           label: dot?.getAttribute('aria-label') || '',
           title: dot?.getAttribute('title') || '',
           rowLabel: row.getAttribute('aria-label') || '',
+          mark: dot?.getAttribute('data-mark') || null,
           contrast: cs ? ratio(colour, plane) : 0,
           anim: cs?.animationName || 'none',
           known: words.some((w) => (dot?.getAttribute('aria-label') || '') === w || (dot?.getAttribute('aria-label') || '').startsWith(w + ' ')),
@@ -96,6 +100,14 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " every pane row's dot is labelled and titled with its state", withDot.length > 0 && withDot.every((d) => d.label && d.known && d.title === d.label), JSON.stringify(withDot.slice(0, 2)))
     check(tag + " the row's aria-label carries the dot's state", withDot.length > 0 && withDot.every((d) => d.rowLabel.endsWith(', ' + d.label)), JSON.stringify(withDot.slice(0, 2).map((d) => d.rowLabel)))
     check(tag + " every dot holds 3:1 against the sidebar", withDot.length > 0 && withDot.every((d) => d.contrast >= 3), Math.min(...withDot.map((d) => d.contrast)).toFixed(2))
+    // The one row that is not a dot: `needs you` draws the permission card's own shield in danger, so
+    // an approval request never looks like a working pulse (operator, 2026-12-01).
+    const needsYou = withDot.filter((d) => d.label === "Needs you")
+    check(
+      tag + " a needs-you row leads with the dialog's shield, and only that row does",
+      needsYou.every((d) => d.mark === "shield") && withDot.filter((d) => d.mark === "shield").every((d) => d.label === "Needs you"),
+      needsYou.length + " needs-you rows, marks " + JSON.stringify([...new Set(withDot.map((d) => d.mark))]),
+    )
     // XTRM-1058: idle and waiting bring no dot, and only those two; the slot stays so nothing shifts.
     // The rule is read off the row label, not off the missing dot, so an idle row that wrongly drew a
     // dot still fails, and the count in the detail says whether this tree held an idle agent at all.
@@ -192,10 +204,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " a host glyph fits inside the name's line", marked.every((r) => r.box && r.box[0] <= 16 && r.box[1] <= 16), JSON.stringify(marked.slice(0, 3).map((r) => r.box)))
     check(tag + " every sidebar name paints in its row's reading role", rgb.every((r) => same(r.nameInk, r.wantName)), JSON.stringify(rgb.slice(0, 2).map((r) => [r.nameInk, r.wantName])))
     check(tag + " every row with a host glyph names the host", marked.every((r) => /, (this machine|host \S+)$/.test(r.label)), JSON.stringify(marked.slice(0, 3).map((r) => r.label)))
-    // XTRM-1155: the top bar is one row of the sidebar's table. Every mark in it takes the row's sizes —
-    // 13px text in a 20px line box, 14px glyphs — and every mark shares the row's centre line, so no item is
-    // larger or lower than its neighbour. Measured, not read from the class list: an edit that swaps a size
-    // token for a raw value still fails here.
+    // The top bar is one row of the sidebar's table: 13px text in a 20px line box, every mark on the row's
+    // centre line. The chrome buttons take the console's 16px glyph in a 28px box (operator, 2026-11-30); the
+    // breadcrumb's separators stay on the 14px row ladder. Measured, not read from the class list: an edit that
+    // swaps a size token for a raw value still fails here.
     const band = await p.evaluate(() => {
       const bar = document.querySelector('[data-testid="top-bar"]')
       if (!bar) return null
@@ -204,10 +216,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const off = (r) => +Math.abs(r.top + r.height / 2 - centre).toFixed(2)
       // Visible glyphs only: a control that is hidden (the palette's own swatch inside a closed popover)
       // has no box and no tone to judge.
+      // Two ladders share the row: a chrome control's glyph is the console's 16px (`IconButton` size `sm`),
+      // the chevrons inside the trail are row glyphs at 14px (`xs`). Each is measured against its own.
+      const ladders = (el) => (el.closest("button") ? 16 : 14)
       const svgs = [...bar.querySelectorAll("svg")]
-        .map((s) => ({ r: s.getBoundingClientRect() }))
+        .map((s) => ({ r: s.getBoundingClientRect(), want: ladders(s) }))
         .filter(({ r }) => r.width > 0)
-        .map(({ r }) => ({ w: +r.width.toFixed(1), h: +r.height.toFixed(1), off: off(r) }))
+        .map(({ r, want }) => ({ w: +r.width.toFixed(1), h: +r.height.toFixed(1), want, off: off(r) }))
       // Every crumb, clickable or not: a non-leaf step is a button, only the leaf is a span.
       const crumbs = [...bar.querySelectorAll('nav[aria-label="Breadcrumb"] > span > *')]
         .filter((e) => (e.textContent || "").trim())
@@ -215,13 +230,98 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           const r = e.getBoundingClientRect()
           return { tag: e.tagName.toLowerCase(), font: getComputedStyle(e).fontSize, h: +r.height.toFixed(1), off: off(r) }
         })
-      const tabs = [...bar.querySelectorAll('[role="tab"]')].map((e) => getComputedStyle(e).fontSize)
-      return { h: +box.height.toFixed(1), svgs, crumbs, tabs }
+      const entry = (e) => {
+        const cs = getComputedStyle(e)
+        return { font: cs.fontSize, h: +e.getBoundingClientRect().height.toFixed(1), weight: cs.fontWeight }
+      }
+      const tabs = [...bar.querySelectorAll('[role="tab"]')].map(entry)
+      const wsEntries = [...document.querySelectorAll('[data-testid="half-switch"] [role="radio"]')].map(entry)
+      return { h: +box.height.toFixed(1), svgs, crumbs, tabs, wsEntries }
     })
+    // The sidebar's two action rows (operator, 2026-11-30): "+ New thread" and "Agent graph" are rows of
+    // their own under the header, in the console sidebar header's weight — not 20px affordances on the header.
+    const rows = await p.evaluate(() => {
+      const read = (id) => {
+        const el = document.querySelector(`[data-testid="${id}"]`)
+        if (!el) return null
+        const r = el.getBoundingClientRect(), cs = getComputedStyle(el)
+        const svg = el.querySelector("svg")
+        const header = document.querySelector('[data-testid="sessions-header"]')
+        // The reading role as a colour: an action row is a name, so it takes --x-read, not a literal.
+        const px = (c) => {
+          const x = document.createElement("canvas").getContext("2d")
+          x.fillStyle = "#000"
+          x.fillStyle = c
+          x.fillRect(0, 0, 1, 1)
+          const d = x.getImageData(0, 0, 1, 1).data
+          return `rgb(${d[0]}, ${d[1]}, ${d[2]})`
+        }
+        const wantInk = px(cs.getPropertyValue("--color-read").trim())
+        const readInk2 = px(cs.getPropertyValue("--color-read").trim())
+        const hb = header ? header.getBoundingClientRect() : null
+        // The row's own reading role: an action row is a name, so it follows Standard/Soft like the tree.
+        const label = el.querySelector("span")
+        return {
+          tag: el.tagName.toLowerCase(), h: +r.height.toFixed(1), font: cs.fontSize, weight: cs.fontWeight,
+          ink: cs.color, wantInk, glyph: svg ? +svg.getBoundingClientRect().width.toFixed(1) : null,
+          top: +r.top.toFixed(1), bottom: +r.bottom.toFixed(1),
+          aboveHeader: hb ? r.bottom <= hb.top + 1 : null,
+          headerHasButton: header ? !!header.querySelector("button") : null,
+          labelInk: label ? getComputedStyle(label).color : null,
+          readInk: readInk2,
+          headerInk: header ? getComputedStyle(header.querySelector("h2")).color : null,
+          gapAfterActions: (() => {
+            const gap = document.querySelector('[data-testid="sidebar-actions-gap"]')
+            return gap ? +gap.getBoundingClientRect().height.toFixed(1) : null
+          })(),
+        }
+      }
+      return { thread: read("new-thread-row"), graph: read("graph-button") }
+    })
+    const both = [rows.thread, rows.graph]
+    check(tag + " the sidebar draws New thread and Agent graph as rows", both.every((r) => r && r.tag === "button"), JSON.stringify(rows))
+    check(tag + " each action row is a 28px row in the reading role", both.every((r) => r && r.h === 28 && r.font === "13px" && r.weight === "500" && r.ink === r.wantInk), JSON.stringify(both.map((r) => r && [r.h, r.font, r.weight, r.ink, r.wantInk])))
+    check(tag + " each action row leads with a 14px glyph", both.every((r) => r && r.glyph === 14), JSON.stringify(both.map((r) => r && r.glyph)))
+    // Two rows above the Sessions header (operator ruling 2026-11-30), in reading order: New thread, then graph.
+    check(tag + " both action rows sit above the Sessions header, which carries no button", both.every((r) => r && r.aboveHeader) && both.every((r) => r.headerHasButton === false), JSON.stringify(both.map((r) => r && [r.aboveHeader, r.headerHasButton])))
+    check(tag + " New thread comes before Agent graph", !!rows.thread && !!rows.graph && rows.thread.bottom <= rows.graph.top + 1, JSON.stringify([rows.thread?.bottom, rows.graph?.top]))
+    // Operator, 2026-11-30: the rows, the Sessions header and the tree all take the reading role, and a
+    // half row of air separates the actions from the header.
+    check(tag + " the action row labels paint in the reading role", both.every((r) => r && r.labelInk && r.labelInk === r.readInk), JSON.stringify(both.map((r) => r && [r.labelInk, r.readInk])))
+    // Operator, 2026-11-30: the header is static now that New thread is a row — the console's section
+    // header, small and quiet, with no count and no focus stop.
+    const head = await p.evaluate(() => {
+      const el = document.querySelector('[data-testid="sessions-header"]')
+      if (!el) return null
+      const h2 = el.querySelector("h2")
+      if (!h2) return null
+      const px = (c) => {
+        const x = document.createElement("canvas").getContext("2d")
+        x.fillStyle = "#000"
+        x.fillStyle = c
+        x.fillRect(0, 0, 1, 1)
+        const d = x.getImageData(0, 0, 1, 1).data
+        return `rgb(${d[0]}, ${d[1]}, ${d[2]})`
+      }
+      const cs = getComputedStyle(h2), box = el.getBoundingClientRect()
+      return {
+        text: el.textContent.trim(), h: +box.height.toFixed(1), font: parseFloat(cs.fontSize), weight: cs.fontWeight,
+        ink: cs.color, wantInk: px(getComputedStyle(el).getPropertyValue("--color-ink-muted").trim()),
+        tabIndex: el.tabIndex, spans: el.querySelectorAll("span").length, ruled: getComputedStyle(el).cursor,
+      }
+    })
+    check(tag + " the Sessions header is a static 11.5px section header", !!head && head.text === "Sessions" && head.font < 12.5 && head.weight === "500" && head.ink === head.wantInk, JSON.stringify(head))
+    check(tag + " the Sessions header has no count and no focus stop", !!head && head.spans === 0 && head.tabIndex < 0, JSON.stringify(head && [head.spans, head.tabIndex]))
+    const counts = await p.evaluate(() => ({ rows: document.querySelectorAll('[data-testid="sidebar"] [data-count]').length, slots: document.querySelectorAll('[data-testid="sidebar"] [data-count-slot]').length }))
+    check(tag + " no tree row carries an agent count", counts.rows === 0 && counts.slots > 0, JSON.stringify(counts))
+    check(tag + " a gap sits between the actions and the Sessions header", !!rows.graph && !!rows.thread && rows.graph.gapAfterActions >= 6 && rows.graph.gapAfterActions <= 16, JSON.stringify([rows.graph?.gapAfterActions, rows.thread?.gapAfterActions]))
+
     check(tag + " the top bar is the sidebar's 44px row", band?.h === 44, JSON.stringify(band?.h))
-    check(tag + " every top-bar glyph is 14px", band?.svgs.length > 0 && band.svgs.every((s) => s.w === 14 && s.h === 14), JSON.stringify(band?.svgs.slice(0, 3)))
+    // The bar is text-only while the sidebar is open (the settings moved to its foot, operator 2026-12-01), so an
+    // empty set is the expected state; a glyph that is there must still take its ladder's size.
+    check(tag + " every top-bar glyph takes its ladder's size (16 in a button, 14 in the trail)", (band?.svgs ?? []).every((s) => s.w === s.want && s.h === s.want && s.want !== undefined), JSON.stringify(band?.svgs.slice(0, 4)))
     check(tag + " every trail step is 13px in a 20px line box", band?.crumbs.length > 0 && band.crumbs.every((c) => c.font === "13px" && c.h === 20), JSON.stringify(band?.crumbs.slice(0, 3)))
-    check(tag + " the view tabs take the row's 13px", band?.tabs.length > 0 && band.tabs.every((f) => f === "13px"), JSON.stringify(band?.tabs))
+    check(tag + " the view switcher is the workspace switcher's own size (entry height and type)", band?.tabs.length === 2 && band?.wsEntries.length === 2 && band.tabs.every((x) => x.h === band.wsEntries[0].h && x.font === band.wsEntries[0].font && x.weight === band.wsEntries[0].weight), JSON.stringify([band?.tabs, band?.wsEntries]))
     check(tag + " every top-bar mark shares the row's centre", band?.svgs.every((s) => s.off <= 1) && band?.crumbs.every((c) => c.off <= 1), JSON.stringify([(band?.svgs ?? []).map((s) => s.off), (band?.crumbs ?? []).map((c) => c.off)]))
 
     // soft reading role and every chrome mark in the soft icon role, which is the change that made the tone
@@ -232,8 +332,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       // Each row's own roles: Desktop's selected-row rule lifts icon ink, so a literal would fail a selected row.
       const tones = async () => p.evaluate(() => {
         const px = (c) => { const x = document.createElement("canvas").getContext("2d"); x.fillStyle = "#000"; x.fillStyle = c; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})` }
-        const rows = [...document.querySelectorAll("[role=treeitem]")]
-        return rows.map((row) => {
+        // A tree row: its name, its host glyph and the icon role that row declares for itself (Desktop's
+        // selected-row rule lifts icon ink, so a literal would fail a selected row).
+        const rowTone = (row) => {
           const glyph = row.querySelector("[data-testid=host-glyph] svg")
           const name = row.querySelector("[data-testid=host-glyph]")?.nextElementSibling ?? row.querySelector(".truncate")
           const style = getComputedStyle(row)
@@ -242,10 +343,15 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
             glyph: glyph ? getComputedStyle(glyph).color : null,
             wantGlyph: px(style.getPropertyValue("--color-icon-ink").trim()),
           }
-        })
+        }
+        // The two action rows are names too: they take the reading role the tone sets. The Sessions
+        // header is not: it sits on the secondary ink, so it is checked as its own role below.
+        const named = [...document.querySelectorAll('[data-testid="new-thread-row"], [data-testid="graph-button"]')]
+          .map((el) => ({ name: getComputedStyle(el.querySelector?.("span") ?? el).color, glyph: null, wantGlyph: null }))
+        return [...named, ...([...document.querySelectorAll("[role=treeitem]")].map(rowTone))]
       })
       const choose = async (name) => {
-        await p.getByRole("button", { name: /^Colours:/ }).click()
+        await p.getByRole("button", { name: /^Settings: / }).click()
         await p.getByRole("radiogroup", { name: "Colours" }).getByRole("radio", { name, exact: true }).click()
         await p.keyboard.press("Escape")
         await p.waitForTimeout(400)
@@ -259,7 +365,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const ink = (rows) => rows.filter((r) => r.glyph).map((r) => [r.glyph, r.wantGlyph])
       check(tag + " standard tone: every name reads in the primary ink", standard.every((r) => r.name === (dark ? "rgb(236, 236, 239)" : "rgb(24, 24, 27)")), JSON.stringify(standard.map((r) => r.name).slice(0, 2)))
       check(tag + " standard tone: every glyph paints in its row's icon role", ink(standard).length > 0 && ink(standard).every(([got, want]) => got === want), JSON.stringify(ink(standard).slice(0, 2)))
-      check(tag + " soft tone: every name dims to the soft reading role", soft.length > 0 && soft.every((r) => r.name === wantName), JSON.stringify(soft.map((r) => r.name).slice(0, 2)))
+      check(tag + " soft tone: every name dims to the soft reading role, the action rows included", soft.length > 0 && soft.every((r) => r.name === wantName), JSON.stringify(soft.map((r) => r.name).slice(0, 4)))
       check(tag + " soft tone: every glyph paints in its row's soft icon role", ink(soft).length > 0 && ink(soft).every(([got, want]) => got === want), JSON.stringify(ink(soft).slice(0, 2)))
       // The layer has to reach the marks, not just the names: in dark every row's icon role must move, and
       // to the soft value. A role that merely re-renders the standard ink would pass the two checks above.
@@ -301,9 +407,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " every crumb takes the row's 13px line, the buttons included", trail?.length === 3 && trail.every((c) => c.font === "13px" && c.h === 20 && c.off <= 1), JSON.stringify(trail))
     // Desktop only: at 390 the trail truncates to the leaf, so the earlier crumbs have no hit target.
     if (!narrow) {
-      await p.locator('nav[aria-label="Breadcrumb"] > span > button').nth(1).click(); await p.waitForTimeout(1500)
+      const waitUrl = async (want) => { for (let i = 0; i < 60; i += 1) { if ((await S_()) === want) { await p.waitForTimeout(300); if ((await S_()) === want) return true } await p.waitForTimeout(100) } return false }
+      await p.locator('nav[aria-label="Breadcrumb"] > span > button').nth(1).click(); await waitUrl("?s=xx&w=" + encodeURIComponent(wk))
       check(tag + " the window crumb returns to the window scope by stable id", /^\?s=xx&w=%40\d+$/.test(await S_()) && (await sel()) === wk, (await S_()) + " " + wk)
-      await p.locator('nav[aria-label="Breadcrumb"] > span > button').first().click(); await p.waitForTimeout(1500)
+      await p.locator('nav[aria-label="Breadcrumb"] > span > button').first().click(); await waitUrl("?s=xx"); await p.waitForTimeout(600)
       check(tag + " the session crumb returns to the session scope", (await S_()) === "?s=xx" && (await sel()) === "s:xx", await S_())
     }
     // single-pane window scope selects its pane row
@@ -322,10 +429,23 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const stored = () => p.evaluate(() => JSON.parse(localStorage.getItem("xtrm.console.layout.v1") ?? "null"))
       check(tag + " expanded width is the console's 264", (await panelW()) === 264, String(await panelW()))
       check(tag + " console top switcher: Work, Threads selected", await p.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=half-switch] [role=radio]')]; return r.length === 2 && r[0].getAttribute("aria-label") === "Work" && r[1].getAttribute("aria-label") === "Threads" && r[1].getAttribute("aria-checked") === "true" }))
-      // Chrome icon buttons: the console's 28px hit box, and the sidebar row's 14px glyph since XTRM-1155 — the
-      // operator's ruling of 2026-11-28 that the bar and the rows take one size.
-      const ib = await p.evaluate(() => [...document.querySelectorAll('[data-testid=sidebar-collapse], [data-testid=top-bar] button:has(svg)')].filter((b) => /sidebar|theme|Chat width/.test(b.getAttribute("aria-label") || "")).map((b) => { const r = b.getBoundingClientRect(), s = b.querySelector("svg").getBoundingClientRect(); return [b.getAttribute("aria-label"), Math.round(r.width), Math.round(r.height), Math.round(s.width * 10) / 10] }))
-      check(tag + " chrome icon buttons are the console's 28px box with the row's 14px glyph", ib.length >= 2 && ib.every((x) => x[1] === 28 && x[2] === 28 && x[3] === 14), JSON.stringify(ib))
+      // Chrome icon buttons: the console's 28px hit box with its 16px glyph (xtrm-app primitives.tsx:59-89, the
+      // operator's 2026-11-30 ruling that the viewer's chrome matches the console's).
+      const ib = await p.evaluate(() => [...document.querySelectorAll('[data-testid=sidebar-collapse], [data-testid=top-bar] button:has(svg)')].filter((b) => /sidebar/.test(b.getAttribute("aria-label") || "")).map((b) => { const r = b.getBoundingClientRect(), s = b.querySelector("svg").getBoundingClientRect(); return [b.getAttribute("aria-label"), Math.round(r.width), Math.round(r.height), Math.round(s.width * 10) / 10] }))
+      check(tag + " chrome icon buttons are the console's 28px box with its 16px glyph", ib.length >= 1 && ib.every((x) => x[1] === 28 && x[2] === 28 && x[3] === 16), JSON.stringify(ib))
+      // The appearance settings moved out of the top bar into the sidebar's bottom popover
+      // (operator, 2026-12-01: the console's SourceFooter shape, worn by this app's settings).
+      const topBarSettings = await p.evaluate(() => [...document.querySelectorAll('[data-testid=top-bar] button')].map((b) => b.getAttribute("aria-label") || b.textContent || "").filter((label) => /^(Colours|Settings|Chat width|Light theme|Dark theme)/.test(label)))
+      const footer = await p.evaluate(() => { const f = document.querySelector('[data-testid=system-footer]'), t = f && f.querySelector('button'), a = document.querySelector('[data-testid=sidebar]'); if (!f || !t || !a) return null; const tb = t.getBoundingClientRect(), sb = a.getBoundingClientRect(); return { present: true, w: Math.round(tb.width), h: Math.round(tb.height), bottomGap: Math.round(sb.bottom - tb.bottom), label: t.textContent } })
+      check(tag + " the top bar carries no settings control any more", topBarSettings.length === 0, JSON.stringify(topBarSettings))
+      check(tag + " the settings row sits at the foot of the sidebar, 28px tall", footer !== null && footer.h === 28 && footer.bottomGap >= 6 && footer.bottomGap <= 14, JSON.stringify(footer))
+      const triggerBox = await p.locator('[data-testid=system-footer] button').boundingBox()
+      await p.locator('[data-testid=system-footer] button').click()
+      await p.waitForTimeout(400)
+      const pop = await p.evaluate(() => { const panel = document.querySelector('[data-testid=settings-panel]'); if (!panel) return null; const r = panel.getBoundingClientRect(); const shell = panel.closest('[data-expand-popover]'); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), popW: shell ? Math.round(shell.getBoundingClientRect().width) : null, theme: !!panel.querySelector('[aria-label="Theme"]'), palette: !!panel.querySelector('[role=radiogroup][aria-label="Colours"]'), width: !!panel.querySelector('[aria-label="Chat width"]') } })
+      check(tag + " the settings popover opens upward, one trigger wide, with theme, palette and chat width", pop !== null && pop.theme && pop.palette && pop.width && pop.popW === Math.round(triggerBox.width) && pop.y + pop.h <= Math.round(triggerBox.y) + 2, JSON.stringify({ pop, triggerBox }))
+      await p.keyboard.press("Escape")
+      await p.waitForTimeout(300)
       // Operator: no right-edge border or hairline; the sidebar and the thread differ by background only.
       const edge = await p.evaluate(() => { const a = document.querySelector('[data-testid=sidebar]'), cs = getComputedStyle(a), line = document.querySelector('[role=separator] span'), ls = line ? getComputedStyle(line) : null; const m = document.querySelector('[data-testid=top-bar]').parentElement; return { border: cs.borderRightWidth, side: cs.backgroundColor, main: getComputedStyle(m).backgroundColor, line: ls ? ls.backgroundColor : "none" } })
       check(tag + " no sidebar border or hairline, background-only edge", edge.border === "0px" && (edge.line === "none" || edge.line === "rgba(0, 0, 0, 0)"), JSON.stringify(edge))
@@ -337,7 +457,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const cr = (a, b) => { const x = lum(a), y = lum(b); return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100 }
         const one = (track, sel, off, behind) => {
           let n = behind; while (n && rgba(getComputedStyle(n).backgroundColor)[3] === 0) n = n.parentElement; const bg = rgba(getComputedStyle(n ?? document.body).backgroundColor), t = over(rgba(getComputedStyle(track).backgroundColor), bg), s = rgba(getComputedStyle(sel).backgroundColor).slice(0, 3)
-          return { pillVsTrack: cr(s, t), textVsPill: cr(rgba(getComputedStyle(sel).color), s), offVsTrack: cr(rgba(getComputedStyle(off).color), t), trackVsBehind: cr(t, bg.slice(0, 3)) }
+          const ring = getComputedStyle(sel).boxShadow
+          return { pillVsTrack: cr(s, t), textVsPill: cr(rgba(getComputedStyle(sel).color), s), offVsTrack: cr(rgba(getComputedStyle(off).color), t), trackVsBehind: cr(t, bg.slice(0, 3)), ringed: /0px 0px 0px 1px/.test(ring) && !/0px 1px 2px/.test(ring) }
         }
         const hs = document.querySelector("[data-testid=half-switch]"), vs = document.querySelector('[role=tablist][aria-label=View]')
         return { switcher: one(hs, hs.querySelector("[aria-checked=true]"), hs.querySelector("[aria-checked=false]"), document.querySelector("[data-testid=sidebar]")), view: one(vs, vs.querySelector("[aria-selected=true]"), vs.querySelector("[aria-selected=false]"), vs.parentElement) }
@@ -345,7 +466,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       if (seg) for (const [name, r] of Object.entries(seg)) {
         check(tag + " " + name + " selected text on the pill is 4.5:1 or better", r.textVsPill >= 4.5, JSON.stringify(r))
         check(tag + " " + name + " unselected label on the track is 4.5:1 or better", r.offVsTrack >= 4.5, JSON.stringify(r))
-        check(tag + " " + name + " selected pill against the track is " + (theme === "dark" ? "1.5:1" : "1.25:1 (white pill)") + " or better", r.pillVsTrack >= (theme === "dark" ? 1.5 : 1.25), JSON.stringify(r))
+        check(tag + " " + name + " selected pill on the track is a step apart at least", r.pillVsTrack >= 1.05, JSON.stringify(r))
+        check(tag + " " + name + " selected pill is ringed, not shadowed (Mercury .ml-seg)", r.ringed === true, JSON.stringify(r))
       }
       // Console palette: both controls keep their original look; no contrast threshold there.
       const cons = await p.evaluate(async () => {
@@ -361,7 +483,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         for (let i = 0; i < 120; i += 1) {
           const sel = hs.querySelector("[aria-checked=true]"), off = hs.querySelector("[aria-checked=false]")
           const now = sel && off ? rgba(getComputedStyle(sel).backgroundColor) + "|" + rgba(getComputedStyle(off).color) : ""
-          const done = sel !== null && off !== null && rgba(getComputedStyle(sel).backgroundColor) === tok("--x-control") && now === last
+          const done = sel !== null && off !== null && rgba(getComputedStyle(sel).backgroundColor) === tok("--x-surface") && now === last
           last = now
           if (done) break
           await new Promise((r) => setTimeout(r, 25))
@@ -369,13 +491,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const hsSel = hs.querySelector("[aria-checked=true]"), hsOff = hs.querySelector("[aria-checked=false]"), vsSel = vs.querySelector("[aria-selected=true]"), vsOff = vs.querySelector("[aria-selected=false]")
         const c = (e, k) => rgba(getComputedStyle(e)[k])
         const r = {
-          hsSelBg: c(hsSel, "backgroundColor") === tok("--x-control"), hsSelInk: c(hsSel, "color") === tok("--x-ink"), hsSelShadow: !/0px 1px 2px/.test(getComputedStyle(hsSel).boxShadow), hsOff: c(hsOff, "color") === tok("--x-ink-faint"),
-          vsSelBg: c(vsSel, "backgroundColor") === tok("--x-surface"), vsSelInk: c(vsSel, "color") === tok("--x-ink"), vsOff: c(vsOff, "color") === tok("--x-ink-faint"),
+          hsSelBg: c(hsSel, "backgroundColor") === tok("--x-surface"), hsSelInk: c(hsSel, "color") === tok("--x-ink"), hsRing: /0px 0px 0px 1px/.test(getComputedStyle(hsSel).boxShadow) && !/0px 1px 2px/.test(getComputedStyle(hsSel).boxShadow), hsOff: c(hsOff, "color") === tok("--x-ink-muted"), hsTrack: c(hs, "backgroundColor") === tok("--x-control"),
+          vsSelBg: c(vsSel, "backgroundColor") === tok("--x-surface"), vsSelInk: c(vsSel, "color") === tok("--x-ink"), vsOff: c(vsOff, "color") === tok("--x-ink-muted"),
         }
         if (prev === null) root.removeAttribute("data-palette"); else root.setAttribute("data-palette", prev)
         return r
       }).catch(() => null)
-      if (cons) check(tag + " console palette: switcher bg-control/text-ink/no shadow/faint, view control surface/ink/faint (original look)", Object.values(cons).every(Boolean), JSON.stringify(cons))
+      if (cons) check(tag + " console palette: both switchers compose surface-on-control, ringed, muted labels (Mercury .ml-seg)", Object.values(cons).every(Boolean), JSON.stringify(cons))
       const sep = p.getByRole("separator", { name: "Resize sidebar" })
       const drag = async (dx) => { const bb = await sep.boundingBox(); const x = bb.x + bb.width / 2, y = bb.y + 300; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y, { steps: 8 }); await p.mouse.up(); await p.waitForTimeout(400) }
       await drag(60); check(tag + " drag +60 widens to 324", (await panelW()) === 324, String(await panelW()))
@@ -439,6 +561,53 @@ for (const theme of ["dark", "light"]) {
       check("reduced-motion " + theme + ": sidebar dots do not animate", anims.length > 0 && anims.every((n) => n === "none"), JSON.stringify([...new Set(anims)]))
     } finally { await ctx.close().catch(() => {}) }
   } catch (e) { check("reduced-motion " + theme + " script threw", false, String(e).slice(0, 250)) }
+}
+// XTRM-1192: a worker waiting for approval is the one row that is not a dot. The fixture fleet is
+// whatever it is, so this block stubs one agent to `attention` and reads the shared sidebar.
+for (const theme of ["dark", "light"]) {
+  try {
+    const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } })
+    try {
+      await ctx.addInitScript((t) => { localStorage.setItem("threads-theme", t); localStorage.removeItem("threads-sidebar"); localStorage.removeItem("xtrm.console.layout.v1") }, theme)
+      const sp = await ctx.newPage()
+      await sp.route("**/api/sessions*", async (route) => {
+        const response = await route.fetch()
+        const payload = await response.json().catch(() => null)
+        const agent = payload?.sessions?.flatMap((s) => s.agents ?? [])[0]
+        if (agent) {
+          agent.status = "attention"
+          agent.statusNote = "permission: Bash"
+          agent.statusDetail = "Dangerous Command Detected\nAllow execution?"
+        }
+        // An explicit body: fulfilling with both `response` and `json` keeps the original body.
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload ?? {}) })
+      })
+      await sp.goto(BASE, { waitUntil: "domcontentloaded", timeout: 60000 })
+      await sp.waitForSelector('[data-mark=shield]', { state: "attached", timeout: 90000 })
+      const shield = await sp.evaluate(() => {
+        const el = document.querySelector('[data-mark=shield]')
+        const svg = el?.querySelector("svg")
+        const box = el?.getBoundingClientRect()
+        // One parser for both sides: the computed colour is rgb(), the token is hex.
+        const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+        const bytes = (css) => { c.clearRect(0, 0, 1, 1); c.fillStyle = css; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].join(",") }
+        const colour = svg ? getComputedStyle(svg).color : null
+        const danger = getComputedStyle(document.documentElement).getPropertyValue("--x-danger").trim()
+        return {
+          label: el?.getAttribute("aria-label") ?? null,
+          title: el?.getAttribute("title") ?? null,
+          colour,
+          danger,
+          same: colour !== null && danger !== "" && bytes(colour) === bytes(danger),
+          box: box ? [Math.round(box.width), Math.round(box.height)] : null,
+          dots: document.querySelectorAll('[data-mark=dot]').length,
+        }
+      })
+      const same = shield.same
+      check("needs-you " + theme + ": the row draws the shield on the dot's 14px slot", shield.label === "Needs you" && shield.title === "Needs you" && shield.box?.[0] === 14 && shield.box?.[1] === 14, JSON.stringify(shield.box))
+      check("needs-you " + theme + ": the shield paints in danger, and other states keep their dot", same && shield.dots > 0, JSON.stringify({ colour: shield.colour, danger: shield.danger, dots: shield.dots }))
+    } finally { await ctx.close().catch(() => {}) }
+  } catch (e) { check("needs-you " + theme + " script threw", false, String(e).slice(0, 250)) }
 }
 await b.close()
 let f = 0; for (const r of res) { if (!r.ok) f++; console.log(r.ok ? "PASS" : "FAIL", r.n, r.d ? "· " + r.d : "") }

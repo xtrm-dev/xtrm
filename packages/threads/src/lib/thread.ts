@@ -5,7 +5,15 @@ import type { TurnEffect, ViewerEvent, ViewerPart } from "@/shared/types"
 // Relative with the extension: the server and the node tests load this module without the @ alias.
 import { INITIAL_TURN_STATE, nextTurnState } from "./turn-state.ts"
 
-export type ActivityKind = "thinking" | "tool" | "bash" | "notice" | "compaction" | "meta" | "event"
+export type ActivityKind =
+  | "text"
+  | "thinking"
+  | "tool"
+  | "bash"
+  | "notice"
+  | "compaction"
+  | "meta"
+  | "event"
 
 export interface ActivityItem {
   key: string
@@ -18,6 +26,8 @@ export interface ActivityItem {
   result?: ViewerEvent
   event: ViewerEvent
   thought?: string
+  /** A narration part: text the agent wrote between tool calls (not its settled reply). */
+  text?: string
   partIndex?: number
   toolCallId?: string
 }
@@ -107,6 +117,24 @@ function addPart(turn: Turn, event: ViewerEvent, part: ViewerPart, index: number
       event,
       thought: part.text,
       partIndex: index,
+    })
+    return
+  }
+  if (part.type === "text") {
+    // Narration between tool calls. The settled reply arrives as `turn.final`, so its own text
+    // parts are dropped at render time (turnBlocks) rather than duplicated here.
+    const body = part.text?.trim()
+    if (!body) return
+    turn.activity.push({
+      key: `${event.id}:text:${index}`,
+      kind: "text",
+      label: "Said",
+      summary: firstLine(body, 140),
+      at: event.at,
+      isError: false,
+      event,
+      partIndex: index,
+      text: part.text,
     })
     return
   }

@@ -6,8 +6,8 @@ import { modShortcut } from "./layout"
 
 /**
  * The console's top switcher, copied from packages/xtrm-app/src/shell/ContextSidebar.tsx `HalfSwitch`
- * (XTRM-1044): a two-entry segmented radiogroup in a `bg-pressed` track, 28px high, the selected entry
- * on `bg-control`, the other `text-ink-faint` with a "Switch to ..." tooltip and the Mod+. hint.
+ * (XTRM-1044): a two-entry segmented radiogroup in a `bg-control` track, 28px high, the selected entry
+ * on `bg-segment` (surface) with a hairline ring, the other `text-ink-muted` with a "Switch to ..." tooltip and the Mod+. hint.
  * The console's entries are Work and Agent; the viewer shows the same two, with its own entry named
  * "Threads" (operator ruling) and selected. "Work" looks as in the console and does nothing: the viewer
  * has no route to the console yet.
@@ -19,7 +19,7 @@ const HALVES = [
 
 export function HalfSwitch({ current = "threads" }: { current?: "console" | "threads" }) {
   return (
-    <div role="radiogroup" aria-label="Workspace" data-testid="half-switch" className="flex h-7 min-w-0 flex-1 items-center gap-0.5 rounded-sm bg-pressed p-0.5">
+    <div role="radiogroup" aria-label="Workspace" data-testid="half-switch" className="flex h-7 min-w-0 flex-1 items-center gap-0.5 rounded-sm bg-control p-0.5">
       {HALVES.map((half) => {
         const on = half.id === current
         return (
@@ -31,12 +31,12 @@ export function HalfSwitch({ current = "threads" }: { current?: "console" | "thr
                 aria-checked={on}
                 aria-label={half.label}
                 className={cn(
-                  "flex h-6 min-w-0 flex-1 items-center justify-center rounded-sm text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/40",
-                  // Threads palette: the same pill and labels as the top-right view control (stronger contrast,
-                  // operator ruling 2026-11-25). Console palette: the console's own original switcher state.
+                  "flex h-6 min-w-0 flex-1 items-center justify-center rounded-[4px] text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/40",
+                  // Mercury Library composition (`.ml-seg`, tokens.css): surface pill on a control track,
+                  // separated by a hairline ring rather than a drop shadow, muted labels that lift to ink.
                   on
-                    ? "bg-segment text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08)] in-data-[palette=console]:bg-control in-data-[palette=console]:shadow-none"
-                    : "text-ink-muted hover:text-ink in-data-[palette=console]:text-ink-faint in-data-[palette=console]:hover:text-ink-muted",
+                    ? "bg-segment text-ink shadow-[0_0_0_1px_var(--x-border-muted)]"
+                    : "text-ink-muted hover:text-ink",
                 )}
               >
                 {half.label}
