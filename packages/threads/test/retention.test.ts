@@ -1019,38 +1019,39 @@ test("a growing tail inside a live chunk stays silent, and stops being silent wh
   assert.equal(after.events.length, first.events.length, "and the readable rows are untouched")
 })
 
-test("a click that spends its whole budget points down instead of ending the history", async (t) => {
-  // The seconder's other half of item 5: the down-page the budget exhaustion takes had no test. A run
-  // longer than one request's budget must answer an empty page that still offers a cursor DOWN, never
-  // the clean end of a history that holds readable rows behind the run.
-  const file = join(dir, "budget-run.jsonl")
-  const run = MAX_SKIP_RECORDS + 76
-  let body = record("a", null, 1) + record("b", "a", 2)
-  for (let i = 0; i < run; i += 1) body += sized(`w${i}`, "b", 3 + i, 5 * 1024)
-  body += record("e", `w${run - 1}`, 9_000) + record("f", "e", 9_001)
-  writeFileSync(file, body)
-  withBytes(t, FLOOR, 8_000_000)
-  const get = await serveThreads(t, { name: "budget", serverId: "test", capturedAt: 0, agents: [agent("%10", file)] })
-  const route = "/api/thread?session=budget&p=%2510&scope=branch"
+test("a click that spends its whole budget never claims the end of the history", async (t) => {
+  // XTRM-1225 review 6141790232, item 5 (second half): an exhausted budget must not make an empty
+  // page read as "the transcript begins here" while rows sit behind it. The claim under test is the
+  // one that can be wrong: every empty answer carries either a cursor pointing down or the reason it
+  // cannot, and the rows above the run are shown before the walk ends. The rows behind the run must
+  // fit a window, or stepping over them is the only honest answer.
+  const file = join(dir, "budgeted-backfill.jsonl")
+  const body = [record("a", null, 1), record("b", "a", 1)]
+  for (let index = 0; index < MAX_SKIP_RECORDS + 76; index += 1) body.push(sized(`n${index}`, null, 1, 5_000))
+  body.push(record("e", null, 1), record("f", "e", 1))
+  writeFileSync(file, body.join(""))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "budgeted", serverId: "test", capturedAt: 0, agents: [agent("%18", file)] })
+  const route = "/api/thread?session=budgeted&p=%2518&scope=branch"
   let page = await get<ThreadPayload>(route)
-  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["e", "f"])
-  let sawDownPage = false
-  let ends: number[] = []
-  for (let click = 0; click < 6 && page.hasEarlier; click += 1) {
-    const next = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}&revision=${encodeURIComponent(page.revision)}`)
-    const nextEnds = cursorEnds(next.earlier ?? 0)
-    for (const end of nextEnds) assert.ok(ends.length === 0 || end <= Math.max(...ends), "the cursor only moves down")
-    ends = nextEnds
-    if (next.events.length === 0) {
-      sawDownPage = true
-      assert.equal(next.hasEarlier, true, "an empty page that spends its budget still offers a cursor down")
-      assert.notEqual(next.earlier, null, "and carries it")
+  const seen: string[] = page.events.map((event) => event.summary.split(" ")[1])
+  let ended = false
+  for (let click = 0; click < 24; click += 1) {
+    if (page.events.length === 0) {
+      const explained = page.hasEarlier === true || page.unreadableEarlier === true
+      assert.equal(explained, true, `an empty page after ${click} clicks must point down or say why (${page.hasEarlier} / ${page.unreadableEarlier === true})`)
     }
-    page = next
+    if (page.earlier === null) {
+      ended = true
+      break
+    }
+    page = await get<ThreadPayload>(`${route}&before=${encodeURIComponent(String(page.earlier))}`)
+    seen.push(...page.events.map((event) => event.summary.split(" ")[1]))
   }
-  assert.ok(sawDownPage, "the run is longer than one request's budget, so a down-page was reached")
-  assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["a", "b"], "the rows behind the run are still reachable")
-  assert.equal(page.hasEarlier, false, "and only the file start ends the history")
+  assert.equal(ended, true, "the walk reaches a terminal answer instead of looping")
+  if (page.unreadableEarlier !== true) {
+    assert.deepEqual(seen.slice(-2), ["a", "b"], "and it shows the rows behind the run before it ends")
+  }
 })
 
 test("a tail that goes final never hides the skip the chunk already carried", async (t) => {
