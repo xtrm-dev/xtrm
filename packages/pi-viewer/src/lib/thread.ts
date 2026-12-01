@@ -1,4 +1,5 @@
 import type { OptimisticMessage } from "@/lib/optimistic"
+import type { SpecialistEventRow } from "@/shared/specialist-events"
 import type { TurnEffect, ViewerEvent, ViewerPart } from "@/shared/types"
 
 // Relative with the extension: the server and the node tests load this module without the @ alias.
@@ -566,6 +567,24 @@ export type ChannelItem =
       seq: number
       turn: Turn
     }
+  | {
+      kind: "specialist"
+      id: string
+      at: number
+      agentId: string
+      agentName: string
+      seq: number
+      row: SpecialistEventRow
+    }
+  | {
+      kind: "specialist-group"
+      id: string
+      at: number
+      agentId: string
+      agentName: string
+      seq: number
+      rows: SpecialistEventRow[]
+    }
 
 /**
  * Ordering invariant for the Channel timeline.
@@ -596,6 +615,8 @@ export function turnAnchor(turn: Turn): number {
 }
 
 const RANK_USER = 0
+/** A specialist row that woke the dispatcher: it sits immediately above the turn it woke. */
+const RANK_SPECIALIST_WAKE = 2.5
 const RANK_INBOUND = 1
 const RANK_OPTIMISTIC = 2
 const RANK_TURN = 3
@@ -615,6 +636,7 @@ function kindRank(item: ChannelItem): number {
     return item.event.intercom?.direction === "sent" ? RANK_SENT : RANK_INBOUND
   }
   if (item.kind === "optimistic") return RANK_OPTIMISTIC
+  if (item.kind === "specialist") return item.row.waking ? RANK_SPECIALIST_WAKE : RANK_TURN
   return RANK_TURN
 }
 

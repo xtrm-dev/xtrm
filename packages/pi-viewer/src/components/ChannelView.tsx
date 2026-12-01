@@ -4,6 +4,7 @@ import { Icon } from "@/shell/icon"
 import { ActivityDisclosure } from "@/components/ActivityDisclosure"
 import { EarlierTurns } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
+import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
 import { RoleChip } from "@/components/RoleChip"
@@ -17,6 +18,7 @@ import { dayKey, dayLabel, fullDate, monogram, stamp } from "@/lib/format"
 import { splitPresence } from "@/lib/presence"
 import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
 import type { ChannelItem, Turn } from "@/lib/thread"
+import type { SpecialistEventRow } from "@/shared/specialist-events"
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
 import { cn } from "@/lib/utils"
 import type { ViewerAgent, ViewerEvent } from "@/shared/types"
@@ -302,6 +304,7 @@ export function ChannelView({
   earlierLoading = false,
   onLoadEarlier,
   onReply,
+  onOpenActivation,
 }: {
   /** Built once in App: the channel, inline cards, operator rows and optimistic rows. */
   timeline: ChannelItem[]
@@ -318,6 +321,8 @@ export function ChannelView({
   onLoadEarlier?: () => void
   /** Aims the composer at an agent and focuses it (XTRM-1045). Absent: no Reply action. */
   onReply?: (agent: ViewerAgent) => void
+  /** Opens a specialist activation read-only (docs/design/specialist-events.md §5). */
+  onOpenActivation?: (paneId: string, activationId: string) => void
 }) {
   // Running turns live in the presence line above the composer (XTRM-1035): the thread shows
   // settled work, and a turn whose agent stopped shows as a stopped row.
@@ -328,6 +333,13 @@ export function ChannelView({
   const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
   const latestUsers = useMemo(() => latestUserIds(channel), [channel])
   const replyTimes = useMemo(() => latestReplyAt(channel), [channel])
+  const openActivation = useMemo(
+    () =>
+      onOpenActivation
+        ? (row: SpecialistEventRow) => onOpenActivation(row.paneId, row.activationId)
+        : undefined,
+    [onOpenActivation],
+  )
 
   // The scroller glides smoothly only while an agent in this thread works.
   const { setWorking, reportNew, atBottom, ready } = useMessageScroller()
@@ -392,6 +404,9 @@ export function ChannelView({
   let lastDay = ""
   const isOperator = (index: number) =>
     index >= 0 && index < items.length && (items[index].kind === "user" || items[index].kind === "optimistic")
+  // Lifecycle lines are one stack, not one card each: consecutive rows sit closer than turns.
+  const isSpecialist = (index: number) =>
+    index >= 0 && index < items.length && (items[index].kind === "specialist" || items[index].kind === "specialist-group")
 
   return (
     <>
@@ -405,11 +420,12 @@ export function ChannelView({
         const pinned = index === items.length - 1
         const joinsAbove = isOperator(index - 1) && !divider
         const joinsBelow = isOperator(index + 1)
+        const stacked = isSpecialist(index) && isSpecialist(index - 1) && !divider
         return (
           <MessageScrollerItem
             key={item.id}
             messageId={item.id}
-            className={cn("flex flex-col gap-6", isFresh(item.id) && "xtrm-fade-in")}
+            className={cn("flex flex-col gap-6", stacked && "-mt-4", isFresh(item.id) && "xtrm-fade-in")}
           >
             {divider ? <DayDivider at={item.at} /> : null}
             {index === dividerAt ? <NewDivider count={unread} /> : null}
@@ -434,6 +450,10 @@ export function ChannelView({
               />
             ) : item.kind === "intercom" ? (
               <IntercomCard event={item.event} />
+            ) : item.kind === "specialist" ? (
+              <SpecialistEventLine row={item.row} onOpen={openActivation} />
+            ) : item.kind === "specialist-group" ? (
+              <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
             ) : (
               <UserMessage
                 event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}

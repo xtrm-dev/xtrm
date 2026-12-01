@@ -1,0 +1,543 @@
+import assert from "node:assert/strict"
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+
+import { specialistRowsChanged, specialistTimeline } from "../src/lib/specialist-events.ts"
+import { cachedThread } from "../server/thread-cache.ts"
+import type { ViewerAgent } from "../src/shared/types.ts"
+import type { ChannelItem, Turn } from "../src/lib/thread.ts"
+import {
+  AGENT_FIRST,
+  specialistEventBody,
+  specialistEventDetail,
+  specialistEventExpandable,
+  specialistEventStatus,
+  specialistEventTokens,
+  specialistEventWord,
+  SPECIALIST_VERBS,
+  type SpecialistEventRow,
+  type SpecialistVerb,
+} from "../src/shared/specialist-events.ts"
+import { refreshSpecialists, resetSpecialists, scanTranscriptRows, specialistEventRows } from "../server/specialists.ts"
+
+const T0 = Date.parse("2026-11-30T14:12:00.000Z")
+const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString()
+const ms = (seconds: number) => T0 + seconds * 1000
+
+/** A Pi dispatcher transcript: a dispatch, its result, an ask wake, a settlement wake. */
+function piEntries(): Record<string, unknown>[] {
+  return [
+    {
+      type: "assistant",
+      timestamp: at(0),
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "toolu_01",
+            name: "specialist_dispatch",
+            arguments: { specialist: "pr-reviewer", issue_ref: "XTRM-1190" },
+          },
+        ],
+      },
+    },
+    {
+      type: "toolResult",
+      timestamp: at(1),
+      message: {
+        role: "toolResult",
+        toolCallId: "toolu_01",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              status: "dispatched",
+              activation_id: "act:aaa",
+              specialist: "pr-reviewer",
+              issue_ref: "XTRM-1190",
+            }),
+          },
+        ],
+      },
+    },
+    {
+      type: "custom_message",
+      timestamp: at(60),
+      customType: "specialist_ask",
+      details: {
+        activationId: "act:aaa",
+        specialist: "pr-reviewer",
+        kind: "question",
+        body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger.",
+      },
+    },
+    {
+      type: "custom_message",
+      timestamp: at(180),
+      customType: "specialist_settled",
+      details: { activationId: "act:aaa", specialist: "pr-reviewer", issueRef: "XTRM-1190", outcome: "completed" },
+    },
+  ]
+}
+
+function row(over: Partial<SpecialistEventRow> & { verb: SpecialistVerb }): SpecialistEventRow {
+  return {
+    id: `act:aaa:${over.verb}:0`,
+    activationId: "act:aaa",
+    specialist: "pr-reviewer",
+    work: "XTRM-1190",
+    paneId: "%1",
+    dispatcher: "corefix",
+    at: ms(0),
+    waking: false,
+    ...over,
+  }
+}
+
+function turn(over: { id: string; start: number; agentId?: string }): ChannelItem {
+  const value = {
+    kind: "turn",
+    id: over.id,
+    at: over.start,
+    agentId: over.agentId ?? "%1",
+    agentName: "corefix",
+    seq: 1,
+    turn: { agentId: over.agentId ?? "%1", start: over.start, end: over.start + 5000, pending: false } as unknown as Turn,
+  }
+  return value as unknown as ChannelItem
+}
+
+test("rows carry the runtime's eight verbs and their dots", () => {
+  assert.deepEqual(
+    SPECIALIST_VERBS,
+    ["dispatched", "asked", "escalated", "finished", "failed", "stopped", "resumed", "retried"],
+  )
+  assert.deepEqual([...AGENT_FIRST].sort(), ["dispatched", "resumed", "retried", "stopped"])
+  assert.equal(specialistEventStatus("dispatched"), "working")
+  assert.equal(specialistEventStatus("retried"), "working")
+  assert.equal(specialistEventStatus("asked"), "attention")
+  assert.equal(specialistEventStatus("escalated"), "attention")
+  assert.equal(specialistEventStatus("finished"), "waiting")
+  assert.equal(specialistEventStatus("failed"), "error")
+  assert.equal(specialistEventStatus("stopped"), "unknown")
+})
+
+test("agent-first rows lead with the actor; specialist-first rows lead with the specialist", () => {
+  assert.deepEqual(
+    specialistEventTokens(row({ verb: "dispatched" })).map((token) => [token.role, token.text]),
+    [
+      ["lead", "corefix"],
+      ["verb", "dispatched"],
+      ["name", "pr-reviewer"],
+      ["work", "XTRM-1190"],
+    ],
+  )
+  assert.deepEqual(
+    specialistEventTokens(row({ verb: "asked" })).map((token) => [token.role, token.text]),
+    [
+      ["lead", "pr-reviewer"],
+      ["work", "XTRM-1190"],
+      ["arrow", "→"],
+      ["to", "corefix"],
+      ["verb", "asked"],
+    ],
+  )
+  // No dispatcher name in the payload: the row still reads, without an arrow to nobody.
+  assert.deepEqual(
+    specialistEventTokens(row({ verb: "finished", dispatcher: "" })).map((token) => token.text),
+    ["pr-reviewer", "XTRM-1190", "finished"],
+  )
+  assert.deepEqual(
+    specialistEventTokens(row({ verb: "stopped", dispatcher: "", work: "" })).map((token) => token.text),
+    ["pr-reviewer", "stopped"],
+  )
+})
+
+test("the live row says running; every other row says its verb", () => {
+  assert.equal(specialistEventWord(row({ verb: "dispatched", live: true })), "running")
+  assert.equal(specialistEventWord(row({ verb: "dispatched" })), "dispatched")
+  assert.equal(specialistEventWord(row({ verb: "asked", live: true })), "asked")
+})
+
+test("detail is the ask's first sentence or the failure's first line", () => {
+  const asked = row({
+    verb: "asked",
+    body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger.",
+  })
+  assert.equal(specialistEventDetail(asked), "The sandbox image is missing.")
+  assert.equal(specialistEventExpandable(asked), true)
+  assert.equal(specialistEventBody(asked), asked.body)
+
+  const failed = row({ verb: "failed", body: "Timeout after 900 s\nat run (worker.ts:41)\n  at main (main.ts:3)" })
+  assert.equal(specialistEventDetail(failed), "Timeout after 900 s at run (worker.ts:41) at main (main.ts:3)".slice(0, 160))
+  assert.equal(specialistEventBody(failed), "Timeout after 900 s\nat run (worker.ts:41)\n  at main (main.ts:3)")
+
+  // A one-line failure has nothing more to open.
+  const short = row({ verb: "failed", body: "Quota window closed." })
+  assert.equal(specialistEventExpandable(short), false)
+
+  // Dispatch, resume, stop and finish carry no body.
+  assert.equal(specialistEventBody(row({ verb: "dispatched", body: "ignored" })), undefined)
+  assert.equal(specialistEventDetail(row({ verb: "finished" })), "")
+})
+
+test("a Pi transcript yields one row per event, in time order", () => {
+  resetSpecialists()
+  const rows = scanTranscriptRows(piEntries(), "pi")
+  assert.deepEqual(
+    rows.map((entry) => entry.verb),
+    ["dispatched", "asked", "finished"],
+  )
+  assert.deepEqual(
+    rows.map((entry) => entry.at),
+    [ms(0), ms(60), ms(180)],
+  )
+  assert.equal(rows[0].activationId, "act:aaa")
+  assert.equal(rows[0].specialist, "pr-reviewer")
+  assert.equal(rows[0].work, "XTRM-1190")
+  assert.equal(rows[0].waking, false)
+  // The ask and the settlement woke the dispatcher: both sit above the turn they woke.
+  assert.equal(rows[1].waking, true)
+  assert.equal(rows[1].body?.startsWith("The sandbox image is missing."), true)
+  assert.equal(rows[2].waking, true)
+  // Stable ids: re-reading the same events never duplicates a row.
+  const again = scanTranscriptRows(piEntries(), "pi")
+  assert.deepEqual(
+    again.map((entry) => entry.id),
+    rows.map((entry) => entry.id),
+  )
+  assert.equal(new Set([...rows, ...again].map((entry) => entry.id)).size, rows.length)
+})
+
+test("a failed settlement is a failure row carrying the error", () => {
+  resetSpecialists()
+  const entries: Record<string, unknown>[] = piEntries().slice(0, 2)
+  entries.push({
+    type: "custom_message",
+    timestamp: at(90),
+    customType: "specialist_settled",
+    details: { activationId: "act:aaa", specialist: "pr-reviewer", outcome: "failed", error: "Timeout after 900 s" },
+  })
+  const rows = scanTranscriptRows(entries, "pi")
+  const last = rows[rows.length - 1]
+  assert.equal(last.verb, "failed")
+  assert.equal(last.body, "Timeout after 900 s")
+  assert.equal(last.waking, true)
+  assert.equal(specialistEventStatus(last.verb), "error")
+})
+
+test("escalation, stop, resume and retry are rows too; result reads are not", () => {
+  resetSpecialists()
+  const entries: Record<string, unknown>[] = [...piEntries().slice(0, 2)]
+  entries.push(
+    {
+      type: "custom_message",
+      timestamp: at(30),
+      customType: "specialist_ask",
+      details: { activationId: "act:aaa", specialist: "pr-reviewer", kind: "escalation", body: "Blocked: no lease." },
+    },
+    {
+      type: "assistant",
+      timestamp: at(40),
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "toolu_02", name: "specialist_stop_activation", arguments: { activation_id: "act:aaa" } },
+        ],
+      },
+    },
+    {
+      type: "toolResult",
+      timestamp: at(41),
+      message: {
+        role: "toolResult",
+        toolCallId: "toolu_02",
+        content: [{ type: "text", text: JSON.stringify({ status: "stopped", activation_id: "act:aaa" }) }],
+      },
+    },
+    {
+      type: "assistant",
+      timestamp: at(50),
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "toolu_03", name: "specialist_resume", arguments: { activation_id: "act:aaa" } },
+        ],
+      },
+    },
+    {
+      type: "toolResult",
+      timestamp: at(51),
+      message: {
+        role: "toolResult",
+        toolCallId: "toolu_03",
+        content: [{ type: "text", text: JSON.stringify({ status: "resumed", activation_id: "act:aaa" }) }],
+      },
+    },
+    {
+      type: "assistant",
+      timestamp: at(52),
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "toolu_04", name: "specialist_retry", arguments: { activation_id: "act:aaa" } },
+        ],
+      },
+    },
+    {
+      type: "toolResult",
+      timestamp: at(53),
+      message: {
+        role: "toolResult",
+        toolCallId: "toolu_04",
+        content: [{ type: "text", text: JSON.stringify({ status: "retried", activation_id: "act:aaa" }) }],
+      },
+    },
+    {
+      type: "assistant",
+      timestamp: at(54),
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "toolu_05", name: "specialist_result", arguments: { activation_id: "act:aaa" } },
+        ],
+      },
+    },
+  )
+  const rows = scanTranscriptRows(entries, "pi")
+  assert.deepEqual(
+    rows.map((entry) => entry.verb),
+    ["dispatched", "escalated", "stopped", "resumed", "retried"],
+  )
+  assert.equal(rows[1].waking, true)
+  assert.equal(rows[1].body, "Blocked: no lease.")
+  // A stop that the runtime refused is not a stop.
+  const refused = scanTranscriptRows(
+    [
+      ...entries.slice(0, 4),
+      {
+        type: "toolResult",
+        timestamp: at(41.5),
+        message: {
+          role: "toolResult",
+          toolCallId: "toolu_02",
+          content: [{ type: "text", text: JSON.stringify({ status: "failed", error: "already settled" }) }],
+        },
+      },
+    ] as unknown as Record<string, unknown>[],
+    "pi",
+  )
+  assert.equal(refused.some((entry) => entry.verb === "stopped"), false)
+})
+
+test("a Claude dispatcher transcript yields the same rows through the MCP tool names", () => {
+  resetSpecialists()
+  const rows = scanTranscriptRows(
+    [
+      {
+        type: "assistant",
+        timestamp: at(0),
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_01",
+              name: "mcp__plugin_specialists_specialists__specialist_dispatch",
+              input: { specialist: "pr-reviewer", issue_ref: "XTRM-1190" },
+            },
+          ],
+        },
+      },
+      {
+        type: "user",
+        timestamp: at(1),
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_01",
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    status: "dispatched",
+                    activation_id: "act:bbb",
+                    specialist: "pr-reviewer",
+                    issue_ref: "XTRM-1190",
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+    "claude",
+  )
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].verb, "dispatched")
+  assert.equal(rows[0].activationId, "act:bbb")
+  assert.equal(rows[0].work, "XTRM-1190")
+})
+
+test("rows join the timeline at their own time, and a waking row sits above its turn", () => {
+  const turns = [turn({ id: "t1", start: ms(0) }), turn({ id: "t2", start: ms(61) })]
+  const rows = [
+    row({ verb: "dispatched", id: "act:aaa:dispatched:1", at: ms(0) }),
+    row({ verb: "asked", id: "act:aaa:asked:2", at: ms(60), waking: true, body: "May I use the host image?" }),
+  ]
+  const items = specialistTimeline(turns, rows)
+  assert.deepEqual(
+    items.map((item) => (item.kind === "specialist" ? `${item.kind}:${item.row.verb}` : item.id)),
+    ["specialist:dispatched", "t1", "specialist:asked", "t2"],
+  )
+  // Within the wake window (2 s) the row moves above the turn it woke.
+  const close = specialistTimeline(
+    [turn({ id: "t1", start: ms(0) }), turn({ id: "t2", start: ms(61.5) })],
+    [row({ verb: "asked", id: "act:aaa:asked:2", at: ms(60), waking: true })],
+  )
+  assert.deepEqual(
+    close.map((item) => (item.kind === "specialist" ? `spec:${item.row.verb}` : item.id)),
+    ["t1", "spec:asked", "t2"],
+  )
+  // A turn of another pane does not adopt the row.
+  const other = specialistTimeline(
+    [turn({ id: "t9", start: ms(61), agentId: "%9" })],
+    [row({ verb: "asked", id: "act:aaa:asked:3", at: ms(60), waking: true })],
+  )
+  assert.deepEqual(
+    other.map((item) => (item.kind === "specialist" ? `spec:${item.row.verb}` : item.id)),
+    ["spec:asked", "t9"],
+  )
+})
+
+test("consecutive rows of one activation fold; separated rows do not", () => {
+  const rows = [
+    row({ verb: "asked", id: "act:aaa:asked:1", at: ms(10), waking: true }),
+    row({ verb: "finished", id: "act:aaa:finished:2", at: ms(20), waking: true }),
+    row({ verb: "resumed", id: "act:aaa:resumed:3", at: ms(30), waking: false }),
+  ]
+  const folded = specialistTimeline([turn({ id: "t1", start: ms(0) })], rows)
+  assert.deepEqual(
+    folded.map((item) => (item.kind === "specialist-group" ? `group:${item.rows.length}` : item.id)),
+    ["t1", "group:3"],
+  )
+  // A turn between two rows of one activation keeps them apart.
+  const between = [
+    row({ verb: "asked", id: "act:aaa:asked:1", at: ms(10), waking: true }),
+    row({ verb: "finished", id: "act:aaa:finished:2", at: ms(15), waking: false }),
+    row({ verb: "resumed", id: "act:aaa:resumed:3", at: ms(30), waking: false }),
+  ]
+  const separated = specialistTimeline([turn({ id: "t1", start: ms(0) }), turn({ id: "t2", start: ms(20) })], between)
+  assert.deepEqual(
+    separated.map((item) =>
+      item.kind === "specialist-group" ? `group:${item.rows.length}` : item.kind === "specialist" ? `spec:${item.row.verb}` : item.id,
+    ),
+    ["t1", "group:2", "t2", "spec:resumed"],
+  )
+})
+
+/** A pane's transcript on disk, so the pane state (not just the scan) can be read. */
+function paneFixture(lines: Record<string, unknown>[]): { dir: string; file: string; agent: ViewerAgent } {
+  const dir = mkdtempSync(join(tmpdir(), "sp-events-"))
+  const file = join(dir, "2026-11-30T14-12-00-000Z_01a20000-0000-7000-8000-000000000001.jsonl")
+  writeFileSync(file, lines.map((entry) => `${JSON.stringify(entry)}\n`).join(""))
+  const agent = {
+    id: "%7",
+    paneId: "%7",
+    panePid: 4242,
+    piPid: 4242,
+    tmuxSession: "xx",
+    windowIndex: 0,
+    windowId: "@0",
+    windowName: "w0",
+    paneIndex: 0,
+    name: "corefix",
+    title: "",
+    cwd: dir,
+    sessionFile: file,
+    sessionId: "01a20000-0000-7000-8000-000000000001",
+    sessionName: "corefix",
+    provider: "pi",
+    model: "claude-opus-4-5",
+    thinkingLevel: null,
+    role: "worker",
+    modifiedAt: T0,
+    lastWriteAt: T0,
+    eventCount: lines.length,
+    status: "idle",
+    statusNote: null,
+    statusDetail: null,
+  } as unknown as ViewerAgent
+  return { dir, file, agent }
+}
+
+test("a pane stamps its own name on its rows, and a running activation's newest row is live", () => {
+  const { dir, file, agent } = paneFixture(piEntries().slice(0, 2))
+  resetSpecialists()
+  try {
+    // The dispatch is the newest row of an activation nothing has closed: it is the live line, and
+    // the addressee of every specialist-first row is the pane's own name.
+    refreshSpecialists([agent], { hostStart: () => T0 - 60_000 })
+    const live = specialistEventRows("%7")
+    assert.deepEqual(live.map((entry) => entry.verb), ["dispatched"])
+    assert.equal(live[0].dispatcher, "corefix")
+    assert.equal(live[0].paneId, "%7")
+    assert.equal(live[0].live, true)
+
+    // The settlement arrives: the dispatch stops being live, and the newest row is not live either.
+    appendFileSync(file, `${JSON.stringify(piEntries()[3])}\n`)
+    refreshSpecialists([agent], { hostStart: () => T0 - 60_000 })
+    const settled = specialistEventRows("%7")
+    assert.deepEqual(settled.map((entry) => entry.verb), ["dispatched", "finished"])
+    assert.deepEqual(settled.map((entry) => entry.live), [false, false])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    resetSpecialists()
+  }
+})
+
+test("a row whose host is gone leaves with its activation", () => {
+  const { dir, agent } = paneFixture(piEntries().slice(0, 2))
+  resetSpecialists()
+  try {
+    refreshSpecialists([agent], { hostStart: () => T0 + 86_400_000 })
+    assert.deepEqual(specialistEventRows("%7"), [], "a dispatch older than the host process leaves no row")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    resetSpecialists()
+  }
+})
+
+test("the thread payload carries the rows of the dispatchers in scope, and no others", () => {
+  const { dir, agent } = paneFixture(piEntries())
+  resetSpecialists()
+  try {
+    refreshSpecialists([agent], { hostStart: () => T0 - 60_000 })
+    const session = { name: "xx", serverId: "srv", agents: [agent], version: "v1", capturedAt: T0 }
+    const whole = cachedThread(session, { scope: "branch" })
+    assert.deepEqual(
+      (whole.specialists ?? []).map((entry) => `${entry.dispatcher} ${entry.verb} ${entry.work}`),
+      ["corefix dispatched XTRM-1190", "corefix asked XTRM-1190", "corefix finished XTRM-1190"],
+    )
+    // A scope that shows another agent's pane carries no rows: the thread shows its own dispatchers.
+    const other = cachedThread(session, { scope: "branch", agentIds: ["%9"] })
+    assert.deepEqual(other.specialists, [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    resetSpecialists()
+  }
+})
+
+test("a poll that carries no event still offers the rows when they moved", () => {
+  const before = [row({ verb: "dispatched", live: true })]
+  assert.equal(specialistRowsChanged(before, before), false)
+  assert.equal(specialistRowsChanged(before, []), true, "a row whose host is gone is a change")
+  assert.equal(specialistRowsChanged(before, [{ ...before[0], live: false }]), true, "a settled live line is a change")
+  assert.equal(specialistRowsChanged(undefined, []), false)
+})

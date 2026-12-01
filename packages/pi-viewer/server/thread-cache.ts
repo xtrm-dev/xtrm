@@ -3,6 +3,7 @@ import { channelEvent, channelTurns } from "../src/lib/thread.ts"
 import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, type NormalizeOptions } from "./session.ts"
+import { specialistEventsFor } from "./specialists.ts"
 
 /**
  * Poll costs stay proportional to what actually changed:
@@ -424,6 +425,14 @@ export function cachedThread(
   result.version = session.version
   result.agents = session.agents
   result.capturedAt = Date.now()
+  // The specialist lifecycle rows of this scope's dispatchers (docs/design/specialist-events.md).
+  // Read from the pane state discovery keeps: a map walk, not a transcript read.
+  const inScope = query.agentIds ? session.agents.filter((agent) => query.agentIds?.includes(agent.id)) : session.agents
+  const names = new Map(inScope.map((agent) => [agent.paneId, agent.name]))
+  result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId)).map((row) => ({
+    ...row,
+    dispatcher: names.get(row.paneId) ?? row.dispatcher,
+  }))
   return result
 }
 
