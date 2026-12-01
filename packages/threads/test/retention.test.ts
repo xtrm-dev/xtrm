@@ -8,8 +8,8 @@ import { after, test } from "node:test"
 
 import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "../server/claude.ts"
-import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches } from "../server/session.ts"
-import { budget, COUNTED_LIMIT, readableBoundary, windowBytes } from "../server/transcripts.ts"
+import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches, readSessionHeader } from "../server/session.ts"
+import { budget, COUNTED_LIMIT, MAX_SKIP_RECORDS, UNREADABLE, readableBoundary, walkBoundary, windowBytes } from "../server/transcripts.ts"
 import { previousRange, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
@@ -706,7 +706,12 @@ test("the skip totals keep moving past the dedupe ceiling instead of freezing", 
   }
   assert.ok(page.events.some((event) => event.summary.split(" ")[1] === "a"), "the row behind the run is reachable")
   assert.ok(transcriptStats().skipped.records > COUNTED_LIMIT, `the total passed the ceiling: ${transcriptStats().skipped.records}`)
-  assert.ok(warnings.some((line) => line.includes(`more than ${COUNTED_LIMIT} distinct`)), "and the ceiling is announced once")
+  // Exactly once per file, and the per-record lines stop at the ceiling: a transcript full of
+  // unreadable records must not fill the log, and the ceiling itself must be visible (XTRM-1225
+  // review 6140806903, item 7).
+  const ceilingLines = warnings.filter((line) => line.includes("already exceed one window"))
+  assert.equal(ceilingLines.length, 1, `the ceiling is announced exactly once: ${ceilingLines.length}`)
+  assert.equal(warnings.filter((line) => line.includes("too large for the")).length, COUNTED_LIMIT, "per-record lines stop at the ceiling")
   const health = await get<{ cache: ReturnType<typeof transcriptStats> }>("/api/health")
   assert.equal(health.cache.skipped.records, transcriptStats().skipped.records, "health reads the same total")
 })
@@ -733,4 +738,64 @@ test("a clean thread sends no skipped field, and a skipped one sends the shape t
   assert.deepEqual(Object.keys(lossy.skipped ?? {}).sort(), ["bytes", "records"], "the view reads exactly these two names")
   assert.equal(typeof lossy.skipped?.records, "number")
   assert.equal(typeof lossy.skipped?.bytes, "number")
+})
+
+test("a second walk over the same unreadable run does not count it again", (t) => {
+  // The reviewer's item 2: the bookkeeping was a SET of offsets bounded at 4096, so past the ceiling
+  // a re-read counted the same record again and the total walked from 4216 to 4338. Coverage is an
+  // interval per file now, so a descending walk, a second click and the interleaved activation view
+  // cost nothing and memory is O(files).
+  const file = join(dir, "double-walk.jsonl")
+  const run = 4216
+  const wide = (id: string, at: number) => JSON.stringify({ type: "message", id, parentId: null, timestamp: at, message: { role: "user", timestamp: at, content: [{ type: "text", text: "w".repeat(5 * 1024) }] } }) + "\n"
+  let body = ""
+  for (let i = 0; i < run; i += 1) body += wide(`w${i}`, i)
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const size = Buffer.byteLength(body)
+  const first = transcriptStats().skipped.records
+  const walked = walkBoundary(file, size, run + 8)
+  assert.equal(walked.end, 0, "the walk reached the file start: every record is unreadable")
+  assert.ok(walked.walked >= run, `every record was stepped over once: ${walked.walked}`)
+  const afterFirst = transcriptStats().skipped.records
+  assert.ok(afterFirst - first >= run, `the first walk counted the run: ${afterFirst - first}`)
+  const again = walkBoundary(file, size, run + 8)
+  assert.equal(again.end, walked.end, "the same walk reaches the same boundary")
+  assert.equal(transcriptStats().skipped.records, afterFirst, "a second walk counts nothing again")
+})
+
+test("a record longer than the scan cap ends the history with a skip, not a clean end", (t) => {
+  // The reviewer's item 5: `recordStart` answered 0 both at the file start and at its 64 MiB cap, so
+  // one record above the cap made the caller report the end of the history while readable rows sat
+  // below it. The cap is a sentinel now and the skip is recorded.
+  const file = join(dir, "scan-cap.jsonl")
+  // No trailing newline: the record the walk would step over ends at the file end, and its start is
+  // more than the 64 MiB scan cap away, which is the case that used to answer "file start".
+  const cap = JSON.stringify({ type: "message", id: "cap", parentId: "a", timestamp: 2, message: { role: "user", timestamp: 2, content: [{ type: "text", text: "c".repeat(65 * 1024 * 1024) }] } })
+  const body = record("a", null, 1) + cap
+  writeFileSync(file, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const before = transcriptStats().skipped.records
+  const walked = walkBoundary(file, Buffer.byteLength(body), 8)
+  assert.equal(walked.end, UNREADABLE, "the walk names the cap instead of the file start")
+  assert.ok(transcriptStats().skipped.records > before, "and records the skip it could not read past")
+  assert.equal(MAX_SKIP_RECORDS > 0, true)
+})
+
+test("a header record beyond the read bound is unread, not absent", () => {
+  // The reviewer's item 4: searching the first 512 KiB and finding nothing answered "no worktree",
+  // which is a claim about the file the read never earned. `partial` carries the difference, and the
+  // answer is memoised and charged like the rest.
+  const plain = join(dir, "header-plain.jsonl")
+  const cwd = "/home/example/dev/xtrm/.xtrm/worktrees/xtrm-xt-pi-worker"
+  writeFileSync(plain, JSON.stringify({ type: "session", version: 3, id: "h", timestamp: "2026-12-01T10:00:00.000Z", cwd }) + "\n" + record("a", null, 1))
+  const header = readSessionHeader(plain)
+  assert.equal(header.worktree, cwd)
+  assert.equal(header.partial, false, "a header the read reached is exact")
+  const bulged = join(dir, "header-bulged.jsonl")
+  writeFileSync(bulged, JSON.stringify({ type: "session", version: 3, id: "h", timestamp: "2026-12-01T10:00:00.000Z", pad: "p".repeat(600 * 1024), cwd }) + "\n" + record("a", null, 1))
+  const beyond = readSessionHeader(bulged)
+  assert.equal(beyond.worktree, null)
+  assert.equal(beyond.partial, true, "a header past the bound is unread, not missing")
+  assert.equal(readSessionHeader(bulged), beyond, "the unread answer is memoised, not re-read")
 })

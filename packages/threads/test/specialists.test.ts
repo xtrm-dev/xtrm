@@ -601,3 +601,35 @@ test("the activation row marks windowed counts and reads the worktree from the h
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("a record dropped at the end of the file marks the row partial too", () => {
+  // The retarget loop throws away the read that met the oversized record, and an EOF-dropped record
+  // leaves `range.start` at 0, so `partial` derived from the window edge said "exact" while a turn
+  // was missing: three assistant turns written, two counted, no marker (XTRM-1225 review
+  // 6140806903, major 1). The marker now comes from the read's own skip, kept on the chunk.
+  const dir = mkdtempSync(join(tmpdir(), "sp-eof-"))
+  const file = join(dir, "2026-12-01T11-00-00-000Z_01a24000-1111-7000-8000-000000000000.jsonl")
+  const turn = (index: number, pad: number) => JSON.stringify({
+    type: "message", id: `e${index}`, parentId: index ? `e${index - 1}` : null, timestamp: `2026-12-01T11:0${index}:00.000Z`,
+    message: {
+      role: "assistant", model: "zai/glm-4.6", stopReason: "stop",
+      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
+      content: [{ type: "text", text: `turn ${index} ${"p".repeat(pad)}` }],
+    },
+  }) + "\n"
+  // Two turns a window can hold, then a 9 kB record at EOF that no 4096-byte window can.
+  writeFileSync(file, turn(0, 200) + turn(1, 200) + turn(2, 9 * 1024))
+  const old = process.env.THREADS_TAIL_BYTES
+  process.env.THREADS_TAIL_BYTES = "4096"
+  try {
+    const row = rowOfSessionFile(file)
+    assert.ok(row.turns !== null && row.turns > 0, `the row counts the turns it can read: ${row.turns}`)
+    assert.equal(row.partial, true, "a record dropped at EOF is a partial view, not an exact one")
+    const shown = activationMetrics({ ...activation({ phase: "settled" }), turns: row.turns, tokens: row.tokens, partial: row.partial }, 1_000_000 + 42_000)
+    assert.match(shown, /\d+ turns\+/, "and the operator sees the marker")
+  } finally {
+    if (old === undefined) delete process.env.THREADS_TAIL_BYTES
+    else process.env.THREADS_TAIL_BYTES = old
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

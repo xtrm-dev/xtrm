@@ -186,6 +186,7 @@ export function chunkFields(chunk: Chunk<unknown>) {
     range: { ...chunk.range }, previousEnd: chunk.previousEnd,
     nominalStart: chunk.nominalStart, identity: chunk.identity,
     modifiedAt: chunk.mtimeMs, size: chunk.size,
+    ...(chunk.skipped ? { skipped: { ...chunk.skipped } } : {}),
   }
 }
 
@@ -319,12 +320,15 @@ export function readSessionName(file: string): string | null {
  * the activation row reads it directly instead of reporting the worktree as unknown (XTRM-1225
  * review 6140428814, major). Retained per inode: the header is written once and never moves.
  */
-export function readSessionHeader(file: string): { worktree: string | null } {
+export function readSessionHeader(file: string): { worktree: string | null; partial: boolean } {
+  const key = `header:${file}`
   try {
     const stat = statOnce(file)
-    const key = `header:${file}`
-    const version = `${stat.dev}:${stat.ino}`
-    const cached = retained<{ version: string; worktree: string | null }>(key)
+    // `dev:ino` alone leaves a stale cwd after an in-place rewrite (the same inode keeps its
+    // identity), so the version carries the size and write time too — the same rule the chunk cache
+    // uses (XTRM-1225 review 6140806903, item 4).
+    const version = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`
+    const cached = retained<{ version: string; worktree: string | null; partial: boolean }>(key)
     if (cached?.version === version) return cached
     const limit = Math.min(stat.size, 512 * 1024)
     const fd = openSync(file, "r")
@@ -349,11 +353,18 @@ export function readSessionHeader(file: string): { worktree: string | null } {
         // a partial record inside the header limit is not the header
       }
     }
-    const value = { version, worktree }
+    // The header record itself is longer than the bound: the worktree is not "absent", it is
+    // unread, and a row that hides the difference shows a state that never happened
+    // (XTRM-1225 review 6140806903, item 4).
+    const partial = worktree === null && stat.size > limit
+    const value = { version, worktree, partial }
     retain(key, value, 128 + (worktree?.length ?? 0) * 2, file)
     return value
   } catch {
-    return { worktree: null }
+    // Cache and charge the failure too, so a file that cannot be read is not re-read on every poll.
+    const value = { version: "unreadable", worktree: null, partial: true }
+    retain(key, value, 128, file)
+    return value
   }
 }
 

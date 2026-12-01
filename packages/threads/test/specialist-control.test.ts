@@ -326,3 +326,57 @@ test("a socket directory that does not exist is not an error", async () => {
     rmSync(join(tmpdir(), "spctl-absent"), { recursive: true, force: true })
   }
 })
+
+test("a host-counted row drops the windowed marker, a windowed one keeps it", () => {
+  // `overlayRows` replaces the row's numbers with the host's own totals whenever the host reports
+  // `token_usage`. A `partial` marker describes the tail window that produced the row, so keeping it
+  // beside a total would tell the operator a lower bound is exact — or an exact number is a lower
+  // bound. Without `token_usage` the token figure still comes from the window, so it stays
+  // (XTRM-1225 review 6140806903, item 3).
+  const rows = [rawRow({ partial: true }), rawRow({ id: "act:b6f7e7e6-a29", partial: true })]
+  const overlaid = overlayRows(rows, {
+    activations: [
+      {
+        activation_id: "act:9a61d0c4-341",
+        specialist: "executor",
+        state: "running",
+        access: "write",
+        issue_ref: "CORE-2834",
+        issue_id: "iss_1",
+        issue_revision: 1,
+        attempt_id: "att_1",
+        pi_session_id: "01a22704-31c1",
+        worktree: "/tmp",
+        model: "zai/glm-4.6",
+        thinking_level: "high",
+        turn_count: 19,
+        token_usage: { input_tokens: 1, output_tokens: 2, cache_creation_tokens: 3, cache_read_tokens: 4 },
+        started_at: 1_000,
+        last_activity_at: 5_000,
+        purpose: null,
+      },
+      {
+        activation_id: "act:b6f7e7e6-a29",
+        specialist: "pr-reviewer",
+        state: "running",
+        access: "read",
+        issue_ref: "CORE-2834",
+        issue_id: "iss_2",
+        issue_revision: 2,
+        attempt_id: "att_2",
+        pi_session_id: "01a22704-31c2",
+        worktree: "/tmp",
+        model: "claude-opus-4",
+        thinking_level: null,
+        turn_count: 4,
+        token_usage: null,
+        started_at: 2_000,
+        last_activity_at: 6_000,
+        purpose: null,
+      },
+    ],
+    asks: [],
+  })
+  assert.equal(overlaid[0]?.partial, false, "the host counted the whole activation")
+  assert.equal(overlaid[1]?.partial, true, "the window still supplies the tokens")
+})

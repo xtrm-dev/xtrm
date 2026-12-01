@@ -357,6 +357,11 @@ export function overlayRows(
             cacheWrite: host.token_usage.cache_creation_tokens,
           }
         : row.tokens,
+      // The host counts the whole activation, so its numbers are totals, not lower bounds: the
+      // `partial` marker describes the tail window this row read and must not outlive it. Without a
+      // `token_usage` the token figure still comes from the window, so the marker stays
+      // (XTRM-1225 review 6140806903, item 3).
+      ...(host.token_usage ? { partial: false } : {}),
       model: host.model ?? row.model,
       thinkingLevel: host.thinking_level ?? row.thinkingLevel,
       worktree: host.worktree ?? row.worktree,

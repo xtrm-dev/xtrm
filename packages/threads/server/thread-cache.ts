@@ -4,7 +4,7 @@ import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
-import { forget, MAX_SKIP_RECORDS, previousRange, readableBoundary, retain, retained, retainedKeys, skipStatsFor, timed, type TranscriptRange } from "./transcripts.ts"
+import { forget, MAX_SKIP_RECORDS, previousRange, retain, retained, retainedKeys, skipStatsFor, timed, UNREADABLE, walkBoundary, type TranscriptRange } from "./transcripts.ts"
 import type { ParsedFile } from "./session.ts"
 
 /**
@@ -379,20 +379,42 @@ function backfill(cache: SessionCache, view: ScopeView, agents: ViewerAgent[], s
   // the run stay reachable (XTRM-1225 review 6140428814, blocker); it never claims the end of the
   // history while a readable record remains behind the cursor.
   if (!agent.sessionFile) return null
-  let windowEnd = readableBoundary(agent.sessionFile, end)
+  // One request funds the bound once: every boundary walk below draws on the same remaining budget
+  // instead of re-funding `MAX_SKIP_RECORDS` per outer step (XTRM-1225 review 6140806903, item 6).
+  let budget = MAX_SKIP_RECORDS
+  const step = (from: number): number => {
+    const walk = walkBoundary(agent.sessionFile!, from, budget)
+    budget -= walk.walked
+    return walk.end
+  }
+  let windowEnd = step(end)
+  // `UNREADABLE` means the record below is longer than the scan cap, so nothing below it can be
+  // read: answer the end of the history WITH the skip this read recorded, never as a clean end
+  // (XTRM-1225 review 6140806903, item 5).
+  if (windowEnd === UNREADABLE) return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   if (!windowEnd) return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   let parsed = readTranscript(agent, previousRange(windowEnd))
   let guard = MAX_SKIP_RECORDS
   // The boundary holds a record that fits, so an empty answer here means that record did not parse.
   // Step to the next readable boundary below rather than answering the end of the history.
-  while (parsed && !parsed.events.length && guard-- > 0) {
-    const below = readableBoundary(agent.sessionFile, parsed.previousEnd ?? 0)
-    if (!below) break
+  while (parsed && !parsed.events.length && budget > 0 && guard-- > 0) {
+    const below = step(parsed.previousEnd ?? 0)
+    if (below <= 0) break
     windowEnd = below
     parsed = readTranscript(agent, previousRange(windowEnd))
   }
   if (!parsed) return null
   if (!parsed.events.length) {
+    if (budget <= 0 && windowEnd > 0 && windowEnd < end) {
+      // The request's budget went on stepping over the run and the window it reached still holds
+      // only unreadable records. Answer an empty page that points DOWN instead of claiming the end
+      // of the history: the cursor strictly decreases, the skip this read recorded is on the page,
+      // and the next click carries on. Telling the reader the history ended while rows sit below
+      // the run is the defect this walk exists to prevent (XTRM-1225 review 6140806903, items 5/6).
+      bounded.push([id, windowEnd, anchor])
+      const earlier = encodeHistory(view, bounded)
+      return { events: [], earlier, hasEarlier: earlier !== null, earlierTurns: 0 }
+    }
     // Nothing readable is left behind the cursor: this is the one honest end of the history.
     return { events: [], earlier: null, hasEarlier: false, earlierTurns: 0 }
   }

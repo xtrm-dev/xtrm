@@ -587,9 +587,10 @@ export function shapeOfSessionFile(file: string) {
 
 /**
  * Test seam: what the ROW claims about a transcript, built through the same `toActivation` path the
- * 10 s poll takes. A row reads the tail window plus the session header; `shapeOfSessionFile` reads
- * the whole file, so the two differ exactly when the row's numbers are lower bounds (XTRM-1225
- * review 6140428814, majors).
+ * 10 s poll takes. Both this row and `shapeOfSessionFile` read the same tail window, so the turn and
+ * token numbers agree; the row adds what a window cannot show by itself — the worktree from the
+ * header record, and the `partial` marker when the window stepped over a record or started past
+ * byte 0 (XTRM-1225 review 6140806903).
  */
 export function rowOfSessionFile(file: string) {
   const edge: Edge = {
@@ -603,6 +604,7 @@ export function rowOfSessionFile(file: string) {
 function toActivation(edge: Edge, file: string | null): SpecialistActivation {
   let parsed: ParsedFile | null = null
   let worktree: string | null = null
+  let headerPartial = false
   if (file) {
     try {
       // The tail window, not the whole file: this row is rebuilt by every discovery poll (see
@@ -616,15 +618,21 @@ function toActivation(edge: Edge, file: string | null): SpecialistActivation {
     }
     // The header is a separate, bounded read: `cwd` lives only in the first record, which no tail
     // window holds, so a windowed parse reports the worktree as unknown (XTRM-1225 review
-    // 6140428814, major). One 512 KiB read per inode, retained beside the chunks.
-    worktree = readSessionHeader(file).worktree
+    // 6140428814, major). One 512 KiB read per version, retained beside the chunks.
+    const header = readSessionHeader(file)
+    worktree = header.worktree
+    headerPartial = header.partial
   }
   const shape = parsed ? shapeOf(parsed) : null
   // The row's turn count and token spend come from the tail window, so on a transcript longer than
   // one window they are LOWER BOUNDS, not totals. The row carries that fact instead of printing
   // half a transcript's numbers plainly: the operator-opened detail reads whole, this row does not
-  // (XTRM-1225 review 6140428814, major).
-  const partial = parsed ? (parsed.range?.start ?? 0) > 0 : false
+  // (XTRM-1225 review 6140428814, major). A window that stepped over a record is partial too even
+  // when it starts at byte 0: a record dropped at EOF leaves no trace in the window edge, so the
+  // marker has to come from the read itself (XTRM-1225 review 6140806903, major 1).
+  const partial = parsed
+    ? (parsed.range?.start ?? 0) > 0 || parsed.skipped !== undefined || headerPartial
+    : headerPartial
 
   let phase: ActivationPhase = shape?.phase ?? "starting"
   let askedAt = shape?.askedAt ?? null
