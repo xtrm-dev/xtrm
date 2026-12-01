@@ -458,7 +458,7 @@ export function readRecords(
           return {
             start: recordAt === UNREADABLE ? 0 : recordAt,
             offset: recordAfter,
-            open: unfinished(fd, end, recordAt === UNREADABLE ? recordAfter : recordAt),
+            open: unfinished(fd, end, recordAt),
           }
         }
         if (recordAt === UNREADABLE) {
@@ -625,8 +625,12 @@ export function readChunk<T>(
   if (chunk.tailOpen !== undefined && chunk.tailSize === stat.size) {
     const at = chunk.tailOpen
     // The record is measured here: its start is known and the file end is known, so the length is real
-    // unless the start could not be found at all, which the accounting books as a floor.
-    chunk.skipped ??= reportSkip(file, at, stat.size, stat.size, identity)
+    // unless the start could not be found at all — the sentinel above — which the accounting books as
+    // a floor. Report unconditionally: a chunk that already carries a skip (from an oversized record
+    // it stepped over) must still have this final record counted. The coverage watermarks inside
+    // `reportSkip` are what stop one record being counted twice, which is their job.
+    const tailSkip = reportSkip(file, at, stat.size, stat.size, identity)
+    chunk.skipped ??= tailSkip
     chunk.tailOpen = undefined
     chunk.tailSize = undefined
   } else if (open !== undefined) {

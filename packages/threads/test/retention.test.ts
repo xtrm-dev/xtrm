@@ -1044,3 +1044,63 @@ test("a click that spends its whole budget points down instead of ending the his
   assert.deepEqual(page.events.map((event) => event.summary.split(" ")[1]), ["a", "b"], "the rows behind the run are still reachable")
   assert.equal(page.hasEarlier, false, "and only the file start ends the history")
 })
+
+test("a tail that goes final never hides the skip the chunk already carried", async (t) => {
+  // The seconder's item 1: `chunk.skipped ??= reportSkip(...)` skipped the call itself when the chunk
+  // already carried a skip, so a tail that stopped growing was never counted — the page and
+  // /api/health kept the older figure and two distinct records shared one count.
+  const file = join(dir, "carried-skip.jsonl")
+  let text = record("a", null, 1) + huge("big", "a", 2)
+  for (let index = 0; index < 200; index += 1) text += record(`r${index}`, index ? `r${index - 1}` : "a", index + 3)
+  writeFileSync(file, text)
+  // A 1 MiB window so the tail page meets the 2 MiB record as its leading record: the chunk steps over
+  // it and carries that skip for its whole life.
+  withBytes(t, 1024 * 1024, 8_000_000)
+  const get = await serveThreads(t, { name: "carried", serverId: "test", capturedAt: 0, agents: [agent("%14", file)] })
+  const route = "/api/thread?session=carried&p=%2514&scope=branch"
+  const counted = transcriptStats().skipped.records
+  const first = await get<ThreadPayload>(route)
+  assert.equal(first.skipped?.records, 1, "the record the window stepped over is named")
+  assert.ok((first.skipped?.bytes ?? 0) > 2 * 1024 * 1024, "with its measured length")
+  // A record still being written, appended after the chunk has taken its position: small enough that the
+  // chunk survives the growth, so the skip it carries is still there when the tail is finalised.
+  const pending = sized("would-be", "r199", 500, 6000)
+  appendFileSync(file, pending.slice(0, pending.length - 1))
+  seedDiscovery({
+    sessions: [{
+      name: "carried", serverId: "test", capturedAt: 0,
+      agents: [{ ...agent("%14", file), modifiedAt: statSync(file).mtimeMs, eventCount: 202 }],
+    }],
+  })
+  const growing = await get<ThreadPayload>(route)
+  assert.equal(growing.skipped?.records, 1, "a growing tail adds nothing yet")
+  const stable = await get<ThreadPayload>(route)
+  assert.equal(stable.skipped?.records, 2, "a finalised tail is counted even though the chunk already held a skip")
+  assert.ok((stable.skipped?.bytes ?? 0) > 2 * 1024 * 1024 + 5000, "and its length is added to the total")
+  const health = await get<{ cache: { skipped: { records: number; bytes: number } } }>("/api/health")
+  // The process totals carry earlier tests' figures, so agreement is checked as the same delta.
+  assert.equal(health.cache.skipped.records - counted, 2, "/api/health counts the same two records as the page")
+})
+
+test("an unfinished record whose start is past the scan cap books the floor, not an empty range", async (t) => {
+  // The seconder's item 2: the finalisation reported `[chunk.tailOpen, size)`, but the reader answers
+  // `recordAfter` — the file size — when the record's start is beyond the scan cap, so the report booked
+  // `[size, size)`: one record, zero bytes, while the comment promised a floor.
+  const file = join(dir, "unfinished-unmeasured.jsonl")
+  writeFileSync(file, record("a", null, 1))
+  appendFileSync(file, Buffer.alloc(65 * 1024 * 1024, 0x78))
+  withBytes(t, FLOOR, 4_000_000)
+  const get = await serveThreads(t, { name: "unmeasured", serverId: "test", capturedAt: 0, agents: [agent("%15", file)] })
+  const route = "/api/thread?session=unmeasured&p=%2515&scope=branch"
+  const counted = transcriptStats().skipped.records
+  const countedBytes = transcriptStats().skipped.bytes
+  const growing = await get<ThreadPayload>(route)
+  assert.equal("skipped" in growing, false, "while the file may still be growing, nothing is claimed")
+  const stable = await get<ThreadPayload>(route)
+  assert.equal(stable.skipped?.records, 1, "the record is counted once it is final")
+  assert.equal(stable.skipped?.bytes, 64 * 1024 * 1024 + 1, "and its length is booked as the explicit floor")
+  const health = await get<{ cache: { skipped: { records: number; bytes: number } } }>("/api/health")
+  assert.equal(health.cache.skipped.records, counted + 1, "/api/health agrees")
+  // The process totals carry earlier tests' figures, so the floor is checked as a delta.
+  assert.equal(health.cache.skipped.bytes - countedBytes, 64 * 1024 * 1024 + 1, "and books the same floor, not a zero-length span")
+})

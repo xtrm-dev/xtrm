@@ -353,7 +353,7 @@ export function readSessionHeader(file: string): { worktree: string | null; part
     // (XTRM-1225 review 6140806903, item 4). A header that has no newline inside the bound cannot be
     // compared by content — there is no complete record to compare — so that one case keeps the
     // metadata check.
-    if (cached && (cached.first === null ? cached.version === version : true)) {
+    if (cached && (cached.first !== null || cached.version === version)) {
       const first = readFirstRecord(file, Math.min(stat.size, limit))
       if (first === cached.first) return cached
     }
