@@ -203,12 +203,15 @@ const frames = {
   /* What the app already draws for an agent: the presence row and the intercom card. */
   r1: () => `
     <div class="frame">
-      <div class="head"><h1>What an agent looks like in a thread today</h1>
+      <div class="head"><h1>What an agent looks like in the app today</h1>
         <span class="id">frame R1 · reference, not a proposal</span></div>
-      <p class="lede">Two components exist. Left, the presence row (<span class="mono">PresenceLine.tsx</span>): dot,
-        monogram, name, the step in the second slot, the elapsed time, a chevron that opens the agent's live turn.
-        Right, the intercom card (<span class="mono">IntercomCard.tsx</span>): a 24px tile, a bubble, from → to,
-        a delivery mark and the time. Both are built from the same tokens; neither is bespoke.</p>
+      <p class="lede">Two components exist, in two places. The presence row (<span class="mono">PresenceLine.tsx</span>)
+        sits above the composer and lists the agents running in this session: dot, monogram, name, the current step
+        in the second slot, elapsed time, a chevron that opens the agent's live turn. The intercom card
+        (<span class="mono">IntercomCard.tsx</span>) is what reaches into the thread when one agent addresses
+        another: a 24 px tile, a bubble, from → to, a delivery mark, the time, and the message body. Both are built
+        from the same tokens; neither is bespoke. The lifecycle row below takes the first one's shape and the
+        second one's grammar, and lives in the thread where the events happen.</p>
       <div class="stack">
         <div class="panel">
           <p class="label">presence row · 32px · dot + monogram + name + step + time + chevron</p>
