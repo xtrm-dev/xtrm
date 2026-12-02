@@ -4,11 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Specialist lifecycle events as agent messages · XTRM-1062</title>
-<!-- Every value is copied from packages/threads, none invented:
-     tokens from src/styles.css (light + dark); the message anatomy from src/components/ui/message.tsx,
-     AgentMark at ChannelView.tsx:29-35 (24px tile, gap-3, mt-0.5), RoleChip.tsx (h-4, mono 10px, px-1.5, r-4),
-     ui/bubble.tsx (max-w-[80%], rounded-xl, px-3 py-2) and the operator action row UNDER the bubble
-     (ChannelView.tsx:155-205: time and recipient at text-xs tabular, right-aligned inside that row). -->
+<!-- Every value is the class packages/threads renders at a72aa4b4:
+     tokens from src/styles.css (light + dark, --text-xs 11.52px, --text-2xs 10px);
+     AgentMark at ChannelView.tsx:29-35 (24px tile, rounded-md, gap-3, mt-0.5);
+     RoleChip.tsx (h-4, mono 10px, px-1.5, r-4, 600); StatusDot.tsx + src/lib/status-dot.ts (6px,
+     the thread table, pulse only while live); the operator action row under the bubble
+     (ChannelView.tsx:196-205, text-xs tabular); and the bubbles the app actually renders:
+     rounded-lg (8px), 14px text (ChannelView.tsx:160, IntercomCard.tsx:100).
+     The intercom reference is ONE container with its header inside (IntercomCard.tsx:93-147);
+     the operator message has NO tile (ChannelView.tsx:154-209). -->
 
 <style>
 :root {
@@ -45,56 +49,64 @@ svg { display:block; }
 .panel { background:var(--x-surface); border:1px solid var(--x-border); border-radius:12px; padding:18px 18px 20px; }
 .panel h2 { margin:0 0 14px; font-size:11px; font-weight:600; letter-spacing:0.04em; text-transform:uppercase; color:var(--x-ink-faint); }
 
-.ev { display:flex; gap:12px; padding:2px 0; }
+/* The thread: 24px between items; rows of one activation stack 8px (ChannelView.tsx:456-461). */
+.thread { display:flex; flex-direction:column; gap:24px; }
+.run { display:flex; flex-direction:column; gap:8px; }
+.ev { display:flex; gap:12px; }
 .av { margin-top:2px; display:flex; width:24px; height:24px; flex:0 0 24px; align-items:center; justify-content:center;
   border-radius:6px; background:var(--x-control); font-family:"Geist Mono", ui-monospace, monospace;
   font-size:10px; font-weight:500; color:var(--x-ink-muted); }
 .mc { display:flex; min-width:0; flex:1; flex-direction:column; gap:6px; }
-.hdr { display:flex; min-width:0; align-items:center; gap:6px; font-size:12px; }
+.hdr { display:flex; min-width:0; align-items:center; gap:8px; font-size:11.52px; line-height:16px; }
 .hdr .nm { font-weight:500; color:var(--x-ink); white-space:nowrap; }
 .hdr .arw { width:12px; height:12px; flex:0 0 12px; color:var(--x-ink-muted); }
-.hdr .nm2 { font-weight:500; color:var(--x-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hdr .nm2 { font-weight:400; color:var(--x-ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .chip { display:inline-flex; height:16px; flex:0 0 auto; align-items:center; border-radius:4px; padding:0 6px;
   background:var(--x-control); font-family:"Geist Mono", ui-monospace, monospace; font-size:10px;
-  font-weight:600; color:var(--x-ink-muted); }
+  font-weight:600; line-height:1; color:var(--x-ink-muted); }
 .aid { flex:0 0 auto; font-family:"Geist Mono", ui-monospace, monospace; font-size:10px; color:var(--x-ink-faint); }
 .dot { width:6px; height:6px; flex:0 0 6px; border-radius:999px; }
-.dot.working { background:var(--x-accent); animation:viewer-pulse 1.6s ease-in-out infinite; }
+.dot.working { background:var(--x-accent); }
+.dot.live { animation:viewer-pulse 1.6s ease-in-out infinite; }
 .dot.attention { background:var(--x-accent); }
-.dot.quiet { background:var(--x-ink-muted); }
-.dot.waiting { background:var(--x-ink-muted); opacity:.75; }
+.dot.waiting { background:var(--x-success); }
 .dot.error { background:var(--x-danger); }
-.dot.idle { background:var(--x-ink-muted); opacity:.5; }
-.dot.unknown { border:1px solid var(--x-ink-muted); background:transparent; }
+.dot.unknown { background:color-mix(in oklab, var(--x-ink-faint) 30%, transparent); }
 @keyframes viewer-pulse { 0%,100% { opacity:.35; transform:scale(.85); } 50% { opacity:1; transform:scale(1); } }
-@media (prefers-reduced-motion: reduce) { .dot.working { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .dot.live { animation:none; } }
 
-.bub { width:fit-content; max-width:min(80%, 62ch); border-radius:12px; border:1px solid transparent;
-  background:color-mix(in oklab, var(--x-inset) 70%, transparent); padding:7px 12px; font-size:13px; line-height:1.45;
-  color:var(--x-ink); overflow-wrap:anywhere; }
+.bub { width:fit-content; max-width:80%; border-radius:8px; border:1px solid transparent;
+  background:color-mix(in oklab, var(--x-inset) 70%, transparent); padding:10px 12px;
+  font-size:14px; line-height:1.625; color:var(--x-ink); overflow-wrap:anywhere; }
 .bub.fail { background:color-mix(in oklab, var(--x-danger) 10%, transparent); color:var(--x-danger); }
 .bub.fact { color:var(--x-ink-muted); }
-.meta { display:flex; min-width:0; align-items:center; gap:6px; font-size:12px; color:var(--x-ink-muted);
-  font-variant-numeric:tabular-nums; white-space:nowrap; }
+.meta { display:flex; min-width:0; align-items:center; gap:6px; font-size:11.52px; line-height:16px;
+  color:var(--x-ink-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.meta .work { font-family:"Geist Mono", ui-monospace, monospace; font-size:11px; }
 .meta .sep { color:var(--x-border); }
-.meta .mk { display:flex; width:12px; height:12px; flex:0 0 12px; }
-.meta .mk svg { width:12px; height:12px; }
-.meta .ok { color:var(--x-success); } .meta .bad { color:var(--x-danger); }
 .meta .chev { display:flex; width:12px; height:12px; flex:0 0 12px; color:var(--x-ink-faint); }
 .meta .chev svg { width:12px; height:12px; }
 
-.thread { display:flex; flex-direction:column; gap:18px; }
-.turn { display:flex; flex-direction:column; gap:6px; }
-.turn .who { display:flex; align-items:center; gap:8px; font-size:12px; }
-.turn .who .nm { font-weight:500; color:var(--x-ink); }
-.turn .prose { font-size:13px; line-height:1.5; color:var(--x-ink); max-width:62ch; }
-.turn .when { font-size:12px; color:var(--x-ink-muted); font-variant-numeric:tabular-nums; }
+.turn .prose { font-size:14px; line-height:1.625; color:var(--x-ink); max-width:62ch; }
+.turn .prose + .meta { margin-top:2px; }
 .call { display:flex; align-items:center; gap:8px; border-left:1px solid var(--x-border); padding-left:10px;
   font-family:"Geist Mono", ui-monospace, monospace; font-size:12px; color:var(--x-ink-muted); }
 .call .tn { color:var(--x-ink); }
+
+/* One container: header, body and time inside it (IntercomCard.tsx). */
+.card { min-width:0; max-width:80%; border-radius:8px; background:color-mix(in oklab, var(--x-inset) 70%, transparent);
+  padding:10px 12px 10px 14px; }
+.card .hdr { gap:8px; }
+.card .hdr .time { margin-left:auto; font-size:10px; color:var(--x-ink-muted); font-variant-numeric:tabular-nums; }
+.card .body { margin-top:6px; font-size:14px; line-height:1.625; color:var(--x-ink); }
+
+/* The operator message: right-aligned bubble, NO tile (ChannelView.tsx:154-209). */
+.end { flex-direction:row-reverse; }
+.end .mc { align-items:flex-end; }
+.end .bub { background:var(--x-control); }
+
 @media (max-width: 639px) {
   .frame { padding:20px 14px 32px; }
-  .bub { max-width:100%; }
   .hdr { flex-wrap:wrap; row-gap:2px; }
 }
 </style>
@@ -102,100 +114,108 @@ svg { display:block; }
 <body>
 <div id="stage"></div>
 <script>
-const A='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>', C='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>', OK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>', NO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>', CL='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>';
+const A='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>', C='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>', OK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
 const mono = (n) => {
   const seg = n.split(/[-_.\s]/).filter(Boolean).pop() ?? n;
   const clean = seg.replace(/[^a-z0-9]/gi, "");
   return (clean.slice(0,2) || "pi").toLowerCase();
 };
-const DOT = { starting:"working", running:"working", idle:"quiet", blocked:"attention",
-  finished:"waiting", failed:"error", stopped:"unknown", settled:"waiting" };
 const CHEVRON = (on) => on ? `<span class="chev">${C}</span>` : "";
 
 /* dir "out": the dispatcher sends; dir "back": the specialist reports. The tile is always the
-   specialist, and the role chip follows the leading party, as it does in an agent row. */
+   specialist. The role chip follows the specialist's name: the row is the specialist's message.
+   A bubble exists only where the event records prose (asked, escalated, failed). */
 const ev = (o) => {
   const back = o.dir === "back";
   const lead = back ? o.sp : o.disp;
   const tail = back ? o.disp : o.sp;
-  const role = back ? "Specialist" : "Worker";
+  const chip = `<span class="chip">Specialist</span>`;
+  const tailPart = back ? tail : `${tail} ${chip}`;
+  const leadPart = back ? `${lead} ${chip}` : lead;
   return `
-  <div class="ev" data-state="${o.state}" data-activation="${o.act}" data-dir="${back ? "back" : "out"}">
-    <span class="av">${mono(o.sp)}</span>
+  <article class="ev" data-state="${o.state}" data-activation="${o.act}" data-dir="${back ? "back" : "out"}">
+    <span class="av" aria-hidden="true">${mono(o.sp)}</span>
     <div class="mc">
       <div class="hdr">
-        <span class="nm">${lead}</span><span class="arw">${A}</span><span class="nm2">${tail}</span>
-        <span class="chip">${role}</span><span class="dot ${DOT[o.state]}"></span>
+        <span class="nm">${leadPart}</span><span class="arw">${A}</span><span class="nm2">${tailPart}</span>
+        <span class="dot ${o.dot}${o.live ? " live" : ""}" role="img" aria-label="${o.state}"></span>
         <span class="aid">${o.act}</span>
       </div>
-      <div class="bub ${o.kind || ""}">${o.bubble}</div>
+      ${o.body ? `<div class="bub ${o.kind || ""}">${o.body}</div>` : ""}
       <div class="meta">
         <span>${o.time}</span><span class="sep">·</span><span>${o.verb}</span>
-        <span class="mono" style="font-size:11px">${o.work}</span>
-        ${o.mark || ""}${CHEVRON(o.chev !== false)}
+        <span class="work">${o.work}</span>${CHEVRON(o.chev)}
       </div>
     </div>
-  </div>`;
+  </article>`;
 };
 
-const turn = (who, prose, when) => `
-  <div class="turn"><div class="who"><span class="nm">${who}</span></div>
-    <div class="prose">${prose}</div><div class="when">${when}</div></div>`;
+const turn = (who, prose, when, call) => `
+  <div class="ev turn"><span class="av">${mono(who)}</span>
+    <div class="mc">
+      <div class="hdr"><span class="nm">${who}</span><span class="chip">Worker</span>
+        <span class="dot working"></span></div>
+      <div class="prose">${prose}</div>
+      ${call ? `<div class="call"><span class="tn">${call.name}</span><span>·</span><span>${call.who}</span><span>${call.work}</span></div>` : ""}
+      <div class="meta"><span>${when}</span></div>
+    </div>
+  </div>`;
 
-const call = (name, who, work) =>
-  `<div class="call"><span class="tn">${name}</span><span>·</span><span>${who}</span><span>${work}</span></div>`;
-
-const mk = (cls, glyph) => `<span class="mk ${cls}">${glyph}</span>`;
-
+/* R1 draws the three shipped shapes as the app draws them, not as the proposal wants them. */
 const frames = {
   r1: () => `
     <div class="frame">
       <div class="head"><h1>The three shapes this borrows from</h1><span class="id">frame R1 · reference, not a proposal</span></div>
-      <p class="lede">An agent's message in the thread is a 24 px monogram tile, a header line with the name, its role
-        chip and the status dot, the content, and an action row <em>under</em> it carrying the time
-        (<span class="mono">ChannelView.tsx:237-292</span>). The operator's message uses the same skeleton with the bubble
-        on the end side and the time in a row under the bubble (<span class="mono">:155-205</span>). The intercom card
-        reuses the tile, a bubble and the <span class="mono">from → to</span> grammar
-        (<span class="mono">IntercomCard.tsx</span>). A specialist event is that message, with the specialist as the
-        speaking party.</p>
+      <p class="lede">An agent's turn: a 24 px tile, a header at 11.52 px with the name, role chip and dot, bare
+        prose, and the time under it. The operator's message: the same bubble (8 px radius, 14 px text, inset
+        surface) on the end side, and <em>no tile</em>. The intercom card: one container with the
+        <span class="mono">from → to</span> header, the delivery mark and the time inside it. A specialist event is
+        the agent turn's skeleton with the intercom's two-party header and, only where it records prose, a bubble.</p>
       <div class="stack">
-        <div class="panel"><h2>Agent turn · ChannelView.tsx</h2>
-          <div class="ev"><span class="av">co</span><div class="mc">
-            <div class="hdr"><span class="nm">corefix</span><span class="chip">Worker</span><span class="dot working"></span></div>
-            <div style="font-size:13px;line-height:1.5;max-width:62ch">Rebased onto main and re-ran the three suites.</div>
-            <div class="meta"><span>14:06</span></div></div></div></div>
-        <div class="panel"><h2>Operator message · ChannelView.tsx</h2>
-          <div class="ev" style="flex-direction:row-reverse"><span class="av">op</span><div class="mc" style="align-items:flex-end">
-            <div class="bub" style="background:var(--x-control)">Land it once the gate is green.</div>
-            <div class="meta"><span>14:07</span><span class="sep">·</span><span>to corefix</span>${mk("ok", OK)}</div></div></div></div>
-        <div class="panel"><h2>Intercom card · IntercomCard.tsx</h2>
-          <div class="ev"><span class="av">du</span><div class="mc">
-            <div class="hdr"><span class="nm">dulu</span><span class="arw">${A}</span><span class="nm2">corefix</span></div>
-            <div class="bub">PR #544 is green; the delta check is yours.</div>
-            <div class="meta"><span>14:04</span><span class="sep">·</span><span>delivered</span>${mk("ok", OK)}</div></div></div></div>
+        <div class="panel"><h2>Agent turn · ChannelView.tsx:236-296</h2>
+          ${turn("corefix", "Rebased onto main and re-ran the three suites.", "14:06")}
+        </div>
+        <div class="panel"><h2>Operator message · ChannelView.tsx:154-210</h2>
+          <div class="ev end">
+            <div class="mc">
+              <div class="bub">Land it once the gate is green.</div>
+              <div class="meta"><span>14:07</span><span class="sep">·</span><span>to corefix</span><span class="mk" style="color:var(--x-success)">${OK}</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel"><h2>Intercom card · IntercomCard.tsx:93-147</h2>
+          <div class="ev"><span class="av">du</span>
+            <div class="card">
+              <div class="hdr"><span class="nm">dulu</span><span class="arw">${A}</span><span class="nm2">corefix</span>
+                <span style="width:12px;height:12px;color:var(--x-success)">${OK}</span>
+                <span class="time">14:04</span></div>
+              <div class="body">PR #544 is green; the delta check is yours.</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>`,
 
   t1: () => `
     <div class="frame">
       <div class="head"><h1>A specialist event is an agent message</h1><span class="id">frame T1 · between turns</span></div>
-      <p class="lede">Same tile and 12 px gap, same header line: both parties, the role chip, the status dot, the
-        activation id. The event itself is the bubble — the dispatch, the ask with its question, the result. The time
-        sits <em>under</em> the bubble with the verb and the work ref, where an operator message puts its time and
-        recipient, never right-aligned against a bare row.</p>
-      <div class="panel"><h2>corefix · 14:06 → 14:09</h2>
+      <p class="lede">Same 24 px tile and 12 px gap, same 11.52 px header: both parties, the role chip on the
+        specialist's name, the 6 px dot, the activation id. A dispatch records no prose, so it is a header and a
+        meta row; the ask records its question, so it draws the 8 px / 14 px bubble. The time sits <em>under</em> the
+        bubble with the verb and the work ref, where the operator message puts its time and recipient. Rows of one
+        activation stack 8 px apart.</p>
+      <div class="panel"><h2>corefix · 14:06 → 14:10</h2>
         <div class="thread">
           ${turn("corefix", "Six reviewers on the board. Running the three that can move first.", "14:06")}
-          ${ev({ state:"running", sp:"pr-reviewer", disp:"corefix", act:"act:9a61d0c4",
-                 bubble:"Dispatched to review XTRM-1188.", verb:"dispatched", work:"XTRM-1188", time:"14:06" })}
-          ${ev({ state:"running", sp:"pr-reviewer", disp:"corefix", act:"act:4c71e0b2",
-                 bubble:"Dispatched to review XTRM-1189.", verb:"dispatched", work:"XTRM-1189", time:"14:06" })}
-          ${ev({ state:"finished", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:4c71e0b2",
-                 bubble:"Completed: one blocker, two majors, both with a reproduction.", verb:"finished",
-                 work:"XTRM-1189", time:"14:08", mark:mk("ok", OK), chev:false })}
-          ${ev({ state:"blocked", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:9a61d0c4",
-                 bubble:"The diff touches App.tsx after the base moved. Rebase, or review against the merge base?",
-                 verb:"asked", work:"XTRM-1190", time:"14:09" })}
+          <div class="run">
+            ${ev({ state:"working", sp:"pr-reviewer", disp:"corefix", act:"act:9a61d0c4",
+                   dot:"working", verb:"dispatched", work:"XTRM-1188", time:"14:06" })}
+            ${ev({ state:"attention", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:9a61d0c4",
+                   dot:"attention", verb:"asked", work:"XTRM-1188", time:"14:09",
+                   body:"The diff touches App.tsx after the base moved. Rebase, or review against the merge base?" })}
+          </div>
+          ${ev({ state:"waiting", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:4c71e0b2",
+                 dot:"waiting", verb:"finished", work:"XTRM-1189", time:"14:10" })}
         </div>
       </div>
     </div>`,
@@ -203,24 +223,23 @@ const frames = {
   t2: () => `
     <div class="frame">
       <div class="head"><h1>Inside the turn, and what a failure looks like</h1><span class="id">frame T2 · in the turn</span></div>
-      <p class="lede">The tool call stays a call; the event is a second, readable account of the same fact at the same
-        moment. A failed dispatch keeps its reason in the bubble, in the danger tone, and carries no chevron; a stopped
-        row carries the clock mark and no chevron either.</p>
+      <p class="lede">The tool call stays a call inside the turn; the lifecycle row is the second, lighter account at
+        its own time. The failure records its reason, so it draws the bubble in the danger tone with no chevron. The
+        stop records no prose, so it is a header and a meta row; its dot is the faint <span class="mono">unknown</span>.
+        A finished or failed row has one mark only — the dot.</p>
       <div class="panel"><h2>corefix · 14:12 → 14:16</h2>
         <div class="thread">
-          ${turn("corefix", "Rebased 1190. Running the deploy check on it.", "14:12")}
-          ${call("specialist_dispatch", "pr-reviewer", "XTRM-1190")}
-          ${ev({ state:"running", sp:"pr-reviewer", disp:"corefix", act:"act:9a61d0c4",
-                 bubble:"Dispatched to review XTRM-1190.", verb:"dispatched", work:"XTRM-1190", time:"14:12" })}
-          ${ev({ state:"blocked", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:9a61d0c4",
-                 bubble:"The sandbox cannot reach the registry the diff expects. Two options: audit the tree as it stands and record the gap, or wait until the runner is back. Which one do you want on the record?",
-                 verb:"asked", work:"XTRM-1190", time:"14:16" })}
-          ${ev({ state:"failed", sp:"security-auditor", disp:"corefix", act:"act:be71f3d0",
-                 bubble:"workspace lease not held by another writer", verb:"dispatch failed", work:"XTRM-1187",
-                 time:"14:13", mark:mk("bad", NO), chev:false, kind:"fail" })}
-          ${ev({ state:"stopped", sp:"executor", disp:"corefix", act:"act:2f90ab41",
-                 bubble:"Stopped before its first turn.", verb:"stopped", work:"XTRM-1186", time:"14:14",
-                 mark:mk("", CL), chev:false, kind:"fact" })}
+          ${turn("corefix", "Rebased 1190. Running the deploy check on it.", "14:12", { name:"specialist_dispatch", who:"pr-reviewer", work:"XTRM-1190" })}
+          ${ev({ state:"working", sp:"pr-reviewer", disp:"corefix", act:"act:9a61d0c4",
+                 dot:"working", verb:"dispatched", work:"XTRM-1190", time:"14:12" })}
+          ${ev({ state:"error", sp:"security-auditor", disp:"corefix", dir:"back", act:"act:be71f3d0",
+                 dot:"error", verb:"failed", work:"XTRM-1187", time:"14:13", kind:"fail",
+                 body:"workspace lease not held by another writer" })}
+          ${ev({ state:"unknown", sp:"executor", disp:"corefix", act:"act:2f90ab41",
+                 dot:"unknown", verb:"stopped", work:"XTRM-1186", time:"14:14" })}
+          ${ev({ state:"attention", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:9a61d0c4",
+                 dot:"attention", verb:"asked", work:"XTRM-1190", time:"14:16",
+                 body:"The sandbox cannot reach the registry the diff expects. Two options: audit the tree as it stands and record the gap, or wait until the runner is back. Which one do you want on the record?" })}
         </div>
       </div>
     </div>`,
@@ -228,19 +247,22 @@ const frames = {
   m1: () => `
     <div class="frame">
       <div class="head"><h1>Phone</h1><span class="id">frame M1 · 390</span></div>
-      <p class="lede">The same stack at 390: the header wraps when it must, the bubble takes the full column, the action
-        row keeps its order. Nothing truncates and nothing right-aligns against the edge.</p>
+      <p class="lede">The same stack at 390: the header has room at these names and wraps when a longer one lands,
+        the bubble keeps its 80 % cap like every other message, and the meta row keeps its order. Nothing truncates
+        and nothing right-aligns against the edge.</p>
       <div class="panel"><h2>corefix · 390</h2>
         <div class="thread">
           ${turn("corefix", "Rebased. Running the last one.", "14:12")}
-          ${ev({ state:"running", sp:"pr-reviewer", disp:"corefix", act:"act:9a61d0c4",
-                 bubble:"Dispatched to review XTRM-1190.", verb:"dispatched", work:"XTRM-1190", time:"14:12" })}
-          ${ev({ state:"finished", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:4c71e0b2",
-                 bubble:"Completed: no blockers.", verb:"finished", work:"XTRM-1189", time:"14:08",
-                 mark:mk("ok", OK), chev:false })}
-          ${ev({ state:"failed", sp:"security-auditor", disp:"corefix", act:"act:be71f3d0",
-                 bubble:"workspace lease not held", verb:"dispatch failed", work:"XTRM-1187", time:"14:13",
-                 mark:mk("bad", NO), chev:false, kind:"fail" })}
+          <div class="run">
+            ${ev({ state:"working", sp:"pr-reviewer", disp:"corefix", act:"act:9a61d0c4",
+                   dot:"working", verb:"dispatched", work:"XTRM-1190", time:"14:12" })}
+            ${ev({ state:"attention", sp:"pr-reviewer", disp:"corefix", dir:"back", act:"act:9a61d0c4",
+                   dot:"attention", verb:"asked", work:"XTRM-1190", time:"14:16",
+                   body:"The sandbox cannot reach the registry the diff expects. Audit the tree as it stands, or wait until the runner is back?" })}
+          </div>
+          ${ev({ state:"error", sp:"security-auditor", disp:"corefix", dir:"back", act:"act:be71f3d0",
+                 dot:"error", verb:"failed", work:"XTRM-1187", time:"14:13", kind:"fail",
+                 body:"workspace lease not held by another writer" })}
         </div>
       </div>
     </div>`
