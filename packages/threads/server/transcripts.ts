@@ -250,7 +250,7 @@ export function setByteProbe(probe: ByteProbe | null): void {
 function warnUnknownProbe(file: string, position: number): void {
   warnOnce(
     `probe:${file}:${position}`,
-    `[threads] could not read the byte at ${position} of ${file}, so a record that may end there is counted as a skip rather than passed over in silence`,
+    `[threads] could not read the byte at ${position} of ${file}, so the record is booked where the read stopped and this account becomes a floor rather than a count`,
   )
 }
 
@@ -562,7 +562,11 @@ export function skipStatsFor(file: string | null | undefined): { records: number
   return seen ? { records: seen.records, bytes: seen.bytes, partial: seen.blindRecords > 0 || seen.floorUnknown } : { records: 0, bytes: 0, partial: false }
 }
 
-/** True when {@link skipStatsFor} answers a floor rather than a count, i.e. a gap was booked blind. */
+/**
+ * True when {@link skipStatsFor} answers a floor rather than a count, i.e. a gap was booked blind or a
+ * probe could not read the byte near a booked record. Both mean the same thing to a reader: the figure is
+ * what could be proved, not what is there.
+ */
 export function skipIsFloor(file: string | null | undefined): boolean {
   return skipStatsFor(file).partial
 }
