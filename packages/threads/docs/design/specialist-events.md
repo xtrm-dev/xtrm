@@ -155,21 +155,25 @@ A lifecycle event is an **agent row**, built from the same parts as the presence
 | dot, 6 px | `src/lib/status-dot.ts` `STATUS_DOT` | §4.2's mapping; the live row only animates |
 | monogram, 20 px | `PresenceLine.tsx` `Mark` | `size-5 rounded-md bg-control font-mono text-[0.625rem] text-ink-muted`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
 | from → to | `IntercomCard.tsx` header | actor first (operator ruling 2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed`; `text-xs text-ink` and `text-xs text-ink-muted`, `ArrowRightIcon` 12 px `text-ink-muted` |
-| step | `PresenceLine.tsx` step slot | `text-2xs text-ink-faint`: the verb, then the work ref. This is the same slot the presence row gives an agent's current step ("running `specialist_dispatch`") |
+| step | `PresenceLine.tsx` step slot | `text-2xs`: the verb at `text-ink-muted`, the work ref at `text-ink`. The presence row puts an agent's current step here at `text-ink-faint`; this row raises it one step because the step *is* the payload a reader scans for (`dispatched XTRM-1188`), and a faint payload is the same defect the first pass had in a different place |
 | mark, 12 px | `IntercomCard.tsx` delivery mark | the outcome: `CircleCheck` `text-success` (finished), `CircleX` `text-danger` (failed), clock `text-ink-faint` (stopped, asked); absent when the row carries no outcome word. It is the card's own mark in the card's own slot, not a new glyph |
 | time | `clock(at)` | `text-2xs text-ink-faint`, right, tabular — the presence row's elapsed slot and the card's `<time>` |
-| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view; the presence row's chevron opens an agent's live turn, this one opens the specialist's own transcript |
+| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`, `failed`. A terminal row (`finished`, `stopped`) carries **no** chevron, because it would open a panel whose only content is the row again; a chevron that teaches "nothing happens" costs every later chevron |
 
 **Narrow, ≤ 639 px — the app's own adaptation, not a new one.** `PresenceLine.tsx` stacks on narrow
 (`flex-col`, `min-h-11`); the event row does the same: line one is dot, monogram and
 `corefix → pr-reviewer`, line two is the step, with the mark, time and chevron on the right of line
 one. Measured at 390 px: nothing truncates.
 
-**One adaptation that is not in the presence row.** An event that carries words (`asked`,
-`escalated`, `failed`) puts them **under** the row, aligned to the name column
-(`2.75rem` = mark 20 + gap 8 + padding 8), in `text-xs text-ink-muted`, clamped to one line and
-opened by the row's chevron. No bubble, no inset surface, no footer: the card's surface is what made
-ten events a wall, and the words are still one gesture away.
+**One adaptation that is not in the presence row.** An event that carries words puts them **under**
+the row, aligned to the name column (`2.75rem` = mark 20 + gap 8 + padding 8), in
+`text-xs text-ink-muted`, clamped to one line. No bubble, no inset surface, no footer: the card's
+surface is what made ten events a wall.
+
+- `asked`, `escalated`: the words are the *body*, and the body is what the activation view exists to
+  show — one clamped line, the rest one click away.
+- `failed`: the reason is shown **inline, opened by default**, because an error a reader has to click
+  to read is the case where a collapsed default costs the most. One line, not a stack.
 
 ### 4.2 States and tones — the dot, never a new glyph
 
@@ -244,6 +248,21 @@ specialist calls out of the corefix transcript's cached events) was **8.8 ms col
 ---
 
 ## 7. Gaps and open questions
+
+### 7.0 What the layout gate must assert when this replaces the shipped row
+
+Requested by a peer review of the proposal (2026-12-02), and taken as the minimum bar:
+
+1. **The 390 stack first**, because that is where a new row shape breaks: at 390 the row is
+   `flex-col`/`min-h-11` with the pair on line one and the step on line two, and no span truncates.
+2. **The four slots** at 1440 and 390: dot, monogram tile, step, and the mark/time cluster, each in
+   its measured x, in both themes.
+3. **The mark slot distinguishes outcomes**: a `failed` row and a `finished` row must differ in that
+   slot (cross vs check, `text-danger` vs `text-success`), otherwise the row is a uniform shape that
+   happens to be pretty.
+4. **The chevron is present exactly where something opens**: present on `dispatched`, the live row,
+   `asked`, `escalated`, `failed`; absent on `finished` and `stopped`.
+
 
 ### 7.1 Gaps
 
