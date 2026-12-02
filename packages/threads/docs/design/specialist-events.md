@@ -158,7 +158,7 @@ A lifecycle event is an **agent row**, built from the same parts as the presence
 | step | `PresenceLine.tsx` step slot | `text-2xs`: the verb at `text-ink-muted`, the work ref at `text-ink`. The presence row puts an agent's current step here at `text-ink-faint`; this row raises it one step because the step *is* the payload a reader scans for (`dispatched XTRM-1188`), and a faint payload is the same defect the first pass had in a different place |
 | mark, 12 px | `IntercomCard.tsx` delivery mark | the outcome: `CircleCheck` `text-success` (finished), `CircleX` `text-danger` (failed), clock `text-ink-faint` (stopped, asked); absent when the row carries no outcome word. It is the card's own mark in the card's own slot, not a new glyph |
 | time | `clock(at)` | `text-2xs text-ink-faint`, right, tabular — the presence row's elapsed slot and the card's `<time>` |
-| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`, `failed`. A terminal row (`finished`, `stopped`) carries **no** chevron, because it would open a panel whose only content is the row again; a chevron that teaches "nothing happens" costs every later chevron |
+| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again, and on `failed` the reason is already inline, so a chevron there would flip its meaning from "opens" to "collapses" while it means "opens" everywhere else. A chevron that teaches "nothing happens" costs every later chevron |
 
 **Narrow, ≤ 639 px — the app's own adaptation, not a new one.** `PresenceLine.tsx` stacks on narrow
 (`flex-col`, `min-h-11`); the event row does the same: line one is dot, monogram and
@@ -261,7 +261,10 @@ Requested by a peer review of the proposal (2026-12-02), and taken as the minimu
    slot (cross vs check, `text-danger` vs `text-success`), otherwise the row is a uniform shape that
    happens to be pretty.
 4. **The chevron is present exactly where something opens**: present on `dispatched`, the live row,
-   `asked`, `escalated`, `failed`; absent on `finished` and `stopped`.
+   `asked`, `escalated`; absent on `failed`, `finished` and `stopped`. On `failed` the reason is
+   inline and not collapsible — a chevron there would mean "collapse" while it means "open" on every
+   other row, and an error a reader can accidentally hide is the case the inline default exists to
+   prevent. `failed` and `finished` must therefore differ in the mark slot, never in the chevron slot.
 
 
 ### 7.1 Gaps

@@ -250,7 +250,8 @@ const frames = {
         in the intercom grammar, the verb and the work where the step goes, the time at the right, and the chevron
         that opens the activation instead of a pane. 32px rows, not a new 24px line. The step reads at
         <span class="mono">ink-muted</span> with the work ref in ink, because it is what a reader scans for; a failure
-        shows its reason inline; a terminal row (finished, stopped) carries no chevron, because it opens nothing.</p>
+        shows its reason inline and carries no chevron, because an error a reader can accidentally collapse is an
+        error hidden; a terminal row (finished, stopped) carries no chevron either, because it opens nothing.</p>
       <div class="thread">
         ${turn("corefix", "14:06", "Six reviewers on the board. Running the three that can move first.")}
         ${row({ state: "dispatched", sp: "pr-reviewer", from: "corefix", to: "pr-reviewer", step: "dispatched <b>XTRM-1188</b>", time: "14:06" })}
@@ -260,7 +261,7 @@ const frames = {
           sub: "The diff touches App.tsx after the base moved. Rebase, or review against the merge base?" })}
         ${turn("corefix", "14:11", "1190 wants a rebase. Doing that now.")}
         ${row({ state: "failed", sp: "security-auditor", from: "corefix", to: "security-auditor", step: "dispatch failed <b>XTRM-1187</b>", time: "14:13",
-          mark: NO, sub: "workspace lease not held by another writer", subOpen: true })}
+          mark: NO, sub: "workspace lease not held by another writer", subOpen: true, chev: false })}
         ${row({ state: "stopped", sp: "executor", from: "corefix", to: "executor", step: "stopped <b>XTRM-1186</b>", time: "14:14", mark: WAIT, chev: false })}
       </div>
     </div>`,
@@ -293,7 +294,7 @@ const frames = {
         ${row({ state: "finished", sp: "pr-reviewer", from: "pr-reviewer", to: "corefix", step: "finished <b>XTRM-1189</b>", time: "14:08", mark: OK, chev: false })}
         ${row({ state: "asked", sp: "pr-reviewer", from: "pr-reviewer", to: "corefix", step: "asked <b>XTRM-1190</b>", time: "14:09" })}
         ${turn("corefix", "14:12", "Rebased. Running the last one.")}
-        ${row({ state: "failed", sp: "security-auditor", from: "corefix", to: "security-auditor", step: "dispatch failed <b>XTRM-1187</b>", time: "14:13", mark: NO, sub: "workspace lease not held", subOpen: true })}
+        ${row({ state: "failed", sp: "security-auditor", from: "corefix", to: "security-auditor", step: "dispatch failed <b>XTRM-1187</b>", time: "14:13", mark: NO, sub: "workspace lease not held", subOpen: true, chev: false })}
       </div>
     </div>`,
 };
