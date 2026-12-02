@@ -1549,6 +1549,96 @@ test("rotation at the same path resets without a retained chunk", (t) => {
   assert.equal(transcriptStats().skipped.records - base.records, 0, "and the total follows the account")
 })
 
+test("a floor-only account still notices a truncate", (t) => {
+  // The unreadable path returns before the old `max(from, end)` write, so an account that held only a
+  // floor had `size: 0` and the shrink guard could never fire for exactly the files that need it
+  // (XTRM-1225 round 13, defect 1). The fixture keeps the first 512 bytes byte-identical across the
+  // truncate — a floor books no stamps — so the recorded size is the only signal that can answer.
+  const file = join(dir, "floor-then-truncate.jsonl")
+  const prefix = record("a", null, 1) + record("b", "a", 2) + record("c", "b", 3) + record("d", "c", 4)
+  writeFileSync(file, prefix + "x".repeat(68 * 1024 * 1024))
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  walkBoundary(file, statSync(file).size, 8)
+  const booked = skipStatsFor(file)
+  assert.equal(booked.records, 1, "the floor is booked")
+  assert.equal(booked.partial, true, "and says it is a floor")
+  assert.equal(transcriptStats().skipped.records - base.records, booked.records, "health counted it once")
+  truncateSync(file, Buffer.byteLength(prefix) + 40)
+  appendFileSync(file, "\n" + record("e", "d", 5) + record("f", "e", 6))
+  assert.equal(statSync(file).size, Buffer.byteLength(prefix) + 41 + Buffer.byteLength(record("e", "d", 5) + record("f", "e", 6)), "shorter than the account, same head")
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "a floor-only account forgets a truncate")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and health forgets it too")
+})
+
+test("a truncate that regrows past the booked offset is still noticed", (t) => {
+  // The size branch compares a file size against an offset, so a rewrite that ends up longer than the
+  // booked offset looked like growth and nothing reset (XTRM-1225 round 13, defect 2). This fixture
+  // keeps the file's first 512 bytes identical and grows past the recorded size, so the stamp at the
+  // booked start is the only signal left.
+  const file = join(dir, "regrown-past-offset.jsonl")
+  let prefix = ""
+  while (Buffer.byteLength(prefix) < 2_000) prefix += record(`p${Buffer.byteLength(prefix)}`, null, 1)
+  writeFileSync(file, prefix + sized("gone", null, 2, 20_133))
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "booked against the 4 KB window")
+  const bookedStart = Buffer.byteLength(prefix)
+  truncateSync(file, 0)
+  let body = prefix
+  while (Buffer.byteLength(body) < bookedStart + 40_000) body += record(`f${Buffer.byteLength(body)}`, null, 3)
+  writeFileSync(file, body)
+  assert.ok(statSync(file).size > bookedStart + 20_133, "the replacement is longer than the account's recorded size")
+  assert.equal(statSync(file).size > 512 && Buffer.from(body).subarray(0, 512).equals(Buffer.from(prefix).subarray(0, 512)), true, "and its head is byte-identical")
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "the account does not survive a rewrite")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and health does not keep it either")
+})
+
+test("a rewrite that keeps the size and the offsets still resets on its first bytes", (t) => {
+  // Same path, same inode, same length, no stamps to check (a floor books none): the head hash is the
+  // only signal, and deleting it must fail this test (XTRM-1225 round 13).
+  const file = join(dir, "rewritten-same-size.jsonl")
+  const total = 68 * 1024 * 1024
+  const prefixA = record("a", null, 1) + record("b", "a", 2) + record("c", "b", 3) + record("d", "c", 4)
+  writeFileSync(file, prefixA + "x".repeat(total - Buffer.byteLength(prefixA)))
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  walkBoundary(file, statSync(file).size, 8)
+  assert.equal(skipStatsFor(file).records, 1, "booked against the 4 KB window")
+  const prefixB = record("p", null, 9) + record("q", "p", 10) + record("r", "q", 11) + record("s", "r", 12)
+  const body = prefixB + "y".repeat(total - Buffer.byteLength(prefixB))
+  assert.equal(Buffer.byteLength(body), total, "the rewrite is exactly as long")
+  writeFileSync(file, body)
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "same size is not the same file")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and health follows it")
+})
+
+test("a rotation to a larger file resets on the new inode alone", (t) => {
+  // The replacement repeats the predecessor's first records byte for byte and is longer than the booked
+  // size, so neither the head hash nor the size nor the stamps can tell the files apart: `dev:ino` is
+  // the only signal, and deleting it must fail this test (XTRM-1225 round 13, finding 3).
+  const file = join(dir, "rotated-larger.jsonl")
+  const prefix = record("a", null, 1) + sized("gone", "a", 2, 20_133)
+  writeFileSync(file, prefix)
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "booked before the rotation")
+  const next = join(dir, "rotated-larger-next.jsonl")
+  let body = prefix
+  while (Buffer.byteLength(body) < 60_000) body += record(`g${Buffer.byteLength(body)}`, "a", 3)
+  writeFileSync(next, body)
+  renameSync(next, file)
+  assert.ok(statSync(file).size > 20_133, "the new file is larger than the old one")
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "a new inode is a new account")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and the total follows it")
+})
+
 test("the page and /api/health never disagree after a reset", (t) => {
   // specnest's divergence probe: the page forgot a shrunk file while the module counters kept it.
   const file = join(dir, "agree-after-reset.jsonl")

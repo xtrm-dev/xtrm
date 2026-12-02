@@ -304,8 +304,14 @@ interface Coverage {
    * holds (XTRM-1225 round 11, item 2).
    */
   floorUnknown: boolean
-  /** The largest byte offset this file's account has seen, so a shrink is visible without a chunk. */
+  /** The file size the account was written against, so a shrink is visible without a chunk. */
   size: number
+  /** The file's write time when the account was written; a change is when the stamps are checked. */
+  mtimeMs: number
+  /** Hash of the file's first {@link HEAD_STAMP} bytes: a rewrite that keeps the size does not keep this. */
+  head: number
+  /** Hash of {@link STAMP_BYTES} bytes at each booked start, so a truncate-and-rewrite is visible. */
+  stamps: Map<number, number>
   /** `dev:ino` of the file these watermarks describe: a replaced file is a different file. */
   identity: string | null
   /**
@@ -333,6 +339,54 @@ const skipsByFile = new Map<string, Coverage>()
  */
 export const COUNTED_LIMIT = 4096
 
+const HEAD_STAMP = 512
+const STAMP_BYTES = 32
+const STAMP_LIMIT = 64
+
+/**
+ * FNV-1a of up to `length` bytes at `offset`. Cheap evidence that the bytes an account describes are
+ * still the bytes on disk: one pread, no parse, and nothing retained beyond a number
+ * (XTRM-1225 round 13).
+ */
+function hashAt(file: string, offset: number, length: number): number {
+  let fd: number
+  try {
+    fd = openSync(file, "r")
+  } catch {
+    return 0
+  }
+  try {
+    const buffer = Buffer.allocUnsafe(length)
+    let read: number
+    try {
+      read = readSync(fd, buffer, 0, length, offset)
+    } catch {
+      return 0
+    }
+    let hash = 0x811c9dc5
+    for (let index = 0; index < read; index += 1) hash = Math.imul(hash ^ buffer[index], 0x01000193) >>> 0
+    return hash === 0 ? 1 : hash
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * True when this account describes bytes that are no longer there. Three signals, in cost order: the
+ * file is shorter than when the account was written; its first `HEAD_STAMP` bytes changed (a rewrite at
+ * the same size); or, when the file was written since, one of the booked starts no longer holds the
+ * bytes booked there — which is how an in-place truncate followed by a larger rewrite is caught without
+ * having seen the truncate (XTRM-1225 round 13, defect 2).
+ */
+function accountIsStale(known: Coverage, file: string, stat: { size: number; mtimeMs: number }): boolean {
+  if (known.size > 0 && stat.size < known.size) return true
+  if (known.head !== 0 && hashAt(file, 0, HEAD_STAMP) !== known.head) return true
+  if (known.mtimeMs !== stat.mtimeMs) {
+    for (const [offset, hash] of known.stamps) if (hashAt(file, offset, STAMP_BYTES) !== hash) return true
+  }
+  return false
+}
+
 /**
  * Forget the watermarks of one file. The only caller is `readChunk`, and it calls this in two cases:
  * the file's `dev:ino` changed (a replaced file is a different file, so its skips are its own), or the
@@ -354,8 +408,19 @@ export function resetSkips(file: string): void {
  */
 function reportSkip(file: string, start: number, end: number, from = end, identity?: string): ReadSkip {
   const seen = skipsByFile.get(file)
-  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, floorUnknown: false, size: 0, identity: identity ?? null, blind: 0 }
+  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, floorUnknown: false, size: 0, mtimeMs: 0, head: 0, stamps: new Map(), identity: identity ?? null, blind: 0 }
   const coverage = seen && (!identity || seen.identity === identity) ? seen : fresh
+  // Record what the file looked like at this observation, on every path including the unreadable one:
+  // the size an account was written against is what makes a later shrink visible even when no chunk was
+  // retained, and the head hash is what makes an in-place rewrite visible when the size is not smaller
+  // (XTRM-1225 round 13, defects 1 and 2).
+  const mark = (): void => {
+    const now = statOnce(file)
+    coverage.size = now.size
+    coverage.mtimeMs = now.mtimeMs
+    if (coverage.head === 0) coverage.head = hashAt(file, 0, HEAD_STAMP)
+  }
+  mark()
   if (start === UNREADABLE) {
     // The start is beyond the scan cap, so the span cannot be measured and no watermark may claim it:
     // a claimed range would dedupe a record inside it and lose that record for good (XTRM-1225 review
@@ -440,7 +505,9 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
   }
   coverage.oldest = Math.min(coverage.oldest, start)
   coverage.newest = Math.max(coverage.newest, from)
-  coverage.size = Math.max(coverage.size, from, end)
+  // One stamp per booked start: the bytes the account claims were unreadable or overlong. Cheap to keep
+  // (a number each, capped) and cheap to verify (one pread each, only after the file was written).
+  if (coverage.stamps.size < STAMP_LIMIT) coverage.stamps.set(start, hashAt(file, start, STAMP_BYTES))
   skipsByFile.set(file, coverage)
   return { start, end }
 }
@@ -708,7 +775,7 @@ export function readChunk<T>(
   // replaced or truncated while its chunk was evicted is still noticed (XTRM-1225 round 12, items 2
   // and 3: the reset used to sit inside `chunk &&`, so `dropTranscript` left the old account behind).
   if (known?.identity && known.identity !== identity) resetSkips(file)
-  else if (known && known.size > 0 && stat.size < known.size) resetSkips(file)
+  else if (known && accountIsStale(known, file, stat)) resetSkips(file)
   if (!chunk || chunk.identity !== identity || stat.size < chunk.size ||
       (positioned && stat.size === chunk.size && !unchanged) ||
       (!positioned && !unchanged && (stat.size === chunk.size ||
