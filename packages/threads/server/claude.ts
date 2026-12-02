@@ -81,6 +81,26 @@ export interface ProcStart {
   ms: number | null
 }
 
+/**
+ * `/proc/stat` carries the boot time every process start is relative to, and the machine boots once
+ * (XTRM-1260): reading it per candidate process made one discovery pass re-read the same file dozens
+ * of times. A failed read is remembered as unreadable for this process rather than retried per pid.
+ */
+let bootTimeSeconds: number | null | undefined
+
+function readBootTime(): number | null {
+  if (bootTimeSeconds === undefined) {
+    try {
+      const raw = /^btime\s+(\d+)/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]
+      const value = raw === undefined ? NaN : Number(raw)
+      bootTimeSeconds = Number.isFinite(value) ? value : null
+    } catch {
+      bootTimeSeconds = null
+    }
+  }
+  return bootTimeSeconds
+}
+
 export function readProcStart(pid: number): ProcStart {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
@@ -88,8 +108,8 @@ export function readProcStart(pid: number): ProcStart {
     const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
     const ticks = rest[19] ?? null
     let ms: number | null = null
-    const btime = /^btime\s+(\d+)/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]
-    if (ticks && btime) ms = (Number(btime) + Number(ticks) / 100) * 1000
+    const btime = readBootTime()
+    if (ticks && btime !== null) ms = (btime + Number(ticks) / 100) * 1000
     return { ticks, ms }
   } catch {
     return { ticks: null, ms: null }

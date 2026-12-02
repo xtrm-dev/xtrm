@@ -179,8 +179,11 @@ test("a scoped poll returns only that scope's new events, and no events when idl
   assert.equal(other.unchanged, true, "another agent's event is not this pane's")
   assert.ok(other.cursor > first.cursor)
 
-  const window = cachedThread(s, { scope: "branch", agentIds: ["%1", "%2"], since: first.cursor })
-  assert.deepEqual(window.events.map(textOf), ["b question 5", "b answer 5"])
+  // %2 was never normalized by a %1-scoped poll (XTRM-1260), so growing the scope has no cursors to
+  // place its events behind. The revision is what makes that a reload instead of a partial merge.
+  const window = cachedThread(s, { scope: "branch", agentIds: ["%1", "%2"], since: first.cursor, revision: first.revision })
+  assert.equal(window.reset, true, "a scope the cache has not normalized reloads")
+  assert.ok(window.events.some((event) => textOf(event) === "b question 5"))
 })
 
 test("a scope has its own revision; a changed agent set or scope reloads the window", () => {

@@ -51,6 +51,21 @@ interface SessionCache {
   agents: Map<string, AgentEntry>
   /** Scope views, rebuilt only when the cache counter moves. */
   views: Map<string, ScopeView>
+  /**
+   * The session's full agent set on the last rebuild, in sorted id order (XTRM-1260). The cache itself
+   * holds only the agents a viewer asked for, so the reset decision cannot be read off `agents` any
+   * more: a pane-scoped request must not look like a changed agent set.
+   */
+  identity?: string
+  /**
+   * The last `agentKey` seen for every agent on the session, including the ones this cache does not
+   * normalize. A pane-scoped cache still has to notice that an unnormalized agent changed: the session
+   * counter is the client's clock, and a scope that silently freezes it would hide later changes behind
+   * a stale `since`.
+   */
+  seen: Map<string, string>
+  /** Last request served from this cache; idle sessions release their projections after a grace. */
+  lastUsedAt: number
 }
 
 /**
@@ -204,22 +219,41 @@ function sessionOf(key: string, name: string): SessionCache {
       dirty: false,
       agents: new Map(),
       views: new Map(),
+      lastUsedAt: Date.now(),
+      seen: new Map(),
     }
   }
   return cache
 }
 
-function rebuild(cache: SessionCache, agents: ViewerAgent[]) {
-  const changedSet = cache.agents.size && (cache.agents.size !== agents.length || agents.some((agent) => !cache.agents.has(agent.id)))
+/**
+ * Normalize the agents this request can show, not the whole session (XTRM-1260). A pane-scoped thread
+ * used to build a normalized projection for every agent on the session, which is where the active-phase
+ * RSS on the XTRM-1142 bench went: the raw windows and the projections share one ledger, and the ledger
+ * bounds accounting, not resident memory. Whole-session requests still ask for every agent.
+ */
+function rebuild(cache: SessionCache, agents: ViewerAgent[], wanted: ReadonlySet<string> | null) {
+  const identity = agents.map((agent) => agent.id).sort().join("\u0000")
+  const changedSet = cache.identity !== undefined && cache.identity !== identity
+  cache.identity = identity
   if (changedSet) {
     cache.events.clear()
     cache.counter = 0
     cache.dirty = true
     cache.agents.clear()
+    cache.seen.clear()
     cache.revision = `${cache.revision.split(":")[0]}:${Date.now().toString(36)}:${++revisionSeq}`
   }
 
   for (const agent of agents) {
+    const key = agentKey(agent)
+    const seen = cache.seen.get(agent.id)
+    cache.seen.set(agent.id, key)
+    if (wanted && !wanted.has(agent.id)) {
+      // Unnormalized, but not unnoticed: one counter step keeps this session's clock honest.
+      if (seen !== undefined && seen !== key) cache.counter += 1
+      continue
+    }
     const previous = cache.agents.get(agent.id)
     const { entry, changed, reset: agentReset } = updateAgent(agent, previous)
     if (entry === previous) continue
@@ -562,7 +596,9 @@ export function cachedThread(
 ): ThreadPayload & { reset?: boolean; unchanged?: boolean } {
   const key = threadCacheKey(session)
   const cache = sessionOf(key, session.name)
-  timed("transcriptDelta", () => rebuild(cache, session.agents))
+  cache.lastUsedAt = Date.now()
+  const wanted = query.agentIds ? new Set(query.agentIds) : null
+  timed("transcriptDelta", () => rebuild(cache, session.agents, wanted))
   const limit = Math.min(MAX_TURNS, Math.max(1, query.limit ?? DEFAULT_TURNS))
   const view = viewOf(cache, query.scope, query.agentIds ?? null)
   const reset = query.revision != null && query.revision !== view.revision
@@ -644,6 +680,23 @@ export function cachedThread(
 
 /** Retained sessions absent from the last discovery. One transient absence keeps the cursor valid. */
 let missedSessions = new Set<string>()
+
+/**
+ * Reclaim the projections of a session nobody asked about (XTRM-1260). Dropping the thread cache frees
+ * normalized events, their wire copies and the scope views; the raw transcript windows live in the
+ * transcript ledger under their own keys, so discovery and the next request stay warm and rebuild from
+ * the retained window rather than from disk. `idleMs` of 0 releases every cache, which is what an idle
+ * server wants: with no viewer and no request it has nothing to keep resident.
+ */
+export function releaseIdleThreadCaches(now: number, idleMs: number): string[] {
+  const released: string[] = []
+  for (const key of retainedKeys("thread:")) {
+    const cache = retained<SessionCache>(key)
+    if (!cache || now - cache.lastUsedAt < idleMs) continue
+    if (forget(key)) released.push(key)
+  }
+  return released
+}
 
 export function pruneCaches(sessions: readonly SessionIdentity[]): number {
   const live = new Set(sessions.map(threadCacheKey))

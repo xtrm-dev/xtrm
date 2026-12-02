@@ -181,29 +181,42 @@ function parseProcessTable(output: string | null): Map<number, Proc> {
   return table
 }
 
-function descendants(rootPid: number, table: Map<number, Proc>): Proc[] {
+/**
+ * One pass of panes over one process table (XTRM-1260). The parent-to-children map is built once per
+ * pass, not once per pane: with 15 panes and a few hundred host processes the per-pane rebuild was the
+ * dominant discovery cost measured on the XTRM-1142 bench.
+ */
+interface ProcessIndex {
+  descendantsOf(rootPid: number): Proc[]
+}
+
+function processIndexOf(table: Map<number, Proc>): ProcessIndex {
   const children = new Map<number, number[]>()
   for (const proc of table.values()) {
     const list = children.get(proc.ppid) ?? []
     list.push(proc.pid)
     children.set(proc.ppid, list)
   }
-  const found: Proc[] = []
-  const queue: Array<{ pid: number; depth: number }> = [{ pid: rootPid, depth: 0 }]
-  const seen = new Set<number>()
-  while (queue.length) {
-    const next = queue.shift()
-    if (!next || seen.has(next.pid)) continue
-    seen.add(next.pid)
-    for (const childPid of children.get(next.pid) ?? []) {
-      const proc = table.get(childPid)
-      if (!proc) continue
-      proc.depth = next.depth + 1
-      found.push(proc)
-      queue.push({ pid: childPid, depth: next.depth + 1 })
-    }
+  return {
+    descendantsOf(rootPid: number): Proc[] {
+      const found: Proc[] = []
+      const queue: Array<{ pid: number; depth: number }> = [{ pid: rootPid, depth: 0 }]
+      const seen = new Set<number>()
+      while (queue.length) {
+        const next = queue.shift()
+        if (!next || seen.has(next.pid)) continue
+        seen.add(next.pid)
+        for (const childPid of children.get(next.pid) ?? []) {
+          const proc = table.get(childPid)
+          if (!proc) continue
+          proc.depth = next.depth + 1
+          found.push(proc)
+          queue.push({ pid: childPid, depth: next.depth + 1 })
+        }
+      }
+      return found
+    },
   }
-  return found
 }
 
 function isPiProcess(proc: Proc): boolean {
@@ -419,9 +432,9 @@ export function contextUsageOfParsed(parsed: { usage?: unknown; model: string | 
 type PaneAgent = { kind: "claude"; proc: Proc } | { kind: "pi"; candidates: Proc[] }
 
 /** The shallowest agent process owns the pane; a claude spawned under a pi pane stays hidden. */
-function paneAgent(pane: TmuxPane, table: Map<number, Proc>): PaneAgent | null {
+function paneAgent(pane: TmuxPane, table: Map<number, Proc>, index: ProcessIndex): PaneAgent | null {
   const root = table.get(pane.panePid)
-  const all = descendants(pane.panePid, table)
+  const all = index.descendantsOf(pane.panePid)
   if (root) all.push({ ...root, depth: 0 })
   const candidates: Proc[] = all.filter(isPiProcess)
   const claude = all.filter(isClaudeProcess).sort((a, b) => a.depth - b.depth)[0]
@@ -531,6 +544,7 @@ function build(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
 }
 
 function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
+  const processIndex = processIndexOf(table)
   const bySession = new Map<string, TmuxPane[]>()
   for (const pane of panes) {
     const key = JSON.stringify([serverIdentity(pane), pane.session])
@@ -548,7 +562,7 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
   const fileSocket = new Map<string, string>()
   const ambiguous = new Set<string>()
   for (const pane of panes) {
-    const owner = paneAgent(pane, table)
+    const owner = paneAgent(pane, table, processIndex)
     if (owner?.kind === "claude") {
       claudeOwners.set(pane, owner.proc)
       claudeQueries.push(claudeQuery(pane, owner.proc))

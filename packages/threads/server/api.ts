@@ -25,7 +25,7 @@ import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from ".
 import { stopPlan } from "./stop.ts"
 import { answerPlan } from "./permission-answer.ts"
 import { capturePane, detectPermissionPrompt } from "./attention.ts"
-import { cachedThread, eventSeq, pruneCaches, threadCacheKey } from "./thread-cache.ts"
+import { cachedThread, eventSeq, pruneCaches, releaseIdleThreadCaches, threadCacheKey } from "./thread-cache.ts"
 import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { HostStreams, type StreamProjection } from "./host-stream.ts"
@@ -357,6 +357,15 @@ function threadOf(
 export const DISCOVERY_INTERVAL_MS = 2_000
 const DISCOVERY_IDLE_MS = 60_000
 const DISCOVERY_STALE_MS = 6_000
+/**
+ * A session cache a viewer asked for keeps its normalized projections for this grace, then releases
+ * them (XTRM-1260). The raw transcript window is charged to its own ledger and stays, so the next
+ * request rebuilds from the retained window instead of re-reading the file.
+ */
+const PROJECTION_IDLE_MS = (() => {
+  const raw = Number(process.env.THREADS_IDLE_RELEASE_MS)
+  return Number.isFinite(raw) && raw >= 0 ? raw : 300_000
+})()
 
 let snapshot: Discovery | null = null
 let snapshotAt = 0
@@ -407,6 +416,8 @@ export function refreshDiscovery(): Promise<Discovery> {
       snapshotAt = Date.now()
       // Keep both caches proportional to what is actually running (XTRM-1109, PR #512 review, Low).
       pruneCaches(found.sessions)
+      // Projections nobody has asked for in a while leave memory while the raw windows stay (XTRM-1260).
+      releaseIdleThreadCaches(Date.now(), PROJECTION_IDLE_MS)
       pruneFileCaches(
         new Set(
           found.sessions.flatMap((session) =>
@@ -437,7 +448,11 @@ function scheduleDiscovery(): void {
   if (discoveryTimer) return
   discoveryTimer = setTimeout(() => {
     discoveryTimer = null
-    if (!hostStreams.size && Date.now() - lastRequestAt > DISCOVERY_IDLE_MS) return
+    if (!hostStreams.size && Date.now() - lastRequestAt > DISCOVERY_IDLE_MS) {
+      // Nothing is watching and nothing has asked for a minute: keep no projections resident.
+      releaseIdleThreadCaches(Date.now(), 0)
+      return
+    }
     void refreshDiscovery()
       .catch(() => undefined)
       .finally(scheduleDiscovery)
