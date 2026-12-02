@@ -364,7 +364,8 @@ The visible window is the tail plus any pages the browser asked for with
 `before=<cursor>`; older pages are re-read from disk on demand and are never pinned.
 A record too large for the window cannot be rendered: the page names it (`skipped`) and
 `GET /api/health` counts it under `cache.skipped`, both read from one per-file
-accumulation, so a page can never report fewer records than the process counted. Two
+accumulation, so for the same file a page and `/api/health` cannot disagree. The process
+total also counts files no page shows, so it can be the larger of the two. Two
 figures there can be floors rather than counts: when a gap between records is wider than
 the 64 MiB scan cap its boundaries are unreachable, so the gap is booked as one record
 with the cap as its minimum length. The page then carries `skipped.partial: true` and

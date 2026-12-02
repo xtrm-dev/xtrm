@@ -838,6 +838,27 @@ test("a read books only the record it measured, so the record it walked past is 
   assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 6992 + 4992, partial: false }, "the second record is counted too")
 })
 
+test("the process total counts files the page does not show", (t) => {
+  // The sentence in README.md used to say a page can never report fewer records than the process
+  // counted. The accumulation is per FILE and the total is per PROCESS, so two transcripts with one
+  // skipped record each give a page of 1 against a total of 2 — the reading the sentence forbade.
+  const a = join(dir, "process-total-a.jsonl")
+  const b = join(dir, "process-total-b.jsonl")
+  const body = sized("a", null, 1, 6000) + sized("b", "a", 2, 200)
+  writeFileSync(a, body)
+  writeFileSync(b, body)
+  withBytes(t, FLOOR, 4_000_000)
+  const before = transcriptStats().skipped.records
+  parseSessionFile(a)
+  parseSessionFile(b)
+  assert.equal(skipStatsFor(a).records, 1, "the page counts only the record its own file holds")
+  assert.equal(skipStatsFor(b).records, 1, "and the other file stands on its own")
+  assert.ok(
+    transcriptStats().skipped.records >= before + 2,
+    "the process total counts both files, so it can exceed any one page",
+  )
+})
+
 test("a record whose start is beyond the scan cap counts once and claims no span", (t) => {
   // The reviewer's B1: N0 139 B, R0 5_257 B, R1 73_400_457 B, N1 139 B, a 4096-byte window and the
   // tail read. R1 is longer than the 64 MiB scan cap, so its start cannot be found; the old accounting

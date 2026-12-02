@@ -4,7 +4,7 @@ import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { normalizeEvent, parseSessionFile, piBranch, type NormalizeOptions } from "./session.ts"
 import { specialistEventsFor } from "./specialists.ts"
-import { forget, MAX_SKIP_RECORDS, previousRange, retain, retained, retainedKeys, skipIsFloor, skipStatsFor, timed, UNREADABLE, walkBoundary, type TranscriptRange } from "./transcripts.ts"
+import { forget, MAX_SKIP_RECORDS, previousRange, retain, retained, retainedKeys, skipStatsFor, timed, UNREADABLE, walkBoundary, type TranscriptRange } from "./transcripts.ts"
 import type { ParsedFile } from "./session.ts"
 
 /**
@@ -620,7 +620,9 @@ export function cachedThread(
     const lost = skipStatsFor(agent.sessionFile)
     skipped.records += lost.records
     skipped.bytes += lost.bytes
-    if (skipIsFloor(agent.sessionFile)) skipped.partial = true
+    // The accounting above already carries the predicate, so the flag comes from the same object
+    // the counts did rather than from a second lookup of the same file (XTRM-1225, round 11).
+    if (lost.partial) skipped.partial = true
   }
   if (skipped.records) result.skipped = skipped
   else delete result.skipped
