@@ -285,7 +285,6 @@ function unfinished(fd: number, end: number, start: number): number | undefined 
   return end === stat.size && !terminated(fd, stat.size) ? start : undefined
 }
 
-const skips = { records: 0, bytes: 0 }
 interface Coverage {
   /** Every record start at or below this one has been accounted for. */
   oldest: number
@@ -305,6 +304,8 @@ interface Coverage {
    * holds (XTRM-1225 round 11, item 2).
    */
   floorUnknown: boolean
+  /** The largest byte offset this file's account has seen, so a shrink is visible without a chunk. */
+  size: number
   /** `dev:ino` of the file these watermarks describe: a replaced file is a different file. */
   identity: string | null
   /**
@@ -325,10 +326,6 @@ interface Coverage {
 // (XTRM-1225 review 6140806903, item 2: a bounded set of offsets re-counted a record past its
 // ceiling, 4216 records walking to 4338).
 const skipsByFile = new Map<string, Coverage>()
-/** How many counted skips were blind, i.e. booked for a gap whose boundaries were unreachable. */
-let blindSkips = 0
-/** Files whose account became a floor because a probe could not read (`Coverage.floorUnknown`). */
-let floorUnknownFiles = 0
 /**
  * How many records of one file are logged one by one before the log goes quiet. The COUNT does not
  * stop at this limit — only the per-record line does, once, so a transcript full of unreadable
@@ -357,7 +354,7 @@ export function resetSkips(file: string): void {
  */
 function reportSkip(file: string, start: number, end: number, from = end, identity?: string): ReadSkip {
   const seen = skipsByFile.get(file)
-  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, floorUnknown: false, identity: identity ?? null, blind: 0 }
+  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, floorUnknown: false, size: 0, identity: identity ?? null, blind: 0 }
   const coverage = seen && (!identity || seen.identity === identity) ? seen : fresh
   if (start === UNREADABLE) {
     // The start is beyond the scan cap, so the span cannot be measured and no watermark may claim it:
@@ -386,10 +383,7 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
     //     the failure is named once (XTRM-1225 round 11, item 2): assuming the record continued
     //     inflated the count, and assuming it ended would have hidden one.
     const unknown = (): boolean => {
-      if (!coverage.floorUnknown) {
-        coverage.floorUnknown = true
-        floorUnknownFiles += 1
-      }
+      coverage.floorUnknown = true
       return false
     }
     const grew = (): boolean => {
@@ -413,9 +407,6 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
       coverage.records += 1
       coverage.bytes += floor
       coverage.blindRecords += 1
-      blindSkips += 1
-      skips.records += 1
-      skips.bytes += floor
       coverage.blind = end
       skipsByFile.set(file, coverage)
       warnOnce(
@@ -435,8 +426,6 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
     const lost = end - start
     coverage.records += 1
     coverage.bytes += lost
-    skips.records += 1
-    skips.bytes += lost
     if (coverage.records <= COUNTED_LIMIT) {
       console.warn(
         `[threads] transcript record too large for the ${windowBytes()}-byte window; skipped ${lost} bytes at ${start} of ${file}`,
@@ -451,13 +440,27 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
   }
   coverage.oldest = Math.min(coverage.oldest, start)
   coverage.newest = Math.max(coverage.newest, from)
+  coverage.size = Math.max(coverage.size, from, end)
   skipsByFile.set(file, coverage)
   return { start, end }
 }
 
-/** How many distinct transcript records the server had to step over, for /api/health. */
+/**
+ * How many distinct transcript records the server had to step over, for /api/health. Summed from the
+ * per-file accounts rather than counted a second time here: the page reads one file's entry and health
+ * reads all of them, so a reset reaches both and the two cannot disagree about the same file (XTRM-1225
+ * round 12, item 1 — the globals this used to read were never decremented).
+ */
 export function skipStats(): { records: number; bytes: number; partial: boolean } {
-  return { records: skips.records, bytes: skips.bytes, partial: blindSkips > 0 || floorUnknownFiles > 0 }
+  let records = 0
+  let bytes = 0
+  let partial = false
+  for (const account of skipsByFile.values()) {
+    records += account.records
+    bytes += account.bytes
+    partial = partial || account.blindRecords > 0 || account.floorUnknown
+  }
+  return { records, bytes, partial }
 }
 
 /**
@@ -700,7 +703,12 @@ export function readChunk<T>(
   let chunk = retained<Chunk<T>>(key)
   const unchanged = chunk && stat.size === chunk.size && stat.mtimeMs === chunk.mtimeMs
   const maxTail = width + Math.min(Math.floor(width / 4), 256 * 1024)
-  if (chunk && (chunk.identity !== identity || stat.size < chunk.size)) resetSkips(file)
+  const known = skipsByFile.get(file)
+  // Identity and size both come from the file's own account, not from a retained chunk, so a file
+  // replaced or truncated while its chunk was evicted is still noticed (XTRM-1225 round 12, items 2
+  // and 3: the reset used to sit inside `chunk &&`, so `dropTranscript` left the old account behind).
+  if (known?.identity && known.identity !== identity) resetSkips(file)
+  else if (known && known.size > 0 && stat.size < known.size) resetSkips(file)
   if (!chunk || chunk.identity !== identity || stat.size < chunk.size ||
       (positioned && stat.size === chunk.size && !unchanged) ||
       (!positioned && !unchanged && (stat.size === chunk.size ||

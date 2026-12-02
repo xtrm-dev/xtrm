@@ -10,7 +10,7 @@ import { carryCapturedAt, currentSnapshot, handleApi, resetDiscovery, seedDiscov
 import { normalizeClaudeEvent, parseClaudeFile } from "../server/claude.ts"
 import { cachedFiles, normalizeEvent, parseSessionFile, pruneFileCaches, readSessionHeader } from "../server/session.ts"
 import { budget, COUNTED_LIMIT, MAX_SKIP_RECORDS, NO_BYTE, skipIsFloor, UNREADABLE, readableBoundary, setByteProbe, skipStatsFor, walkBoundary, windowBytes } from "../server/transcripts.ts"
-import { previousRange, readRecords, retain, retainedKeys, forget, transcriptStats } from "../server/transcripts.ts"
+import { previousRange, readRecords, retain, retainedKeys, dropTranscript, forget, transcriptStats } from "../server/transcripts.ts"
 import type { ThreadPayload, ViewerAgent } from "../src/shared/types.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "threads-retention-"))
@@ -438,6 +438,7 @@ test("two records too large for a window are counted twice, on the page and in /
     return res.json() as Promise<ThreadPayload>
   }
   const route = "/api/thread?session=two&p=%257&scope=branch"
+  const base = transcriptStats().skipped
   let page = await get(route)
   for (let click = 0; click < 6 && page.hasEarlier; click += 1) {
     page = await get(`${route}&before=${page.earlier}&revision=${page.revision}`)
@@ -446,7 +447,10 @@ test("two records too large for a window are counted twice, on the page and in /
   assert.equal(settled.skipped?.records, 2, "both oversized records reach the page")
   assert.ok((settled.skipped?.bytes ?? 0) >= 4 * 1024 * 1024)
   const health = await get("/api/health") as unknown as { cache: ReturnType<typeof transcriptStats> }
-  assert.equal(health.cache.skipped.records, transcriptStats().skipped.records, "the page and health read one accounting")
+  // Compared against what HEALTH reports for this thread, not against `transcriptStats()` — which is the
+  // same function health calls, so the old assertion could pass with the page and health disagreeing.
+  assert.equal(health.cache.skipped.records - base.records, settled.skipped?.records, "health counted what the page names, once")
+  assert.equal(health.cache.skipped.bytes - base.bytes, settled.skipped?.bytes, "byte for byte too")
 })
 
 test("a long run of unreadable records does not hide the readable rows behind it", async (t) => {
@@ -1506,4 +1510,63 @@ test("a file shrunk in place forgets what it lost", (t) => {
   assert.equal(skipStatsFor(file).records, 1, "growth is accounted after the reset")
   parseSessionFile(file)
   assert.equal(skipStatsFor(file).records, 1, "and a second read does not count it twice")
+})
+
+test("a clean replacement at the same path forgets its skips", (t) => {
+  // Reviewer 2's shape: `dropTranscript` removed the chunk, so the reset that lived inside `chunk &&`
+  // never ran and a clean file kept reporting the record its predecessor held (XTRM-1225 round 12).
+  const file = join(dir, "replaced-after-drop.jsonl")
+  writeFileSync(file, record("a", null, 1) + sized("gone", "a", 2, 20_133))
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "the predecessor's oversized record is counted")
+  assert.equal(transcriptStats().skipped.records - base.records, 1, "and health counted it, so the reset has something to remove")
+  const replacement = join(dir, "replacement.jsonl")
+  writeFileSync(replacement, record("a", null, 1) + record("b", "a", 2))
+  dropTranscript(file)
+  renameSync(replacement, file)
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "the page forgets a file it no longer has")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and health forgets with it")
+  assert.equal(transcriptStats().skipped.bytes - base.bytes, 0, "byte total too")
+})
+
+test("rotation at the same path resets without a retained chunk", (t) => {
+  const file = join(dir, "rotated-no-chunk.jsonl")
+  writeFileSync(file, record("a", null, 1) + sized("gone", "a", 2, 20_133))
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "booked before the rotation")
+  assert.equal(transcriptStats().skipped.records - base.records, 1, "and health counted it too")
+  for (const key of retainedKeys("").filter((entry) => entry.includes(file))) forget(key)
+  const next = join(dir, "rotated-next.jsonl")
+  writeFileSync(next, record("a", null, 1) + record("b", "a", 2))
+  renameSync(next, file)
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "a new inode is a new account")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and the total follows the account")
+})
+
+test("the page and /api/health never disagree after a reset", (t) => {
+  // specnest's divergence probe: the page forgot a shrunk file while the module counters kept it.
+  const file = join(dir, "agree-after-reset.jsonl")
+  writeFileSync(file, record("a", null, 1) + sized("gone", "a", 2, 20_133))
+  withBytes(t, FLOOR, 4_000_000)
+  const base = transcriptStats().skipped
+  parseSessionFile(file)
+  const booked = skipStatsFor(file)
+  assert.deepEqual(booked, { records: 1, bytes: 20_133, partial: false }, "the page books the record")
+  assert.deepEqual(
+    { records: transcriptStats().skipped.records - base.records, bytes: transcriptStats().skipped.bytes - base.bytes },
+    { records: booked.records, bytes: booked.bytes },
+    "and health counts the same record, not a second one",
+  )
+  truncateSync(file, 0)
+  appendFileSync(file, record("a", null, 1) + record("b", "a", 2))
+  parseSessionFile(file)
+  assert.deepEqual(skipStatsFor(file), { records: 0, bytes: 0, partial: false }, "the page forgets the shrunk file")
+  assert.equal(transcriptStats().skipped.records - base.records, 0, "and health forgets it in the same instant")
+  assert.equal(transcriptStats().skipped.bytes - base.bytes, 0, "byte total too")
 })
