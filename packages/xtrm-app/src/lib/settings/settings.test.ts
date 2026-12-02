@@ -188,14 +188,47 @@ describe("provenance resolver", () => {
   });
 });
 
+/** One case per row of the console inventory (settings-research.md 2.1 and 2.2). */
+const CONSOLE_INVENTORY: string[] = [
+  "xtrm.console.repo.v1",
+  "xtrm.console.theme.v1",
+  "xtrm.console.layout.v1",
+  "xtrm.agent.names.v1",
+  "xtrm.agent.scope.v1",
+];
+
 /**
- * One case per row of the research inventory (settings-research.md 2.1 and 2.2). `RESEARCH_INVENTORY`
- * is copied from the report, so dropping a key from LEGACY_KEYS fails here instead of silently.
+ * The storage keys packages/threads declares today, read from its source (XTRM-1257). Only declarations
+ * (`*_KEY`, `*_PREFIX`) count, so a palette name such as "threads-soft" is not mistaken for a key, and a
+ * new key fails the inventory test instead of silently sitting outside the migration.
  */
-const RESEARCH_INVENTORY: Record<SettingsApp, string[]> = {
-  console: ["xtrm.console.repo.v1", "xtrm.console.theme.v1", "xtrm.console.layout.v1", "xtrm.agent.names.v1", "xtrm.agent.scope.v1"],
-  threads: ["pi-viewer-theme", "pi-viewer-palette", "pi-viewer-colours", "pi-viewer-chat-width", "pi-viewer-sidebar", "xtrm.console.layout.v1"],
-};
+function threadsStorageKeys(): string[] {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (/\.tsx?$/.test(entry.name)) files.push(path);
+    }
+  };
+  walk(join(process.cwd(), "../threads/src"));
+  const lines = files.flatMap((file) => readFileSync(file, "utf8").split("\n"));
+  // `THEME_KEY` is `${PREFIX}theme`, so a declaration is resolved against the plain constants.
+  const declaration = /\b([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/;
+  const consts = new Map<string, string>();
+  for (const line of lines) {
+    const m = declaration.exec(line);
+    if (m) consts.set(m[1]!, m[2] ?? m[3] ?? m[4] ?? "");
+  }
+  const keys = new Set<string>();
+  for (const line of lines) {
+    const m = declaration.exec(line);
+    if (!m || !/(?:KEY|PREFIX)$/.test(m[1]!)) continue;
+    const value = (m[2] ?? m[3] ?? m[4] ?? "").replace(/\$\{([A-Z0-9_]+)\}/g, (_all, name: string) => consts.get(name) ?? "");
+    if (/^(?:threads|pi-viewer)-[a-z0-9-]+$/.test(value) || /^xtrm\.[a-z0-9.]*\.v1$/.test(value)) keys.add(value);
+  }
+  return [...keys].sort();
+}
 
 interface Case {
   stored: string;
@@ -226,6 +259,16 @@ const CASES: Record<SettingsApp, Record<string, Case>> = {
     },
     "pi-viewer-chat-width": { stored: "custom:60", expected: { "appearance.chatWidth": { mode: "custom", rem: 60 } }, invalid: "huge" },
     "pi-viewer-sidebar": { stored: JSON.stringify({ closed: ["s:1", "w:2", 3] }), expected: { "layout.foldedGroups": ["s:1", "w:2"] }, invalid: "null" },
+    // The post-rename names: a fresh install only holds these (packages/threads/src/lib/storage.ts).
+    "threads-theme": { stored: "light", expected: { "appearance.theme": "light" }, invalid: "blue" },
+    "threads-palette": { stored: "console-soft", expected: { "appearance.palette": PALETTE_PRESETS["console-soft"] }, invalid: "neon" },
+    "threads-colours": {
+      stored: JSON.stringify({ sidebar: "console", chat: "desktop", text: "standard" }),
+      expected: { "appearance.palette": { sidebar: "console", chat: "desktop", text: "standard" } },
+      invalid: JSON.stringify({ sidebar: "console", chat: "nope", text: "soft" }),
+    },
+    "threads-chat-width": { stored: "custom:60", expected: { "appearance.chatWidth": { mode: "custom", rem: 60 } }, invalid: "huge" },
+    "threads-sidebar": { stored: JSON.stringify({ closed: ["s:1", "w:2", 3] }), expected: { "layout.foldedGroups": ["s:1", "w:2"] }, invalid: "null" },
     "xtrm.console.layout.v1": {
       stored: JSON.stringify({ sidebarOpen: true, sidebarWidth: 300, inspectorWidth: 700 }),
       expected: { "layout.sidebarOpen": true, "layout.sidebarWidth": 300 },
@@ -241,12 +284,30 @@ function storesFor(legacy: { store: string; key: string }, value: string) {
 }
 
 describe("migration from today's storage keys", () => {
-  it("covers every key in the research inventory, and nothing outside it", () => {
-    for (const app of ["console", "threads"] as const) {
-      const migrated = LEGACY_KEYS.filter((l) => l.app === app).map((l) => l.key);
-      expect(new Set(migrated)).toEqual(new Set(RESEARCH_INVENTORY[app]));
-      expect(new Set(Object.keys(CASES[app]))).toEqual(new Set(RESEARCH_INVENTORY[app]));
-    }
+  it("covers every console inventory key, and nothing outside it", () => {
+    const migrated = LEGACY_KEYS.filter((l) => l.app === "console").map((l) => l.key);
+    expect(new Set(migrated)).toEqual(new Set(CONSOLE_INVENTORY));
+    expect(new Set(Object.keys(CASES.console))).toEqual(new Set(CONSOLE_INVENTORY));
+  });
+
+  it("covers every storage key packages/threads declares, and nothing outside it", () => {
+    const discovered = threadsStorageKeys();
+    const covered = new Set([
+      ...LEGACY_KEYS.filter((l) => l.app === "threads").map((l) => l.key),
+      ...NOT_SETTINGS.map((n) => n.key),
+    ]);
+    expect(discovered.filter((key) => !covered.has(key))).toEqual([]);
+    // The `pi-viewer-` names have no writer left; they stay readable for installs that predate XTRM-1219.
+    const migrated = LEGACY_KEYS.filter((l) => l.app === "threads" && !l.key.startsWith("pi-viewer-")).map((l) => l.key);
+    expect(migrated.filter((key) => !discovered.includes(key))).toEqual([]);
+  });
+
+  it("prefers the current threads key over the pre-rename one", () => {
+    const local = memory({ "pi-viewer-theme": "light", "threads-theme": "dark", "pi-viewer-chat-width": "wide", "threads-chat-width": "custom:60" });
+    expect(readLegacyDeviceSettings("threads", { local })).toEqual({
+      "appearance.theme": "dark",
+      "appearance.chatWidth": { mode: "custom", rem: 60 },
+    });
   });
 
   for (const legacy of LEGACY_KEYS) {
