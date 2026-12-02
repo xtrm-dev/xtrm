@@ -1,4 +1,10 @@
-# Specialists in threads: lifecycle events as light lines
+# Specialists in threads: lifecycle events as agent rows
+
+> **Status:** §4 revised 2026-12-02 by operator ruling — a specialist event is an **agent row**
+> (the presence row's component, with the intercom card's two-party grammar), not the 24 px line
+> this note first proposed and XTRM-1208 shipped. The shipped line is recorded in §9 as built; §4
+> is the proposal that supersedes it. Mockup: `mockups/specialist-events.html`, frames R1 (the two
+> existing components), T1 (rows between turns), T2 (in-turn and an opened event), M1 (390).
 
 **Status:** approved by the operator 2026-11-30 ("ok, approved"), after five revisions on the
 operator's rulings (no invented icon/font/weight; rows not nested in a turn; the ask addressed to the
@@ -120,96 +126,83 @@ live socket (§7.1) is the only truthful source there.
 
 ---
 
-## 4. The line (**proposal**)
+## 4. The row: an agent row (**proposal, replaces the merged 24 px line**)
+
+**Operator ruling, 2026-12-02 (verbatim):** "the lifecycle lines work need to be edited, it doesn't
+fit the overall design. i now believe they should be treated the same as other xt agents, so same
+component, visual, slightly adapted to respect what specialists do, so the other events. now they're
+out of line, too different etc." The merged `SpecialistEventRow` (24 px, 14 px leading slot, no
+monogram, no mark) is therefore **withdrawn as a proposal**: it invented a row shape next to the two
+the app already has. What follows reuses an existing one.
 
 ### 4.1 Anatomy
 
-One row, 24 px tall, no background, inside the turn's activity run:
-
-**The actor goes first (operator ruling, 2026-11-30).** "when an agent is the one doing the action,
-he goes first, so corefix dispatched the specialist … or corefix closed specialist".
+A lifecycle event is an **agent row**, built from the same parts as the presence row
+(`src/components/presence/PresenceLine.tsx`) with the two-party grammar of the intercom card
+(`src/components/IntercomCard.tsx`). Height 32 px (`h-8`), `gap-2`, `px-2`, `rounded-md`,
+`hover:bg-hover` — the presence row's own values.
 
 ```
-[dot 14] corefix  dispatched  pr-reviewer  XTRM-1190              14:06
-         └ actor (ink, 500)  └ verb  └ specialist (ink)  └ work (2xs muted)   └ time
+[dot 6] [mark 20] corefix → pr-reviewer   dispatched XTRM-1188        ⏱ 14:06  ⌄
+ dot     monogram  └ from → to (intercom grammar)  └ step: verb + work  └ time  └ chevron
 
-[dot 14] pr-reviewer  XTRM-1190  → corefix  asked                 14:09   ⌄
-         └ specialist (ink, 500)  └ work  └ recipient (2xs)  └ verb  └ time  └ body if any
+[dot 6] [mark 20] pr-reviewer → corefix   asked XTRM-1190             ⏱ 14:09  ⌄
+         └ monogram of the specialist      └ one line of the ask under the row, when it has words
 ```
 
-Two shapes, one rule: whoever acts leads the row.
-
-| Row | Actor | Shape |
+| Part | Source | Value |
 |---|---|---|
-| `dispatched`, `stopped`, `resumed`, `retried` | the agent | `corefix <verb> pr-reviewer XTRM-1190` |
-| `asked`, `escalated`, `finished`, `failed` | the specialist | `pr-reviewer XTRM-1190 → corefix <verb>` |
+| dot, 6 px | `src/lib/status-dot.ts` `STATUS_DOT` | §4.2's mapping; the live row only animates |
+| monogram, 20 px | `PresenceLine.tsx` `Mark` | `size-5 rounded-md bg-control font-mono text-[0.625rem] text-ink-muted`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
+| from → to | `IntercomCard.tsx` header | actor first (operator ruling 2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed`; `text-xs text-ink` and `text-xs text-ink-muted`, `ArrowRightIcon` 12 px `text-ink-muted` |
+| step | `PresenceLine.tsx` step slot | `text-2xs text-ink-faint`: the verb, then the work ref. This is the same slot the presence row gives an agent's current step ("running `specialist_dispatch`") |
+| mark, 12 px | `IntercomCard.tsx` delivery mark | the outcome: `CircleCheck` `text-success` (finished), `CircleX` `text-danger` (failed), clock `text-ink-faint` (stopped, asked); absent when the row carries no outcome word. It is the card's own mark in the card's own slot, not a new glyph |
+| time | `clock(at)` | `text-2xs text-ink-faint`, right, tabular — the presence row's elapsed slot and the card's `<time>` |
+| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view; the presence row's chevron opens an agent's live turn, this one opens the specialist's own transcript |
 
-The agent's name carries the 500 weight and the specialist's the plain ink weight in the
-agent-first shape (and the reverse in the specialist-first shape), so exactly one name leads — the
-same medium weight `IntercomCard` gives its `from`.
+**Narrow, ≤ 639 px — the app's own adaptation, not a new one.** `PresenceLine.tsx` stacks on narrow
+(`flex-col`, `min-h-11`); the event row does the same: line one is dot, monogram and
+`corefix → pr-reviewer`, line two is the step, with the mark, time and chevron on the right of line
+one. Measured at 390 px: nothing truncates.
 
-- **Leading slot**, 14 px — the same `DISCLOSURE` box the sidebar row uses (`size-3.5`,
-  `src/components/sidebar/geometry.ts`), so a thread line and a tree row share one optical column.
-  Inside it, the app's own **6 px `StatusDot`** (`src/lib/status-dot.ts`), not a bespoke glyph:
-  `running → working` (pulsing only on the live line), `asked / escalated → attention`,
-  `finished → waiting`, `failed → error`,
-  `stopped → unknown` (hollow ring), `dispatched / told / resumed / retried → working` (accent, at
-  rest). The dot is the
-  same mark the thread header, the sidebar and the agent rows already draw, so the reader learns one
-  status language rather than two.
-- **Specialist**: `text-xs font-medium text-ink` — the weight and size `IntercomCard.tsx` gives its
-  `from` line, and the weight the thread header uses for an agent name.
-- **Work ref**: `text-2xs text-ink-muted`, immediately after the name, no right alignment — the same
-  order as the sidebar's child row.
-- **Verb**: `text-xs text-ink-muted`, the app's secondary text; one word from §4.2's set.
-- **Detail** (optional, truncating): the failure's first line or the ask's first sentence.
-- **Time**: `clock(at)`, `text-2xs text-ink-muted`, right-aligned, tabular numerals — identical to
-  the intercom card's `<time>`.
-- **Recipient**: in a specialist-first row, `→ corefix` names the **agent that owns the
-  activation**,
-  `text-2xs text-ink-muted` — the same arrow grammar the intercom card uses (`from → to`). It is the
-  dispatcher's own name, never the word "coordinator": the operator's question ("is it clear by your
-  design, that the specialist refers to a specific dispatcher agent?") is the requirement, and a
-  generic word does not satisfy it. The name comes from the pane whose transcript carried the
-  dispatch (`ViewerAgent.name`), so it survives the pane going quiet; when the viewer has no
-  records of that pane at all, the arrow is omitted rather than guessed.
-- **Body**: only for `asked` (the ask text) and `failed` (the error), two lines, opened with the
-  existing `FoldToggle`/`chevronDown` icon at its existing 12 px size. No monogram, no inset card,
-  no delivery mark (§4.3).
+**One adaptation that is not in the presence row.** An event that carries words (`asked`,
+`escalated`, `failed`) puts them **under** the row, aligned to the name column
+(`2.75rem` = mark 20 + gap 8 + padding 8), in `text-xs text-ink-muted`, clamped to one line and
+opened by the row's chevron. No bubble, no inset surface, no footer: the card's surface is what made
+ten events a wall, and the words are still one gesture away.
 
 ### 4.2 States and tones — the dot, never a new glyph
 
 | Event | Dot status | Token (existing) |
 |---|---|---|
 | dispatched, told, resumed, retried | `working` at rest | `bg-accent` |
-| running (the live line only) | `working` | `bg-accent viewer-pulse` |
+| running (the live row only) | `working` | `bg-accent viewer-pulse` |
 | asked, escalated | `attention` | `bg-accent` (fade on arrival) |
 | finished | `waiting` | `bg-success` |
 | failed | `error` | `bg-danger` |
 | stopped, uncertain | `unknown` | `border border-ink-muted/75 bg-transparent` |
 
-**Verified.** Every entry above is a literal from `src/lib/status-dot.ts` (`STATUS_DOT`,
-`SIDEBAR_DOT`, `SIDEBAR_DOT_SHOWN`); the animations are `viewer-pulse` (1.6 s ease-in-out) and
-`viewer-fade` (1.8 s), both already suppressed under `prefers-reduced-motion`. The pulse marks the
-**live** line only: a past event must not animate as if it were happening now, so `working` at rest
-is the accent dot without the animation. No new hue, icon,
-font, weight or size is introduced: the type scale is `--text-xs: 0.72rem` and `--text-2xs: 0.625rem`
-(`src/styles.css:349`, `:351`).
+**Verified.** Every entry is a literal from `src/lib/status-dot.ts`; the animations are
+`viewer-pulse` (1.6 s) and `viewer-fade` (1.8 s), both suppressed under `prefers-reduced-motion`. The
+pulse marks the **live** row only. No new hue, icon, font, weight or size: the scale is
+`--text-xs: 0.72rem` and `--text-2xs: 0.625rem` (`src/styles.css:349`, `:351`), one medium weight,
+and the only icons are `arrowRight`, `chevronRight`, `circleCheck` and `circleX`, all already in
+`src/shell/icon.tsx`. **Operator rule (2026-11-30):** "do not invent new and non-fitting icons, fonts,
+weights. everything MUST fit the apps style".
 
-**Operator rule (2026-11-30, verbatim):** "do not invent new and non-fitting icons, fonts, weights.
-everything MUST fit the apps style, even if these are a genuine one-row separate events." The
-previous draft of this section drew five circled SVG glyphs and used 12/11/10 px type; both are
-withdrawn. The only icon this surface may use is one already in `src/shell/icon.tsx`.
+### 4.3 Why the agent row, and what the earlier line got wrong
 
-### 4.3 Why not the intercom card
+The first proposal argued a lifecycle event is a **line, not a card**, because a peer message is a
+body of prose and an event is a fact with a subject, a verb and a time. That argument still holds for
+the *surface* — the card's bubble, monogram tile and footer cost ~66 px for a fact that usually has
+no body. What it got wrong was the **component**: it then invented a 24 px row that exists nowhere
+else, so the one thing a reader needs to recognise — "this is an agent, like the agents above" — was
+the one thing the row did not say.
 
-**Proposal, with the comparison measured above.** The card costs ~66 px plus a fold toggle, carries
-a monogram tile, an inset surface (`bg-inset/70`), a delivery mark and a footer. It earns that
-because a peer message is a body of prose addressed to another agent. A lifecycle event is a
-**fact about state**: it has a subject, a verb and a time, and its body is usually absent. Ten
-cards per run is the failure mode; ten 24 px lines is a readable log.
-
-The line keeps the card's scannable grammar — subject → arrow/verb → time — and drops the surface.
+The agent row keeps the cheap surface (no bubble, 32 px, one line of words at most) and buys back
+recognition with the parts the app already uses for an agent: the same dot, the same monogram tile,
+the same name/two-party grammar, the same right-hand time, the same chevron. A reader who has seen a
+presence row or an intercom card has already read this row.
 
 ---
 
