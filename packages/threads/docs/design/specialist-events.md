@@ -137,43 +137,39 @@ the app already has. What follows reuses an existing one.
 
 ### 4.1 Anatomy
 
-A lifecycle event is an **agent row**, built from the same parts as the presence row
-(`src/components/presence/PresenceLine.tsx`) with the two-party grammar of the intercom card
-(`src/components/IntercomCard.tsx`). Height 32 px (`h-8`), `gap-2`, `px-2`, `rounded-md`,
-`hover:bg-hover` — the presence row's own values.
+A lifecycle event is an **agent message**. It takes the skeleton of an agent's turn in the thread
+(`src/components/ChannelView.tsx:237-292` with `src/components/ui/message.tsx`), the two-party grammar
+of the intercom card (`src/components/IntercomCard.tsx`) and the bubble a message draws
+(`src/components/ui/bubble.tsx`). Revised after the operator's review of the first draft (2026-12-02):
+"the role not displayed? the activation? the bubble? you've got the time on the right, yet we put that
+things under the bubble for messages, the alignment must be respected, the cloud size as well."
 
 ```
-[dot 6] [mark 20] corefix → pr-reviewer   dispatched XTRM-1188        ⏱ 14:06  ⌄
- dot     monogram  └ from → to (intercom grammar)  └ step: verb + work  └ time  └ chevron
-
-[dot 6] [mark 20] pr-reviewer → corefix   asked XTRM-1190             ⏱ 14:09  ⌄
-         └ monogram of the specialist      └ one line of the ask under the row, when it has words
+[24] corefix → pr-reviewer  Worker  ●  act:9a61d0c4
+     ┌──────────────────────────────────────────────┐
+     │ Dispatched to review XTRM-1188.              │      ← the bubble
+     └──────────────────────────────────────────────┘
+     14:06 · dispatched XTRM-1188                     ⌄    ← the time, UNDER the bubble
 ```
 
 | Part | Source | Value |
 |---|---|---|
-| dot, 6 px | `src/lib/status-dot.ts` `STATUS_DOT` | §4.2's mapping; the live row only animates |
-| monogram, 20 px | `PresenceLine.tsx` `Mark` | `size-5 rounded-md bg-control font-mono text-[0.625rem] text-ink-muted`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
-| from → to | `IntercomCard.tsx` header | actor first (operator ruling 2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed`; `text-xs text-ink` and `text-xs text-ink-muted`, `ArrowRightIcon` 12 px `text-ink-muted` |
-| step | `PresenceLine.tsx` step slot | `text-2xs`: the verb at `text-ink-muted`, the work ref at `text-ink`. The presence row puts an agent's current step here at `text-ink-faint`; this row raises it one step because the step *is* the payload a reader scans for (`dispatched XTRM-1188`), and a faint payload is the same defect the first pass had in a different place |
-| mark, 12 px | `IntercomCard.tsx` delivery mark | the outcome: `CircleCheck` `text-success` (finished), `CircleX` `text-danger` (failed), clock `text-ink-faint` (stopped, asked); absent when the row carries no outcome word. It is the card's own mark in the card's own slot, not a new glyph |
-| time | `clock(at)` | `text-2xs text-ink-faint`, right, tabular — the presence row's elapsed slot and the card's `<time>` |
-| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again, and on `failed` the reason is already inline, so a chevron there would flip its meaning from "opens" to "collapses" while it means "opens" everywhere else. A chevron that teaches "nothing happens" costs every later chevron |
+| tile, 24 × 24 | `ChannelView.tsx:29-35` `AgentMark` | `size-6 shrink-0 rounded-md bg-control font-mono text-2xs text-ink-muted`, `mt-0.5`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
+| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx` | one line at `text-xs`: the leading party at `font-medium text-ink`, `ArrowRightIcon` 12 px `text-ink-muted`, the other party, then `RoleChip` (16 px, mono 10 px, `bg-control`), the `StatusDot` (6 px, §4.2), and the **activation id** in `mono` 10 px `text-ink-faint`. Direction follows the operator's actor rule (2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed`. The chip describes the leading party, as it does in an agent row (`Worker` / `Specialist`) |
+| bubble | `ui/bubble.tsx` `Bubble` + `BubbleContent` | `w-fit max-w-[80%] rounded-xl border border-transparent px-3 py-2 text-[0.875rem] leading-relaxed`, surface `bg-inset/70`: the event's substance — the dispatch, the ask's question, the result line, the failure reason. It is the card's bubble with the card's own surface, at `fit-content`, so a one-line fact stays one line |
+| meta row | `ChannelView.tsx:155-205` (the operator's action row) | **under** the bubble, never right-aligned against a bare row: `text-xs tabular text-ink-muted` carrying `time · verb · work` (work in `mono` 11 px), then the outcome mark and the chevron. This is where the app already puts a message's time and recipient |
+| mark, 12 px | `IntercomCard.tsx` delivery mark | the outcome: `CircleCheck` `text-success` (finished), `CircleX` `text-danger` (failed), clock `text-ink-faint` (stopped, asked); absent when the row carries no outcome word |
+| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again, and on `failed` the reason is already in the bubble, so a chevron there would flip its meaning from "opens" to "collapses" while it means "opens" everywhere else |
 
-**Narrow, ≤ 639 px — the app's own adaptation, not a new one.** `PresenceLine.tsx` stacks on narrow
-(`flex-col`, `min-h-11`); the event row does the same: line one is dot, monogram and
-`corefix → pr-reviewer`, line two is the step, with the mark, time and chevron on the right of line
-one. Measured at 390 px: nothing truncates.
+**Narrow, ≤ 639 px — the app's own adaptation.** The header wraps to a second line instead of
+truncating (`flex-wrap`), the bubble takes the full column (`max-width: 100%`), and the meta row keeps
+its order. Measured at 390 px: no span truncates and nothing right-aligns against the edge.
 
-**One adaptation that is not in the presence row.** An event that carries words puts them **under**
-the row, aligned to the name column (`2.75rem` = mark 20 + gap 8 + padding 8), in
-`text-xs text-ink-muted`, clamped to one line. No bubble, no inset surface, no footer: the card's
-surface is what made ten events a wall.
-
-- `asked`, `escalated`: the words are the *body*, and the body is what the activation view exists to
-  show — one clamped line, the rest one click away.
-- `failed`: the reason is shown **inline, opened by default**, because an error a reader has to click
-  to read is the case where a collapsed default costs the most. One line, not a stack.
+**Tones inside the bubble, not new surfaces.** `failed` draws the bubble in the danger tone
+(`bg-danger/10`, `text-danger`) and carries no chevron; `stopped` draws it muted (`text-ink-muted`);
+every other event uses the standard inset surface. The bubble is where an event's words live, so the
+words are visible without a click — the operator's objection to the earlier design was precisely that
+the words sat in a panel nobody had a reason to open.
 
 ### 4.2 States and tones — the dot, never a new glyph
 
@@ -194,21 +190,24 @@ and the only icons are `arrowRight`, `chevronRight`, `circleCheck` and `circleX`
 `src/shell/icon.tsx`. **Operator rule (2026-11-30):** "do not invent new and non-fitting icons, fonts,
 weights. everything MUST fit the apps style".
 
-### 4.3 Why the agent row, and what the earlier line got wrong
+### 4.3 Why the agent message, and what the two earlier shapes got wrong
 
 The first proposal argued a lifecycle event is a **line, not a card**, because a peer message is a
-body of prose and an event is a fact with a subject, a verb and a time. That argument still holds for
-the *surface* — the card's bubble, monogram tile and footer cost ~66 px for a fact that usually has
-no body. What it got wrong was the **component**: it then invented a 24 px row that exists nowhere
-else, so the one thing a reader needs to recognise — "this is an agent, like the agents above" — was
-the one thing the row did not say.
+body of prose and an event is a fact with a subject, a verb and a time. The second argued the opposite
+extreme — the presence row — which got the component right and the content wrong: it put the event in
+a step slot, right-aligned the time against a bare row, and showed neither the role, nor the
+activation, nor the words.
 
-The agent row keeps the cheap surface (no bubble, 32 px, one line of words at most) and buys back
-recognition with the parts the app already uses for an agent: the same dot, the same monogram tile,
-the same name/two-party grammar, the same right-hand time, the same chevron. A reader who has seen a
-presence row or an intercom card has already read this row.
+Neither was the app's shape for *a thing an agent says*. An agent's turn is a tile, a header with the
+name and its role, a status dot, the content, and a row **under** it carrying the time; a message from
+another party is the same skeleton with a bubble, an arrow between two names and a mark. A specialist
+event is exactly that: one party telling the other something, with a body that may be empty, one line
+or a paragraph. So it is a message — the same tile size, the same gap, the same bubble radius, the
+same bottom row — with the specialist as the speaking party.
 
----
+Cost: a dispatch event is ~72 px rather than 32, and ten of them are a scroll rather than a block.
+That is the price of the recognition the operator asked for, and §3.3 already bounds the volume: one
+dispatch, one wake per activation, and the `told`/`result` reads are silent.
 
 ## 5. Placement and behaviour
 
@@ -251,21 +250,24 @@ specialist calls out of the corefix transcript's cached events) was **8.8 ms col
 
 ### 7.0 What the layout gate must assert when this replaces the shipped row
 
-Requested by a peer review of the proposal (2026-12-02), and taken as the minimum bar:
+Requested by a peer review of the proposal (2026-12-02), extended after the operator's review of the
+agent-message revision:
 
-1. **The 390 stack first**, because that is where a new row shape breaks: at 390 the row is
-   `flex-col`/`min-h-11` with the pair on line one and the step on line two, and no span truncates.
-2. **The four slots** at 1440 and 390: dot, monogram tile, step, and the mark/time cluster, each in
-   its measured x, in both themes.
-3. **The mark slot distinguishes outcomes**: a `failed` row and a `finished` row must differ in that
+1. **The 390 stack first**, because that is where a new row shape breaks: at 390 the header wraps
+   instead of truncating, the bubble takes the full column, and no span overflows its box.
+2. **The five slots** at 1440 and 390 in both themes: the 24 px tile, the header line (leading party,
+   arrow, other party, role chip, dot, activation id), the bubble, the meta row, and the mark/chevron
+   cluster — each at its measured x, with the tile `24 × 24` and the bubble radius `12 px`.
+3. **The time is under the bubble**, in the meta row, left-aligned with it: its `y` must be greater
+   than the bubble's bottom, and its `x` must equal the bubble's left edge. A time right-aligned
+   against the row is the defect this revision removes.
+4. **The mark slot distinguishes outcomes**: a `failed` row and a `finished` row must differ in that
    slot (cross vs check, `text-danger` vs `text-success`), otherwise the row is a uniform shape that
    happens to be pretty.
-4. **The chevron is present exactly where something opens**: present on `dispatched`, the live row,
-   `asked`, `escalated`; absent on `failed`, `finished` and `stopped`. On `failed` the reason is
-   inline and not collapsible — a chevron there would mean "collapse" while it means "open" on every
-   other row, and an error a reader can accidentally hide is the case the inline default exists to
-   prevent. `failed` and `finished` must therefore differ in the mark slot, never in the chevron slot.
-
+5. **The chevron is present exactly where something opens**: present on `dispatched`, the live row,
+   `asked`, `escalated`; absent on `failed`, `finished` and `stopped`.
+6. **The role and the activation are on the row**: a `RoleChip` in the header, and an `act:` id in
+   `mono` — the two things the operator found missing from the row revision.
 
 ### 7.1 Gaps
 
