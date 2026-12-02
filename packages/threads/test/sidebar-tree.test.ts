@@ -11,8 +11,10 @@ import {
   navigate,
   paneKey,
   railNext,
+  selectedTreeRow,
   stateOf,
   survivingFocus,
+  treeScope,
   type FlatRow,
 } from "../src/lib/tree.ts"
 import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
@@ -177,6 +179,35 @@ test("a thread payload of another session never overrides a session's agents", (
   // After a merge no pane key repeats across the tree.
   const keys = flatten(buildTree(mergeLive(FIXTURE, "xx", { session: "xx", agents: mine.agents })), new Set()).map((row) => row.key)
   assert.equal(new Set(keys).size, keys.length)
+})
+
+test("a fresh thread payload only updates its matching host and server generation", () => {
+  const laptop = { ...FIXTURE[0], host: "laptop", serverId: "41:/tmux/default" }
+  const desktop = { ...laptop, host: "desktop" }
+  const sessions = [laptop, desktop]
+  const agents = [{ ...desktop.agents[0], name: "desktop update" }]
+  const fresh = { session: desktop.name, host: desktop.host, serverId: desktop.serverId, agents }
+  const merged = mergeLive(sessions, laptop.name, fresh)
+  assert.equal(merged[0], laptop)
+  assert.deepEqual(merged[1].agents, agents)
+  assert.equal(mergeLive(sessions, laptop.name, { ...fresh, serverId: "40:/tmux/default" }), sessions)
+  assert.equal(mergeLive(sessions, laptop.name, { session: laptop.name, agents }), sessions)
+})
+
+test("matching pane and window IDs on two sockets have separate rows and selections", () => {
+  const first = { ...FIXTURE[0], host: "laptop", tmuxServer: "/tmux/default", defaultSocket: true }
+  const second = { ...first, tmuxServer: "/tmux/second", defaultSocket: false }
+  const rows = flatten(buildTree([second, first], "laptop"), new Set())
+  const paneId = first.agents[0].paneId
+  const primary = { kind: "pane" as const, session: first.name, paneId, window: null }
+  const other = { ...primary, tmuxServer: second.tmuxServer }
+  assert.equal(new Set(rows.map((row) => row.key)).size, rows.length)
+  assert.equal(selectedTreeRow(rows, primary), paneKey(paneId))
+  const secondary = rows.find((row) => row.key === selectedTreeRow(rows, other))
+  assert.ok(secondary?.node.kind === "pane")
+  assert.equal(secondary.node.location.localActions, false)
+  assert.equal(treeScope(secondary.node).tmuxServer, second.tmuxServer)
+  assert.equal(selectedTreeRow(rows, { ...other, tmuxServer: "/tmux/missing" }), null)
 })
 
 test("an unchanged agent poll keeps every row's identity", () => {

@@ -15,8 +15,9 @@ import type {
   ViewerEvent,
   ViewerSession,
 } from "../src/shared/types.ts"
+import { streamSessionKey, type StreamThread, type ThreadsHost } from "../src/shared/host-stream.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
-import { discoverAsync, type Discovery } from "./discover.ts"
+import { discoverAsync, LOCAL_HOST_ID, type Discovery } from "./discover.ts"
 import { applyIntercomResults, intercomPairKey } from "./intercom.ts"
 import { normalizeEvent, parseSessionFile, pruneFileCaches } from "./session.ts"
 import { activationEvents, activationOf } from "./specialists.ts"
@@ -24,14 +25,15 @@ import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from ".
 import { stopPlan } from "./stop.ts"
 import { answerPlan } from "./permission-answer.ts"
 import { capturePane, detectPermissionPrompt } from "./attention.ts"
-import { cachedThread, eventSeq, pruneCaches } from "./thread-cache.ts"
+import { cachedThread, eventSeq, pruneCaches, threadCacheKey } from "./thread-cache.ts"
 import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
+import { HostStreams, type StreamProjection } from "./host-stream.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchEnv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
 import { auditMoveArgv, landed, movePlan, PANE_FORMAT, parsePanes, runMove, type MoveRequest, type TmuxRun } from "./move.ts"
 import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, rootOfCommonDir, topology } from "./pickers.ts"
-import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
+import { TMUX_SOCKET, TMUX_SOCKETS, tmuxArgs } from "./tmux.ts"
 import {
   auditGitArgv,
   closeState,
@@ -104,6 +106,25 @@ function requireWrite(req: IncomingMessage): void {
     console.warn(`[threads] write refused: ${verdict.reason}`)
     throw new ApiError(403, verdict.reason)
   }
+  const query = new URL(req.url ?? "/", "http://localhost").searchParams
+  if (WRITE_LOCATION_FIELDS.some((field) => query.has(field))) {
+    throw new ApiError(403, "This action only accepts targets on the default tmux socket.")
+  }
+}
+
+const WRITE_LOCATION_FIELDS = ["h", "t", "host", "tmuxServer", "socket", "socketPath", "agentKey"]
+
+function parseWriteBody(raw: string, extra?: { code: string }): unknown {
+  let body: unknown
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    throw new ApiError(400, "invalid JSON body", extra)
+  }
+  if (typeof body === "object" && body !== null && WRITE_LOCATION_FIELDS.some((field) => Object.hasOwn(body, field))) {
+    throw new ApiError(403, "This action only accepts targets on the default tmux socket.")
+  }
+  return body
 }
 
 async function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): Promise<void> {
@@ -170,9 +191,9 @@ function readBody(req: IncomingMessage): Promise<string> {
 
 function versionOf(session: ViewerSession): string {
   const parts = session.agents.map(
-    (agent) => `${agent.paneId}:${agent.sessionFile ?? ""}:${agent.modifiedAt}:${agent.eventCount}`,
+    (agent) => [agent.key ?? agent.paneId, agent.sessionFile, agent.modifiedAt, agent.eventCount],
   )
-  return createHash("sha1").update(`${session.name}|${parts.join("|")}`).digest("hex").slice(0, 16)
+  return createHash("sha1").update(JSON.stringify([threadCacheKey(session), parts])).digest("hex").slice(0, 16)
 }
 
 function isFinal(event: ViewerEvent): boolean {
@@ -323,13 +344,7 @@ function threadOf(
   },
 ): ThreadPayload {
   return cachedThread(
-    {
-      name: session.name,
-      serverId: session.serverId,
-      agents: session.agents,
-      version: versionOf(session),
-      capturedAt: session.capturedAt,
-    },
+    { ...session, version: versionOf(session) },
     { scope, ...query },
   )
 }
@@ -350,6 +365,17 @@ let seeded = false
 let refreshing: Promise<Discovery> | null = null
 let discoveryTimer: ReturnType<typeof setTimeout> | null = null
 let lastRequestAt = 0
+const hostStreams = new HostStreams<Discovery>(() => { lastRequestAt = Date.now() })
+
+function sessionsPayload(found: Discovery): SessionsPayload {
+  return {
+    sessions: found.sessions,
+    localHostId: LOCAL_HOST_ID,
+    parentPanes: found.parentPanes,
+    capturedAt: snapshotAt,
+    error: found.stale ? "Showing the last successful discovery." : found.error,
+  }
+}
 
 /**
  * A pass that finds the same session keeps that session's capture time. `capturedAt` is part of the
@@ -359,10 +385,10 @@ let lastRequestAt = 0
  */
 export function carryCapturedAt(previous: Discovery | null, found: Discovery): Discovery {
   if (!previous) return found
-  const before = new Map(previous.sessions.map((session) => [session.name, session]))
+  const before = new Map(previous.sessions.map((session) => [threadCacheKey(session), session]))
   for (const session of found.sessions) {
-    const earlier = before.get(session.name)
-    if (earlier && earlier.serverId === session.serverId &&
+    const earlier = before.get(threadCacheKey(session))
+    if (earlier &&
         JSON.stringify(earlier.agents) === JSON.stringify(session.agents)) {
       session.capturedAt = earlier.capturedAt
     }
@@ -380,10 +406,7 @@ export function refreshDiscovery(): Promise<Discovery> {
       snapshot = found
       snapshotAt = Date.now()
       // Keep both caches proportional to what is actually running (XTRM-1109, PR #512 review, Low).
-      pruneCaches(
-        new Set(found.sessions.flatMap((session) => session.agents.map((agent) => agent.id))),
-        new Set(found.sessions.map((session) => session.name)),
-      )
+      pruneCaches(found.sessions)
       pruneFileCaches(
         new Set(
           found.sessions.flatMap((session) =>
@@ -391,14 +414,17 @@ export function refreshDiscovery(): Promise<Discovery> {
           ),
         ),
       )
+      hostStreams.publish(sessionsPayload(found), found)
       return found
     })
-    .catch((error: unknown) => {
+    .catch((error: unknown): Discovery => {
       // Discovery itself failing (tmux gone, /proc empty) keeps the last good picture: a viewer that
       // shows the previous snapshot is better than one that answers 500 until tmux returns (XTRM-1109).
       if (!snapshot) throw error
       console.warn("[threads] discovery failed, keeping the last snapshot", error instanceof Error ? error.message : error)
-      return snapshot
+      const stale: Discovery = { ...snapshot, stale: true }
+      hostStreams.publish(sessionsPayload(stale), stale)
+      return stale
     })
     .finally(() => {
       observe("discovery", started)
@@ -411,7 +437,7 @@ function scheduleDiscovery(): void {
   if (discoveryTimer) return
   discoveryTimer = setTimeout(() => {
     discoveryTimer = null
-    if (Date.now() - lastRequestAt > DISCOVERY_IDLE_MS) return
+    if (!hostStreams.size && Date.now() - lastRequestAt > DISCOVERY_IDLE_MS) return
     void refreshDiscovery()
       .catch(() => undefined)
       .finally(scheduleDiscovery)
@@ -440,8 +466,22 @@ export function overrideWriteDiscovery(source: (() => Promise<Discovery>) | null
   writeDiscoveryOverride = source
 }
 
-function writeDiscovery(): Promise<Discovery> {
-  return writeDiscoveryOverride ? writeDiscoveryOverride() : refreshDiscovery()
+function isDefaultSocket(session: ViewerSession): boolean {
+  return session.defaultSocket ?? (session.tmuxServer === undefined || session.tmuxServer === TMUX_SOCKET)
+}
+
+async function writeDiscovery(): Promise<Discovery> {
+  const found = await (writeDiscoveryOverride ? writeDiscoveryOverride() : refreshDiscovery())
+  if (found.stale) throw new ApiError(503, "Unable to verify the current tmux panes.")
+  return { ...found, sessions: found.sessions.filter(isDefaultSocket) }
+}
+
+function requireWriteGeneration(record: Record<string, unknown>, session: ViewerSession, paneId: string): void {
+  const agent = session.agents.find((entry) => entry.paneId === paneId)
+  if ((record.generation !== undefined && record.generation !== session.serverId) ||
+      (record.panePid !== undefined && record.panePid !== agent?.panePid)) {
+    throw new ApiError(409, "The tmux pane changed. Reload the thread.")
+  }
 }
 
 /** Test hook: the snapshot the poll is answering from. */
@@ -457,10 +497,12 @@ export function seedDiscovery(found: Discovery): void {
   // A seeded run must not also poll tmux behind the test's back.
   if (discoveryTimer) clearTimeout(discoveryTimer)
   discoveryTimer = null
+  hostStreams.publish(sessionsPayload(found), found)
 }
 
 /** Test hook: forget the snapshot and stop the timer. */
 export function resetDiscovery(): void {
+  hostStreams.reset()
   snapshot = null
   snapshotAt = 0
   seeded = false
@@ -469,16 +511,70 @@ export function resetDiscovery(): void {
   lastRequestAt = 0
 }
 
-async function resolveSession(name: string | null): Promise<{ session: ViewerSession; all: ViewerSession[] }> {
-  const found = await currentDiscovery()
+function readSessions(url: URL, found: Discovery): ViewerSession[] {
+  const host = url.searchParams.get("h")
+  const socket = url.searchParams.get("t")
+  if (host !== null && host !== LOCAL_HOST_ID) throw new ApiError(404, "Threads does not serve the requested host")
+  return found.sessions.filter((session) => socket === null ? isDefaultSocket(session) : session.tmuxServer === socket)
+}
+
+function requireGeneration(url: URL, session: ViewerSession): void {
+  const generation = url.searchParams.get("generation")
+  if (generation !== null && generation !== session.serverId) throw new ApiError(409, "The tmux server changed. Reload the thread.")
+}
+
+function selectSession(url: URL, found: Discovery): ViewerSession {
+  const name = url.searchParams.get("session")
+  const sessions = readSessions(url, found)
   if (!found.sessions.length) {
     throw new ApiError(404, found.error || "no tmux session with a running pi or claude pane found")
   }
   const session = name
-    ? found.sessions.find((entry) => entry.name === name)
-    : (found.sessions.find((entry) => entry.name === "xx") ?? found.sessions[0])
+    ? sessions.find((entry) => entry.name === name)
+    : (sessions.find((entry) => entry.name === "xx") ?? sessions[0])
   if (!session) throw new ApiError(404, `tmux session ${name} has no running pi or claude pane`)
-  return { session, all: found.sessions }
+  return session
+}
+
+function streamProjection(url: URL): StreamProjection<Discovery> {
+  const scope = url.searchParams.get("scope") === "all" ? "all" : "branch"
+  const pane = url.searchParams.get("p")
+  const window = url.searchParams.get("w")
+  const resumeValue = url.searchParams.get("since")
+  const resumeCursor = resumeValue === null || resumeValue === "" ? Number.NaN : Number(resumeValue)
+  let revision = url.searchParams.get("revision")
+  let cursor: number | null = revision && Number.isSafeInteger(resumeCursor) && resumeCursor >= 0 ? resumeCursor : null
+  let lastMetadata: string | null = null
+  let lastUnavailable: string | null = null
+
+  return (picture, send) => {
+    if (picture.stale) return
+    try {
+      const session = selectSession(url, picture)
+      const agentIds = scopeAgentIds(session, window, pane)
+      const first = cursor === null
+      const payload = threadOf(session, scope, { since: cursor, revision, agentIds })
+      cursor = payload.cursor
+      revision = payload.revision
+      lastUnavailable = null
+      const metadata = JSON.stringify([payload.capturedAt, payload.version, payload.specialists, payload.skipped])
+      if (payload.unchanged && !payload.reset && metadata === lastMetadata) return
+      lastMetadata = metadata
+      const { agents: _agents, ...rest } = payload
+      const frame: StreamThread = {
+        ...rest, sessionKey: streamSessionKey(session), full: first || Boolean(payload.reset),
+        events: payload.events.map((event) => liteOf(event, scope)),
+      }
+      send("thread", frame)
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error
+      if (error.message !== lastUnavailable) send("thread-unavailable", { error: error.message })
+      lastUnavailable = error.message
+      cursor = null
+      revision = null
+      lastMetadata = null
+    }
+  }
 }
 
 export function detailOf(agent: ViewerAgent, seq: number, chunkEnd?: number): ViewerEvent {
@@ -523,21 +619,35 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       // How old the picture behind the poll is. `capturedAt` is stable while the content is, so this
       // is the field that tells an operator the server is still discovering (XTRM-1225 review, M1).
       snapshotAgeMs: snapshot ? Date.now() - snapshotAt : null,
+      streams: hostStreams.size,
       cache: transcriptStats(),
       stages: stageStats(),
     })
     return true
   }
 
+  if (url.pathname === "/api/host" && method === "GET") {
+    const host: ThreadsHost = { id: LOCAL_HOST_ID, protocol: 1, status: "ready", sockets: TMUX_SOCKETS }
+    await sendJson(req, res, 200, host)
+    return true
+  }
+
+  if (url.pathname === "/api/stream" && method === "GET") {
+    readSessions(url, { sessions: [] })
+    const viewer = url.searchParams.get("viewer")
+    if (viewer !== null && !/^[a-zA-Z0-9_-]{1,80}$/.test(viewer)) throw new ApiError(400, "invalid viewer id")
+    if (!hostStreams.canOpen(viewer)) throw new ApiError(503, "too many Threads streams")
+    const found = await currentDiscovery()
+    if (res.destroyed) return true
+    if (!hostStreams.canOpen(viewer)) throw new ApiError(503, "too many Threads streams")
+    const project = url.searchParams.has("session") ? streamProjection(url) : undefined
+    hostStreams.open(res, viewer, sessionsPayload(found), found, project)
+    return true
+  }
+
   if (url.pathname === "/api/sessions" && method === "GET") {
     const found = await currentDiscovery()
-    const payload: SessionsPayload = {
-      sessions: found.sessions,
-      parentPanes: found.parentPanes,
-      capturedAt: Date.now(),
-      error: found.error,
-    }
-    await sendJson(req, res, found.error ? 503 : 200, payload)
+    await sendJson(req, res, found.error ? 503 : 200, sessionsPayload(found))
     return true
   }
 
@@ -546,9 +656,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     // route reads the same discovery the sidebar does, then normalizes one activation transcript.
     const paneId = url.searchParams.get("p") ?? ""
     const activationId = url.searchParams.get("id") ?? ""
-    const found = await currentDiscovery()
-    const agent = found.sessions.flatMap((session) => session.agents).find((candidate) => candidate.paneId === paneId)
-    const detail = agent ? activationOf(paneId, activationId) : null
+    const name = url.searchParams.get("session")
+    const sessions = readSessions(url, await currentDiscovery())
+    const session = sessions.find((session) => (!name || session.name === name) && session.agents.some((agent) => agent.paneId === paneId))
+    if (session) requireGeneration(url, session)
+    const agent = session?.agents.find((agent) => agent.paneId === paneId)
+    const detail = agent ? activationOf(agent, activationId) : null
     if (!agent || !detail) {
       await sendJson(req, res, 404, { error: "no such activation" })
       return true
@@ -565,10 +678,13 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   }
 
   if (url.pathname === "/api/thread" && method === "GET") {
-    const { session } = await resolveSession(url.searchParams.get("session"))
+    const session = selectSession(url, await currentDiscovery())
     if (url.searchParams.get("meta") === "1") {
       const meta: ThreadMeta = {
         session: session.name,
+        host: session.host,
+        tmuxServer: session.tmuxServer,
+        defaultSocket: session.defaultSocket,
         serverId: session.serverId,
         version: versionOf(session),
         agents: session.agents,
@@ -594,7 +710,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     }
     const payload = threadOf(session, scope, query)
     const key = query.before == null ? `frame:${JSON.stringify([
-      session.name, scope, query.agentIds, query.limit, query.since, query.revision,
+      threadCacheKey(session), scope, query.agentIds, query.limit, query.since, query.revision,
       payload.cursor, payload.revision, payload.reset, payload.version, payload.capturedAt,
       // The skipped records are part of the answer: a later read that meets another one must not
       // serve the frame cut before it, or the page keeps saying "1 record" after health counted 2
@@ -607,7 +723,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   }
 
   if (url.pathname === "/api/event" && method === "GET") {
-    const { session } = await resolveSession(url.searchParams.get("session"))
+    const session = selectSession(url, await currentDiscovery())
+    requireGeneration(url, session)
     const paneId = url.searchParams.get("paneId") ?? ""
     const seq = Number(url.searchParams.get("seq"))
     if (!Number.isInteger(seq) || seq < 0) throw new ApiError(400, "invalid seq")
@@ -622,13 +739,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
 
   if (url.pathname === "/api/send" && method === "POST") {
     requireWrite(req)
-    const raw = await readBody(req)
-    let body: unknown
-    try {
-      body = JSON.parse(raw)
-    } catch {
-      throw new ApiError(400, "invalid JSON body", { code: "bad_request" })
-    }
+    const body = parseWriteBody(await readBody(req), { code: "bad_request" })
     if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body", { code: "bad_request" })
     const record = body as Record<string, unknown>
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
@@ -636,10 +747,11 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
     if (!text) throw new ApiError(400, "empty message")
     // A send checks the pane against a fresh discovery, not the snapshot.
-    const target = (await writeDiscovery()).sessions.some((session) =>
+    const target = (await writeDiscovery()).sessions.find((session) =>
       session.agents.some((agent) => agent.paneId === paneId),
     )
     if (!target) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
+    requireWriteGeneration(record, target, paneId)
     if (text.length > MAX_TEXT) throw new ApiError(400, "message too long")
 
     // One line per send: a literal newline would submit the prompt early. Control characters would be
@@ -663,20 +775,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   // that has since been reused by another program.
   if (url.pathname === "/api/stop" && method === "POST") {
     requireWrite(req)
-    const raw = await readBody(req)
-    let body: unknown
-    try {
-      body = JSON.parse(raw)
-    } catch {
-      throw new ApiError(400, "invalid JSON body", { code: "bad_request" })
-    }
+    const body = parseWriteBody(await readBody(req), { code: "bad_request" })
     if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body", { code: "bad_request" })
     const record = body as Record<string, unknown>
-    const plan = stopPlan(
-      (await writeDiscovery()).sessions.flatMap((session) => session.agents),
-      typeof record.paneId === "string" ? record.paneId : "",
-    )
+    const sessions = (await writeDiscovery()).sessions
+    const paneId = typeof record.paneId === "string" ? record.paneId : ""
+    const plan = stopPlan(sessions.flatMap((session) => session.agents), paneId)
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    const session = sessions.find((session) => session.agents.some((agent) => agent.paneId === paneId))
+    if (session) requireWriteGeneration(record, session, paneId)
     try {
       await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
     } catch (error) {
@@ -693,12 +800,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   // (404 not_found, 409 invalid_state) so the UI can say what happened rather than "failed".
   if (url.pathname === "/api/activation/action" && method === "POST") {
     requireWrite(req)
-    let body: unknown
-    try {
-      body = JSON.parse(await readBody(req))
-    } catch {
-      throw new ApiError(400, "invalid JSON body", { code: "bad_request" })
-    }
+    const body = parseWriteBody(await readBody(req), { code: "bad_request" })
     if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body", { code: "bad_request" })
     const record = body as Record<string, unknown>
     const action = record.action
@@ -712,7 +814,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const agent = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((entry) => entry.paneId === paneId)
     // Ownership is the server's own join, not the visible rows: a settled activation has no row left
     // in the tree, and resuming or retrying it is exactly what an open view does.
-    if (!agent || !activationOf(paneId, activationId)) {
+    if (!agent || !activationOf(agent, activationId)) {
       throw new ApiError(404, `no activation ${activationId} on ${paneId}`, { code: "not_found" })
     }
     const pid = hostPidOf(agent)
@@ -764,19 +866,13 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   // (XTRM-1192, 2026-12-01). The refresh is kept for a pane the cache has never seen.
   if (url.pathname === "/api/attention/answer" && method === "POST") {
     requireWrite(req)
-    const raw = await readBody(req)
-    let body: unknown
-    try {
-      body = JSON.parse(raw)
-    } catch {
-      throw new ApiError(400, "invalid JSON body")
-    }
+    const body = parseWriteBody(await readBody(req))
     if (typeof body !== "object" || body === null) throw new ApiError(400, "invalid body")
     const record = body as Record<string, unknown>
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
     const started = Date.now()
-    const cached = (await currentDiscovery()).sessions.flatMap((session) => session.agents)
+    const cached = (await currentDiscovery()).sessions.filter(isDefaultSocket).flatMap((session) => session.agents)
     const screen = await capturePane(paneId)
     const planOn = (agents: ViewerAgent[]) =>
       answerPlan(
@@ -864,12 +960,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   // note §3.2, §3.4, §6). It is a write: same-origin JSON only, one audit line per attempt that reached xt.
   if (url.pathname === "/api/launch" && method === "POST") {
     requireWrite(req)
-    let body: unknown
-    try {
-      body = JSON.parse(await readBody(req))
-    } catch {
-      throw new ApiError(400, "invalid JSON body")
-    }
+    const body = parseWriteBody(await readBody(req))
     // The git probe is async; it runs once for the requested cwd, before the pure planner reads it.
     const cwd = typeof (body as { cwd?: unknown } | null)?.cwd === "string" ? ((body as { cwd: string }).cwd) : ""
     const root = cwd.startsWith("/") && isDir(cwd) ? await mainRootOf(cwd) : null
@@ -903,12 +994,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   // move, one audit line, and an undo body in the answer. There is no confirmation: the undo reverses it.
   if (url.pathname === "/api/move" && method === "POST") {
     requireWrite(req)
-    let body: unknown
-    try {
-      body = JSON.parse(await readBody(req))
-    } catch {
-      throw new ApiError(400, "invalid JSON body")
-    }
+    const body = parseWriteBody(await readBody(req))
     const readPanes = async () => parsePanes(await moveTmux(["list-panes", "-a", "-F", PANE_FORMAT]))
     let panes
     try {
@@ -979,12 +1065,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
   // one audit line per action that ran.
   if (url.pathname === "/api/worktree-action" && method === "POST") {
     requireWrite(req)
-    let body: unknown
-    try {
-      body = JSON.parse(await readBody(req))
-    } catch {
-      throw new ApiError(400, "invalid JSON body")
-    }
+    const body = parseWriteBody(await readBody(req))
     const request = parseAction(body)
     if (typeof request === "string") throw new ApiError(400, request)
 
@@ -1207,7 +1288,7 @@ async function keptVerdict(paneId: string): Promise<
 
 /** The read's stopped answer: the record's tree, release's reason, and the hand command (XTRM-1179). */
 async function keptStatus(paneId: string, kept: KeptTree): Promise<KeptWorktreeStatus> {
-  const found = (await currentDiscovery().catch(() => null))?.sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
+  const found = (await currentDiscovery().catch(() => null))?.sessions.filter(isDefaultSocket).flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
   return {
     paneId,
     name: found?.name ?? paneId,
@@ -1304,7 +1385,7 @@ async function releaseAndClose(argv: string[], root: string, worktree: string, p
 /** One agent of a fresh (writes) or current (reads) discovery that has a worktree. */
 async function worktreeAgent(paneId: string, fresh: boolean): Promise<ViewerAgent> {
   if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
-  const found = (fresh ? await writeDiscovery() : await currentDiscovery()).sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
+  const found = (fresh ? await writeDiscovery() : await currentDiscovery()).sessions.filter(isDefaultSocket).flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
   if (!found) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
   if (!found.worktree || !found.worktree.startsWith("/")) throw new ApiError(409, "the pane has no worktree (@agent_worktree is unset)")
   // Only a linked worktree is closed, committed or discarded from here, never a main checkout. After release

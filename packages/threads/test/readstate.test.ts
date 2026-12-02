@@ -5,6 +5,13 @@ import { scopeRowKey, type Scope } from "../src/lib/scope.ts"
 import { migrateLastSeen, shouldSaveLastSeen, threadReadKey, unseenTimelineItems } from "../src/lib/readstate.ts"
 import { restoreExpired } from "../src/lib/stick.ts"
 
+test("the same tmux server identity on two hosts has separate read-state keys", () => {
+  const first = threadReadKey("41:/tmux/default", "p:%1", "laptop")
+  assert.notEqual(threadReadKey("41:/tmux/default", "p:%1", "desktop"), first)
+  assert.notEqual(threadReadKey("41:/tmux/secondary", "p:%1", "laptop"), first)
+  assert.notEqual(threadReadKey("42:/tmux/default", "p:%1", "laptop"), first)
+})
+
 const windowScope: Scope = { kind: "window", session: "xx", window: 3, windowId: "@5" }
 
 test("last-read is saved only after the first sync, at the end, on screen", () => {

@@ -72,6 +72,21 @@ the two latin faces only (XTRM-1067).
 
 Requirements: Linux (`/proc`), tmux, and pi sessions under `~/.pi/agent/sessions`.
 The server binds to `127.0.0.1` only and has no authentication.
+Discovery identifies this host by its machine hostname. Set `PI_VIEWER_HOST_ID` before starting
+Threads to use a stable name such as the host's tailnet DNS name. Each discovered agent includes
+that host ID, its tmux socket path, and the pane ID. The tmux server PID identifies its current
+generation.
+To display additional sockets from this machine, set `PI_VIEWER_TMUX_SOCKETS` to a JSON array
+of absolute socket paths, for example `["/run/user/1000/threads-secondary.sock"]`. The default
+socket is always included. Additional sockets provide read-only sessions. Existing actions use
+the default socket.
+
+The browser checks `GET /api/host` for stream support. A compatible server sends inventory and
+changes over one `GET /api/stream` connection per browser tab. Selecting a thread adds its window
+or pane scope to that connection. Reconnects resume the last thread revision and cursor, and the
+viewer keeps the last snapshot read-only while it reconnects. Requests for old history and event
+details use `/api/thread` and `/api/event`. The polling client path remains available for earlier
+servers. `/api/health` reports the number of open streams.
 
 ## Sidebar
 
@@ -205,8 +220,7 @@ A row selects its scope; the chevron (or ArrowRight / ArrowLeft) expands and col
 The composer's **To** picker and the @-mention list show the agents of the scope (a window lists that window's
 agents; a pane lists itself), and the composer addresses the pane itself, else the most recently active agent
 of the scope. All events and its agent tabs show only the scope's agents. In a pane scope the pane's own
-intercom cards stay, sent and received. The viewer filters the already-fetched session payload; the server
-is not asked for a scope.
+intercom cards stay, sent and received. The thread endpoint pages history for the selected window or pane.
 
 The scope is in the URL, so a reload, a bookmark and Back/Forward keep it:
 
@@ -214,6 +228,8 @@ The scope is in the URL, so a reload, a bookmark and Back/Forward keep it:
 ?s=xx                    session scope
 ?s=xx&w=%403             window scope (tmux window id @3, percent-encoded)
 ?s=xx&w=%403&p=%2527     pane scope: pane id %27, last seen in window @3
+?h=laptop&s=xx&p=%2527   pane scope on host laptop
+?h=laptop&t=%2Ftmp%2Fthreads.sock&s=xx&p=%2527   pane scope on a named socket
 ```
 
 `p` needs a `%`-prefixed pane id and `w` a tmux window id (`@N`); old URLs with a numeric window index still
@@ -223,6 +239,9 @@ window id is why the pane scope carries it), a vanished window to its session, a
 A click on the sidebar adds a history entry; a fallback replaces the current one. Clicking the pane that is
 already selected adds none (a pane is identified by its id; `w` is only where it was last seen), and Back or
 Forward to a stale or invalid URL rewrites the address bar to the scope it resolved to.
+An explicit `h` restricts the link to the named host. An explicit `t` selects a tmux socket by its path.
+When the location is unavailable, the viewer keeps the link and reports the missing thread. A link
+without either parameter opens on the local viewer's default socket.
 
 Polls do not move the scope on a hiccup. The page-open URL is read only until a scope has resolved, so it never
 replaces a later selection. A poll that finds no agent at all (an empty or failed discovery) changes nothing. A
@@ -497,10 +516,10 @@ npm run test:docs      # every design-doc styles.css citation lands on the CSS i
 npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 ```
 
-`npm run test:docs` reads `docs/design/DESIGN.md` and `docs/design/palette-console.md`, and fails when a
-`styles.css:N` citation is out of range, opens on a closing brace, or does not contain the token or the
-selector the sentence names beside it (XTRM-1180). It proves the pointer, not the claim: a citation that
-lands on the right line but describes the wrong value still passes.
+`npm run test:docs` checks `styles.css` citations in `docs/design/DESIGN.md`,
+`docs/design/palette-console.md`, and `docs/design/tokens.md`. A cited range must exist, start on CSS,
+and contain a token or selector named on the same line when that line names one. The check validates
+the citation target. Compare the documented values with the stylesheet separately (XTRM-1180).
 
 `npm test` covers the ordering invariant (settle anchors, pending last, stable
 ties), intercom pairing, and the incremental/earlier page merge. `npm run test:anchor` starts an isolated Vite

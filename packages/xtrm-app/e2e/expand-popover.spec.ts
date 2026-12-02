@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 type Rect = { x: number; y: number; width: number; height: number };
 type Frame = { header: Rect; trigger: Rect; body: number; opacity: number; starting: boolean };
 
-const DROPUP = '[data-testid="context-sidebar"] button[aria-label="Data sources"]';
+const DROPUP = '[data-testid="context-sidebar"] button[aria-label="System and settings"]';
 const REPO = '[data-testid="context-sidebar"] button[aria-label^="Repository:"]';
 const THEME_KEY = "xtrm.console.theme.v1";
 
@@ -193,7 +193,7 @@ test.describe("expanding popover", () => {
 
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-expand-popover]")).toHaveCount(0);
-    expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Data sources");
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("System and settings");
 
     await page.locator(REPO).click();
     await expect(page.locator('[data-expand-popover][data-side="bottom"]')).toBeVisible();
@@ -219,7 +219,7 @@ test.describe("expanding popover", () => {
       await page.mouse.click(centre.x, centre.y);
       await expect(page.locator("[data-expand-popover]")).toHaveCount(0);
       const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
-      expect(focused === "Data sources" || focused?.startsWith("Repository:")).toBe(true);
+      expect(focused === "System and settings" || focused?.startsWith("Repository:")).toBe(true);
     }
   });
 
@@ -428,7 +428,7 @@ test.describe("expanding popover", () => {
         state: wrapper?.getAttribute("data-state") ?? null,
         inert: curl !== null,
         expanding: document.querySelectorAll("[data-expand-popover]").length,
-        open: curl?.querySelector('[aria-label="Data sources"]')?.getAttribute("aria-expanded") ?? null,
+        open: curl?.querySelector('[aria-label="System and settings"]')?.getAttribute("aria-expanded") ?? null,
       };
     });
     expect(collapsed).toEqual({ state: "collapsed", inert: true, expanding: 0, open: "false" });

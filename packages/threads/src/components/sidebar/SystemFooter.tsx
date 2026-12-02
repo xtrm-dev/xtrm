@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react"
 
 import { ExpandPopover } from "@/shell/expand-popover"
 import { Icon } from "@/shell/icon"
+import { SEGMENTED_TRACK, segmentedItem } from "@/shell/segmented"
 import {
   PALETTES,
   PLANES,
@@ -205,7 +206,7 @@ function Segmented<T extends string>({
       <div
         role="radiogroup"
         aria-label={label}
-        className="flex shrink-0 items-center gap-0.5 rounded-sm bg-control p-0.5"
+        className={cn("shrink-0", SEGMENTED_TRACK)}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
           event.preventDefault()
@@ -225,10 +226,7 @@ function Segmented<T extends string>({
               aria-checked={selected}
               tabIndex={selected || (value === null && option === options[0]) ? 0 : -1}
               onClick={() => onChange(option)}
-              className={cn(
-                "h-6 rounded-[4px] px-2 text-xs whitespace-nowrap transition-colors",
-                selected ? "bg-segment text-ink shadow-[0_0_0_1px_var(--x-border-muted)]" : "text-ink-muted hover:text-ink",
-              )}
+              className={segmentedItem(selected)}
             >
               {format(option)}
             </button>

@@ -8,6 +8,7 @@ import test from "node:test"
 import { gunzipSync } from "node:zlib"
 
 import { handleApi, resetDiscovery, scopeAgentIds, seedDiscovery } from "../server/api.ts"
+import { LOCAL_HOST_ID } from "../server/discover.ts"
 import { cachedThread } from "../server/thread-cache.ts"
 import { eventsInScope } from "../src/lib/scope.ts"
 import type { ThreadPayload, ViewerAgent, ViewerSession } from "../src/shared/types.ts"
@@ -237,7 +238,7 @@ function get(port: number, path: string, gzip: boolean): Promise<{ status: numbe
 
 test("the endpoint applies the scope, and a repeat poll reuses the compressed frame", async () => {
   const fix = fixture({ "%1": 60, "%2": 60, "%3": 60 })
-  seedDiscovery({ sessions: [{ name: "http", serverId: "s", agents: fix.agents, capturedAt: Date.now() }] })
+  seedDiscovery({ sessions: [{ name: "http", tmuxServer: "/fixture/default.sock", defaultSocket: true, serverId: "s", agents: fix.agents, capturedAt: Date.now() }] })
   const server = createServer((req, res) => {
     void handleApi(req, res).then((handled) => {
       if (!handled) res.end()
@@ -260,6 +261,16 @@ test("the endpoint applies the scope, and a repeat poll reuses the compressed fr
     assert.ok(paneBody.events.length > 0)
     assert.ok(paneBody.events.every((event) => event.agentId === "%1"))
     assert.ok(pane.body.length < whole.body.length / 2, "a pane's frame is a fraction of the session's")
+    assert.deepEqual((await get(port, `${base}&p=%251&h=${encodeURIComponent(LOCAL_HOST_ID)}`, true)).body, pane.body)
+    const foreign = await get(port, `${base}&p=%251&h=${encodeURIComponent(LOCAL_HOST_ID + ".other")}`, true)
+    assert.equal(foreign.status, 404, "a foreign host cannot resolve the same local pane id")
+    assert.equal((await get(port, `${base}&p=%251&h=`, true)).status, 404)
+    assert.deepEqual((await get(port, `${base}&p=%251&t=%2Ffixture%2Fdefault.sock`, true)).body, pane.body)
+    assert.equal((await get(port, `${base}&p=%251&t=%2Ffixture%2Fother.sock`, true)).status, 404)
+    const detail = `/api/event?session=http&paneId=%251&seq=${paneBody.events[0].seq}`
+    assert.equal((await get(port, `${detail}&h=${encodeURIComponent(LOCAL_HOST_ID)}&generation=s`, false)).status, 200)
+    assert.equal((await get(port, `${detail}&h=${encodeURIComponent(LOCAL_HOST_ID + ".other")}`, false)).status, 404)
+    assert.equal((await get(port, `${detail}&generation=old-s`, false)).status, 409)
 
     const window = decode(await get(port, `${base}&w=%401`, true))
     assert.deepEqual([...new Set(window.events.map((event) => event.agentId))].sort(), ["%1", "%2"])

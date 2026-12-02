@@ -123,7 +123,7 @@ export function Composer({
 
   async function submit() {
     const value = text.trim()
-    if (!value || !target || sending) return
+    if (disabled || !value || !target || sending) return
     setSending(true)
     setError(null)
     try {
@@ -142,7 +142,7 @@ export function Composer({
   // One Escape per press, to the target's own pane, and only while it is working. The server checks the
   // pane against a fresh discovery, so a stale target cannot reach a pane that has been reused.
   async function stop() {
-    if (!target || !onStop || stopping) return
+    if (disabled || !target || !onStop || stopping) return
     setStopping(true)
     setError(null)
     try {
@@ -291,7 +291,7 @@ export function Composer({
                   type="button"
                   data-composer-stop=""
                   onClick={() => void stop()}
-                  disabled={stopping}
+                  disabled={disabled || stopping}
                   aria-label={`Stop ${target?.name ?? "agent"}`}
                   title="Stop (Esc)"
                   className="flex size-8 items-center justify-center rounded-md text-ink transition-opacity outline-none hover:opacity-60 focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-30"
@@ -306,7 +306,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => void submit()}
-                disabled={!text.trim() || !target || sending}
+                disabled={disabled || !text.trim() || !target || sending}
                 aria-label="Send"
                 title="Send (Enter)"
                 className="flex size-8 items-center justify-center rounded-md text-github transition-[color,opacity] outline-none hover:text-github-hover focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-30"

@@ -78,7 +78,33 @@ const ROUND_TRIP: Scope[] = [
   { kind: "pane", session: "xx", window: 2, paneId: "%12" },
   { kind: "pane", session: "my session", window: 0, paneId: "%1" },
   { kind: "pane", session: "xx", window: null, paneId: "%7" },
+  { kind: "pane", host: "laptop.tailnet", session: "xx", window: null, paneId: "%7" },
 ]
+
+test("a host-qualified link only resolves inside the named host", () => {
+  const laptop = { ...SESSIONS[0], host: "laptop.tailnet" }
+  const desktop = { ...SESSIONS[0], host: "desktop.tailnet", agents: [agent("%12", 3, 0)] }
+  const link = "?h=desktop.tailnet&s=xx&p=%2512"
+  const resolved = scopeFromUrl(link, null, [laptop, desktop])
+  assert.ok(resolved)
+  assert.equal(serialiseScope(resolved), "?h=desktop.tailnet&s=xx&w=%404&p=%2512")
+  assert.equal(sameScope(resolved, { ...resolved, host: "laptop.tailnet" }), false)
+  assert.equal(scopeFromUrl(link, null, [laptop]), null)
+  assert.equal(resolveScope({ kind: "session", host: "desktop.tailnet", session: "missing" }, [laptop, desktop])?.host, "desktop.tailnet")
+  assert.deepEqual(trackScope({ scope: resolved, absent: 0 }, [laptop], null), { scope: null, absent: 0 })
+  assert.deepEqual(trackScope({ scope: null, absent: 0 }, [laptop], parseScope(link)), { scope: null, absent: 0 })
+  assert.notEqual(scopeFromUrl("?s=xx&p=%2512", null, [laptop]), null)
+})
+
+test("a socket-qualified link cannot select a pane on a different socket", () => {
+  const first = { ...SESSIONS[0], host: "laptop", tmuxServer: "/fixture/first.sock" }
+  const second = { ...first, tmuxServer: "/fixture/second.sock", agents: [agent("%12", 3, 0)] }
+  const search = "?h=laptop&t=%2Ffixture%2Fsecond.sock&s=xx&p=%2512"
+  const resolved = scopeFromUrl(search, null, [first, second])
+  assert.ok(resolved)
+  assert.equal(serialiseScope(resolved), "?h=laptop&t=%2Ffixture%2Fsecond.sock&s=xx&w=%404&p=%2512")
+  assert.equal(scopeFromUrl(search, null, [first]), null)
+})
 
 test("the URL scheme: ?s=<session>[&w=<window>[&p=<pane>]], documented shapes", () => {
   assert.equal(serialiseScope({ kind: "session", session: "xx" }), "?s=xx")

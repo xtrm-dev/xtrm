@@ -3,6 +3,7 @@ import { Tooltip } from "radix-ui"
 import { cn } from "@/lib/utils"
 
 import { modShortcut } from "./layout"
+import { SEGMENTED_TRACK, segmentedItem } from "./segmented"
 
 /**
  * The console's top switcher, copied from packages/xtrm-app/src/shell/ContextSidebar.tsx `HalfSwitch`
@@ -19,7 +20,7 @@ const HALVES = [
 
 export function HalfSwitch({ current = "threads" }: { current?: "console" | "threads" }) {
   return (
-    <div role="radiogroup" aria-label="Workspace" data-testid="half-switch" className="flex h-7 min-w-0 flex-1 items-center gap-0.5 rounded-sm bg-control p-0.5">
+    <div role="radiogroup" aria-label="Workspace" data-testid="half-switch" className={cn("h-7 min-w-0 flex-1", SEGMENTED_TRACK)}>
       {HALVES.map((half) => {
         const on = half.id === current
         return (
@@ -30,14 +31,9 @@ export function HalfSwitch({ current = "threads" }: { current?: "console" | "thr
                 role="radio"
                 aria-checked={on}
                 aria-label={half.label}
-                className={cn(
-                  "flex h-6 min-w-0 flex-1 items-center justify-center rounded-[4px] text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/40",
-                  // Mercury Library composition (`.ml-seg`, tokens.css): surface pill on a control track,
-                  // separated by a hairline ring rather than a drop shadow, muted labels that lift to ink.
-                  on
-                    ? "bg-segment text-ink shadow-[0_0_0_1px_var(--x-border-muted)]"
-                    : "text-ink-muted hover:text-ink",
-                )}
+                // Mercury Library composition (`.ml-seg`): surface pill on a control track,
+                // separated by a hairline ring rather than a drop shadow, muted labels that lift to ink.
+                className={cn("flex min-w-0 flex-1 items-center justify-center", segmentedItem(on))}
               >
                 {half.label}
               </button>

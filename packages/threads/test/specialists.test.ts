@@ -550,11 +550,11 @@ test("a settled activation keeps no row but still answers the view, so it can be
   resetSpecialists()
   const joined = refreshSpecialists([agent], { hostStart: () => dispatched - 60_000 })
   assert.equal(joined.byPane.has("%31"), false, "a settled activation keeps no visible row")
-  const known = activationOf("%31", "act:cc9ad0a6-925")
+  const known = activationOf(agent, "act:cc9ad0a6-925")
   assert.ok(known, "the view still finds it")
   assert.equal(known.activation.phase, "settled")
   assert.equal(known.activation.resultStatus, "completed")
-  assert.equal(activationOf("%31", "act:nope"), null)
+  assert.equal(activationOf(agent, "act:nope"), null)
   rmSync(dir, { recursive: true, force: true })
 })
 

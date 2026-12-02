@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { parseTmuxPanes } from "../server/discover.ts"
+import { agentKey } from "../src/shared/agent-key.ts"
 
 const row = (worktree: string, branch: string) =>
   ["xx", "2", "@4", "workers", "1", "%16", "4242", "claude", "/home/u/dev/xtrm", "title", "worker", "999", "/tmp/tmux-1000/default", worktree, branch].join("\t")
@@ -31,4 +32,21 @@ test("no tmux output: the message names the socket that was asked (XTRM-1162 ite
   const { panes, error } = parseTmuxPanes(null, "/tmp/pv/s.sock")
   assert.deepEqual(panes, [])
   assert.match(error ?? "", /tmux is not running on \/tmp\/pv\/s\.sock/)
+})
+
+test("a missing socket field falls back to the requested socket", () => {
+  const fields = row("", "").split("\t")
+  fields[12] = ""
+  const { panes } = parseTmuxPanes(fields.join("\t"), "/private/threads.sock")
+  assert.equal(panes[0]?.socketPath, "/private/threads.sock")
+})
+
+test("host, socket and pane each distinguish an agent", () => {
+  const keys = new Set([
+    agentKey("laptop", "/tmux/default", "%1"),
+    agentKey("desktop", "/tmux/default", "%1"),
+    agentKey("laptop", "/tmux/secondary", "%1"),
+    agentKey("laptop", "/tmux/default", "%2"),
+  ])
+  assert.equal(keys.size, 4)
 })

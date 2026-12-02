@@ -150,6 +150,48 @@ function agent(id: string, file: string): ViewerAgent {
   }
 }
 
+test("the thread API resets a cursor from another host, socket, or tmux generation", async (t) => {
+  const file = join(dir, "identity.jsonl")
+  writeFileSync(file, record("identity", null, 1))
+  const initial = {
+    name: "identity", host: "laptop", serverId: "41:/tmux/default", capturedAt: 1, agents: [agent("%1", file)],
+  }
+  const server = createServer((req, res) => void handleApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    resetDiscovery()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const route = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/thread?session=identity&p=%251`
+  async function get(query = ""): Promise<ThreadPayload> {
+    const res = await fetch(route + query)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+
+  seedDiscovery({ sessions: [initial] })
+  const first = await get()
+  assert.equal(first.events.length, 1)
+  const cursor = `&since=${first.cursor}&revision=${encodeURIComponent(first.revision)}`
+  assert.equal((await get(cursor)).unchanged, true)
+
+  for (const other of [
+    { ...initial, host: "desktop" },
+    { ...initial, serverId: "41:/tmux/secondary" },
+    { ...initial, serverId: "42:/tmux/default" },
+  ]) {
+    seedDiscovery({ sessions: [other] })
+    const response = await get(cursor)
+    assert.equal(response.reset, true)
+    assert.equal(response.events.length, 1)
+    assert.notEqual(response.revision, first.revision)
+    assert.notEqual(response.version, first.version)
+  }
+
+  seedDiscovery({ sessions: [initial] })
+  assert.equal((await get(cursor)).unchanged, true, "the original cursor space survives the other sessions")
+})
+
 test("HTTP history follows the tail's Pi branch, retains readable detail, and exposes the budget", async (t) => {
   const rows = [
     big("a", null, 1), big("b", "a", 2), big("unrelated", "a", 3, 1_000),

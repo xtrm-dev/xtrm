@@ -5,7 +5,7 @@
 // so an operator's existing xTRM launch environment keeps working. An inherited $TMUX is never read: a viewer
 // started from inside an agent's pane must not follow that pane's server, and every call names the
 // server explicitly with -S.
-import { join } from "node:path"
+import { isAbsolute, join, normalize } from "node:path"
 
 export function resolveTmuxSocket(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -18,6 +18,22 @@ export function resolveTmuxSocket(
 }
 
 export const TMUX_SOCKET = resolveTmuxSocket()
+
+export function discoverySockets(primary: string, setting?: string): string[] {
+  if (!setting?.trim()) return [primary]
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(setting)
+  } catch {
+    throw new Error("PI_VIEWER_TMUX_SOCKETS must be a JSON array of absolute socket paths")
+  }
+  if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string" && isAbsolute(item))) {
+    throw new Error("PI_VIEWER_TMUX_SOCKETS must be a JSON array of absolute socket paths")
+  }
+  return [...new Set([primary, ...parsed.map(normalize)])]
+}
+
+export const TMUX_SOCKETS = discoverySockets(TMUX_SOCKET, process.env.PI_VIEWER_TMUX_SOCKETS)
 
 /** The argv for one tmux call on the viewer's server: `-S <socket>` first, then the command. */
 export function tmuxArgs(args: readonly string[], socket: string = TMUX_SOCKET): string[] {

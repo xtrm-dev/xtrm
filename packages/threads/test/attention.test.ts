@@ -17,6 +17,7 @@ import {
 } from "../server/attention.ts"
 import { claudeStatusOf, parseClaudeFile } from "../server/claude.ts"
 import { QUIET_MS, statusOf, type ParsedFile } from "../server/session.ts"
+import { agentKey } from "../src/shared/agent-key.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -404,6 +405,30 @@ test("a permission prompt open past 15 minutes stays attention: quiet agents are
   const out = withPaneAttention(quiet, NOW + 1_500, capture)
   assert.equal(out.status, "attention")
   assert.equal(out.statusNote, "permission: Bash")
+})
+
+test("the permission cache follows the host, socket and tmux generation", async () => {
+  const identity = (host: string, tmuxServer: string, tmuxEpoch: string) =>
+    agent({ host, tmuxServer, tmuxEpoch, key: agentKey(host, tmuxServer, "%1"), paneId: "%1" })
+  const original = identity("laptop", "/tmux/default", "41")
+  const withPrompt = async (target: string) => {
+    assert.equal(target, "%1", "tmux receives the local pane id")
+    return pane("claude-bash.txt")
+  }
+  panePrompt(original, NOW, withPrompt)
+  await settlePaneReads()
+  assert.equal(panePrompt(original, NOW + 1, withPrompt)?.tool, "Bash")
+
+  const otherTargets = [
+    identity("desktop", "/tmux/default", "41"),
+    identity("laptop", "/tmux/secondary", "41"),
+    identity("laptop", "/tmux/default", "42"),
+  ]
+  for (const target of otherTargets) {
+    assert.equal(panePrompt(target, NOW + 1, async () => null), null)
+  }
+  await settlePaneReads()
+  assert.equal(panePrompt(original, NOW + 2, withPrompt)?.tool, "Bash")
 })
 
 test("withPaneAttention turns a working agent into attention · permission with the prompt as detail", async () => {

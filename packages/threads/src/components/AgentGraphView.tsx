@@ -58,7 +58,7 @@ function evidence(graph: AgentGraph, node: GraphNode): { head: string; rows: [st
   if (edge) {
     const parentName = nodeName(graph, edge.from)
     const parentNode = graph.nodes.get(edge.from)
-    const parentPane = parentNode?.kind === "ghost" ? parentNode.paneId : edge.from
+    const parentPane = parentNode?.kind === "agent" ? parentNode.agent.paneId : parentNode?.paneId
     if (edge.state === "name") {
       rows.push(["link", <span className="text-note">inferred: no live parent pane</span>])
       rows.push(["@agent_dispatcher", <><span className="font-mono">{agent.dispatcher}</span> held only by {parentPane}</>])
@@ -70,7 +70,7 @@ function evidence(graph: AgentGraph, node: GraphNode): { head: string; rows: [st
     return { head: `${parentName} → ${agent.name}`, rows: withIssue(rows, agent) }
   }
   if (cut) {
-    rows.push(["cycle", <span className="text-note">parent {cut} dropped to break a loop</span>])
+    rows.push(["cycle", <span className="text-note">parent {agent.parentPane} dropped to break a loop</span>])
   } else {
     rows.push(["link", "not dispatched by an agent"])
     if (agent.dispatcher) rows.push(["@agent_dispatcher", <><span className="font-mono">{agent.dispatcher}</span> matches no single live pane</>])
@@ -98,6 +98,7 @@ function NodeCard({
   graph,
   node,
   current,
+  localHostId,
   dim,
   hot,
   focused,
@@ -112,6 +113,7 @@ function NodeCard({
   graph: AgentGraph
   node: GraphNode
   current: boolean
+  localHostId: string | null
   dim: boolean
   hot: boolean
   focused: boolean
@@ -128,6 +130,7 @@ function NodeCard({
     "aria-level": level,
     tabIndex: focused ? 0 : -1,
     "data-node": node.id,
+    "data-pane-id": node.kind === "agent" ? node.agent.paneId : node.paneId,
     onPointerEnter: () => onHover(node.id),
     onPointerLeave: () => onHover(null),
     onFocus: () => onFocusNode(node.id),
@@ -186,8 +189,8 @@ function NodeCard({
       <div className="flex min-w-0 items-center gap-1.5">
         <StatusDot status={agent.status} className="size-[7px]" />
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{agent.name}</span>
-        <span className="flex shrink-0 text-ink-faint" title={hostLabel(agent.host)} aria-hidden>
-          <Icon name={hostGlyph(agent.host)} size="micro" />
+        <span className="flex shrink-0 text-ink-faint" title={hostLabel(agent.host, localHostId)} aria-hidden>
+          <Icon name={hostGlyph(agent.host, localHostId)} size="micro" />
         </span>
       </div>
       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ink-muted">
@@ -210,7 +213,7 @@ function NodeCard({
         {edge?.differs || cut || edge?.state === "name" ? (
           <span className="ml-auto flex shrink-0 gap-1">
             {edge?.differs ? <Badge>dispatcher differs</Badge> : null}
-            {cut ? <Badge>cycle · parent {cut}</Badge> : null}
+            {cut ? <Badge>cycle · parent {agent.parentPane}</Badge> : null}
             {edge?.state === "name" ? <Badge>inferred</Badge> : null}
           </span>
         ) : null}
@@ -246,6 +249,7 @@ const EDGE_DASH: Record<GraphEdge["state"], string | undefined> = {
 
 export function AgentGraphView({
   sessions,
+  localHostId,
   parentPanes,
   currentPaneId,
   narrow,
@@ -257,6 +261,7 @@ export function AgentGraphView({
   onToggleTheme,
 }: {
   sessions: ViewerSession[]
+  localHostId: string | null
   parentPanes: Record<string, ParentPane>
   currentPaneId: string | null
   narrow: boolean
@@ -343,6 +348,7 @@ export function AgentGraphView({
         graph={graph}
         node={node}
         current={id === currentPaneId}
+        localHostId={localHostId}
         dim={!!lit && !lit.has(id)}
         hot={!!lit && lit.has(id)}
         focused={id === focusId}

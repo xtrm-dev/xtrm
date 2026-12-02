@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 
+import { agentInstanceKey, type AgentInstance } from "../src/shared/agent-key.ts"
 import type { AgentProvider, ViewerAgent } from "../src/shared/types.ts"
 import { tmuxArgs } from "./tmux.ts"
 
@@ -148,17 +149,17 @@ export function detectPermissionPrompt(screen: string, provider: AgentProvider):
   return provider === "claude" ? claudePrompt(lines) : piPrompt(lines)
 }
 
-export type CapturePane = (paneId: string) => Promise<string | null>
+export type CapturePane = (paneId: string, socket?: string) => Promise<string | null>
 
 /**
  * `tmux capture-pane -p` of the visible screen: a read, never an attach, never a key. Async, so
  * a slow tmux never blocks the request that discovers agents.
  */
-export const capturePane: CapturePane = (paneId) =>
+export const capturePane: CapturePane = (paneId, socket) =>
   new Promise((resolve) => {
     execFile(
       "tmux",
-      tmuxArgs(["capture-pane", "-p", "-J", "-t", paneId]),
+      tmuxArgs(["capture-pane", "-p", "-J", "-t", paneId], socket),
       { encoding: "utf8", timeout: 1_000, maxBuffer: 1024 * 1024 },
       (error, stdout) => resolve(error ? null : stdout),
     )
@@ -182,8 +183,9 @@ const inFlight = new Map<string, Promise<void>>()
 let epoch = 0
 const generations = new Map<string, number>()
 
-function bump(paneId: string): void {
-  generations.set(paneId, (generations.get(paneId) ?? 0) + 1)
+function invalidateRead(key: string): void {
+  if (inFlight.has(key)) generations.set(key, (generations.get(key) ?? 0) + 1)
+  lastRead.delete(key)
 }
 
 /** Forget the cache and wait for nothing (tests). */
@@ -201,10 +203,8 @@ export async function settlePaneReads(): Promise<void> {
 
 /** Drops cached reads of panes that no longer hold an agent; called once per discovery. */
 export function prunePaneReads(live: ReadonlySet<string>): void {
-  for (const paneId of new Set([...lastRead.keys(), ...inFlight.keys()])) {
-    if (live.has(paneId)) continue
-    bump(paneId)
-    lastRead.delete(paneId)
+  for (const key of new Set([...lastRead.keys(), ...inFlight.keys()])) {
+    if (!live.has(key)) invalidateRead(key)
   }
 }
 
@@ -219,34 +219,37 @@ const READ_WHILE = new Set<ViewerAgent["status"]>(["working", "quiet"])
  * poll later).
  */
 export function panePrompt(
-  agent: Pick<ViewerAgent, "paneId" | "provider" | "status" | "modifiedAt">,
+  agent: AgentInstance & Pick<ViewerAgent, "provider" | "status" | "modifiedAt" | "tmuxServer">,
   now = Date.now(),
   capture: CapturePane = capturePane,
 ): PanePrompt | null {
+  const key = agentInstanceKey(agent)
   if (!READ_WHILE.has(agent.status) || now - agent.modifiedAt < CAPTURE_AFTER_MS) {
-    bump(agent.paneId)
-    lastRead.delete(agent.paneId)
+    invalidateRead(key)
     return null
   }
-  const cached = lastRead.get(agent.paneId)
+  const cached = lastRead.get(key)
   const stale = !cached || now - cached.at >= CAPTURE_EVERY_MS
-  if (stale && !inFlight.has(agent.paneId) && inFlight.size < MAX_READS_IN_FLIGHT) {
+  if (stale && !inFlight.has(key) && inFlight.size < MAX_READS_IN_FLIGHT) {
     const readEpoch = epoch
-    const readGeneration = generations.get(agent.paneId) ?? 0
-    const read = capture(agent.paneId)
+    const readGeneration = generations.get(key) ?? 0
+    const read = capture(agent.paneId, agent.tmuxServer)
       .catch(() => null)
       .then((screen) => {
         if (readEpoch !== epoch) return
-        if ((generations.get(agent.paneId) ?? 0) !== readGeneration) return
-        lastRead.set(agent.paneId, {
+        if ((generations.get(key) ?? 0) !== readGeneration) return
+        lastRead.set(key, {
           at: now,
           prompt: screen === null ? null : detectPermissionPrompt(screen, agent.provider),
         })
       })
       .finally(() => {
-        if (inFlight.get(agent.paneId) === read) inFlight.delete(agent.paneId)
+        if (inFlight.get(key) === read) {
+          inFlight.delete(key)
+          generations.delete(key)
+        }
       })
-    inFlight.set(agent.paneId, read)
+    inFlight.set(key, read)
   }
   return cached?.prompt ?? null
 }

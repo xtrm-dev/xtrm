@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process"
 import { mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
+import { paneOnServer } from "../src/shared/agent-key.ts"
 
 const require = createRequire(import.meta.url)
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright")
@@ -47,7 +48,7 @@ const agents = (payload?.sessions ?? []).flatMap((s) => s.agents)
 const byPane = Object.fromEntries(agents.map((a) => [a.paneId, a]))
 check("worker carries parentPane, dispatcher and issue", byPane[WORKER]?.parentPane === LEAD && byPane[WORKER]?.dispatcher === "gate-lead" && !!byPane[WORKER]?.issue, JSON.stringify(byPane[WORKER] ?? null))
 check("lead carries its holder", byPane[LEAD]?.holder === "gate-lead", JSON.stringify(byPane[LEAD]?.holder))
-check("parentPanes names the shell pane from the same list-panes rows", payload?.parentPanes?.[SHELL]?.session === "probe", JSON.stringify(payload?.parentPanes ?? null))
+check("parentPanes names the shell pane from the same list-panes rows", payload?.parentPanes?.[paneOnServer(byPane[STRAY] ?? {}, SHELL)]?.session === "probe", JSON.stringify(payload?.parentPanes ?? null))
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {})
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
@@ -64,17 +65,21 @@ check("button: the graph opens", await until(() => p.getByTestId("graph-canvas")
 check("button: the URL carries view=graph", new globalThis.URL(p.url()).searchParams.get("view") === "graph", p.url())
 check("button: pressed while open", (await p.getByTestId("graph-button").getAttribute("aria-pressed")) === "true")
 
-const edge = (from, to) => p.locator(`path[data-from="${from}"][data-to="${to}"]`)
+const nodeKey = (id) => id.startsWith("ghost:")
+  ? `ghost:${paneOnServer(byPane[STRAY] ?? {}, id.slice(6))}`
+  : paneOnServer(byPane[id] ?? {}, id)
+const card = (id) => p.locator(`[data-node=${JSON.stringify(nodeKey(id))}]`)
+const edge = (from, to) => p.locator(`path[data-from=${JSON.stringify(nodeKey(from))}][data-to=${JSON.stringify(nodeKey(to))}]`)
 check("edge lead -> worker is drawn and agrees", (await edge(LEAD, WORKER).getAttribute("data-edge").catch(() => null)) === "agree")
 check("edge worker -> child (across sessions) is drawn and agrees", (await edge(WORKER, CHILD).getAttribute("data-edge").catch(() => null)) === "agree")
 check("edge shell ghost -> stray is drawn as shell", (await edge(`ghost:${SHELL}`, STRAY).getAttribute("data-edge").catch(() => null)) === "shell")
-check("the shell parent is a ghost card", await p.locator(`[data-node="ghost:${SHELL}"][data-ghost="shell"]`).isVisible())
+check("the shell parent is a ghost card", await card(`ghost:${SHELL}`).and(p.locator('[data-ghost="shell"]')).isVisible())
 check("exactly three edges", (await p.locator("path[data-edge]").count()) === 3, String(await p.locator("path[data-edge]").count()))
 check("no agent is listed as unlinked", (await p.getByTestId("graph-unlinked").count()) === 0)
-check("tree semantics: worker is level 2, child level 3", (await p.locator(`[data-node="${WORKER}"]`).getAttribute("aria-level")) === "2" && (await p.locator(`[data-node="${CHILD}"]`).getAttribute("aria-level")) === "3")
+check("tree semantics: worker is level 2, child level 3", (await card(WORKER).getAttribute("aria-level")) === "2" && (await card(CHILD).getAttribute("aria-level")) === "3")
 
 // Hover shows the evidence: both options and that they agree.
-await p.locator(`[data-node="${WORKER}"]`).hover()
+await card(WORKER).hover()
 const tip = p.getByTestId("graph-evidence")
 check("hover: the evidence names the live parent pane and the matching holder", (await until(() => tip.isVisible(), 3000)) && /live pane/.test(await tip.innerText()) && /parent's holder/.test(await tip.innerText()), await tip.innerText().catch(() => ""))
 if (out) await p.screenshot({ path: `${out}/xtrm-1181-gate-hover-1440-dark.png` })
@@ -83,10 +88,10 @@ await p.mouse.move(5, 890)
 // Session filter: the child's session keeps the whole lead lineage and hides the stray tree.
 const childSession = sessionOf(CHILD)
 await p.getByTestId(`graph-session-${childSession}`).click()
-check("filter: the child's session keeps the lead lineage", await p.locator(`[data-node="${LEAD}"]`).isVisible() && await p.locator(`[data-node="${CHILD}"]`).isVisible())
-check("filter: the stray tree is hidden", (await p.locator(`[data-node="${STRAY}"]`).count()) === 0)
+check("filter: the child's session keeps the lead lineage", await card(LEAD).isVisible() && await card(CHILD).isVisible())
+check("filter: the stray tree is hidden", (await card(STRAY).count()) === 0)
 await p.getByTestId(`graph-session-${childSession}`).click()
-check("filter: off again, the stray is back", await until(() => p.locator(`[data-node="${STRAY}"]`).isVisible(), 3000))
+check("filter: off again, the stray is back", await until(() => card(STRAY).isVisible(), 3000))
 
 // Esc closes; Ctrl+Alt+G opens; Back closes again.
 await p.keyboard.press("Escape")
@@ -99,12 +104,12 @@ await p.goForward()
 check("Forward opens it again", await until(() => p.getByTestId("graph-canvas").isVisible(), 3000), p.url())
 
 // Keyboard: the tree has one tab stop; arrows move; Enter opens the focused agent.
-await p.locator(`[data-node="${LEAD}"]`).focus()
+await card(LEAD).focus()
 await p.keyboard.press("ArrowRight")
-check("ArrowRight moves to the first child", await p.evaluate((id) => document.activeElement?.getAttribute("data-node") === id, WORKER))
+check("ArrowRight moves to the first child", await p.evaluate((id) => document.activeElement?.getAttribute("data-node") === id, nodeKey(WORKER)))
 
 // Clicking a node opens its thread and closes the graph.
-await p.locator(`[data-node="${CHILD}"]`).click()
+await card(CHILD).click()
 check("click: the child's thread opens", await until(() => new globalThis.URL(p.url()).searchParams.get("p") === CHILD, 5000), p.url())
 check("click: the graph closes", (await p.getByTestId("agent-graph").count()) === 0)
 
@@ -153,8 +158,8 @@ setOpt(CHILD, "@agent_holder", "gate-worker")
 setOpt(STRAY, "@agent_parent_pane", "%999")
 setOpt(STRAY, "@agent_dispatcher", "gate-worker")
 check("B: discovery reports the rewritten options", await reloadWhen((a) => a[CHILD]?.dispatcher === "someone-else" && a[STRAY]?.parentPane === "%999"))
-check("B: worker -> child is a pane edge with the differs badge", (await state(WORKER, CHILD)) === "pane" && /dispatcher differs/.test(await p.locator(`[data-node="${CHILD}"]`).innerText()))
-const gone = p.locator('[data-node="ghost:%999"]')
+check("B: worker -> child is a pane edge with the differs badge", (await state(WORKER, CHILD)) === "pane" && /dispatcher differs/.test(await card(CHILD).innerText()))
+const gone = card("ghost:%999")
 check("B: the gone parent is a ghost with a gone edge", (await gone.getAttribute("data-ghost").catch(() => null)) === "gone" && (await state("ghost:%999", STRAY)) === "gone")
 check("B: the ghost says how many live panes hold the name", /gate-worker held by 2 panes/.test(await gone.innerText().catch(() => "")), await gone.innerText().catch(() => ""))
 check("B: no name edge to either holder", (await state(WORKER, STRAY)) === null && (await state(CHILD, STRAY)) === null)
@@ -164,8 +169,8 @@ if (out) await p.screenshot({ path: `${out}/xtrm-1181-gate-states-1440-dark.png`
 unsetOpt(STRAY, "@agent_parent_pane")
 setOpt(STRAY, "@agent_dispatcher", "gate-lead")
 check("C: discovery reports the rewritten options", await reloadWhen((a) => !a[STRAY]?.parentPane && a[STRAY]?.dispatcher === "gate-lead"))
-check("C: lead -> stray is a name edge marked inferred", (await state(LEAD, STRAY)) === "name" && /inferred/.test(await p.locator(`[data-node="${STRAY}"]`).innerText()))
-await p.locator(`[data-node="${STRAY}"]`).hover()
+check("C: lead -> stray is a name edge marked inferred", (await state(LEAD, STRAY)) === "name" && /inferred/.test(await card(STRAY).innerText()))
+await card(STRAY).hover()
 check("C: hover says the link is inferred", /inferred: no live parent pane/.test(await p.getByTestId("graph-evidence").innerText().catch(() => "")))
 await p.mouse.move(5, 890)
 
@@ -175,7 +180,7 @@ setOpt(CHILD, "@agent_parent_pane", WORKER)
 check("D: discovery reports the loop", await reloadWhen((a) => a[WORKER]?.parentPane === CHILD && a[CHILD]?.parentPane === WORKER))
 const low = Number(WORKER.slice(1)) < Number(CHILD.slice(1)) ? WORKER : CHILD
 const high = low === WORKER ? CHILD : WORKER
-check("D: the loop is cut at the lower pane id, with a cycle badge", (await state(high, low)) === null && (await state(low, high)) !== null && /cycle/.test(await p.locator(`[data-node="${low}"]`).innerText()))
+check("D: the loop is cut at the lower pane id, with a cycle badge", (await state(high, low)) === null && (await state(low, high)) !== null && /cycle/.test(await card(low).innerText()))
 check("D: the lead no longer has the worker as a child", (await state(LEAD, WORKER)) === null)
 
 // E (PR #538 third review): a close with no scope. Stop the four agent panes on the PRIVATE server, so a fresh

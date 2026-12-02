@@ -12,6 +12,7 @@ import {
   type SpecialistActivation,
 } from "../src/shared/specialists.ts"
 import type { SpecialistEventRow, SpecialistVerb } from "../src/shared/specialist-events.ts"
+import { agentInstanceKey, type AgentInstance } from "../src/shared/agent-key.ts"
 import type { ViewerAgent, ViewerEvent } from "../src/shared/types.ts"
 import { normalizeEvent, parseSessionFile, readSessionHeader, sessionIdFromFile, type ParsedFile } from "./session.ts"
 
@@ -333,10 +334,10 @@ function ingest(scan: Scan, entry: Record<string, unknown>, provider: "pi" | "cl
 }
 
 /** The pane's edges, carried across a dispatcher transcript change (§3.7). */
-function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
-  const state = paneState(agent.paneId)
+function scanDispatcher(agent: ViewerAgent, paneKey: string): Map<string, Edge> {
+  const state = paneState(paneKey)
   if (!agent.sessionFile) return state.edges
-  let scan = scans.get(agent.paneId)
+  let scan = scans.get(paneKey)
   if (!scan || scan.file !== agent.sessionFile) {
     // Keep the edges the pane's earlier transcript established (a restarted dispatcher still owns its
     // waiting specialists); only the incremental cursor starts over.
@@ -344,7 +345,7 @@ function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
     const calls = new Map(scan?.calls ?? [])
     const rows = new Map(scan?.rows ?? [])
     scan = { ...freshScan(), file: agent.sessionFile, edges, calls, rows, order: scan?.order ?? 0 }
-    scans.set(agent.paneId, scan)
+    scans.set(paneKey, scan)
   }
   for (const line of appendedLines(agent.sessionFile, scan)) {
     let parsed: unknown
@@ -362,11 +363,11 @@ function scanDispatcher(agent: ViewerAgent): Map<string, Edge> {
   return state.edges
 }
 
-function paneState(paneId: string): PaneState {
-  let state = panes.get(paneId)
+function paneState(paneKey: string): PaneState {
+  let state = panes.get(paneKey)
   if (!state) {
     state = { edges: new Map(), rows: new Map(), dispatcher: "", files: new Map(), all: [], view: [] }
-    panes.set(paneId, state)
+    panes.set(paneKey, state)
   }
   return state
 }
@@ -687,14 +688,14 @@ function toActivation(edge: Edge, file: string | null): SpecialistActivation {
 /* ── the surface ──────────────────────────────────────────────────────────────────────────── */
 
 export interface SpecialistsByPane {
-  /** Keyed by pane id; only panes with at least one activation appear. */
+  /** Keyed by agent instance; only panes with at least one activation appear. */
   byPane: Map<string, SpecialistActivation[]>
   /** The transcript each activation was read from, for the activation view. */
   files: Map<string, string>
 }
 
-function key(paneId: string, activationId: string): string {
-  return `${paneId}\u0000${activationId}`
+function key(paneKey: string, activationId: string): string {
+  return `${paneKey}\u0000${activationId}`
 }
 
 /**
@@ -745,36 +746,39 @@ export function refreshSpecialists(
   const claimed = new Set<string>()
   const byPane = new Map<string, SpecialistActivation[]>()
   const files = new Map<string, string>()
+  const instances = agents.map((agent) => ({ agent, paneKey: agentInstanceKey(agent) }))
 
   // Attribution runs over every pane before any state is derived, so two dispatchers cannot claim
   // the same activation transcript.
   const assigned = new Map<string, string | null>()
-  for (const agent of agents) {
+  for (const { agent, paneKey } of instances) {
     const start = hostStart(agent)
-    const edges = scanDispatcher(agent)
+    const edges = scanDispatcher(agent, paneKey)
     if (start !== null) {
-      const state = paneState(agent.paneId)
+      const state = paneState(paneKey)
       for (const edge of [...edges.values()]) {
         if ((edge.resumedAt ?? edge.dispatchedAt) < start - HOST_SLACK_MS) edges.delete(edge.id)
       }
       for (const row of [...state.rows.values()]) if (!state.edges.has(row.activationId)) state.rows.delete(row.id)
     }
     for (const edge of edges.values()) {
-      if (assigned.has(key(agent.paneId, edge.id))) continue
-      assigned.set(key(agent.paneId, edge.id), edge.stopped ? null : assignTranscript(edge, agent, claimed))
+      const activationKey = key(paneKey, edge.id)
+      if (assigned.has(activationKey)) continue
+      assigned.set(activationKey, edge.stopped ? null : assignTranscript(edge, agent, claimed))
     }
   }
 
-  for (const agent of agents) {
-    const state = paneState(agent.paneId)
+  for (const { paneKey } of instances) {
+    const state = paneState(paneKey)
     const rows: SpecialistActivation[] = []
     const all: SpecialistActivation[] = []
     for (const edge of state.edges.values()) {
-      const file = assigned.get(key(agent.paneId, edge.id)) ?? null
+      const activationKey = key(paneKey, edge.id)
+      const file = assigned.get(activationKey) ?? null
       const row = toActivation(edge, file)
       if (file) {
         state.files.set(edge.id, file)
-        files.set(key(agent.paneId, edge.id), file)
+        files.set(activationKey, file)
       }
       all.push(row)
       // Only live and blocked activations keep a row (operator ruling, 2026-11-29): a settled
@@ -784,15 +788,15 @@ export function refreshSpecialists(
     }
     state.all = orderActivations(all)
     state.view = orderActivations(rows)
-    if (state.view.length) byPane.set(agent.paneId, state.view)
+    if (state.view.length) byPane.set(paneKey, state.view)
   }
 
   return { byPane, files }
 }
 
 /** One activation and its transcript, for the read-only activation view (§5.6). */
-export function activationOf(paneId: string, activationId: string): { activation: SpecialistActivation; file: string | null } | null {
-  const state = panes.get(paneId)
+export function activationOf(agent: AgentInstance, activationId: string): { activation: SpecialistActivation; file: string | null } | null {
+  const state = panes.get(agentInstanceKey(agent))
   if (!state) return null
   // The visibility rule hides a settled row from the tree, but an open view must still answer for it:
   // that is exactly the activation an operator resumes or retries.
@@ -836,8 +840,8 @@ function liveEdge(edge: Edge | undefined): boolean {
  * live flag on the newest row of a running activation. Rows whose activation the pane no longer
  * holds (its host is gone) are dropped.
  */
-export function specialistEventRows(paneId: string): SpecialistEventRow[] {
-  const state = panes.get(paneId)
+export function specialistEventRows(agent: AgentInstance): SpecialistEventRow[] {
+  const state = panes.get(agentInstanceKey(agent))
   if (!state) return []
   const rows = [...state.rows.values()]
     .filter((row) => state.edges.has(row.activationId))
@@ -846,16 +850,16 @@ export function specialistEventRows(paneId: string): SpecialistEventRow[] {
   for (const row of rows) newest.set(row.activationId, row.id)
   return rows.map((row) => ({
     ...row,
-    paneId,
+    paneId: agent.paneId,
     dispatcher: state.dispatcher,
     live: newest.get(row.activationId) === row.id && liveEdge(state.edges.get(row.activationId)),
   }))
 }
 
 /** Every lifecycle row for these panes, in time order: the thread payload's `specialists`. */
-export function specialistEventsFor(paneIds: readonly string[]): SpecialistEventRow[] {
-  return paneIds
-    .flatMap((paneId) => specialistEventRows(paneId))
+export function specialistEventsFor(agents: readonly AgentInstance[]): SpecialistEventRow[] {
+  return agents
+    .flatMap(specialistEventRows)
     .sort((a, b) => a.at - b.at || (a.paneId < b.paneId ? -1 : a.paneId > b.paneId ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 

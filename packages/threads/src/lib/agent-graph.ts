@@ -17,6 +17,7 @@
  * A parent chain that loops (possible after pane-id reuse) is cut at the member with the lowest pane id.
  */
 import type { ParentPane, ViewerAgent } from "@/shared/types"
+import { paneOnServer } from "../shared/agent-key.ts"
 
 export type EdgeState = "agree" | "pane" | "shell" | "name" | "gone"
 
@@ -94,67 +95,72 @@ export function buildAgentGraph(
   parentPanes: Readonly<Record<string, ParentPane>> = {},
 ): AgentGraph {
   const ordered = [...agents].sort(sidebarOrder)
-  const byPane = new Map(ordered.map((agent) => [agent.paneId, agent]))
+  const entries = ordered.map((agent) => ({ agent, id: paneOnServer(agent, agent.paneId) }))
+  const byPane = new Map(entries.map(({ id, agent }) => [id, agent]))
   const holders = new Map<string, string[]>()
-  for (const agent of ordered) {
+  const holderKey = (agent: ViewerAgent, holder: string) => paneOnServer(agent, holder)
+  for (const { id, agent } of entries) {
     if (!agent.holder) continue
-    holders.set(agent.holder, [...(holders.get(agent.holder) ?? []), agent.paneId])
+    const key = holderKey(agent, agent.holder)
+    holders.set(key, [...(holders.get(key) ?? []), id])
   }
 
-  const nodes = new Map<string, GraphNode>(ordered.map((agent) => [agent.paneId, { kind: "agent", id: agent.paneId, agent }]))
+  const nodes = new Map<string, GraphNode>(entries.map(({ agent, id }) => [id, { kind: "agent", id, agent }]))
   /** Child pane id -> its edge, before cycles are cut. */
   const parentEdge = new Map<string, GraphEdge>()
 
-  for (const agent of ordered) {
+  for (const { id, agent } of entries) {
     const pane = agent.parentPane ?? null
+    const parentKey = pane ? paneOnServer(agent, pane) : null
     const dispatcher = agent.dispatcher ?? null
-    const parent = pane ? byPane.get(pane) : undefined
-    if (pane && parent) {
+    const parent = parentKey ? byPane.get(parentKey) : undefined
+    if (parentKey && parent) {
       const agree = !!dispatcher && dispatcher === parent.holder
-      parentEdge.set(agent.paneId, {
-        from: pane,
-        to: agent.paneId,
+      parentEdge.set(id, {
+        from: parentKey,
+        to: id,
         state: agree ? "agree" : "pane",
         differs: dispatcher && !agree ? dispatcher : null,
       })
       continue
     }
-    if (pane && parentPanes[pane]) {
-      const id = ghostId(pane)
-      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "shell", shell: parentPanes[pane], dispatchers: [] })
-      addDispatcher(nodes.get(id) as GhostNode, dispatcher, (holders.get(dispatcher ?? "") ?? []).filter((h) => h !== agent.paneId).length)
-      parentEdge.set(agent.paneId, { from: id, to: agent.paneId, state: "shell", differs: null })
+    const named = dispatcher ? (holders.get(holderKey(agent, dispatcher)) ?? []).filter((holder) => holder !== id) : []
+    const shell = parentKey ? parentPanes[parentKey] : undefined
+    if (pane && parentKey && shell) {
+      const ghost = ghostId(parentKey)
+      if (!nodes.has(ghost)) nodes.set(ghost, { kind: "ghost", id: ghost, paneId: pane, reason: "shell", shell, dispatchers: [] })
+      addDispatcher(nodes.get(ghost) as GhostNode, dispatcher, named.length)
+      parentEdge.set(id, { from: ghost, to: id, state: "shell", differs: null })
       continue
     }
-    const named = dispatcher ? (holders.get(dispatcher) ?? []).filter((id) => id !== agent.paneId) : []
     if (named.length === 1) {
-      parentEdge.set(agent.paneId, { from: named[0]!, to: agent.paneId, state: "name", differs: null })
+      parentEdge.set(id, { from: named[0]!, to: id, state: "name", differs: null })
       continue
     }
-    if (pane) {
-      const id = ghostId(pane)
-      if (!nodes.has(id)) nodes.set(id, { kind: "ghost", id, paneId: pane, reason: "gone", shell: null, dispatchers: [] })
-      addDispatcher(nodes.get(id) as GhostNode, dispatcher, named.length)
-      parentEdge.set(agent.paneId, { from: id, to: agent.paneId, state: "gone", differs: null })
+    if (pane && parentKey) {
+      const ghost = ghostId(parentKey)
+      if (!nodes.has(ghost)) nodes.set(ghost, { kind: "ghost", id: ghost, paneId: pane, reason: "gone", shell: null, dispatchers: [] })
+      addDispatcher(nodes.get(ghost) as GhostNode, dispatcher, named.length)
+      parentEdge.set(id, { from: ghost, to: id, state: "gone", differs: null })
     }
   }
 
-  const cycles = cutCycles(parentEdge)
+  const cycles = cutCycles(parentEdge, (id) => paneNumber(byPane.get(id)?.paneId ?? id))
 
   const children = new Map<string, string[]>()
   const edges: GraphEdge[] = []
-  for (const agent of ordered) {
-    const edge = parentEdge.get(agent.paneId)
+  for (const { id } of entries) {
+    const edge = parentEdge.get(id)
     if (!edge) continue
     edges.push(edge)
-    children.set(edge.from, [...(children.get(edge.from) ?? []), agent.paneId])
+    children.set(edge.from, [...(children.get(edge.from) ?? []), id])
   }
 
   const ghosts = [...nodes.values()]
     .filter((node): node is GhostNode => node.kind === "ghost")
     .sort((a, b) => paneNumber(a.paneId) - paneNumber(b.paneId))
   // Roots interleave in sidebar order; ghosts (whose position in tmux is unknown or not an agent) follow.
-  const agentRoots = ordered.filter((agent) => !parentEdge.has(agent.paneId)).map((agent) => agent.paneId)
+  const agentRoots = entries.filter(({ id }) => !parentEdge.has(id)).map(({ id }) => id)
   const roots = [...agentRoots.filter((id) => children.has(id)), ...ghosts.map((ghost) => ghost.id)]
   const unlinked = agentRoots.filter((id) => !children.has(id))
   return { nodes, edges, children, roots, unlinked, cycles }
@@ -167,10 +173,10 @@ function addDispatcher(ghost: GhostNode, name: string | null, holders: number): 
 }
 
 /** Drops one edge per loop among agent-to-agent edges; returns child -> the parent it named. */
-function cutCycles(parentEdge: Map<string, GraphEdge>): Map<string, string> {
+function cutCycles(parentEdge: Map<string, GraphEdge>, order: (id: string) => number): Map<string, string> {
   const cut = new Map<string, string>()
   const settled = new Set<string>()
-  for (const start of [...parentEdge.keys()].sort((a, b) => paneNumber(a) - paneNumber(b))) {
+  for (const start of [...parentEdge.keys()].sort((a, b) => order(a) - order(b))) {
     const path: string[] = []
     const onPath = new Set<string>()
     let at: string | undefined = start
@@ -181,7 +187,7 @@ function cutCycles(parentEdge: Map<string, GraphEdge>): Map<string, string> {
     }
     if (at && onPath.has(at)) {
       const loop = path.slice(path.indexOf(at))
-      const victim = loop.reduce((low, id) => (paneNumber(id) < paneNumber(low) ? id : low))
+      const victim = loop.reduce((low, id) => (order(id) < order(low) ? id : low))
       cut.set(victim, parentEdge.get(victim)!.from)
       parentEdge.delete(victim)
     }

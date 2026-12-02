@@ -169,8 +169,7 @@ describe("Research uses the shared shell, and nothing of its own", () => {
 
   it("reports the Research adapter's own source in the shared sidebar footer", async () => {
     renderAt("/research/runs");
-    // The sources list lives in a drop-up popover: the trigger alone carries the live count.
-    const trigger = await screen.findByLabelText("Data sources");
+    const trigger = await screen.findByRole("button", { name: "System and settings" });
     fireEvent.click(trigger);
     const panel = await screen.findByRole("dialog");
     const row = within(panel).getByText("Research").closest("div")!;
@@ -179,7 +178,7 @@ describe("Research uses the shared shell, and nothing of its own", () => {
 
   it("follows the adapter's source rather than a hard-coded string", async () => {
     renderWithResearch("/research/runs", { source: "live" });
-    const trigger = await screen.findByLabelText("Data sources");
+    const trigger = await screen.findByRole("button", { name: "System and settings" });
     fireEvent.click(trigger);
     const panel = await screen.findByRole("dialog");
     const row = within(panel).getByText("Research").closest("div")!;

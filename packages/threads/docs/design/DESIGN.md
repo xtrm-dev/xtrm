@@ -129,6 +129,10 @@ empty on a click.
 
 ## 4. Design language
 
+The [Threads token reference](tokens.md) records the current values, the Mercury Library component rules,
+and the checks for adopting those rules under XTRM-1210. It uses the Threads stylesheet and palette
+cascade as the implementation baseline.
+
 ### 4.1 Colour: five palettes, one token set
 
 All colour is a CSS variable on `:root` (`src/styles.css:34-127` light, `:129-180` dark), exposed to

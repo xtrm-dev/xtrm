@@ -1,5 +1,7 @@
 import { nestedActivations, type SpecialistActivation } from "../shared/specialists.ts"
 import type { AgentStatus, ViewerAgent, ViewerSession } from "../shared/types.ts"
+import { agentInstanceKey } from "../shared/agent-key.ts"
+import { scopeForAgent, scopeRowKey, type Scope } from "./scope.ts"
 
 /**
  * The sidebar's data model: tmux session > window > pane, built from the agents that
@@ -29,11 +31,20 @@ export const STATE_LABEL: Record<SidebarState, string> = {
   error: "error",
 }
 
+interface TreeLocation {
+  host?: string
+  tmuxServer?: string
+  defaultSocket: boolean
+  localHost: boolean
+  localActions: boolean
+}
+
 export interface PaneNode {
   kind: "pane"
   key: string
   session: string
   agent: ViewerAgent
+  location: TreeLocation
 }
 
 export interface WindowNode {
@@ -46,6 +57,7 @@ export interface WindowNode {
   index: number
   name: string
   panes: PaneNode[]
+  location: TreeLocation
 }
 
 export interface SessionNode {
@@ -55,6 +67,7 @@ export interface SessionNode {
   windows: WindowNode[]
   /** Agents in the session, the count the row shows. */
   count: number
+  location: TreeLocation
 }
 
 /**
@@ -76,6 +89,43 @@ export const paneKey = (paneId: string) => `p:${paneId}`
 
 export const specialistKey = (paneId: string, activationId: string) => `a:${paneId}:${activationId}`
 
+export function treeScope(node: SessionNode | WindowNode | PaneNode): Scope {
+  const { host, tmuxServer, localActions } = node.location
+  const location = localActions ? {} : { host, tmuxServer }
+  if (node.kind === "session") return { kind: "session", session: node.name, ...location }
+  if (node.kind === "window") return { kind: "window", session: node.session, window: node.index, windowId: node.windowId, ...location }
+  return { ...scopeForAgent(node.agent), host: location.host, tmuxServer: location.tmuxServer }
+}
+
+function rowKey(location: Pick<TreeLocation, "host" | "tmuxServer" | "localActions">, legacy: string): string {
+  return location.localActions ? legacy : JSON.stringify([location.host, location.tmuxServer, legacy])
+}
+
+export function specialistRowKey(
+  location: Pick<TreeLocation, "host" | "tmuxServer" | "localActions">,
+  paneId: string,
+  activationId: string,
+): string {
+  return rowKey(location, specialistKey(paneId, activationId))
+}
+
+export function selectedTreeRow(rows: readonly FlatRow[], scope: Scope): string | null {
+  for (const { key, node } of rows) {
+    if (node.kind === "specialist") continue
+    const location = node.location
+    if (scope.host === undefined ? !location.localHost : scope.host !== location.host) continue
+    if (scope.tmuxServer === undefined ? !location.defaultSocket : scope.tmuxServer !== location.tmuxServer) continue
+    const session = node.kind === "session" ? node.name : node.session
+    if (session !== scope.session) continue
+    if (scope.kind === "session" && node.kind === "session") return key
+    if (scope.kind === "pane" && node.kind === "pane" && node.agent.paneId === scope.paneId) return key
+    if (scope.kind !== "window") continue
+    if (node.kind === "window" && (scope.windowId ? node.windowId === scope.windowId : node.index === scope.window)) return key
+    if (node.kind === "pane" && (scope.windowId ? node.agent.windowId === scope.windowId : node.agent.windowIndex === scope.window)) return key
+  }
+  return null
+}
+
 const warnedDuplicates = new Set<string>()
 
 /** A repeated pane id is a discovery fault, not a normal state: say so once per pair, never silently. */
@@ -86,9 +136,15 @@ function warnDuplicatePane(session: string, paneId: string, keptId: string, drop
   console.warn(`threads: pane ${paneId} in session ${session} has two agents; kept ${keptId}, dropped ${droppedId}`)
 }
 
-export function buildTree(sessions: ViewerSession[]): SessionNode[] {
+export function buildTree(sessions: ViewerSession[], localHostId?: string | null): SessionNode[] {
   const tree: SessionNode[] = []
   for (const session of sessions) {
+    const localHost = session.host === undefined || session.host === localHostId
+    const defaultSocket = session.defaultSocket !== false
+    const location = {
+      host: session.host, tmuxServer: session.tmuxServer, defaultSocket, localHost,
+      localActions: localHost && defaultSocket,
+    }
     const byWindow = new Map<string, ViewerAgent[]>()
     // A pane id keys its row (`p:%N`) and the URL. Two agents on one pane id would repeat the key, so
     // the first agent wins (XTRM-1044: React "two children with the same key" seen once in a live run).
@@ -112,23 +168,25 @@ export function buildTree(sessions: ViewerSession[]): SessionNode[] {
         const ordered = [...agents].sort((a, b) => a.paneIndex - b.paneIndex || a.paneId.localeCompare(b.paneId))
         return {
           kind: "window" as const,
-          key: `w:${session.name}:${windowId}`,
+          key: rowKey(location, scopeRowKey({ kind: "window", session: session.name, window: index, windowId })),
           session: session.name,
           windowId,
           index,
           name: ordered[0]?.windowName || `window ${windowId}`,
+          location,
           panes: ordered.map((agent) => ({
             kind: "pane" as const,
-            key: paneKey(agent.paneId),
+            key: rowKey(location, paneKey(agent.paneId)),
             session: session.name,
             agent,
+            location,
           })),
         }
       })
       .sort((a, b) => a.index - b.index || a.windowId.localeCompare(b.windowId))
     const count = windows.reduce((sum, window) => sum + window.panes.length, 0)
     if (!count) continue
-    tree.push({ kind: "session", key: `s:${session.name}`, name: session.name, windows, count })
+    tree.push({ kind: "session", key: rowKey(location, `s:${session.name}`), name: session.name, windows, count, location })
   }
   return tree
 }
@@ -146,10 +204,10 @@ function sameAgent(a: ViewerAgent, b: ViewerAgent): boolean {
 /** Keep agent object identity while its fields are unchanged: a poll that only re-lists the same
  *  agents must not invalidate every memoized turn row. */
 export function mergeAgents(previous: ViewerAgent[], fresh: ViewerAgent[]): ViewerAgent[] {
-  const byId = new Map(previous.map((agent) => [agent.id, agent]))
+  const byId = new Map(previous.map((agent) => [agent.key ? agentInstanceKey(agent) : agent.id, agent]))
   let changed = previous.length !== fresh.length
   const merged = fresh.map((agent) => {
-    const prior = byId.get(agent.id)
+    const prior = byId.get(agent.key ? agentInstanceKey(agent) : agent.id)
     if (prior && sameAgent(prior, agent)) return prior
     changed = true
     return agent
@@ -160,14 +218,17 @@ export function mergeAgents(previous: ViewerAgent[], fresh: ViewerAgent[]): View
 export function mergeLive(
   sessions: ViewerSession[],
   current: string | null,
-  fresh: { session: string; agents: ViewerAgent[] } | null,
+  fresh: { session: string; agents: ViewerAgent[]; host?: string; serverId?: string } | null,
 ): ViewerSession[] {
   if (!fresh || !current || fresh.session !== current) return sessions
-  const entry = sessions.find((candidate) => candidate.name === current)
-  if (!entry) return sessions
+  const matches = sessions.filter((candidate) => candidate.name === current &&
+    (fresh.host === undefined || fresh.host === candidate.host) &&
+    (fresh.serverId === undefined || fresh.serverId === candidate.serverId))
+  if (matches.length !== 1) return sessions
+  const [entry] = matches
   const agents = mergeAgents(entry.agents, fresh.agents)
   if (agents === entry.agents) return sessions
-  return sessions.map((candidate) => (candidate.name === current ? { ...candidate, agents } : candidate))
+  return sessions.map((candidate) => (candidate === entry ? { ...candidate, agents } : candidate))
 }
 
 export interface FlatRow {
@@ -272,10 +333,11 @@ function nestDisclosed(pane: string, children: readonly SpecialistActivation[], 
 /** A dispatcher's children, one level below its own row, in the order the server sent (R2, §5.3). */
 function pushSpecialists(rows: FlatRow[], pane: PaneNode, children: readonly SpecialistActivation[], level: 3 | 4): void {
   children.forEach((activation, index) => {
+    const key = specialistRowKey(pane.location, pane.agent.paneId, activation.id)
     rows.push({
-      key: specialistKey(pane.agent.paneId, activation.id),
+      key,
       level,
-      node: { kind: "specialist", key: specialistKey(pane.agent.paneId, activation.id), session: pane.session, pane, activation },
+      node: { kind: "specialist", key, session: pane.session, pane, activation },
       parentKey: pane.key,
       expandable: false,
       expanded: false,

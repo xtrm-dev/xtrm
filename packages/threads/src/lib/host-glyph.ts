@@ -2,10 +2,8 @@
  * The sidebar's host glyph: whether an agent runs on the machine that serves this viewer or on
  * another host, in a form the tree can draw and speak.
  *
- * XTRM-1139 stage 1 gives every agent a host id (`ViewerAgent.host`). Until discovery reports it, an
- * absent host means this machine, so every row draws the monitor today and the server glyph lights
- * up the moment the field arrives. The viewer's own host id is optional for the same reason: once a
- * payload names the local host, the caller passes it and a matching value still reads local.
+ * The sidebar compares each agent's host with the identity reported by the viewer's server.
+ * An absent host in an older snapshot identifies a local agent.
  */
 
 /** The lucide glyphs this rule chooses between; both names are in the shell registry. */

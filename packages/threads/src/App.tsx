@@ -19,8 +19,10 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
-import { specialistKey } from "@/lib/tree"
-import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type LaunchAnswer } from "@/lib/api"
+import { reconnectDelay, subscribeHost, supportsHostStream } from "@/lib/host-stream"
+import { DetailIdentity } from "@/lib/details"
+import { paneOnServer } from "@/shared/agent-key"
+import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
 import type { LaunchPlacement } from "@/shared/launch"
@@ -43,6 +45,7 @@ import {
   sameScopeState,
   SCOPE_GRACE,
   scopeFromUrl,
+  scopeForAgent,
   scopeRowKey,
   serialiseScope,
   trackScope,
@@ -51,8 +54,8 @@ import {
 } from "@/lib/scope"
 import { threadReadKey } from "@/lib/readstate"
 import { THEME_KEY, writeStored } from "@/lib/storage"
-import { mergeLive } from "@/lib/tree"
-import type { ParentPane, ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
+import { mergeLive, specialistRowKey } from "@/lib/tree"
+import type { ParentPane, SessionsPayload, ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
 
 /**
  * The event list is the heaviest view and the least used: it pulls the markdown stack for event bodies.
@@ -62,6 +65,11 @@ const AllEventsView = lazy(() => import("@/components/AllEventsView").then((modu
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function expectedPane(agent: ViewerAgent) {
+  if (!agent.tmuxEpoch || !agent.tmuxServer) return undefined
+  return { generation: `${agent.tmuxEpoch}:${agent.tmuxServer}`, panePid: agent.panePid }
 }
 
 function mergeEvents(previous: ViewerEvent[], incoming: ViewerEvent[]): ViewerEvent[] {
@@ -87,6 +95,15 @@ function mergePayload(previous: ThreadPayload | null, incoming: ThreadPayload): 
   }
 }
 
+function reconcileFullPage(previous: ThreadPayload | null, incoming: ThreadPayload): ThreadPayload {
+  if (!previous || incoming.reset || previous.revision !== incoming.revision) return incoming
+  if (previous.cursor !== incoming.cursor) {
+    const tail = new Set(incoming.events.map((event) => event.id))
+    if (!previous.events.some((event) => tail.has(event.id))) return incoming
+  }
+  return mergePayload(previous, incoming)
+}
+
 // The draft is its own chunk, fetched when a draft first opens: the cold load stays the thread view's
 // (lead ruling on the P1 bundle, 2026-11-28). Its pickers use the composer's menu anatomy, not Base UI.
 const NewThreadDraft = lazy(() => import("@/components/NewThreadDraft").then((module) => ({ default: module.NewThreadDraft })))
@@ -103,6 +120,8 @@ const CloseThreadDialog = lazy(() => import("@/components/CloseThreadDialog").th
 export default function App() {
   const shell = useSidebarLayout()
   const [sessions, setSessions] = useState<ViewerSession[]>([])
+  const [localHostId, setLocalHostId] = useState<string | null>(null)
+  const [unavailableServer, setUnavailableServer] = useState<string | null>(null)
   const [discoveryError, setDiscoveryError] = useState<string | null>(null)
   const [parentPanes, setParentPanes] = useState<Record<string, ParentPane>>({})
   // The agent graph (XTRM-1181): open over the main pane; the scope underneath is kept for Esc.
@@ -136,24 +155,40 @@ export default function App() {
   // The pane whose Close thread… dialog is open (§5.4), or null.
   const [closing, setClosing] = useState<string | null>(null)
   // The specialist activation the main pane shows read-only (XTRM-1062 §5.6), or null for the thread.
-  const [activationView, setActivationView] = useState<{ paneId: string; id: string } | null>(null)
+  const [activationView, setActivationView] = useState<{
+    paneId: string; id: string; key: string; readOnly: boolean; location?: ActivationLocation
+  } | null>(null)
   const [moveToast, setMoveToast] = useState<{ id: number; text: string; undo: MoveRequest } | null>(null)
   const [flashKey, setFlashKey] = useState<string | null>(null)
   // Runs a discovery poll now (after a move), instead of waiting for the next interval.
   const reloadSessions = useRef<() => void>(() => undefined)
+  const [streamSupported, setStreamSupported] = useState<boolean | null>(null)
+  const [streamOnline, setStreamOnline] = useState(false)
+  const [viewerId] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join("-"))
   // One root variable carries the lane width to the thread, the composer and the presence line.
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--chat-lane", laneValue(chatWidth))
     saveWidth(chatWidth)
   }, [chatWidth])
   const sessionName = scope?.session ?? null
+  const scopeHost = scope?.host ?? null
+  const scopeSocket = scope?.tmuxServer ?? null
+  const selectedHost = scopeHost ?? localHostId
+  const ownsScope = useCallback((payload: ThreadMeta | null): boolean =>
+    payload !== null && payload.session === sessionName &&
+    (selectedHost === null || payload.host === undefined || payload.host === selectedHost) &&
+    (scopeSocket === null ? payload.defaultSocket !== false : payload.tmuxServer === scopeSocket),
+  [sessionName, selectedHost, scopeSocket])
+  const scopedBranch = ownsScope(branch) ? branch : null
+  const scopedAll = ownsScope(all) ? all : null
   // Remount keys use the scope's identity, not its URL: a pane scope with or without its window is one scope.
   const scopeKey = scope ? scopeRowKey(scope) : "none"
   // The server cuts the thread to the pane or window, so its newest turns are that scope's own.
   const scopePane = scope?.kind === "pane" ? scope.paneId : null
   const scopeWindow =
     scope?.kind === "window" ? (scope.windowId || (scope.window !== null ? String(scope.window) : null)) : null
-  const scrollerKey = `${scopeKey}:${view}`
+  const activeThread = view === "channel" ? scopedBranch : scopedAll
+  const scrollerKey = JSON.stringify([scopeKey, scopeHost, scopeSocket, view, activeThread?.host, activeThread?.serverId])
   // The scope of a fresh page comes from the URL. It is a request, read only until a scope has
   // resolved; after that the user's selection is never replaced by the page-open URL.
   const requestedScope = useRef<Scope | null>(parseScope(window.location.search))
@@ -163,7 +198,8 @@ export default function App() {
   // Consecutive discovery polls that found no agent at all.
   const emptyPolls = useRef(0)
   // The session and view the thread payload belongs to; a scope change alone does not reset it.
-  const stream = useRef<{ session: string | null; view: string }>({ session: null, view: "" })
+  const stream = useRef({ key: "", view: "" })
+  const sessionKey = JSON.stringify([scopeHost, scopeSocket, sessionName])
   // How the next URL write is made: a click on the sidebar adds a history entry (Back works);
   // a fallback or a first resolution replaces the current one.
   const urlMode = useRef<"push" | "replace">("replace")
@@ -185,6 +221,9 @@ export default function App() {
   function applyTrack(next: ScopeTrack) {
     track.current = next
     if (next.scope) requestedScope.current = null
+    const unavailable = requestedScope.current?.tmuxServer ?? requestedScope.current?.host ?? null
+    setUnavailableServer(unavailable)
+    if (unavailable !== null) setActivationView(null)
     const nextScope = next.scope
     startTransition(() => {
       setScope((current) => (sameScopeState(current, nextScope) ? current : nextScope))
@@ -192,14 +231,59 @@ export default function App() {
   }
 
   // One observation of what exists now (a discovery or a thread poll) advances the scope.
-  function observe(view: ViewerSession[]) {
-    applyTrack(trackScope(track.current, view, requestedScope.current))
+  function observe(view: ViewerSession[], grace = SCOPE_GRACE) {
+    const current = track.current.scope
+    const next = trackScope(track.current, view, requestedScope.current, "xx", grace)
+    if (!next.scope && current && (current.host !== undefined || current.tmuxServer !== undefined)) requestedScope.current = current
+    applyTrack(next)
+  }
+
+  function acceptSessions(payload: SessionsPayload, authoritative = false) {
+    setDiscoveryError(
+      payload.error ?? (payload.sessions.some((session) => session.defaultSocket !== false)
+        ? null
+        : payload.sessions.length
+          ? "No agents on the default tmux socket. Choose an available session from the sidebar."
+          : "No tmux session with a running pi or claude pane."),
+    )
+    emptyPolls.current = hasAgents(payload.sessions) ? 0 : emptyPolls.current + 1
+    if ((authoritative && !payload.error) || hasAgents(payload.sessions) || emptyPolls.current >= SCOPE_GRACE) {
+      setSessions(payload.sessions)
+      setLocalHostId(payload.localHostId ?? null)
+      setParentPanes(payload.parentPanes ?? {})
+      sessionsRef.current = payload.sessions
+    }
+    observe(payload.sessions, authoritative && !payload.error ? 1 : SCOPE_GRACE)
+  }
+
+  function acceptThreadMeta(payload: ThreadPayload, advanceScope: boolean) {
+    const nextMeta: ThreadMeta = {
+      session: payload.session,
+      host: payload.host,
+      tmuxServer: payload.tmuxServer,
+      defaultSocket: payload.defaultSocket,
+      serverId: payload.serverId,
+      version: payload.version,
+      agents: payload.agents,
+      capturedAt: payload.capturedAt,
+    }
+    setMeta((previous) =>
+      previous &&
+      previous.session === nextMeta.session &&
+      previous.serverId === nextMeta.serverId &&
+      previous.version === nextMeta.version
+        ? previous
+        : nextMeta,
+    )
+    if (advanceScope) observe(mergeLive(sessionsRef.current, payload.session, nextMeta))
+    setThreadError(null)
   }
 
   // Back and Forward: read the URL again, resolve it against what exists now, and write the
   // resolved URL back, so a stale or invalid address never stays in the bar.
   useEffect(() => {
     function onPop() {
+      requestedScope.current = parseScope(window.location.search)
       const resolved = scopeFromUrl(window.location.search, track.current.scope, sessionsRef.current)
       const graph = urlGraph()
       setGraphOpen(graph)
@@ -210,8 +294,8 @@ export default function App() {
         setTargetPaneId(null)
         setReplyPaneId(null)
       }
-      if (!resolved) return
       applyTrack({ scope: resolved, absent: 0 })
+      if (!resolved) return
       const search = graphSearch(serialiseScope(resolved), graph)
       if (search !== window.location.search) window.history.replaceState(null, "", search)
     }
@@ -221,38 +305,40 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const controller = new AbortController()
+    void supportsHostStream(controller.signal).then((supported) => {
+      if (!controller.signal.aborted) setStreamSupported(supported)
+    })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
     let live = true
     async function load() {
       try {
         const payload = await fetchSessions()
-        if (!live) return
-        setDiscoveryError(
-          payload.error ?? (payload.sessions.length ? null : "No tmux session with a running pi or claude pane."),
-        )
-        // One empty poll is a hiccup, not an empty tmux: the last good list stays for a few polls,
-        // so the sidebar does not blank, and the scope is kept (see trackScope).
-        emptyPolls.current = hasAgents(payload.sessions) ? 0 : emptyPolls.current + 1
-        if (hasAgents(payload.sessions) || emptyPolls.current >= SCOPE_GRACE) {
-          setSessions(payload.sessions)
-          setParentPanes(payload.parentPanes ?? {})
-          sessionsRef.current = payload.sessions
-        }
-        observe(payload.sessions)
+        if (live) acceptSessions(payload)
       } catch (error) {
         if (live) setDiscoveryError(errorText(error))
       }
     }
-    void load()
+    if (streamSupported !== false) {
+      reloadSessions.current = () => undefined
+      return () => { live = false }
+    }
     reloadSessions.current = () => void load()
+    void load()
     const timer = window.setInterval(() => void load(), 10_000)
     return () => {
       live = false
       window.clearInterval(timer)
     }
-  }, [kick])
+  }, [kick, streamSupported])
 
   useEffect(() => {
+    if (streamSupported !== false) return
     if (!sessionName) {
+      stream.current = { key: "", view }
       setBranch(null)
       setAll(null)
       setMeta(null)
@@ -267,11 +353,11 @@ export default function App() {
     let delay = 1_500
     let timer: number | undefined
     // A scope change inside one session keeps what is on screen until the scoped window arrives.
-    if (stream.current.session !== sessionName || stream.current.view !== view) {
+    if (stream.current.key !== sessionKey || stream.current.view !== view) {
       setPayload(null)
       setOptimistic([])
     }
-    stream.current = { session: sessionName, view }
+    stream.current = { key: sessionKey, view }
     setThreadError(null)
     setEarlierLoading(false)
     invalidateDetails(sessionName)
@@ -282,8 +368,8 @@ export default function App() {
         const payload = await fetchThread(
           sessionName!,
           cursor == null || revision == null
-            ? { scope: activeScope, limit: 150, pane: scopePane, window: scopeWindow, signal: controller.signal }
-            : { scope: activeScope, since: cursor, revision, pane: scopePane, window: scopeWindow, signal: controller.signal },
+            ? { scope: activeScope, host: scopeHost, tmuxServer: scopeSocket, limit: 150, pane: scopePane, window: scopeWindow, signal: controller.signal }
+            : { scope: activeScope, host: scopeHost, tmuxServer: scopeSocket, since: cursor, revision, pane: scopePane, window: scopeWindow, signal: controller.signal },
         )
         if (cancelled) return
         if (cursor == null || revision == null || payload.reset) {
@@ -301,23 +387,7 @@ export default function App() {
         }
         cursor = payload.cursor
         revision = payload.revision
-        const nextMeta: ThreadMeta = {
-          session: payload.session,
-          serverId: payload.serverId,
-          version: payload.version,
-          agents: payload.agents,
-          capturedAt: payload.capturedAt,
-        }
-        setMeta((previous) =>
-          previous &&
-          previous.session === nextMeta.session &&
-          previous.serverId === nextMeta.serverId &&
-          previous.version === nextMeta.version
-            ? previous
-            : nextMeta,
-        )
-        observe(mergeLive(sessionsRef.current, payload.session, nextMeta))
-        setThreadError(null)
+        acceptThreadMeta(payload, true)
         delay = 1_500
       } catch (error) {
         if (cancelled) return
@@ -336,16 +406,120 @@ export default function App() {
       controller.abort()
       if (timer != null) window.clearTimeout(timer)
     }
-  }, [sessionName, view, scopePane, scopeWindow, kick])
+  }, [sessionName, sessionKey, scopeHost, scopeSocket, view, scopePane, scopeWindow, kick, streamSupported])
+
+  useEffect(() => {
+    if (!streamSupported) return
+    const query = new URLSearchParams({ viewer: viewerId })
+    const activeScope = view === "all" ? "all" : "branch"
+    const setPayload = activeScope === "all" ? setAll : setBranch
+    if (sessionName !== null) {
+      query.set("session", sessionName)
+      query.set("scope", activeScope)
+      if (scopeHost !== null) query.set("h", scopeHost)
+      if (scopeSocket !== null) query.set("t", scopeSocket)
+      if (scopePane !== null) query.set("p", scopePane)
+      if (scopeWindow !== null) query.set("w", scopeWindow)
+      invalidateDetails(sessionName)
+    }
+    if (stream.current.key !== sessionKey || stream.current.view !== view) {
+      setPayload(null)
+      setOptimistic([])
+    }
+    stream.current = { key: sessionKey, view }
+    setEarlierLoading(false)
+    const controller = new AbortController()
+    let fetching = false
+    let recoveryPending = false
+    let recoveryAttempt = 0
+    let recoveryTimer: ReturnType<typeof setTimeout> | null = null
+    let sequence = 0
+    let unavailable = false
+    let completeRevision: string | null = null
+
+    function fetchCurrentPage() {
+      if (!recoveryPending || fetching || recoveryTimer !== null || sessionName === null || controller.signal.aborted) return
+      fetching = true
+      recoveryPending = false
+      const beforeFetch = sequence
+      void fetchThread(sessionName, {
+        scope: activeScope, host: scopeHost, tmuxServer: scopeSocket, pane: scopePane,
+        window: scopeWindow, limit: 150, signal: controller.signal,
+      }).then((payload) => {
+        if (controller.signal.aborted || unavailable) return
+        recoveryAttempt = 0
+        const needsBase = completeRevision !== payload.revision
+        completeRevision = payload.revision
+        setPayload((previous) => {
+          if (!previous || previous.revision !== payload.revision) return sequence === beforeFetch ? payload : previous
+          if (needsBase) return previous.cursor > payload.cursor ? mergePayload(payload, previous) : payload
+          return previous.cursor > payload.cursor ? previous : reconcileFullPage(previous, payload)
+        })
+        if (sequence === beforeFetch) acceptThreadMeta(payload, false)
+      }, (error) => {
+        if (controller.signal.aborted || unavailable) return
+        setThreadError(errorText(error))
+        recoveryPending = true
+        recoveryTimer = setTimeout(() => {
+          recoveryTimer = null
+          fetchCurrentPage()
+        }, reconnectDelay(recoveryAttempt++))
+      }).finally(() => {
+        fetching = false
+        fetchCurrentPage()
+      })
+    }
+
+    const close = subscribeHost(`/api/stream?${query}`, {
+      onSessions: (payload) => acceptSessions(payload, true),
+      onThread: (payload, full) => {
+        unavailable = false
+        sequence += 1
+        if (full) completeRevision = payload.revision
+        setPayload((previous) => full ? reconcileFullPage(previous, payload) : mergePayload(previous, payload))
+        acceptThreadMeta(payload, false)
+      },
+      onThreadFetch: () => {
+        unavailable = false
+        recoveryPending = true
+        fetchCurrentPage()
+      },
+      onThreadError: (message) => {
+        unavailable = true
+        completeRevision = null
+        recoveryPending = false
+        if (recoveryTimer !== null) clearTimeout(recoveryTimer)
+        recoveryTimer = null
+        setPayload(null)
+        setMeta(null)
+        setThreadError(message)
+      },
+      onConnection: (connected) => {
+        setStreamOnline(connected)
+        if (!connected) {
+          setClosing(null)
+          setDiscoveryError("Reconnecting to Threads…")
+          if (sessionName !== null) setThreadError("Reconnecting to Threads…")
+        }
+      },
+    })
+    return () => {
+      controller.abort()
+      if (recoveryTimer !== null) clearTimeout(recoveryTimer)
+      close()
+    }
+  }, [kick, sessionName, sessionKey, scopeHost, scopeSocket, scopePane, scopeWindow, streamSupported, view, viewerId])
 
   async function loadEarlier() {
-    const active = view === "all" ? all : branch
+    const active = activeThread
     if (!sessionName || !active || active.earlier == null || earlierLoading) return
     const streamAtRequest = stream.current
     setEarlierLoading(true)
     try {
       const payload = await fetchThread(sessionName, {
         scope: view === "all" ? "all" : "branch",
+        host: scopeHost,
+        tmuxServer: scopeSocket,
         before: active.earlier,
         revision: active.revision,
         limit: 150,
@@ -383,10 +557,8 @@ export default function App() {
   // A thread payload belongs to one session. Right after a cross-session select the previous
   // payload is still in state; it is used only while it names the session being read.
   const freshAgents = useMemo(() => {
-    if (meta && meta.session === sessionName) return { session: meta.session, agents: meta.agents }
-    if (branch && branch.session === sessionName) return { session: branch.session, agents: branch.agents }
-    return null
-  }, [meta, branch, sessionName])
+    return ownsScope(meta) ? meta : scopedBranch
+  }, [meta, scopedBranch, ownsScope])
 
   // The sidebar lists every session; the one being read refreshes with the thread poll, the
   // rest with the 10 s discovery poll.
@@ -394,6 +566,27 @@ export default function App() {
     () => mergeLive(sessions, sessionName, freshAgents),
     [sessions, sessionName, freshAgents],
   )
+  const localSessions = useMemo(
+    () => liveSessions.filter((session) => session.defaultSocket !== false && (session.host === undefined || session.host === localHostId)),
+    [liveSessions, localHostId],
+  )
+  const localAgents = useMemo(() => localSessions.flatMap((session) => session.agents), [localSessions])
+  const localKeys = useMemo(() => new Set(localAgents.map((agent) => paneOnServer(agent, agent.paneId))), [localAgents])
+  const controlReady = !streamSupported || streamOnline
+
+  function openActivation(agent: ViewerAgent, id: string, key?: string) {
+    const pane = paneOnServer(agent, agent.paneId)
+    const session = liveSessions.find((entry) => entry.name === agent.tmuxSession &&
+      entry.agents.some((candidate) => paneOnServer(candidate, candidate.paneId) === pane))
+    if (!session) return
+    const { name, host, tmuxServer, serverId } = session
+    const localActions = localKeys.has(pane)
+    setActivationView({
+      paneId: agent.paneId, id, readOnly: !localActions,
+      key: key ?? specialistRowKey({ host, tmuxServer, localActions }, agent.paneId, id),
+      location: { session: name, host, tmuxServer, serverId },
+    })
+  }
 
   // The agents of the scope, in tree order, and the events they wrote. The payload carries the
   // whole tmux session; the scope filters it here, so no server change is needed.
@@ -404,16 +597,16 @@ export default function App() {
     const fresh = freshAgents ? mergeLive(sessions, sessionName, freshAgents) : sessions
     const inScope = agentsInScope(fresh, scope)
     const found = inScope.length ? inScope : agentsInScope(sessions, scope)
-    const key = scope ? scopeRowKey(scope) : ""
+    const key = JSON.stringify([scopeHost, scopeSocket, scope ? scopeRowKey(scope) : null])
     if (found.length) {
       lastAgents.current = { key, agents: found }
       return found
     }
     return lastAgents.current?.key === key ? lastAgents.current.agents : found
-  }, [freshAgents, sessions, sessionName, scope])
+  }, [freshAgents, sessions, sessionName, scope, scopeHost, scopeSocket])
 
-  const scopeEvents = useMemo<ViewerEvent[]>(() => eventsInScope(branch?.events ?? [], agents), [branch, agents])
-  const scopeAllEvents = useMemo<ViewerEvent[]>(() => eventsInScope(all?.events ?? [], agents), [all, agents])
+  const scopeEvents = useMemo<ViewerEvent[]>(() => eventsInScope(scopedBranch?.events ?? [], agents), [scopedBranch, agents])
+  const scopeAllEvents = useMemo<ViewerEvent[]>(() => eventsInScope(scopedAll?.events ?? [], agents), [scopedAll, agents])
   const scopeOptimistic = useMemo(() => {
     const ids = new Set(agents.map((agent) => agent.id))
     return optimistic.filter((message) => ids.has(message.paneId))
@@ -428,8 +621,8 @@ export default function App() {
   // (docs/design/specialist-events.md §6: no extra request). A payload from another session is
   // ignored, like the events above it.
   const specialistRows = useMemo(
-    () => (branch && branch.session === sessionName ? (branch.specialists ?? []) : []),
-    [branch, sessionName],
+    () => scopedBranch?.specialists ?? [],
+    [scopedBranch],
   )
 
   // One timeline for the thread, its presence line and the delivery rows. ChannelView must not
@@ -445,6 +638,7 @@ export default function App() {
     () => agents.find((agent) => agent.id === targetPaneId) ?? defaultTarget(agents, scope),
     [agents, targetPaneId, scope],
   )
+  const readOnly = target !== null && (!controlReady || !localKeys.has(paneOnServer(target, target.paneId)))
   const label = useMemo(() => describeScope(scope, agents), [scope, agents])
   /**
    * The prompt waiting for an answer: the selected agent's own, or the first one elsewhere in the
@@ -454,10 +648,10 @@ export default function App() {
    */
   const awaiting = useMemo(
     () =>
-      (target && target.status === "attention" && target.statusDetail ? target : null) ??
-      liveSessions.flatMap((session) => session.agents).find((agent) => agent.status === "attention" && agent.statusDetail) ??
+      (readOnly ? null : (target && target.status === "attention" && target.statusDetail ? target : null) ??
+        localAgents.find((agent) => agent.status === "attention" && agent.statusDetail)) ??
       null,
-    [target, liveSessions],
+    [target, localAgents, readOnly],
   )
   const trail = useMemo(() => scopeTrail(scope, agents), [scope, agents])
 
@@ -495,17 +689,18 @@ export default function App() {
 
   const openDraft = useCallback(
     (placement: LaunchPlacement) => {
-      const here = sessionsRef.current.flatMap((session) => session.agents)[0]
+      if (!controlReady) return
+      const here = localAgents[0]
       setDraft(newDraft(placement, prefs, here?.worktree || here?.cwd || ""))
       if (shell.narrow) shell.setOpen(false)
     },
-    [prefs, shell],
+    [prefs, shell, localAgents, controlReady],
   )
 
   // The shortcut reads the scope through a ref: a key pressed right after a click must see that click's
   // scope, not the one the listener was bound with.
   const scopeRef = useRef(scope)
-  scopeRef.current = scope
+  scopeRef.current = readOnly ? null : scope
 
   // (d): Ctrl+Alt+N on Linux and Windows, Control+Option+N on macOS, matched on the physical key so a
   // layout that types a letter with AltGr still has it; a single N outside a text field is the fallback
@@ -576,7 +771,7 @@ export default function App() {
   // The pending draft row goes once discovery lists the launched pane, or after 30 s if it never does.
   useEffect(() => {
     if (!pendingRow) return
-    if (sessions.some((session) => session.agents.some((agent) => agent.paneId === pendingRow.paneId))) {
+    if (localAgents.some((agent) => agent.paneId === pendingRow.paneId)) {
       setPendingRow(null)
       return
     }
@@ -585,12 +780,13 @@ export default function App() {
       setNotice(`${pendingRow.paneId} is still starting; check its session in tmux`)
     }, Math.max(0, 30_000 - (Date.now() - pendingRow.at)))
     return () => window.clearTimeout(id)
-  }, [pendingRow, sessions])
+  }, [pendingRow, localAgents])
 
   // --- Move (XTRM-1166, design note §5.5): no confirmation, an Undo toast, and the selection follows. ---
 
   async function runMove(request: MoveRequest, to: string, undoing = false) {
-    const agent = "paneId" in request ? sessionsRef.current.flatMap((s) => s.agents).find((a) => a.paneId === request.paneId) : undefined
+    if (!controlReady) return
+    const agent = "paneId" in request ? localAgents.find((candidate) => candidate.paneId === request.paneId) : undefined
     const what = agent ? agent.name : "paneId" in request ? request.paneId : "the window"
     let answer: MoveAnswer
     try {
@@ -663,6 +859,7 @@ export default function App() {
   }
 
   async function handleSend(agent: ViewerAgent, text: string) {
+    if (!controlReady || !localKeys.has(paneOnServer(agent, agent.paneId))) throw new Error("This connection is read-only.")
     const message: OptimisticMessage = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       paneId: agent.id,
@@ -675,7 +872,7 @@ export default function App() {
     // A send is an explicit request for the newest row; the scroller keeps it pinned until a gesture.
     sendScrollRef.current?.requestSendScroll()
     try {
-      await sendPrompt(agent.paneId, text)
+      await sendPrompt(agent.paneId, text, expectedPane(agent))
       setOptimistic((previous) =>
         previous.map((entry) => (entry.id === message.id ? { ...entry, status: "sent" } : entry)),
       )
@@ -693,7 +890,8 @@ export default function App() {
   // A stop is one Escape to that agent's own pane (XTRM-1088). Nothing is faked locally: the thread poll
   // reports the aborted turn and the presence poll reports the status the pane settles into.
   async function handleStop(agent: ViewerAgent) {
-    await stopAgent(agent.paneId)
+    if (!controlReady || !localKeys.has(paneOnServer(agent, agent.paneId))) throw new Error("This connection is read-only.")
+    await stopAgent(agent.paneId, expectedPane(agent))
   }
 
   return (
@@ -702,15 +900,17 @@ export default function App() {
       sidebar={
         <Sidebar
           sessions={liveSessions}
+          localHostId={localHostId}
+          controlReady={controlReady}
           scope={scope}
           onSelect={(next) => {
             select(next)
             if (shell.narrow) shell.setOpen(false)
           }}
           onCollapse={() => shell.setOpen(false)}
-          activationKey={activationView ? specialistKey(activationView.paneId, activationView.id) : null}
-          onSelectActivation={(paneId, id) => setActivationView({ paneId, id })}
-          onNewThread={openDraft}
+          activationKey={activationView?.key ?? null}
+          onSelectActivation={openActivation}
+          onNewThread={controlReady ? openDraft : undefined}
           onMove={(request, to) => void runMove(request, to)}
           onCloseThread={setClosing}
           flashKey={flashKey}
@@ -736,15 +936,16 @@ export default function App() {
         <Suspense fallback={<div data-testid="graph-loading" className="flex-1" />}>
           <AgentGraphView
             sessions={liveSessions}
+            localHostId={localHostId}
             parentPanes={parentPanes}
-            currentPaneId={scope?.kind === "pane" ? scope.paneId : null}
+            currentPaneId={scope?.kind === "pane" && agents[0] ? paneOnServer(agents[0], scope.paneId) : null}
             narrow={shell.narrow}
             sidebarOpen={shell.open}
             theme={theme}
             onOpen={(agent) => {
               urlMode.current = "push"
               setGraphOpen(false)
-              select({ kind: "pane", session: agent.tmuxSession, window: agent.windowIndex, windowId: agent.windowId, paneId: agent.paneId })
+              select(scopeForAgent(agent))
             }}
             onClose={closeGraph}
             onOpenSidebar={() => shell.setOpen(true)}
@@ -761,7 +962,7 @@ export default function App() {
         onViewChange={setView}
         sidebarOpen={shell.open}
         onOpenSidebar={() => shell.setOpen(true)}
-        onNewThread={() => openDraft(defaultPlacement(scope))}
+        onNewThread={controlReady ? () => openDraft(defaultPlacement(readOnly ? null : scope)) : undefined}
       />}
 
       {closing ? (
@@ -769,7 +970,7 @@ export default function App() {
           <CloseThreadDialog
             paneId={closing}
             // The live agent from the sessions poll: its state turns the actions off while it works (F10).
-            agent={liveSessions.flatMap((session) => session.agents).find((agent) => agent.paneId === closing) ?? null}
+            agent={localAgents.find((agent) => agent.paneId === closing) ?? null}
             onDismiss={() => setClosing(null)}
             onNotice={setNotice}
             onChanged={() => reloadSessions.current()}
@@ -831,10 +1032,21 @@ export default function App() {
           />
         </Suspense>
       ) : activationView ? (
-        <ActivationView paneId={activationView.paneId} activationId={activationView.id} onBack={() => setActivationView(null)} />
+        <ActivationView
+          key={JSON.stringify([activationView.key, activationView.location?.serverId])}
+          paneId={activationView.paneId}
+          activationId={activationView.id}
+          location={activationView.location}
+          readOnly={activationView.readOnly || !controlReady}
+          onBack={() => setActivationView(null)}
+        />
       ) : !sessionName ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="text-sm text-ink-muted">{discoveryError ?? "Looking for tmux sessions…"}</div>
+          <div className="text-sm text-ink-muted">
+            {unavailableServer === null
+              ? discoveryError ?? "Looking for tmux sessions…"
+              : unavailableServer ? `No available thread on ${unavailableServer}.` : "The link needs a host or socket name."}
+          </div>
           <div data-testid="empty-hint" className="text-xs text-ink-muted">
             Press Ctrl Alt N or use + on Sessions to start a thread
           </div>
@@ -865,46 +1077,54 @@ export default function App() {
                     }
                   >
                     {view === "channel" ? (
-                      branch ? (
-                        <ChannelView
-                          timeline={timeline}
-                          agents={agents}
-                          session={branch.session}
-                          readKey={threadReadKey(branch.serverId, scope ? scopeRowKey(scope) : branch.session)}
-                          legacyReadKeys={[
-                            scope ? scopeRowKey(scope) : branch.session,
-                            `${branch.session}:${agents
-                              .map((agent) => agent.id)
-                              .sort()
-                              .join(",")}`,
-                          ]}
-                          onDismissOptimistic={dismissOptimistic}
-                          hasEarlier={branch.hasEarlier}
-                          earlierTurns={branch.earlierTurns}
-                          unreadableEarlier={branch.unreadableEarlier}
-                          skipped={branch.skipped}
-                          earlierLoading={earlierLoading}
-                          onLoadEarlier={() => void loadEarlier()}
-                          onReply={replyToAgent}
-                          onOpenActivation={(paneId, id) => setActivationView({ paneId, id })}
-                        />
+                      scopedBranch ? (
+                        <DetailIdentity.Provider value={scopedBranch}>
+                          <ChannelView
+                            timeline={timeline}
+                            agents={agents}
+                            session={scopedBranch.session}
+                            readKey={threadReadKey(scopedBranch.serverId, scopeKey, scopedBranch.host)}
+                            legacyReadKeys={!readOnly && (scopedBranch.host === undefined || scopedBranch.host === localHostId) ? [
+                              ...(scopedBranch.host === undefined ? [] : [threadReadKey(scopedBranch.serverId, scopeKey)]),
+                              scope ? scopeRowKey(scope) : scopedBranch.session,
+                              `${scopedBranch.session}:${agents
+                                .map((agent) => agent.id)
+                                .sort()
+                                .join(",")}`,
+                            ] : []}
+                            onDismissOptimistic={dismissOptimistic}
+                            hasEarlier={scopedBranch.hasEarlier}
+                            earlierTurns={scopedBranch.earlierTurns}
+                            unreadableEarlier={scopedBranch.unreadableEarlier}
+                            skipped={scopedBranch.skipped}
+                            earlierLoading={earlierLoading}
+                            onLoadEarlier={() => void loadEarlier()}
+                            onReply={replyToAgent}
+                            onOpenActivation={(paneId, id) => {
+                              const agent = agents.find((agent) => agent.paneId === paneId)
+                              if (agent) openActivation(agent, id)
+                            }}
+                          />
+                        </DetailIdentity.Provider>
                       ) : (
                         <div data-testid="thread-loading" className="py-20 text-center text-xs text-ink-muted">Loading thread…</div>
                       )
-                    ) : all ? (
+                    ) : scopedAll ? (
                       <Suspense fallback={<div className="py-20 text-center text-xs text-ink-muted">Loading events…</div>}>
-                        <AllEventsView
-                          key={scopeKey}
-                          events={scopeAllEvents}
-                          agents={agents}
-                          session={all.session}
-                          hasEarlier={all.hasEarlier}
-                          earlierTurns={all.earlierTurns}
-                          unreadableEarlier={all.unreadableEarlier}
-                          skipped={all.skipped}
-                          earlierLoading={earlierLoading}
-                          onLoadEarlier={() => void loadEarlier()}
-                        />
+                        <DetailIdentity.Provider value={scopedAll}>
+                          <AllEventsView
+                            key={scopeKey}
+                            events={scopeAllEvents}
+                            agents={agents}
+                            session={scopedAll.session}
+                            hasEarlier={scopedAll.hasEarlier}
+                            earlierTurns={scopedAll.earlierTurns}
+                            unreadableEarlier={scopedAll.unreadableEarlier}
+                            skipped={scopedAll.skipped}
+                            earlierLoading={earlierLoading}
+                            onLoadEarlier={() => void loadEarlier()}
+                          />
+                        </DetailIdentity.Provider>
                       </Suspense>
                     ) : (
                       <div data-testid="thread-loading" className="py-20 text-center text-xs text-ink-muted">Loading events…</div>
@@ -919,17 +1139,9 @@ export default function App() {
           <div className="shrink-0 bg-canvas px-3 pt-1 sm:px-12">
             <PresenceLine
               entries={presence}
-              session={branch?.session ?? sessionName ?? ""}
+              session={scopedBranch?.session ?? sessionName ?? ""}
               onMessage={messageAgent}
-              onOpenPane={(agent) =>
-                select({
-                  kind: "pane",
-                  session: agent.tmuxSession,
-                  window: agent.windowIndex,
-                  windowId: agent.windowId,
-                  paneId: agent.paneId,
-                })
-              }
+              onOpenPane={(agent) => select(scopeForAgent(agent))}
             />
           </div>
 
@@ -949,7 +1161,9 @@ export default function App() {
             />
           ) : null}
 
-          <Composer
+          {readOnly ? (
+            <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>
+          ) : <Composer
             agents={agents}
             target={target}
             onTargetChange={(agent) => {
@@ -961,7 +1175,7 @@ export default function App() {
             onSend={handleSend}
             onStop={handleStop}
             disabled={!agents.length}
-          />
+          />}
         </>
       )}
     </ConsoleShell>

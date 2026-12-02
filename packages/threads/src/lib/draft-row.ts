@@ -23,7 +23,10 @@ const windowOf = (row: FlatRow) => (row.node.kind === "window" ? row.node.index 
  */
 export function draftSlot(rows: readonly FlatRow[], placement: LaunchPlacement): DraftSlot {
   if (placement.kind === "session") return { at: "top" }
-  const inSession = rows.filter((row) => sessionOf(row) === placement.session)
+  const inSession = rows.filter((row) => {
+    const node = row.node.kind === "specialist" ? row.node.pane : row.node
+    return node.location.localActions && sessionOf(row) === placement.session
+  })
   const sessionRow = inSession.find((row) => row.node.kind === "session")
   if (!sessionRow) return { at: "top" }
   // A collapsed session shows only its own row, so `last` is that row; a collapsed window shows no panes, so

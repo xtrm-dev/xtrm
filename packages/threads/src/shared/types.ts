@@ -1,5 +1,6 @@
 import type { SpecialistActivation } from "./specialists.ts"
 import type { SpecialistEventRow } from "./specialist-events.ts"
+import type { AgentKey } from "./agent-key.ts"
 
 /** Wire types shared by the Vite middleware and the browser app. */
 
@@ -12,7 +13,7 @@ export type AgentStatus = "working" | "attention" | "quiet" | "waiting" | "idle"
 export type AgentProvider = "pi" | "claude"
 
 export interface ViewerAgent {
-  /** Stable identity: the tmux pane id. */
+  /** Legacy pane id used by single-server routes and event consumers. */
   id: string
   paneId: string
   panePid: number
@@ -45,12 +46,11 @@ export interface ViewerAgent {
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */
   repo?: string
-  /**
-   * The host that runs the agent (XTRM-1139 stage 1). Absent means the machine that serves this
-   * viewer: discovery does not report a host yet, so every agent reads as local today. The sidebar
-   * glyph reads this field through src/lib/host-glyph.ts.
-   */
+  /** Absent in older snapshots. */
   host?: string | null
+  tmuxServer?: string
+  tmuxEpoch?: string
+  key?: AgentKey
   sessionFile: string | null
   sessionId: string | null
   sessionName: string | null
@@ -78,6 +78,9 @@ export interface ContextUsage {
 
 export interface ViewerSession {
   name: string
+  host?: string
+  tmuxServer?: string
+  defaultSocket?: boolean
   /** Tmux server identity (pid + socket); reusing a window/pane id after a restart is not the same thread. */
   serverId: string
   agents: ViewerAgent[]
@@ -185,6 +188,9 @@ export interface ViewerEvent {
 
 export interface ThreadMeta {
   session: string
+  host?: string
+  tmuxServer?: string
+  defaultSocket?: boolean
   /** Tmux server identity, used to scope browser read-state keys. */
   serverId: string
   version: string
@@ -259,6 +265,8 @@ export interface ActivationPayload {
 
 export interface SessionsPayload {
   sessions: ViewerSession[]
+  /** Identity of the server handling this request, including when it discovers no agents. */
+  localHostId?: string
   /** Live non-agent panes that agents name as their parent, by pane id (XTRM-1181 §5.1). */
   parentPanes?: Record<string, ParentPane>
   capturedAt: number

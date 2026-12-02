@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { resolveTmuxSocket, tmuxArgs } from "../server/tmux.ts"
+import { discoverySockets, resolveTmuxSocket, tmuxArgs } from "../server/tmux.ts"
 
 test("PI_VIEWER_TMUX_SOCKET wins", () => {
   assert.equal(resolveTmuxSocket({ PI_VIEWER_TMUX_SOCKET: "/run/x/s.sock", TMUX_TMPDIR: "/t" }, 1000), "/run/x/s.sock")
@@ -20,4 +20,13 @@ test("an inherited $TMUX is never followed", () => {
 
 test("every tmux call names its server first", () => {
   assert.deepEqual(tmuxArgs(["send-keys", "-t", "%3", "Escape"], "/s.sock"), ["-S", "/s.sock", "send-keys", "-t", "%3", "Escape"])
+})
+
+test("configured discovery sockets extend the primary socket in order", () => {
+  const primary = "/tmux/default"
+  assert.deepEqual(discoverySockets(primary), [primary])
+  assert.deepEqual(discoverySockets(primary, '["/tmux/default","/tmux/second","/tmux/./second"]'), [primary, "/tmux/second"])
+  assert.throws(() => discoverySockets(primary, '["relative/socket"]'), /absolute socket paths/)
+  assert.throws(() => discoverySockets(primary, "{}"), /JSON array/)
+  assert.throws(() => discoverySockets(primary, "invalid"), /JSON array/)
 })

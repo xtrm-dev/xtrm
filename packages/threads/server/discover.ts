@@ -1,9 +1,10 @@
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, hostname } from "node:os"
 import { basename, join } from "node:path"
 
 import type { ParentPane, ViewerAgent, ViewerSession } from "../src/shared/types.ts"
+import { agentInstanceKey, agentKey, paneOnServer } from "../src/shared/agent-key.ts"
 import { contextUsageFrom } from "../src/lib/context-usage.ts"
 import { piContextWindow } from "./model-windows.ts"
 import {
@@ -25,10 +26,11 @@ import { applyHostStatus, finalizeHostStatus } from "./specialists-control.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
 import { prunePaneReads, withPaneAttention } from "./attention.ts"
 import { lastWriteAt, parseSessionFile, readSessionName, sessionIdFromFile, statusOf, type AgentState } from "./session.ts"
-import { TMUX_SOCKET, tmuxArgs } from "./tmux.ts"
+import { TMUX_SOCKET, TMUX_SOCKETS, tmuxArgs } from "./tmux.ts"
 
 const HOME = homedir()
 const SESSIONS_ROOT = join(HOME, ".pi", "agent", "sessions")
+export const LOCAL_HOST_ID = process.env.PI_VIEWER_HOST_ID?.trim() || hostname()
 
 export interface TmuxPane {
   session: string
@@ -44,6 +46,7 @@ export interface TmuxPane {
   role: string | null
   serverPid: string
   socketPath: string
+  defaultSocket: boolean
   /** Read-only identity (XTRM-1160): @agent_worktree and @agent_branch, null when unset. */
   worktree: string | null
   branch: string | null
@@ -109,7 +112,7 @@ const TMUX_FORMAT = [
   "#{@agent_holder}",
   "#{@agent_issue}",
 ].join("\t")
-const TMUX_ARGS = tmuxArgs(["list-panes", "-a", "-F", TMUX_FORMAT])
+const LIST_PANES = ["list-panes", "-a", "-F", TMUX_FORMAT]
 const PS_ARGS = ["-eo", "pid=,ppid=,comm=,args="]
 
 /**
@@ -141,7 +144,8 @@ export function parseTmuxPanes(output: string | null, socket: string = TMUX_SOCK
       title: title ?? "",
       role: role?.trim() || null,
       serverPid: serverPid ?? "",
-      socketPath: socketPath ?? "",
+      socketPath: socketPath || socket,
+      defaultSocket: socket === TMUX_SOCKET,
       worktree: worktree?.trim() || null,
       branch: branch?.trim() || null,
       parentPane: parentPane?.trim() || null,
@@ -154,7 +158,7 @@ export function parseTmuxPanes(output: string | null, socket: string = TMUX_SOCK
 }
 
 export function listTmuxPanes(): { panes: TmuxPane[]; error?: string } {
-  return parseTmuxPanes(run("tmux", TMUX_ARGS))
+  return parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES)))
 }
 
 function parseProcessTable(output: string | null): Map<number, Proc> {
@@ -426,23 +430,16 @@ function paneAgent(pane: TmuxPane, table: Map<number, Proc>): PaneAgent | null {
   return candidates.length ? { kind: "pi", candidates } : null
 }
 
-function resolvePaneAgent(
-  pane: TmuxPane,
-  table: Map<number, Proc>,
-  usedNames: Set<string>,
-  transcripts: Map<number, ClaudeTranscript>,
-): ResolvedAgent | null {
-  const owner = paneAgent(pane, table)
-  if (!owner) return null
-  if (owner.kind === "claude") {
-    const found = transcripts.get(owner.proc.pid) ?? { file: null, rule: null, sessionId: null }
-    return resolveClaudePane(pane, owner.proc, usedNames, found)
-  }
-  const candidates = owner.candidates
-  candidates.sort((a, b) => a.depth - b.depth)
+interface PiSelection {
+  proc: Proc
+  cwd: string
+  file: string | null
+}
 
+function selectPiTranscript(pane: TmuxPane, candidates: Proc[]): PiSelection | null {
+  candidates.sort((a, b) => a.depth - b.depth)
   const wanted = titleName(pane.title)
-  let chosen: { proc: Proc; cwd: string; file: string | null } | null = null
+  let chosen: PiSelection | null = null
   for (const proc of candidates) {
     const cwd = readProcCwd(proc.pid) ?? pane.cwd
     if (!cwd) continue
@@ -450,25 +447,28 @@ function resolvePaneAgent(
     if (!chosen || (file && !chosen.file)) chosen = { proc, cwd, file }
     if (file) break
   }
-  if (!chosen) return null
+  return chosen
+}
 
+function resolvePiPane(pane: TmuxPane, chosen: PiSelection, usedNames: Set<string>, ambiguous: boolean): ResolvedAgent {
+  const wanted = titleName(pane.title)
+  const file = ambiguous ? null : chosen.file
   // A transcript can vanish or turn unreadable between the stat that found it and this read. One
   // agent's file is not the whole discovery: the pane is reported as unknown and the others serve
   // (XTRM-1109, PR #512 review).
   let parsed: ReturnType<typeof parseSessionFile> | null = null
-  if (chosen.file) {
+  if (file) {
     try {
-      const file = chosen.file
       parsed = timed("transcriptDelta", () => parseSessionFile(file))
     } catch (error) {
-      console.warn(`[threads] transcript unreadable, agent left unknown: ${chosen.file}`, error instanceof Error ? error.message : error)
+      console.warn(`[threads] transcript unreadable, agent left unknown: ${file}`, error instanceof Error ? error.message : error)
       parsed = null
     }
   }
   // An unreadable file is not a missing one (XTRM-1109 round 2): the operator needs the difference.
   const state: AgentState = parsed
     ? statusOf(parsed)
-    : { status: "unknown", note: chosen.file ? "session file unreadable" : "no session file" }
+    : { status: "unknown", note: ambiguous ? "session file is ambiguous across tmux sockets" : file ? "session file unreadable" : "no session file" }
   const name = uniqueName(
     parsed?.sessionName || wanted || basename(chosen.cwd) || pane.windowName || pane.paneId,
     pane,
@@ -497,8 +497,8 @@ function resolvePaneAgent(
     title: pane.title,
     cwd: chosen.cwd,
     repo: repoNameOf(chosen.cwd),
-    sessionFile: chosen.file,
-    sessionId: chosen.file ? sessionIdFromFile(chosen.file) : null,
+    sessionFile: file,
+    sessionId: file ? sessionIdFromFile(file) : null,
     sessionName: parsed?.sessionName ?? wanted,
     model: parsed?.model ?? null,
     thinkingLevel: parsed?.thinkingLevel ?? null,
@@ -518,12 +518,11 @@ export interface Discovery {
   /** Live panes that some agent names as its parent but that run no agent (XTRM-1181 §5.1). */
   parentPanes?: Record<string, ParentPane>
   error?: string
+  stale?: true
 }
 
-function serverIdentity(panes: TmuxPane[]): string {
-  const pane = panes[0]
-  if (!pane) return "tmux"
-  return `${pane.serverPid || "0"}:${pane.socketPath || "default"}`
+function serverIdentity(pane: TmuxPane): string {
+  return `${pane.serverPid || "0"}:${pane.socketPath}`
 }
 
 /** Pure of subprocesses: tmux and ps output in, sessions out (reads transcripts, in one stat pass). */
@@ -534,31 +533,64 @@ function build(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
 function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
   const bySession = new Map<string, TmuxPane[]>()
   for (const pane of panes) {
-    const list = bySession.get(pane.session) ?? []
+    const key = JSON.stringify([serverIdentity(pane), pane.session])
+    const list = bySession.get(key) ?? []
     list.push(pane)
-    bySession.set(pane.session, list)
+    bySession.set(key, list)
   }
 
-  const serverId = serverIdentity(panes)
   const sessions: ViewerSession[] = []
   // Claude transcripts are paired for all panes together: one claim set across tmux
   // sessions, in a deterministic pane order (see resolveClaudeTranscripts).
   const claudeQueries: ClaudePaneQuery[] = []
+  const claudeOwners = new Map<TmuxPane, Proc>()
+  const piSelections = new Map<TmuxPane, PiSelection>()
+  const fileSocket = new Map<string, string>()
+  const ambiguous = new Set<string>()
   for (const pane of panes) {
     const owner = paneAgent(pane, table)
-    if (owner?.kind === "claude") claudeQueries.push(claudeQuery(pane, owner.proc))
+    if (owner?.kind === "claude") {
+      claudeOwners.set(pane, owner.proc)
+      claudeQueries.push(claudeQuery(pane, owner.proc))
+    } else if (owner?.kind === "pi") {
+      const selected = selectPiTranscript(pane, owner.candidates)
+      if (!selected) continue
+      piSelections.set(pane, selected)
+      if (!selected.file) continue
+      // The cwd/title heuristic can select one file for two sockets. Withhold it until attribution is unique.
+      const prior = fileSocket.get(selected.file)
+      if (prior === undefined) fileSocket.set(selected.file, pane.socketPath)
+      else if (prior !== pane.socketPath) ambiguous.add(selected.file)
+    }
   }
   const transcripts = resolveClaudeTranscripts(claudeQueries)
-  for (const [name, sessionPanes] of bySession) {
+  for (const sessionPanes of bySession.values()) {
+    const first = sessionPanes[0]
+    const name = first.session
     const usedNames = new Set<string>()
     const agents: ViewerAgent[] = []
     for (const pane of sessionPanes) {
-      const resolved = resolvePaneAgent(pane, table, usedNames, transcripts)
-      if (resolved) agents.push(withPaneAttention(resolved.agent))
+      const claude = claudeOwners.get(pane)
+      const pi = piSelections.get(pane)
+      const resolved = claude
+        ? resolveClaudePane(pane, claude, usedNames, transcripts.get(claude.pid) ?? { file: null, rule: null, sessionId: null })
+        : pi ? resolvePiPane(pane, pi, usedNames, pi.file !== null && ambiguous.has(pi.file)) : null
+      if (resolved) {
+        agents.push(withPaneAttention({
+          ...resolved.agent,
+          host: LOCAL_HOST_ID,
+          tmuxServer: pane.socketPath,
+          tmuxEpoch: pane.serverPid || "0",
+          key: agentKey(LOCAL_HOST_ID, pane.socketPath, pane.paneId),
+        }))
+      }
     }
     if (!agents.length) continue
     agents.sort((a, b) => a.windowIndex - b.windowIndex || a.paneIndex - b.paneIndex)
-    sessions.push({ name, serverId, agents, capturedAt: Date.now() })
+    sessions.push({
+      name, host: LOCAL_HOST_ID, tmuxServer: first.socketPath, defaultSocket: first.defaultSocket,
+      serverId: serverIdentity(first), agents, capturedAt: Date.now(),
+    })
   }
   sessions.sort((a, b) => a.name.localeCompare(b.name))
   // Specialist nests (XTRM-1062): the join reads the transcripts the agents already point at, so it
@@ -566,39 +598,66 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
   const allAgents = sessions.flatMap((session) => session.agents)
   const specialists = timed("specialistsJoin", () => refreshSpecialists(allAgents))
   for (const agent of allAgents) {
-    const rows = specialists.byPane.get(agent.paneId)
+    const rows = specialists.byPane.get(agentInstanceKey(agent))
     if (rows) agent.specialists = rows
   }
-  const agentPanes = new Set(sessions.flatMap((session) => session.agents.map((agent) => agent.paneId)))
+  const agentPanes = new Set(allAgents.map(agentInstanceKey))
   prunePaneReads(agentPanes)
-  return { sessions, parentPanes: nonAgentParents(panes, agentPanes) }
+  return { sessions, parentPanes: nonAgentParents(panes, agentPanes, LOCAL_HOST_ID) }
 }
 
 /**
  * The panes agents name as their parent that run no agent (an operator's shell), from the same
  * list-panes rows: no extra subprocess (lead ruling 4, XTRM-1181).
  */
-export function nonAgentParents(panes: readonly TmuxPane[], agentPanes: ReadonlySet<string>): Record<string, ParentPane> {
-  const wanted = new Set(panes.map((pane) => pane.parentPane).filter((id): id is string => !!id && !agentPanes.has(id)))
+export function nonAgentParents(
+  panes: readonly TmuxPane[],
+  agentPanes: ReadonlySet<string>,
+  host?: string,
+): Record<string, ParentPane> {
+  const keyOf = (pane: TmuxPane, paneId: string) =>
+    paneOnServer({ host, tmuxServer: pane.socketPath, tmuxEpoch: pane.serverPid || "0" }, paneId)
+  const wanted = new Set(panes.flatMap((pane) => pane.parentPane ? [keyOf(pane, pane.parentPane)] : []))
   const found: Record<string, ParentPane> = {}
   for (const pane of panes) {
-    if (!wanted.has(pane.paneId)) continue
-    found[pane.paneId] = { paneId: pane.paneId, session: pane.session, windowName: pane.windowName, command: pane.command }
+    const key = keyOf(pane, pane.paneId)
+    if (!wanted.has(key) || agentPanes.has(key)) continue
+    found[key] = { paneId: pane.paneId, session: pane.session, windowName: pane.windowName, command: pane.command }
   }
   return found
 }
 
 /** Blocking: waits for tmux and ps. Kept for callers that cannot await. */
 export function discover(): Discovery {
-  const { panes, error } = parseTmuxPanes(run("tmux", TMUX_ARGS))
+  const { panes, error } = collectPanes(TMUX_SOCKETS.map((socket) => parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES, socket)), socket)))
   if (error) return { sessions: [], error }
   return build(panes, parseProcessTable(run("ps", PS_ARGS)))
 }
 
-/** The same result without blocking the event loop on the two subprocesses. */
+function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): ReturnType<typeof parseTmuxPanes> {
+  const available = results.filter((result) => !result.error)
+  if (!available.length) return { panes: [], error: results.map((result) => result.error).join(". ") }
+  const seen = new Set<string>()
+  const panes: TmuxPane[] = []
+  for (const result of available) {
+    const first = result.panes[0]
+    if (!first) continue
+    // tmux reports its own socket path, so aliases of one server still share an identity.
+    const key = serverIdentity(first)
+    if (seen.has(key)) continue
+    seen.add(key)
+    panes.push(...result.panes)
+  }
+  return { panes }
+}
+
+/** The same result without blocking the event loop on tmux or ps. */
 export async function discoverAsync(): Promise<Discovery> {
-  const [tmux, ps] = await Promise.all([runAsync("tmux", TMUX_ARGS), runAsync("ps", PS_ARGS)])
-  const { panes, error } = parseTmuxPanes(tmux)
+  const [results, ps] = await Promise.all([
+    Promise.all(TMUX_SOCKETS.map(async (socket) => parseTmuxPanes(await runAsync("tmux", tmuxArgs(LIST_PANES, socket)), socket))),
+    runAsync("ps", PS_ARGS),
+  ])
+  const { panes, error } = collectPanes(results)
   if (error) return { sessions: [], error }
   const found = build(panes, parseProcessTable(ps))
   // The host's own answer beats the transcript reconstruction (docs/design/specialists.md §9.1).
@@ -613,12 +672,12 @@ export async function discoverAsync(): Promise<Discovery> {
 }
 
 export function findAgent(session: string, paneId: string): ViewerAgent | null {
-  const found = discover().sessions.find((entry) => entry.name === session)
+  const found = discover().sessions.find((entry) => entry.defaultSocket !== false && entry.name === session)
   return found?.agents.find((agent) => agent.paneId === paneId) ?? null
 }
 
 export function defaultSession(sessions: ViewerSession[]): string | null {
-  if (!sessions.length) return null
-  return (sessions.find((session) => session.name === "xx") ?? sessions[0]).name
+  const defaults = sessions.filter((session) => session.defaultSocket !== false)
+  return (defaults.find((session) => session.name === "xx") ?? defaults[0])?.name ?? null
 }
 

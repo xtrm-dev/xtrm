@@ -3,8 +3,8 @@
 const PREFIX = "xtrm-viewer:last-seen:"
 
 /** A read-state key belongs to one tmux server: a reused window/pane id is not the same thread. */
-export function threadReadKey(serverId: string, base: string): string {
-  return `${serverId}:${base}`
+export function threadReadKey(serverId: string, base: string, host?: string): string {
+  return host === undefined ? `${serverId}:${base}` : JSON.stringify([host, serverId, base])
 }
 
 export function loadLastSeen(key: string): number {

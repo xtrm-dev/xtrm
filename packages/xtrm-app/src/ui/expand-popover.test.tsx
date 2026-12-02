@@ -46,7 +46,7 @@ function expectHeaderRepeatsTrigger(trigger: HTMLElement) {
 describe("expanding drop-up", () => {
   it("renders the trigger row again as the panel header over the trigger rect", async () => {
     await mount("/rep/xtrm-dev/xtrm/work/issues");
-    const trigger = screen.getByRole("button", { name: "Data sources" });
+    const trigger = screen.getByRole("button", { name: "System and settings" });
     fireEvent.click(trigger);
 
     const popup = document.querySelector<HTMLElement>("[data-expand-popover]");
@@ -71,7 +71,7 @@ describe("expanding drop-up", () => {
 
   it("moves through the status rows with the arrow keys", async () => {
     await mount("/rep/xtrm-dev/xtrm/work/issues");
-    fireEvent.click(screen.getByRole("button", { name: "Data sources" }));
+    fireEvent.click(screen.getByRole("button", { name: "System and settings" }));
 
     const popup = document.querySelector<HTMLElement>("[data-expand-popover]")!;
     const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-popover-row]"));

@@ -13,7 +13,7 @@ import { buildTree, flatten } from "@/lib/tree"
 import type { LaunchPlacement } from "@/shared/launch"
 import type { MoveRequest } from "@/shared/move"
 import type { ChatWidth } from "@/lib/chat-width"
-import type { ViewerSession } from "@/shared/types"
+import type { ViewerAgent, ViewerSession } from "@/shared/types"
 
 import { loadRowMenu, MenuRow, onRowMenuFailure, useRowMenuIdlePreload } from "./MenuRow"
 import { DraftRow } from "./DraftRow"
@@ -45,6 +45,8 @@ function readKeys(field: "closed" | "open"): Set<string> {
  */
 export function Sidebar({
   sessions,
+  localHostId,
+  controlReady = true,
   scope,
   onSelect,
   onCollapse,
@@ -65,6 +67,8 @@ export function Sidebar({
   onChatWidthChange,
 }: {
   sessions: ViewerSession[]
+  localHostId?: string | null
+  controlReady?: boolean
   scope: Scope | null
   onSelect: (scope: Scope) => void
   onCollapse: () => void
@@ -88,7 +92,7 @@ export function Sidebar({
   /** The specialist activation the main pane shows, so its row reads as selected (XTRM-1062 §5.3). */
   activationKey?: string | null
   /** Selects an activation: the main pane shows its transcript read-only. */
-  onSelectActivation?: (paneId: string, activationId: string) => void
+  onSelectActivation?: (agent: ViewerAgent, activationId: string, key: string) => void
   /** The theme and the appearance settings: the bottom popover owns them since 2026-12-01. */
   theme: "light" | "dark"
   onThemeChange: (theme: "light" | "dark") => void
@@ -104,7 +108,7 @@ export function Sidebar({
     writeStored(STORAGE_KEY, JSON.stringify({ closed: [...closed], open: [...open] }))
   }, [closed, open])
 
-  const tree = useMemo(() => buildTree(sessions), [sessions])
+  const tree = useMemo(() => buildTree(sessions, localHostId), [sessions, localHostId])
   // The Move submenus list tmux's own windows, the Placement picker's source (/api/topology), read again on
   // every discovery poll so a move or a new window shows up in the next menu.
   const [tmuxWindows, setTmuxWindows] = useState<TopologyPayload["windows"] | null>(null)
@@ -191,6 +195,8 @@ export function Sidebar({
         {tree.length ? (
           <SessionTree
             tree={tree}
+            localHostId={localHostId}
+            controlReady={controlReady}
             scope={scope}
             collapsed={closed}
             open={open}

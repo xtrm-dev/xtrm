@@ -3,7 +3,9 @@ import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type
 import {
   flatten,
   navigate,
+  selectedTreeRow,
   survivingFocus,
+  treeScope,
   type FlatRow,
   type PaneNode,
   type SessionNode,
@@ -18,7 +20,8 @@ import { hostGlyph, hostLabel, windowHost, type HostGlyphName, type WindowHost }
 import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import type { LaunchPlacement } from "@/shared/launch"
 import { plusLabel, type MenuAction, type MenuTarget, type MovePlace } from "@/lib/menus"
-import { scopeRowKey, type Scope } from "@/lib/scope"
+import type { Scope } from "@/lib/scope"
+import type { ViewerAgent } from "@/shared/types"
 import { sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
@@ -77,6 +80,7 @@ function GroupRow({
   host,
   onToggle,
   onMenuAction,
+  controlReady,
 }: {
   row: FlatRow
   node: SessionNode | WindowNode
@@ -84,8 +88,10 @@ function GroupRow({
   host: WindowHost | null
   onToggle: (key: string, open: boolean) => void
   onMenuAction: (action: MenuAction) => void
+  controlReady: boolean
 }) {
   const isSession = node.kind === "session"
+  const socketLabel = isSession && !node.location.defaultSocket ? node.location.tmuxServer?.split("/").at(-1) : undefined
   return (
     <>
       <span className="flex min-w-0 items-center gap-1" style={{ marginLeft: "var(--row-indent)" }}>
@@ -99,6 +105,9 @@ function GroupRow({
         >
           {node.name}
         </span>
+        {socketLabel ? (
+          <span className="min-w-0 truncate text-xs text-ink-muted" title={node.location.tmuxServer}>{socketLabel}</span>
+        ) : null}
       </span>
       {/* The chevron sits right after the label, as in the Claude Code sidebar. The row selects its
           scope; the chevron alone expands and collapses (the arrow keys do too). */}
@@ -118,7 +127,7 @@ function GroupRow({
           row never shifts when the "+" appears. */}
       <span data-count-slot="" className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
         {/* b: a session's "+" adds a window; a: a window's "+" adds a pane to it (design note §5.1). */}
-        <PlusAffordance
+        {controlReady && node.location.localActions ? <PlusAffordance
           label={plusLabel(isSession ? "session" : "window")}
           onActivate={() =>
             onMenuAction({
@@ -127,7 +136,7 @@ function GroupRow({
             })
           }
           className="invisible absolute top-0 right-0 group-hover/row:visible group-focus-visible/row:visible"
-        />
+        /> : null}
       </span>
     </>
   )
@@ -242,6 +251,7 @@ export function SessionTree({
   tmuxWindows = null,
   draftRow = null,
   localHostId = null,
+  controlReady = true,
   open = NO_KEYS,
   activationKey = null,
   onSelectActivation,
@@ -260,12 +270,13 @@ export function SessionTree({
   draftRow?: { placement: LaunchPlacement; state: DraftRowState } | null
   /** The viewer's own host id, once discovery reports hosts; null reads every reported host as remote. */
   localHostId?: string | null
+  controlReady?: boolean
   /** The nests the operator opened explicitly; without an entry a nest is open while a child is live (§5.1). */
   open?: ReadonlySet<string>
   /** The activation the main pane shows, so its row reads as selected. */
   activationKey?: string | null
   /** Selects an activation: the main pane shows its transcript readonly (design note §5.6). */
-  onSelectActivation?: (paneId: string, activationId: string) => void
+  onSelectActivation?: (agent: ViewerAgent, activationId: string, key: string) => void
 }) {
   const localHost = localHostId ?? null
   const rows = useMemo(() => flatten(tree, collapsed, open), [tree, collapsed, open])
@@ -289,11 +300,12 @@ export function SessionTree({
   }, [tree, localHost, windowHosts])
   // The places a Move submenu lists: every session and its agent windows, as the tree knows them.
   const places = useMemo<MovePlace[]>(() => {
-    const fromTree = tree.map((session) => ({ session: session.name, windows: session.windows.map((w) => ({ id: w.windowId, index: w.index, name: w.name, agent: true })) }))
+    const local = tree.filter((session) => session.location.localActions)
+    const fromTree = local.map((session) => ({ session: session.name, windows: session.windows.map((w) => ({ id: w.windowId, index: w.index, name: w.name, agent: true })) }))
     if (!tmuxWindows?.length) return fromTree
     // tmux's own list, in the tree's session order first; a window the tree shows holds an agent.
-    const agentWindows = new Set(tree.flatMap((session) => session.windows.map((w) => w.windowId)))
-    const order = [...tree.map((session) => session.name), ...tmuxWindows.map((w) => w.session)]
+    const agentWindows = new Set(local.flatMap((session) => session.windows.map((w) => w.windowId)))
+    const order = [...local.map((session) => session.name), ...tmuxWindows.map((w) => w.session)]
     return [...new Set(order)]
       .map((session) => ({
         session,
@@ -305,7 +317,7 @@ export function SessionTree({
   const windowPanes = useMemo(
     () =>
       new Map<string, number>([
-        ...tree.flatMap((session) => session.windows.map((w) => [w.windowId, w.panes.length] as [string, number])),
+        ...tree.filter((session) => session.location.localActions).flatMap((session) => session.windows.map((w) => [w.windowId, w.panes.length] as [string, number])),
         ...(tmuxWindows ?? []).map((w) => [w.id, w.panes] as [string, number]),
       ]),
     [tree, tmuxWindows],
@@ -321,16 +333,7 @@ export function SessionTree({
   const focusedRef = useRef<string | null>(null)
   const parents = useRef(new Map<string, string | null>())
   // A window with one pane has no row of its own: its pane row stands for it.
-  const wanted = scope ? scopeRowKey(scope) : null
-  const selectedKey =
-    wanted && !rows.some((row) => row.key === wanted) && scope?.kind === "window"
-      ? (rows.find((row) => {
-          if (row.node.kind !== "pane" || row.node.session !== scope.session) return false
-          const agent = row.node.agent
-          if (scope.windowId) return agent.windowId === scope.windowId
-          return agent.windowIndex === scope.window
-        })?.key ?? wanted)
-      : wanted
+  const selectedKey = scope ? selectedTreeRow(rows, scope) : null
 
   // Roving tabindex: one row is tabbable. The remembered row if it is still visible, else the
   // selected pane, else the first row.
@@ -360,13 +363,9 @@ export function SessionTree({
     (row: FlatRow) => {
       const node = row.node
       if (node.kind === "specialist") {
-        onSelectActivation?.(node.pane.agent.paneId, node.activation.id)
-      } else if (node.kind === "pane") {
-        onSelect({ kind: "pane", session: node.session, window: node.agent.windowIndex, windowId: node.agent.windowId, paneId: node.agent.paneId })
-      } else if (node.kind === "window") {
-        onSelect({ kind: "window", session: node.session, window: node.index, windowId: node.windowId })
+        onSelectActivation?.(node.pane.agent, node.activation.id, node.key)
       } else {
-        onSelect({ kind: "session", session: node.name })
+        onSelect(treeScope(node))
       }
     },
     [onSelect, onSelectActivation],
@@ -412,7 +411,7 @@ export function SessionTree({
               data-activation={activation.id}
               onClick={() => {
                 setFocusKey(row.key)
-                onSelectActivation?.(node.pane.agent.paneId, activation.id)
+                onSelectActivation?.(node.pane.agent, activation.id, node.key)
               }}
               onFocus={() => {
                 focusedRef.current = row.key
@@ -449,7 +448,7 @@ export function SessionTree({
           node.kind === "pane"
             ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${hostWords}`
             : node.kind === "session"
-              ? `${node.name}, ${node.count} agents`
+              ? `${node.name}, ${node.count} agents${!node.location.defaultSocket && node.location.tmuxServer ? `, socket ${node.location.tmuxServer}` : ""}`
               : `${node.name}, ${node.panes.length} agents${hostWords}`
         const target: MenuTarget =
           node.kind === "pane"
@@ -504,7 +503,7 @@ export function SessionTree({
               }, 0)
             }}
             onKeyDown={(event) => {
-              if (openMenuFromKeyboard(event)) return
+              if (controlReady && node.location.localActions && openMenuFromKeyboard(event)) return
               handleKeyDown(event, row)
             }}
             style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
@@ -522,11 +521,13 @@ export function SessionTree({
                 onToggle={() => onToggle(row.key, !row.expanded)}
               />
             ) : (
-              <GroupRow row={row} node={node} host={windowRowHost} onToggle={onToggle} onMenuAction={onMenuAction} />
+              <GroupRow row={row} node={node} host={windowRowHost} onToggle={onToggle} onMenuAction={onMenuAction} controlReady={controlReady} />
             )}
           </div>
         )
-        const menuRow = <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
+        const menuRow = controlReady && node.location.localActions
+          ? <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
+          : <Fragment key={row.key}>{element}</Fragment>
         if (slot?.at === "after" && slot.key === row.key) {
           return (
             <Fragment key={row.key}>

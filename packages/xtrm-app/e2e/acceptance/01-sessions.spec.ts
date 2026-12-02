@@ -26,7 +26,13 @@ test("§31-1 the application launches against the real host", async ({ page }) =
   await expect(page.getByTestId("half-switch")).toBeVisible();
   await page.goto(`/agent/${main}`);
   await expect(page.getByTestId("session-header")).toContainText(MAIN);
-  await expect(page.getByLabel("Data sources")).toContainText("Agent host");
+  const settings = page.getByRole("button", { name: "System and settings" });
+  await expect(settings).toContainText("System and settings");
+  await settings.click();
+  const panel = page.getByRole("dialog", { name: "System and settings" });
+  await expect(panel.getByText("Agent host", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
   await shoot(page, "31-01-app-launches", s);
 });
 

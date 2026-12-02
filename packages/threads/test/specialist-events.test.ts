@@ -21,7 +21,8 @@ import {
   type SpecialistEventRow,
   type SpecialistVerb,
 } from "../src/shared/specialist-events.ts"
-import { refreshSpecialists, resetSpecialists, scanTranscriptRows, specialistEventRows } from "../server/specialists.ts"
+import { activationOf, refreshSpecialists, resetSpecialists, scanTranscriptRows, specialistEventRows } from "../server/specialists.ts"
+import { agentKey } from "../src/shared/agent-key.ts"
 
 const T0 = Date.parse("2026-11-30T14:12:00.000Z")
 const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString()
@@ -500,7 +501,7 @@ test("a pane stamps its own name on its rows, and a running activation's newest 
     // The dispatch is the newest row of an activation nothing has closed: it is the live line, and
     // the addressee of every specialist-first row is the pane's own name.
     refreshSpecialists([agent], { hostStart: () => T0 - 60_000 })
-    const live = specialistEventRows("%7")
+    const live = specialistEventRows(agent)
     assert.deepEqual(live.map((entry) => entry.verb), ["dispatched"])
     assert.equal(live[0].dispatcher, "corefix")
     assert.equal(live[0].paneId, "%7")
@@ -509,7 +510,7 @@ test("a pane stamps its own name on its rows, and a running activation's newest 
     // The settlement arrives: the dispatch stops being live, and the newest row is not live either.
     appendFileSync(file, `${JSON.stringify(piEntries()[3])}\n`)
     refreshSpecialists([agent], { hostStart: () => T0 - 60_000 })
-    const settled = specialistEventRows("%7")
+    const settled = specialistEventRows(agent)
     assert.deepEqual(settled.map((entry) => entry.verb), ["dispatched", "finished"])
     assert.deepEqual(settled.map((entry) => entry.live), [false, false])
   } finally {
@@ -523,7 +524,31 @@ test("a row whose host is gone leaves with its activation", () => {
   resetSpecialists()
   try {
     refreshSpecialists([agent], { hostStart: () => T0 + 86_400_000 })
-    assert.deepEqual(specialistEventRows("%7"), [], "a dispatch older than the host process leaves no row")
+    assert.deepEqual(specialistEventRows(agent), [], "a dispatch older than the host process leaves no row")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    resetSpecialists()
+  }
+})
+
+test("the same pane id on another host, socket, or generation cannot inherit an activation", () => {
+  const { dir, agent } = paneFixture(piEntries().slice(0, 2))
+  resetSpecialists()
+  try {
+    const original = { ...agent, key: agentKey("laptop", "/tmux/default", agent.paneId), tmuxEpoch: "41" }
+    const other = [
+      { ...original, key: agentKey("desktop", "/tmux/default", agent.paneId) },
+      { ...original, key: agentKey("laptop", "/tmux/secondary", agent.paneId) },
+      { ...original, tmuxEpoch: "42" },
+    ].map((candidate) => ({ ...candidate, sessionFile: null }))
+    refreshSpecialists([original, ...other], { hostStart: () => T0 - 60_000 })
+    const [row] = specialistEventRows(original)
+    assert.equal(row.verb, "dispatched")
+    assert.ok(activationOf(original, row.activationId))
+    for (const candidate of other) {
+      assert.equal(activationOf(candidate, row.activationId), null)
+      assert.deepEqual(specialistEventRows(candidate), [])
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
     resetSpecialists()
