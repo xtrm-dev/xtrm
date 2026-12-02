@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFileSync, closeSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -1454,9 +1454,10 @@ test("a terminator that lands exactly at the mark advances the mark and counts n
   assert.equal(transcriptStats().skipped.records - counted.records, 2, "the next record is still counted")
 })
 
-test("a probe that cannot read counts the record and says so once, instead of assuming the record continued", (t) => {
-  // A failed read is not evidence. `byteAt` answered -1 and the caller read that as "not a newline",
-  // which is the silence this series exists to remove.
+test("a probe that cannot read leaves the count where it was and marks the account a floor", (t) => {
+  // A failed read is not evidence either way. `byteAt` answering `NO_BYTE` used to count the record,
+  // which asserted a continuation nobody had seen (XTRM-1225 round 11, item 2). It now counts nothing
+  // and marks the file's account a floor, so `records` stays a bound instead of an inflation.
   const file = join(dir, "probe-failure.jsonl")
   const payload = (bytes: number) =>
     '{"type":"message","id":"p' + bytes + '","parentId":null,"timestamp":1,"message":{"role":"user","timestamp":1,"content":[{"type":"text","text":"' + "x".repeat(bytes) + '"}]}}'
@@ -1475,9 +1476,34 @@ test("a probe that cannot read counts the record and says so once, instead of as
   appendFileSync(file, "x".repeat(1024 * 1024))
   const grown = statSync(file).size
   walkBoundary(file, grown, 8)
-  assert.equal(transcriptStats().skipped.records - counted.records, 2, "an unreadable probe counts the record")
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "an unreadable probe neither counts the record nor passes it over in silence")
+  assert.equal(transcriptStats().skipped.partial, true, "the account becomes a floor instead of a count")
+  assert.equal(skipStatsFor(file).partial, true, "and the file's own account says so")
   walkBoundary(file, grown, 8)
-  assert.equal(transcriptStats().skipped.records - counted.records, 2, "and does not count it again")
+  assert.equal(transcriptStats().skipped.records - counted.records, 1, "and does not count it again")
   const probed = warnings.filter((line) => line.includes("could not read the byte"))
   assert.equal(probed.length, 1, `one warning for one unknowable record, got ${JSON.stringify(warnings)}`)
+})
+
+test("a file shrunk in place forgets what it lost", (t) => {
+  // An in-place truncate keeps the inode, so `dev:ino` cannot see it. The watermarks used to survive a
+  // file that no longer holds those bytes, and a clean transcript kept reporting a skip forever
+  // (XTRM-1225 round 11, item 1). Growth must still be accounted, not forgotten.
+  const file = join(dir, "shrunk-in-place.jsonl")
+  const before = record("small", null, 1) + sized("lost", "small", 2, 20_133)
+  writeFileSync(file, before)
+  withBytes(t, FLOOR, 4_000_000)
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "the 20 KB record is counted against the 4 KB window")
+  truncateSync(file, 0)
+  appendFileSync(file, record("small", null, 1) + record("again", "small", 2))
+  assert.ok(statSync(file).size < before.length, "same inode, fewer bytes")
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 0, "a file that no longer holds the bytes stops reporting them")
+  assert.equal(skipStatsFor(file).partial, false, "and its account is a count again, not a floor")
+  appendFileSync(file, sized("grown", "again", 3, 20_133))
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "growth is accounted after the reset")
+  parseSessionFile(file)
+  assert.equal(skipStatsFor(file).records, 1, "and a second read does not count it twice")
 })

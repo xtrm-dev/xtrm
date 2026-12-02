@@ -368,8 +368,10 @@ accumulation, so for the same file a page and `/api/health` cannot disagree. The
 total also counts files no page shows, so it can be the larger of the two. Two
 figures there can be floors rather than counts: when a gap between records is wider than
 the 64 MiB scan cap its boundaries are unreachable, so the gap is booked as one record
-with the cap as its minimum length. The page then carries `skipped.partial: true` and
-prints "at least", and `/api/health` reports the same floor, so an operator reading the
+with the cap as its minimum length. A probe that cannot read the byte near a booked record
+marks the same flag: the count then says what could be proved, not what an unread record
+might hold. The page then carries `skipped.partial: true` and prints "at least" in front
+of both figures, and `/api/health` reports the same floor, so an operator reading the
 numbers knows a gap may hold more records than it says. The
 reader steps back over a run of such records one record boundary at a time, so a
 history page keeps making progress behind the run instead of stopping after a fixed

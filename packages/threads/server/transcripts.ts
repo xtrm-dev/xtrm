@@ -299,6 +299,12 @@ interface Coverage {
    * one record is booked once, with `SCAN_LIMIT + 1` bytes for its length.
    */
   blindRecords: number
+  /**
+   * One of the probes near {@link blind} could not read, so a record may or may not have continued
+   * past the mark. The account is then a floor: the count is what could be proved, not what the file
+   * holds (XTRM-1225 round 11, item 2).
+   */
+  floorUnknown: boolean
   /** `dev:ino` of the file these watermarks describe: a replaced file is a different file. */
   identity: string | null
   /**
@@ -321,6 +327,8 @@ interface Coverage {
 const skipsByFile = new Map<string, Coverage>()
 /** How many counted skips were blind, i.e. booked for a gap whose boundaries were unreachable. */
 let blindSkips = 0
+/** Files whose account became a floor because a probe could not read (`Coverage.floorUnknown`). */
+let floorUnknownFiles = 0
 /**
  * How many records of one file are logged one by one before the log goes quiet. The COUNT does not
  * stop at this limit — only the per-record line does, once, so a transcript full of unreadable
@@ -329,8 +337,10 @@ let blindSkips = 0
 export const COUNTED_LIMIT = 4096
 
 /**
- * Forget the watermarks of one file. The only caller is `readChunk`, and it calls this when the file's
- * `dev:ino` changed: a replaced file is a different file, so its skips are its own. There is no identity
+ * Forget the watermarks of one file. The only caller is `readChunk`, and it calls this in two cases:
+ * the file's `dev:ino` changed (a replaced file is a different file, so its skips are its own), or the
+ * file shrank in place (an in-place truncate keeps the inode, so without this a file that no longer
+ * holds the bytes keeps reporting them as skipped — XTRM-1225 round 11, item 1). There is no identity
  * parameter to compare — the caller already made that decision, and the previous version carried a
  * parameter nothing passed whose branch was inverted against its own name (XTRM-1225 review
  * 6140806903, item 6).
@@ -347,7 +357,7 @@ export function resetSkips(file: string): void {
  */
 function reportSkip(file: string, start: number, end: number, from = end, identity?: string): ReadSkip {
   const seen = skipsByFile.get(file)
-  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, identity: identity ?? null, blind: 0 }
+  const fresh: Coverage = { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY, records: 0, bytes: 0, blindRecords: 0, floorUnknown: false, identity: identity ?? null, blind: 0 }
   const coverage = seen && (!identity || seen.identity === identity) ? seen : fresh
   if (start === UNREADABLE) {
     // The start is beyond the scan cap, so the span cannot be measured and no watermark may claim it:
@@ -371,25 +381,30 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
     //     next report is not asked the same question with the same answer.
     //   - neither byte is a newline: the same record continues.
     //   - nothing is booked yet: this is the first unreadable record.
-    //   - a probe that could not read is not a newline and not a `false` answer: unknown counts, and
-    //     the failure is named once, because silence is the defect this whole series closes.
-    //
-    // The mark is moved in one place below, to `end`, for both answers, so the terminator case needs
-    // no separate step: after it the byte before the mark is the newline, and the next report is asked
-    // once.
+    //   - a probe that could not read is not a newline and not a `false` answer: unknown is neither,
+    //     so it neither counts the record nor passes it over. The file's account becomes a floor and
+    //     the failure is named once (XTRM-1225 round 11, item 2): assuming the record continued
+    //     inflated the count, and assuming it ended would have hidden one.
+    const unknown = (): boolean => {
+      if (!coverage.floorUnknown) {
+        coverage.floorUnknown = true
+        floorUnknownFiles += 1
+      }
+      return false
+    }
     const grew = (): boolean => {
       if (end <= coverage.blind) return false
       if (coverage.blind === 0) return true
       const before = byteAt(file, coverage.blind - 1)
       if (before === NO_BYTE) {
         warnUnknownProbe(file, coverage.blind - 1)
-        return true
+        return unknown()
       }
       if (before === 0x0a) return end > coverage.blind + 1
       const at = byteAt(file, coverage.blind)
       if (at === NO_BYTE) {
         warnUnknownProbe(file, coverage.blind)
-        return true
+        return unknown()
       }
       if (at !== 0x0a) return false
       return end > coverage.blind + 1
@@ -442,7 +457,7 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
 
 /** How many distinct transcript records the server had to step over, for /api/health. */
 export function skipStats(): { records: number; bytes: number; partial: boolean } {
-  return { records: skips.records, bytes: skips.bytes, partial: blindSkips > 0 }
+  return { records: skips.records, bytes: skips.bytes, partial: blindSkips > 0 || floorUnknownFiles > 0 }
 }
 
 /**
@@ -462,6 +477,10 @@ export function skipStats(): { records: number; bytes: number; partial: boolean 
  * record and 67,108,865 bytes. Both figures are honest lower bounds there, and `skipIsFloor` says so
  * per file; `grew()` never runs on that path, because there is no boundary for it to examine.
  *
+ * A probe that could not read is the third way an account becomes a floor: the byte that decides
+ * whether the booked record continued is unavailable, so nothing is counted and `floorUnknown` is set.
+ * The count stays what could be proved instead of rising on an assumption.
+ *
  * {@link ThreadPayload.skipped} carries `partial` for exactly this, so the flag and this comment say
  * one thing: partial means "records is a lower bound", never "the window was cut".
  */
@@ -470,7 +489,7 @@ export function skipStatsFor(file: string | null | undefined): { records: number
   // Only the fields the page, the health payload and the skipped-records marker read: the coverage
   // bookkeeping above is internal, and a caller that compared whole objects would otherwise see the
   // watermarks as part of the answer.
-  return seen ? { records: seen.records, bytes: seen.bytes, partial: seen.blindRecords > 0 } : { records: 0, bytes: 0, partial: false }
+  return seen ? { records: seen.records, bytes: seen.bytes, partial: seen.blindRecords > 0 || seen.floorUnknown } : { records: 0, bytes: 0, partial: false }
 }
 
 /** True when {@link skipStatsFor} answers a floor rather than a count, i.e. a gap was booked blind. */
@@ -681,7 +700,7 @@ export function readChunk<T>(
   let chunk = retained<Chunk<T>>(key)
   const unchanged = chunk && stat.size === chunk.size && stat.mtimeMs === chunk.mtimeMs
   const maxTail = width + Math.min(Math.floor(width / 4), 256 * 1024)
-  if (chunk && chunk.identity !== identity) resetSkips(file)
+  if (chunk && (chunk.identity !== identity || stat.size < chunk.size)) resetSkips(file)
   if (!chunk || chunk.identity !== identity || stat.size < chunk.size ||
       (positioned && stat.size === chunk.size && !unchanged) ||
       (!positioned && !unchanged && (stat.size === chunk.size ||
