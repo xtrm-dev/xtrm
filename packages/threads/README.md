@@ -343,9 +343,88 @@ unchanged poll is a few bytes. A revision change (server restart, file shrink,
 agent set change) makes the client reload the window instead of merging across
 a broken cursor space. The Channel payload omits meta events; the inspection
 payload carries summaries only (and a 160-character intercom prefix for pairing).
-JSON responses are gzip-compressed when the client accepts it. Event detail uses
-an append-only normalized cache: the first expand of a revision normalizes the
-new entries, later expands resolve by `seq` in constant time.
+JSON responses are gzip-compressed when the client accepts it. Event detail is
+served from the window the server already holds: an expand re-reads that event's
+source bytes by offset and normalizes them on the spot, so it costs one bounded
+read and no extra copy, and a record that moved since it was read is reported as
+missing rather than shown as someone else's bytes.
+
+## Retention bounds
+
+A transcript can be hundreds of megabytes and grows while the viewer reads it. The
+server does not hold a whole transcript. Two environment variables bound it, and both
+are read on every call, so a host can be tuned without a code change:
+
+| Variable | Shipped default | Meaning |
+| --- | --- | --- |
+| `THREADS_TAIL_BYTES` | `1048576` (1 MiB) | Bytes of the transcript tail parsed into the visible window. |
+| `THREADS_CACHE_BYTES` | `134217728` (128 MiB) | Global ledger budget for every cached chunk and projection, all agents and all sessions, with LRU eviction. |
+
+The visible window is the tail plus any pages the browser asked for with
+`before=<cursor>`; older pages are re-read from disk on demand and are never pinned.
+A record too large for the window cannot be rendered: the page names it (`skipped`) and
+`GET /api/health` counts it under `cache.skipped`, both read from one per-file
+accumulation, so for the same file a page and `/api/health` cannot disagree. The process
+total also counts files no page shows, so it can be the larger of the two. Two
+figures there can be floors rather than counts: when a gap between records is wider than
+the 64 MiB scan cap its boundaries are unreachable, so the gap is booked as one record
+with the cap as its minimum length. A probe that cannot read the byte near a booked record
+marks the same flag: the count then says what could be proved, not what an unread record
+might hold. The page then carries `skipped.partial: true` and prints "at least" in front
+of both figures, and `/api/health` reports the same floor, so an operator reading the
+numbers knows a gap may hold more records than it says. The
+reader steps back over a run of such records one record boundary at a time, so a
+history page keeps making progress behind the run instead of stopping after a fixed
+number of attempts; a page answers "end of history" only when no readable record is
+left behind the cursor.
+An activation row in the specialists panel reads a tail window like everything else.
+When the activation transcript is longer than one window, the row prints its turn count
+and token spend as lower bounds (`10+ turns`), and it reads the worktree from the file's
+first `session` record, which no tail window holds. The same marker covers a header the
+server could not reach: when the file is larger than the 512 KiB header read and no
+`session` record appears inside it, the row is marked partial too, so a missing worktree
+reads as "not in the part we read", never as "this activation has none". Opening the
+activation reads the whole file.
+`GET /api/health` reports `rss`, `cache.bytes`, `cache.budget`, per-file chunk count,
+and p50/p95 for the discovery, transcript-delta, specialists-join and serialise stages,
+so retention is observable from a running host.
+
+Measured cost of a seeded eight-pane host (one 90.9 MB Claude transcript plus seven Pi
+transcripts, 200.5 MiB total, twelve rounds per pass, RSS read from `VmRSS` in
+`/proc/self/status`):
+
+| Tail | Ledger | Peak RSS | Thread p50 / p95 |
+| --- | --- | --- | --- |
+| 4 MiB | 256 MiB | 441.3 MiB | not recorded |
+| 4 MiB | 128 MiB | 435.5 MiB | not recorded |
+| 1 MiB | 96 MiB | 390.6 MiB | — / 296 ms (thrash) |
+| 1 MiB | 128 MiB | 231.5 MiB | 3.6 / 18.8 ms |
+
+Peak RSS is the one figure in that table that depends on the host as well as on the code:
+repeated runs of this workload across the branch read between 225 and 245 MiB, so the row
+above is one pointed measurement and not a best case. The thread p95 moves with it (17–59
+ms across runs); p50 stays within 3–13 ms because it does not see the queue.
+
+Both variables are validated the same way: a value that is not a whole number of bytes
+and at least `4096` is refused, named once on stderr with the value that was set, and
+raised to `4096`. An unset or empty variable uses the shipped default. The rule matters
+because a smaller window cannot hold a record: it would render an empty thread with no
+trace of why.
+
+The 1 MiB tail with the 128 MiB ledger is the shipped pair because it is the only
+measured row under the 400 MB per-host ceiling that keeps the thread p95 flat. Reproduce
+a row by pinning both variables for the run:
+
+```bash
+cd packages/threads
+THREADS_TAIL_BYTES=1048576 THREADS_CACHE_BYTES=134217728 \
+  node scripts/measure-retention.mjs ~/.claude/projects/<project>/<session>.jsonl \
+  --panes 8 --port 5210 --iterations 12 --pi <a.jsonl>,<b.jsonl>,<c.jsonl>,<d.jsonl>,<e.jsonl>,<f.jsonl>,<g.jsonl>
+```
+
+The operator's per-host ceiling (currently 400 MB RSS with eight panes) outranks the
+design-time defaults above: set the variables to the smaller pair when a host must stay
+below a tighter ceiling.
 
 ## Layout
 

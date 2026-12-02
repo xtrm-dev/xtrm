@@ -1,24 +1,13 @@
 import { closeSync, openSync, readSync } from "node:fs"
-import { StringDecoder } from "node:string_decoder"
 import { basename } from "node:path"
 import { statOnce } from "./stat-pass.ts"
+import { dropTranscript, readChunk, retain, retained, retainedKeys, warnOnce, type Chunk, type ReadOptions, type TranscriptRange } from "./transcripts.ts"
 
 import type { AgentStatus, EventKind, TurnEffect, ViewerEvent, ViewerPart } from "../src/shared/types.ts"
 import { isContextOverflow, resolveTurnState } from "../src/lib/turn-state.ts"
 import { intercomsFromEntry, isIntercomTool } from "./intercom.ts"
 
 type Raw = Record<string, unknown>
-
-export interface FileCache {
-  offset: number
-  decoder: StringDecoder
-  carry: string
-  raw: Raw[]
-  mtimeMs: number
-  size: number
-}
-
-const fileCache = new Map<string, FileCache>()
 
 const TEXT_CAP = 20_000
 const THINKING_CAP = 6_000
@@ -29,8 +18,21 @@ export const RAW_CAP = 6_000
 
 export interface ParsedFile {
   events: Raw[]
+  positions?: number[]
+  range?: TranscriptRange
+  previousEnd?: number
+  /** A record too large for one window, stepped over by this read (XTRM-1225 review, B1). */
+  skipped?: { start: number; end: number }
+  /**
+   * The file's last record is still being written, so this read stopped in front of it. The cache uses
+   * this to look at the same size once more before it calls the record final.
+   */
+  unterminated?: boolean
+  identity?: string
+  nominalStart?: number
   seqById: Map<string, number>
   branchIds: Set<string>
+  branchParent?: string | null
   sessionName: string | null
   model: string | null
   /** Newest assistant usage block, kept while parsing so context needs no second pass. */
@@ -154,125 +156,101 @@ function atOf(entry: Raw): number {
   return 0
 }
 
-export function mergeFile(file: string): FileCache {
-  const stat = statOnce(file)
-  let cache = fileCache.get(file)
-  if (!cache || stat.size < cache.offset) {
-    cache = {
-      offset: 0,
-      decoder: new StringDecoder("utf8"),
-      carry: "",
-      raw: [],
-      mtimeMs: 0,
-      size: 0,
-    }
-    fileCache.set(file, cache)
-  }
-  if (stat.size > cache.offset) {
-    const fd = openSync(file, "r")
-    try {
-      const length = stat.size - cache.offset
-      const buffer = Buffer.alloc(length)
-      readSync(fd, buffer, 0, length, cache.offset)
-      cache.offset = stat.size
-      const text = cache.carry + cache.decoder.write(buffer)
-      const lines = text.split("\n")
-      cache.carry = lines.pop() ?? ""
-      for (const line of lines) {
-        if (!line.trim()) continue
-        try {
-          const parsed: unknown = JSON.parse(line)
-          if (isRecord(parsed)) cache.raw.push(parsed)
-        } catch {
-          // A partial or malformed line is not fatal; the next read may complete it.
-        }
-      }
-    } finally {
-      closeSync(fd)
-    }
-  }
-  cache.mtimeMs = stat.mtimeMs
-  cache.size = stat.size
-  return cache
-}
-
-/** Consecutive prunes a file has been absent from, so one failed listing cannot drop a live cache. */
 const fileMisses = new Map<string, number>()
 
-/**
- * Drop the per-file caches for transcripts that are gone (XTRM-1109 round 2, leaf finding).
- *
- * The three caches are keyed by path and, before this, only grew: a long-running server kept every
- * transcript it had ever parsed, and a Piper agent that rotates its session file left the old one
- * behind for the life of the process. Two consecutive absences are required for the same reason the
- * thread caches use two: a listing that momentarily comes back empty must not throw away a live entry.
- */
 export function pruneFileCaches(live: Set<string>): number {
-  // One decision per FILE, not per cache: a path lives in up to three maps, and counting each map
-  // separately would reach the two-strike limit inside a single call.
-  const files = new Set([...fileCache.keys(), ...parsedCache.keys(), ...nameCache.keys()])
+  const files = new Set(cachedFiles())
+  for (const file of fileMisses.keys()) {
+    if (!files.has(file)) fileMisses.delete(file)
+  }
   let dropped = 0
   for (const file of files) {
     if (live.has(file)) {
       fileMisses.delete(file)
-      continue
+    } else if (fileMisses.has(file)) {
+      dropFileCache(file)
+      dropped += 1
+    } else {
+      fileMisses.set(file, 1)
     }
-    const seen = (fileMisses.get(file) ?? 0) + 1
-    if (seen < 2) {
-      fileMisses.set(file, seen)
-      continue
-    }
-    fileMisses.delete(file)
-    if (fileCache.delete(file)) dropped += 1
-    if (parsedCache.delete(file)) dropped += 1
-    if (nameCache.delete(file)) dropped += 1
   }
   return dropped
 }
 
-/** Test hook: the paths the three per-file caches currently hold. */
 export function cachedFiles(): string[] {
-  return [...new Set([...fileCache.keys(), ...parsedCache.keys(), ...nameCache.keys()])]
+  return [...new Set(retainedKeys("chunk:").map((key) => key.slice(key.indexOf(":", 6) + 1, key.indexOf("\0"))))]
 }
 
-/** Forget every cached read of `file`; the next read parses it from the start (replay harness). */
 export function dropFileCache(file: string): void {
-  fileCache.delete(file)
-  parsedCache.delete(file)
+  dropTranscript(file)
+  fileMisses.delete(file)
 }
 
-function branchIds(raw: Raw[]): Set<string> {
-  const byId = new Map<string, Raw>()
-  for (const entry of raw) {
-    if (typeof entry.id === "string") byId.set(entry.id, entry)
+export function chunkFields(chunk: Chunk<unknown>) {
+  return {
+    range: { ...chunk.range }, previousEnd: chunk.previousEnd,
+    nominalStart: chunk.nominalStart, identity: chunk.identity,
+    modifiedAt: chunk.mtimeMs, size: chunk.size,
+    ...(chunk.skipped ? { skipped: { ...chunk.skipped } } : {}),
+    ...(chunk.tailOpen !== undefined ? { unterminated: true } : {}),
   }
-  const ids = new Set<string>()
-  let cursor: Raw | undefined
-  for (let index = raw.length - 1; index >= 0; index -= 1) {
-    const candidate = raw[index]
-    if (typeof candidate.id === "string") {
-      cursor = candidate
-      break
+}
+
+/** Follow the leaf in this chunk; return the first ancestor left of the chunk. */
+export function piBranch(
+  events: Raw[],
+  seqById: Map<string, number>,
+  anchor?: string | null,
+): { branchIds: Set<string>; branchParent: string | null } {
+  let id = anchor === undefined ? events.findLast((entry) => typeof entry.id === "string")?.id as string | undefined : anchor
+  const branchIds = new Set<string>()
+  while (id && !branchIds.has(id)) {
+    const index = seqById.get(id)
+    if (index === undefined) return { branchIds, branchParent: id }
+    branchIds.add(id)
+    const parent = events[index].parentId
+    id = typeof parent === "string" ? parent : null
+  }
+  return { branchIds, branchParent: null }
+}
+
+interface PiState {
+  raw: Raw[]
+  positions?: number[]
+  parsed?: ParsedFile
+}
+
+export function parseSessionFile(file: string, range?: TranscriptRange, options?: ReadOptions): ParsedFile {
+  const chunk = readChunk<PiState>("pi", file, range,
+    (positioned) => ({ raw: [], positions: positioned ? [] : undefined }),
+    (state, record, source) => {
+      state.raw.push(record)
+      state.positions?.push(source.offset)
+    },
+    (state) => state.raw.length * 800,
+    options,
+  )
+  const { state } = chunk
+  const cached = state.parsed
+  if (cached && cached.modifiedAt === chunk.mtimeMs && cached.size === chunk.size) {
+    // The chunk clears `tailOpen` when a tail is finalised, and the file's size and write time then
+    // stay the same, so a cached parse would report `unterminated: true` for ever and every discovery
+    // poll would re-merge the file (XTRM-1225 review 6141790232). Derive the flag from the chunk this
+    // read produced, and keep the corrected parse for the next call.
+    const open = chunk.tailOpen !== undefined
+    if ((cached.unterminated === true) === open) return cached
+    if (open) {
+      const reopened: ParsedFile = { ...cached, unterminated: true }
+      state.parsed = reopened
+      return reopened
     }
+    const { unterminated: _finalised, ...rest } = cached
+    const finalised: ParsedFile = rest
+    state.parsed = finalised
+    return finalised
   }
-  while (cursor && typeof cursor.id === "string" && !ids.has(cursor.id)) {
-    ids.add(cursor.id)
-    const parent = typeof cursor.parentId === "string" ? cursor.parentId : null
-    cursor = parent ? byId.get(parent) : undefined
-  }
-  return ids
-}
-
-const parsedCache = new Map<string, { mtimeMs: number; size: number; parsed: ParsedFile }>()
-
-export function parseSessionFile(file: string): ParsedFile {
-  const cache = mergeFile(file)
-  const cached = parsedCache.get(file)
-  if (cached && cached.mtimeMs === cache.mtimeMs && cached.size === cache.size) {
-    return cached.parsed
-  }
-  const raw = cache.raw
-  let sessionName: string | null = null
+  const raw = state.raw
+  let sessionName: string | null = cached?.sessionName ?? null
   let model: string | null = null
   let thinkingLevel: string | null = null
   let usage: Raw | null = null
@@ -307,29 +285,29 @@ export function parseSessionFile(file: string): ParsedFile {
 
   const parsed = {
     events: raw,
+    positions: state.positions,
+    ...chunkFields(chunk),
     seqById,
-    branchIds: branchIds(raw),
-    sessionName,
+    ...piBranch(raw, seqById),
+    sessionName: sessionName ?? (chunk.nominalStart && !range ? readSessionName(file) : null),
     model,
     usage,
     thinkingLevel,
-    modifiedAt: cache.mtimeMs,
-    size: cache.size,
     turnWriteAt: turnWriteAt(raw),
   }
-  parsedCache.set(file, { mtimeMs: cache.mtimeMs, size: cache.size, parsed })
+  state.parsed = parsed
   return parsed
 }
 
-/** Latest session_info name in a file, without invoking the incremental event cache. */
-const nameCache = new Map<string, { mtimeMs: number; name: string | null }>()
-
+/** Latest session_info name in a file, without parsing the transcript. */
 export function readSessionName(file: string): string | null {
   try {
     const stat = statOnce(file)
-    const cached = nameCache.get(file)
-    if (cached && cached.mtimeMs === stat.mtimeMs) return cached.name
+    const key = `name:${file}`
     const limit = Math.min(stat.size, 512 * 1024)
+    const version = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`
+    const cached = retained<{ version: string; name: string | null }>(key)
+    if (cached?.version === version) return cached.name
     const fd = openSync(file, "r")
     let text = ""
     try {
@@ -351,10 +329,126 @@ export function readSessionName(file: string): string | null {
         // ignore partial line
       }
     }
-    nameCache.set(file, { mtimeMs: stat.mtimeMs, name })
+    retain(key, { version, name }, 128 + (name?.length ?? 0) * 2, file)
     return name
   } catch {
     return null
+  }
+}
+
+/** How much of the file the header read may look at before it calls the header unread. */
+const HEADER_BYTES = 512 * 1024
+
+interface HeaderMemo {
+  /** `dev:ino:size:mtimeMs`, the validation for a header with no complete first record. */
+  version: string
+  /** The first record's text, compared on every call; `null` when it does not end inside the bound. */
+  first: string | null
+  worktree: string | null
+  partial: boolean
+}
+
+/**
+ * The `session` header — the first record of the file — without parsing the transcript. The header
+ * carries `cwd`, which is the activation's worktree; no window that starts past byte 0 holds it, so
+ * the activation row reads it directly instead of reporting the worktree as unknown (XTRM-1225
+ * review 6140428814, major). The memo is validated against the first record's own text on every
+ * call, so a file whose header was rewritten in place is re-read even when its inode, size and write
+ * time all look unchanged.
+ */
+export function readSessionHeader(file: string): { worktree: string | null; partial: boolean } {
+  const key = `header:${file}`
+  const limit = HEADER_BYTES
+  try {
+    const stat = statOnce(file)
+    const version = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`
+    const cached = retained<HeaderMemo>(key)
+    // Validate the memo against the record it was built from, not against the file's metadata: the
+    // file is append-only, so size and write time change on every turn while the header never moves,
+    // and a per-poll re-read of the header would cost 512 KiB per activation per pass
+    // (XTRM-1225 review 6140806903, item 4). A header that has no newline inside the bound cannot be
+    // compared by content — there is no complete record to compare — so that one case keeps the
+    // metadata check.
+    if (cached && (cached.first !== null || cached.version === version)) {
+      const first = readFirstRecord(file, Math.min(stat.size, limit))
+      if (first === cached.first) return cached
+    }
+    const first = readFirstRecord(file, Math.min(stat.size, limit))
+    let worktree: string | null = null
+    if (first !== null || stat.size > 0) {
+      const text = readPrefix(file, Math.min(stat.size, limit))
+      for (const line of text.split("\n")) {
+        if (!line.includes('"cwd"')) continue
+        try {
+          const parsed: unknown = JSON.parse(line)
+          if (isRecord(parsed) && parsed.type === "session" && typeof parsed.cwd === "string") {
+            worktree = parsed.cwd
+            break
+          }
+        } catch {
+          // a partial record inside the header limit is not the header
+        }
+      }
+    }
+    // The header record itself is longer than the bound: the worktree is not "absent", it is
+    // unread, and a row that hides the difference shows a state that never happened
+    // (XTRM-1225 review 6140806903, item 4).
+    const partial = worktree === null && stat.size > limit
+    const value: HeaderMemo = { version, first, worktree, partial }
+    retain(key, value, 128 + (worktree?.length ?? 0) * 2 + (first?.length ?? 0) * 2, file)
+    return value
+  } catch {
+    // Cache and charge the failure too, so a file that cannot be read is not re-read on every poll.
+    const value: HeaderMemo = { version: "unreadable", first: null, worktree: null, partial: true }
+    retain(key, value, 128, file)
+    return value
+  }
+}
+
+/** The first 512 KiB of a file, or all of it when shorter: the header record lives at the top. */
+function readPrefix(file: string, limit: number): string {
+  const fd = openSync(file, "r")
+  try {
+    const buffer = Buffer.alloc(limit)
+    let read = 0
+    while (read < limit) {
+      const count = readSync(fd, buffer, read, limit - read, read)
+      if (count <= 0) break
+      read += count
+    }
+    return buffer.subarray(0, read).toString("utf8")
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * The file's first record, without reading further than its newline: the memo is validated against
+ * this text, so the cost is one small read (a header is a few hundred bytes) rather than the bound.
+ * `null` means no newline within the bound, so there is no complete first record to compare.
+ */
+function readFirstRecord(file: string, limit: number): string | null {
+  const fd = openSync(file, "r")
+  try {
+    const block = Buffer.allocUnsafe(4096)
+    let read = 0
+    const parts: Buffer[] = []
+    while (read < limit) {
+      const want = Math.min(block.length, limit - read)
+      const buffer = block.subarray(0, want)
+      const count = readSync(fd, buffer, 0, want, read)
+      if (count <= 0) break
+      const newline = buffer.subarray(0, count).indexOf(10)
+      if (newline >= 0) {
+        parts.push(buffer.subarray(0, newline))
+        return Buffer.concat(parts).toString("utf8")
+      }
+      parts.push(Buffer.from(buffer.subarray(0, count)))
+      read += count
+    }
+    return null
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -416,6 +510,7 @@ export function normalizeEvent(
   const at = atOf(entry)
   const base: Pick<ViewerEvent, "id" | "agentId" | "agentName" | "seq" | "at" | "onBranch" | "effect" | "overflow"> & {
     raw?: string
+    rawMissing?: boolean
   } = {
     id: `${agent.id}:${seq}`,
     agentId: agent.id,
@@ -427,13 +522,17 @@ export function normalizeEvent(
   }
   if (entryOverflow(entry)) base.overflow = true
   if (options.raw !== false) {
-    let json = ""
     try {
-      json = JSON.stringify(entry)
-    } catch {
-      json = String(entry)
+      base.raw = cap(JSON.stringify(entry), RAW_CAP).text
+    } catch (error) {
+      // The record cannot yield its own source line. Say so: a "[object Object]" panel claims a raw
+      // event exists, and an empty panel claims none was recorded. Both are wrong.
+      base.rawMissing = true
+      // Once per record: a re-read after eviction normalises it again, and a second line would
+      // suggest a second loss (XTRM-1225 seconder round).
+      warnOnce(`raw:${agent.id}#${seq}:pi`,
+        `[threads] transcript detail unavailable for ${agent.id}#${seq}: ${error instanceof Error ? error.message : String(error)}`)
     }
-    base.raw = cap(json, RAW_CAP).text
   }
 
   const intercoms = intercomsFromEntry(entry, agent)

@@ -14,6 +14,7 @@ export function useDetail(
   paneId: string,
   seq: number | undefined,
   enabled: boolean,
+  chunkEnd?: number,
 ): DetailState {
   const [state, setState] = useState<DetailState>({ loading: false })
 
@@ -21,7 +22,7 @@ export function useDetail(
     if (!enabled || !session || seq === undefined) return
     let live = true
     setState((previous) => ({ ...previous, loading: true, error: undefined }))
-    fetchEvent(session, paneId, seq)
+    fetchEvent(session, paneId, seq, chunkEnd)
       .then((event) => {
         if (live) setState({ event, loading: false })
       })
@@ -32,7 +33,7 @@ export function useDetail(
     return () => {
       live = false
     }
-  }, [session, paneId, seq, enabled])
+  }, [session, paneId, seq, enabled, chunkEnd])
 
   return state
 }

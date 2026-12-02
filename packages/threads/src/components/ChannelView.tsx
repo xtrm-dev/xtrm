@@ -2,12 +2,13 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 
 import { Icon } from "@/shell/icon"
 import { ActivityRun } from "@/components/ActivityDisclosure"
-import { EarlierTurns } from "@/components/EarlierTurns"
+import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
 import { RoleChip } from "@/components/RoleChip"
+import { SkippedRecords } from "@/components/SkippedRecords"
 import { StatusDot } from "@/components/StatusDot"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Message, MessageContent } from "@/components/ui/message"
@@ -18,6 +19,7 @@ import { dayKey, dayLabel, fullDate, monogram, stamp } from "@/lib/format"
 import { splitPresence } from "@/lib/presence"
 import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
 import type { ChannelItem, Turn } from "@/lib/thread"
+import type { ThreadPayload } from "@/shared/types"
 import type { SpecialistEventRow } from "@/shared/specialist-events"
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
 import { turnBlocks } from "@/lib/fold"
@@ -325,6 +327,8 @@ export function ChannelView({
   hasEarlier = false,
   earlierTurns = 0,
   earlierLoading = false,
+  unreadableEarlier = false,
+  skipped,
   onLoadEarlier,
   onReply,
   onOpenActivation,
@@ -341,6 +345,10 @@ export function ChannelView({
   hasEarlier?: boolean
   earlierTurns?: number
   earlierLoading?: boolean
+  /** The history ends at a record larger than the server's scan cap, not at the transcript's start. */
+  unreadableEarlier?: boolean
+  /** Records the server had to step over because no window can hold them. */
+  skipped?: ThreadPayload["skipped"]
   onLoadEarlier?: () => void
   /** Aims the composer at an agent and focuses it (XTRM-1045). Absent: no Reply action. */
   onReply?: (agent: ViewerAgent) => void
@@ -433,6 +441,8 @@ export function ChannelView({
 
   return (
     <>
+      <SkippedRecords skipped={skipped} />
+      {unreadableEarlier ? <UnreadableEarlier /> : null}
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}

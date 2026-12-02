@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto"
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { closeSync, existsSync, openSync, readSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
 import type { ViewerEvent } from "../src/shared/types.ts"
 import { listOnce, statOnce } from "./stat-pass.ts"
+import { readChunk, warnOnce, type ReadOptions, type SourceRecord, type TranscriptRange } from "./transcripts.ts"
 import {
   RAW_CAP,
   cap,
   contentText,
   dropFileCache,
   firstLine,
-  mergeFile,
+  chunkFields,
   normalizeEvent,
   statusOf,
   turnWriteAt,
@@ -362,9 +363,10 @@ interface QueuedPrompt {
 }
 
 interface ClaudeState {
-  /** The raw array of the file cache this state was built from; a new array means a reset. */
-  rawRef: Raw[]
-  processed: number
+  source?: SourceRecord
+  positions?: number[]
+  ordinal: number
+  parsed?: ParsedFile
   entries: Raw[]
   versions: number[]
   branchIds: Set<string>
@@ -378,21 +380,21 @@ interface ClaudeState {
   /** Newest assistant usage block; context reads this, not the normalised entries. */
   usage: Raw | null
   queue: QueuedPrompt[]
+  /** Every on-disk locator registered by this parse, so a preview can check the file identity first. */
+  sources: SourceRecord[]
 }
 
-const states = new Map<string, ClaudeState>()
-const parsedCache = new Map<string, { mtimeMs: number; size: number; count: number; parsed: ParsedFile }>()
-
-function freshState(rawRef: Raw[]): ClaudeState {
+function freshState(positioned: boolean): ClaudeState {
   return {
-    rawRef,
-    processed: 0,
+    positions: positioned ? [] : undefined,
+    ordinal: 0,
     entries: [],
     versions: [],
     branchIds: new Set(),
     openEntry: new Map(),
     toolNames: new Map(),
     lastTimestamp: null,
+    sources: [],
     customTitle: null,
     agentName: null,
     model: null,
@@ -416,17 +418,26 @@ function stopReasonOf(record: Raw, message: Raw): string | undefined {
   }
 }
 
-function hideRecords(entry: Raw, records: Raw[]): void {
-  // Non-enumerable: the originals stay reachable for `raw` without being re-serialized
-  // into the converted entry.
-  Object.defineProperty(entry, "_records", { value: records, enumerable: false, writable: true })
-}
+type DetailSource = SourceRecord | string
+const detailSources = new WeakMap<Raw, DetailSource[]>()
 
 function addEntry(state: ClaudeState, entry: Raw, record: Raw, sidechain: boolean): void {
   const id = typeof entry.id === "string" ? entry.id : `claude:${state.entries.length}`
   entry.id = id
   entry._sidechain = sidechain
-  hideRecords(entry, [record])
+  const source = state.source
+  // Queue entries are synthesized. All other originals are addressed on disk, not retained.
+  const synthetic = record.type === "queue-operation" && !record.uuid
+  if (source) {
+    detailSources.set(entry, [synthetic ? JSON.stringify(record) : source])
+    if (!synthetic) state.sources.push(source)
+    // `positions` is also the client's byte cursor, so it has to stay a byte offset. Uniqueness is
+    // structural, not lucky: a record contributes one position per entry, every entry costs at least
+    // two bytes of its own record ("{}" plus a separator, and one comma per array item), so
+    // ordinal < record bytes and `offset + ordinal` stays below the next record's offset (XTRM-1225
+    // review, L4). Worst case measured on the 90 MB Claude transcript: 3 entries in a 900-byte record.
+    state.positions?.push(source.offset + state.ordinal++)
+  }
   state.entries.push(entry)
   state.versions.push(0)
   if (!sidechain) state.branchIds.add(id)
@@ -519,8 +530,8 @@ function ingestAssistant(state: ClaudeState, record: Raw, sidechain: boolean): v
   if (!sidechain && isRecord(message.usage)) state.usage = message.usage
 
   const touch = (entry: Raw): void => {
-    const records = (entry as { _records?: Raw[] })._records
-    if (records && records[records.length - 1] !== record) records.push(record)
+    const sources = detailSources.get(entry)
+    if (sources && state.source && sources.at(-1) !== state.source) sources.push(state.source)
     if (stopReason) (entry.message as Raw).stopReason = stopReason
     const index = state.entries.indexOf(entry)
     if (index >= 0) state.versions[index] += 1
@@ -914,10 +925,8 @@ function ingest(state: ClaudeState, record: Raw): void {
   }
 }
 
-/** Forget every cached read of `file`; the next read parses it from the start (replay harness). */
+/** Forget every cached read of `file`; the next read reparses its window. */
 export function dropClaudeCache(file: string): void {
-  states.delete(file)
-  parsedCache.delete(file)
   dropFileCache(file)
 }
 
@@ -929,39 +938,27 @@ function hasPendingTail(entry: Raw | undefined): boolean {
   return !(message.content as Raw[]).some((block) => block.type === "toolCall")
 }
 
-/** Incremental: only bytes appended since the last call are read and only new records are converted. */
-export function parseClaudeFile(file: string): ParsedFile {
-  const cache = mergeFile(file)
-  let state = states.get(file)
-  if (!state || state.rawRef !== cache.raw || state.processed > cache.raw.length) {
-    state = freshState(cache.raw)
-    states.set(file, state)
-    parsedCache.delete(file)
-  }
-
-  for (; state.processed < cache.raw.length; state.processed += 1) {
-    const record = cache.raw[state.processed]
-    const type = asString(record.type)
-    if (type && SKIPPED_TYPES.has(type)) {
-      // Drop the payload (api-request blobs are large) and keep the slot.
-      cache.raw[state.processed] = { type }
-      continue
-    }
+export function parseClaudeFile(file: string, range?: TranscriptRange, options?: ReadOptions): ParsedFile {
+  const chunk = readChunk("claude", file, range, freshState, (state, record, source) => {
+    if (SKIPPED_TYPES.has(asString(record.type) ?? "")) return
+    state.source = source
+    state.ordinal = 0
     ingest(state, record)
-  }
+  }, (state) => state.entries.length * 1000, options)
+  const { state } = chunk
+  for (const source of state.sources) source.identity = chunk.identity
+  const cached = state.parsed
+  if (cached && cached.modifiedAt === chunk.mtimeMs && cached.size === chunk.size) return cached
 
-  const cached = parsedCache.get(file)
-  if (cached && cached.mtimeMs === cache.mtimeMs && cached.size === cache.size && cached.count === state.entries.length) {
-    return cached.parsed
-  }
-
-  const events = hasPendingTail(state.entries[state.entries.length - 1]) ? state.entries.slice(0, -1) : state.entries
+  const events = !range && hasPendingTail(state.entries[state.entries.length - 1]) ? state.entries.slice(0, -1) : state.entries
   const seqById = new Map<string, number>()
   events.forEach((entry, index) => {
     if (typeof entry.id === "string") seqById.set(entry.id, index)
   })
   const parsed: ParsedFile = {
     events,
+    positions: state.positions,
+    ...chunkFields(chunk),
     seqById,
     branchIds: state.branchIds,
     entryVersions: state.versions.slice(0, events.length),
@@ -969,11 +966,9 @@ export function parseClaudeFile(file: string): ParsedFile {
     model: state.model,
     usage: state.usage,
     thinkingLevel: null,
-    modifiedAt: cache.mtimeMs,
-    size: cache.size,
     turnWriteAt: turnWriteAt(events),
   }
-  parsedCache.set(file, { mtimeMs: cache.mtimeMs, size: cache.size, count: state.entries.length, parsed })
+  state.parsed = parsed
   return parsed
 }
 
@@ -1011,15 +1006,50 @@ export function normalizeClaudeEvent(
       event.truncated = capped.truncated || undefined
     }
   }
-  const records = (entry as { _records?: Raw[] })._records
-  if (records?.length) {
-    let json = ""
+  const sources = options.raw === false ? undefined : detailSources.get(entry)
+  if (sources?.length) {
     try {
-      json = JSON.stringify(records.length === 1 ? records[0] : records)
-    } catch {
-      json = String(records[0])
+      event.raw = sourcePreview(sources)
+    } catch (error) {
+      // The window was rotated or evicted between parsing and expansion. Say so: an operator who
+      // sees no detail cannot tell "nothing recorded" from "detail lost".
+      event.rawMissing = true
+      // Once per record: the same record is normalised again after its chunk is evicted and
+      // re-read, and a repeated line would let an operator infer damage that is not happening
+      // (XTRM-1225 seconder round).
+      warnOnce(`raw:${agent.id}#${seq}:claude`,
+        `[threads] transcript detail unavailable for ${agent.id}#${seq}: ${error instanceof Error ? error.message : String(error)}`)
     }
-    event.raw = cap(json, RAW_CAP).text
   }
   return event
+}
+
+function sourcePreview(sources: DetailSource[]): string {
+  let text = sources.length > 1 ? "[" : ""
+  for (const source of sources) {
+    if (text.length > RAW_CAP) break
+    if (text.length > 1 && sources.length > 1) text += ","
+    if (typeof source === "string") {
+      text += source
+      continue
+    }
+    // The locator was recorded by an earlier read. Prove the file still is the same file and still
+    // covers that range before trusting the offset: a rotation or a truncation would otherwise
+    // return another record's bytes, or nothing at all, as if it were this one (XTRM-1225 review, L3).
+    const stat = statOnce(source.file)
+    if ((source.identity && source.identity !== `${stat.dev}:${stat.ino}`) || source.offset + source.bytes > stat.size) {
+      throw new Error("transcript record moved since it was read")
+    }
+    const fd = openSync(source.file, "r")
+    try {
+      const wanted = Math.min(source.bytes, 4 * (RAW_CAP + 1 - text.length))
+      const buffer = Buffer.allocUnsafe(wanted)
+      const read = readSync(fd, buffer, 0, buffer.length, source.offset)
+      if (read < wanted) throw new Error("transcript record is shorter than it was read")
+      text += buffer.toString("utf8", 0, read).trimEnd()
+    } finally {
+      closeSync(fd)
+    }
+  }
+  return cap(text + (sources.length > 1 ? "]" : ""), RAW_CAP).text
 }

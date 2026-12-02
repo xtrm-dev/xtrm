@@ -49,9 +49,9 @@ export function ActivityRow({
   expanded: boolean
   onToggle: () => void
 }) {
-  const call = useDetail(session, turn.agentId, item.call?.seq, expanded && Boolean(item.call))
-  const result = useDetail(session, turn.agentId, item.result?.seq, expanded && Boolean(item.result))
-  const event = useDetail(session, turn.agentId, item.event.seq, expanded && !item.call && !item.result)
+  const call = useDetail(session, turn.agentId, item.call?.seq, expanded && Boolean(item.call), item.call?.chunkEnd)
+  const result = useDetail(session, turn.agentId, item.result?.seq, expanded && Boolean(item.result), item.result?.chunkEnd)
+  const event = useDetail(session, turn.agentId, item.event.seq, expanded && !item.call && !item.result, item.event.chunkEnd)
   const Icon = iconFor(item)
 
   const callPart = call.event?.parts?.find((part) => part.toolCallId === item.toolCallId)

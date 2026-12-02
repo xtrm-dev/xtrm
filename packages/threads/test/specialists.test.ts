@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { activationOf, refreshSpecialists, resetSpecialists, scanTranscript, shapeOfSessionFile } from "../server/specialists.ts"
+import { activationOf, refreshSpecialists, resetSpecialists, rowOfSessionFile, scanTranscript, shapeOfSessionFile } from "../server/specialists.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 import {
   ACTIVATION_QUIET_MS,
@@ -556,4 +556,80 @@ test("a settled activation keeps no row but still answers the view, so it can be
   assert.equal(known.activation.resultStatus, "completed")
   assert.equal(activationOf("%31", "act:nope"), null)
   rmSync(dir, { recursive: true, force: true })
+})
+
+test("the activation row marks windowed counts and reads the worktree from the header", () => {
+  // The reviewer's two majors: a windowed `toActivation` reported 10 turns and 20 000 tokens for a
+  // transcript that has 20 and 20 000, plainly and without a marker, and the worktree was null
+  // because `cwd` lives only in the first `session` record that no tail window holds.
+  const dir = mkdtempSync(join(tmpdir(), "sp-row-"))
+  const file = join(dir, "2026-12-01T10-00-00-000Z_01a24000-0000-7000-8000-000000000000.jsonl")
+  const cwd = "/home/example/dev/xtrm/.xtrm/worktrees/xtrm-xt-pi-worker"
+  const header = JSON.stringify({ type: "session", version: 3, id: "01a24000", timestamp: "2026-12-01T10:00:00.000Z", cwd }) + "\n"
+  const turns = Array.from({ length: 20 }, (_, index) => JSON.stringify({
+    type: "message", id: `t${index}`, parentId: index ? `t${index - 1}` : null, timestamp: `2026-12-01T10:${String(10 + index).padStart(2, "0")}:00.000Z`,
+    message: {
+      role: "assistant", model: "zai/glm-4.6", stopReason: "stop",
+      usage: { input: 400, output: 100, cacheRead: 400, cacheWrite: 100 },
+      content: [{ type: "text", text: `turn ${index} ${"p".repeat(600)}` }],
+    },
+  }) + "\n").join("")
+  writeFileSync(file, header + turns)
+  const old = process.env.THREADS_TAIL_BYTES
+  process.env.THREADS_TAIL_BYTES = "4096"
+  try {
+    // The seam reads the same tail window the poll does: 20 turns are written, the window holds
+    // four, and the header record with `cwd` is outside it.
+    const windowed = shapeOfSessionFile(file)
+    assert.equal(windowed.turns, 4, "the window sees only its own turns")
+    assert.equal(windowed.worktree, null, "and cannot see cwd — the defect the header read closes")
+    const row = rowOfSessionFile(file)
+    assert.equal(row.turns, windowed.turns, "the row and the seam read the same window")
+    assert.equal(row.worktree, cwd, "the row reads the header it cannot see in a window")
+    assert.equal(row.partial, true, "the row says its counts are a window, not the file")
+    assert.ok(row.turns > 0 && row.turns < 20, `the row claims the turns it can see, not 20: ${row.turns}`)
+    assert.ok(row.tokens !== null)
+    const total = row.tokens.input + row.tokens.output + row.tokens.cacheRead + row.tokens.cacheWrite
+    assert.ok(total > 0 && total < 20_000, `the row's spend is a lower bound too: ${total}`)
+    // What the operator reads: a marked lower bound, never the half number printed plainly.
+    const shown = activationMetrics({ ...activation({ phase: "settled" }), turns: row.turns, tokens: row.tokens, partial: row.partial }, 1_000_000 + 42_000)
+    assert.match(shown, /\d+ turns\+/, "a windowed row marks its turn count")
+    assert.match(shown, /\+$/, "and marks its spend")
+  } finally {
+    if (old === undefined) delete process.env.THREADS_TAIL_BYTES
+    else process.env.THREADS_TAIL_BYTES = old
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a record dropped at the end of the file marks the row partial too", () => {
+  // The retarget loop throws away the read that met the oversized record, and an EOF-dropped record
+  // leaves `range.start` at 0, so `partial` derived from the window edge said "exact" while a turn
+  // was missing: three assistant turns written, two counted, no marker (XTRM-1225 review
+  // 6140806903, major 1). The marker now comes from the read's own skip, kept on the chunk.
+  const dir = mkdtempSync(join(tmpdir(), "sp-eof-"))
+  const file = join(dir, "2026-12-01T11-00-00-000Z_01a24000-1111-7000-8000-000000000000.jsonl")
+  const turn = (index: number, pad: number) => JSON.stringify({
+    type: "message", id: `e${index}`, parentId: index ? `e${index - 1}` : null, timestamp: `2026-12-01T11:0${index}:00.000Z`,
+    message: {
+      role: "assistant", model: "zai/glm-4.6", stopReason: "stop",
+      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
+      content: [{ type: "text", text: `turn ${index} ${"p".repeat(pad)}` }],
+    },
+  }) + "\n"
+  // Two turns a window can hold, then a 9 kB record at EOF that no 4096-byte window can.
+  writeFileSync(file, turn(0, 200) + turn(1, 200) + turn(2, 9 * 1024))
+  const old = process.env.THREADS_TAIL_BYTES
+  process.env.THREADS_TAIL_BYTES = "4096"
+  try {
+    const row = rowOfSessionFile(file)
+    assert.ok(row.turns !== null && row.turns > 0, `the row counts the turns it can read: ${row.turns}`)
+    assert.equal(row.partial, true, "a record dropped at EOF is a partial view, not an exact one")
+    const shown = activationMetrics({ ...activation({ phase: "settled" }), turns: row.turns, tokens: row.tokens, partial: row.partial }, 1_000_000 + 42_000)
+    assert.match(shown, /\d+ turns\+/, "and the operator sees the marker")
+  } finally {
+    if (old === undefined) delete process.env.THREADS_TAIL_BYTES
+    else process.env.THREADS_TAIL_BYTES = old
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

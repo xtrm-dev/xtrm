@@ -82,6 +82,8 @@ function mergePayload(previous: ThreadPayload | null, incoming: ThreadPayload): 
     hasEarlier: previous.hasEarlier,
     earlier: previous.earlier,
     earlierTurns: previous.earlierTurns,
+    // A poll carries no history verdict, so it must not clear one the last backfill made.
+    unreadableEarlier: incoming.unreadableEarlier ?? previous.unreadableEarlier,
   }
 }
 
@@ -339,6 +341,7 @@ export default function App() {
   async function loadEarlier() {
     const active = view === "all" ? all : branch
     if (!sessionName || !active || active.earlier == null || earlierLoading) return
+    const streamAtRequest = stream.current
     setEarlierLoading(true)
     try {
       const payload = await fetchThread(sessionName, {
@@ -349,26 +352,31 @@ export default function App() {
         pane: scopePane,
         window: scopeWindow,
       })
+      if (stream.current !== streamAtRequest) return
       if (payload.reset) {
         setKick((value) => value + 1)
         return
       }
       const merge = (previous: ThreadPayload | null): ThreadPayload | null =>
-        previous
+        previous?.revision === payload.revision && previous.earlier === active.earlier
           ? {
               ...previous,
               events: mergeEvents(previous.events, payload.events),
               hasEarlier: payload.hasEarlier,
               earlier: payload.earlier,
               earlierTurns: payload.earlierTurns,
+              // Once a click reaches the unreadable record, the view keeps saying so: history is
+              // append-only, so a later page that lands on readable rows does not retract it. Harmless,
+              // and named under limitations in the PR body (XTRM-1225 review 6141790232).
+              unreadableEarlier: payload.unreadableEarlier ?? previous.unreadableEarlier,
             }
           : previous
       if (view === "all") setAll(merge)
       else setBranch(merge)
     } catch (error) {
-      setThreadError(errorText(error))
+      if (stream.current === streamAtRequest) setThreadError(errorText(error))
     } finally {
-      setEarlierLoading(false)
+      if (stream.current === streamAtRequest) setEarlierLoading(false)
     }
   }
 
@@ -873,6 +881,8 @@ export default function App() {
                           onDismissOptimistic={dismissOptimistic}
                           hasEarlier={branch.hasEarlier}
                           earlierTurns={branch.earlierTurns}
+                          unreadableEarlier={branch.unreadableEarlier}
+                          skipped={branch.skipped}
                           earlierLoading={earlierLoading}
                           onLoadEarlier={() => void loadEarlier()}
                           onReply={replyToAgent}
@@ -890,6 +900,8 @@ export default function App() {
                           session={all.session}
                           hasEarlier={all.hasEarlier}
                           earlierTurns={all.earlierTurns}
+                          unreadableEarlier={all.unreadableEarlier}
+                          skipped={all.skipped}
                           earlierLoading={earlierLoading}
                           onLoadEarlier={() => void loadEarlier()}
                         />

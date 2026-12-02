@@ -146,6 +146,10 @@ export function EventBody({ event, className }: { event: ViewerEvent; className?
           <summary className="cursor-pointer text-2xs text-ink-muted hover:text-ink">Raw event</summary>
           <CodeBlock text={event.raw} className="max-h-96" />
         </details>
+      ) : event.rawMissing ? (
+        <div className="text-2xs text-ink-muted">
+          Raw event unavailable: the transcript changed after this row was read.
+        </div>
       ) : null}
     </div>
   )

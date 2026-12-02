@@ -146,6 +146,8 @@ export interface ViewerEvent {
   agentName: string
   /** Monotonic index of the line in the session file. */
   seq: number
+  /** Byte boundary needed to re-read a historical event. */
+  chunkEnd?: number
   at: number
   kind: EventKind
   role: string | null
@@ -177,6 +179,8 @@ export interface ViewerEvent {
   onBranch: boolean
   /** Compact, capped JSON of the original line for inspection. */
   raw?: string
+  /** True when the source line has aged out of the retained window, so `raw` cannot be shown. */
+  rawMissing?: boolean
 }
 
 export interface ThreadMeta {
@@ -198,7 +202,7 @@ export interface ThreadPayload extends ThreadMeta {
   /** True when older turns exist before the first returned turn. */
   hasEarlier: boolean
   /** Cursor of the first returned event; use as `before` to load older turns. */
-  earlier: number | null
+  earlier: number | string | null
   /** Number of turns skipped before the returned window. */
   earlierTurns: number
   /**
@@ -211,6 +215,21 @@ export interface ThreadPayload extends ThreadMeta {
   reset?: boolean
   /** Incremental poll with no new events. */
   unchanged?: boolean
+  /**
+   * The history ends at a record larger than the server's scan cap, so nothing below it can be read.
+   * `hasEarlier: false` alone would read as "the transcript begins here"; this field says which it
+   * is, and is absent when the end is an ordinary one (XTRM-1225 review 6140806903, B2).
+   */
+  unreadableEarlier?: boolean
+  /**
+   * Records in scope that no window can hold: larger than `THREADS_TAIL_BYTES`, so the server steps
+   * over them instead of stalling. Their content is not shown and the view must say so.
+   */
+  /**
+   * Records the reader had to step over. `partial` means `records` is a lower bound: a gap whose
+   * boundaries both lie beyond the scan cap is booked as one record.
+   */
+  skipped?: { records: number; bytes: number; partial?: boolean }
 }
 
 /** A live pane that some agent names as its parent but that runs no agent: an operator's shell. */

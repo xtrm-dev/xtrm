@@ -23,7 +23,9 @@ import { mkdirSync } from "node:fs"
 import { createServer } from "vite"
 import { chromium } from "playwright"
 
-const PORT = 5193
+// A second run must set its own port: `strictPort` below makes the loser fail to boot, and its tail
+// reads like a check failure when it is only a collision on this box.
+const PORT = Number(process.env.THREADS_GATE_PORT ?? 5193)
 const SESSION = "xx"
 const NOW = Date.now()
 

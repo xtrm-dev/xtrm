@@ -1,4 +1,5 @@
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs"
+import { StringDecoder } from "node:string_decoder"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -12,7 +13,7 @@ import {
 } from "../src/shared/specialists.ts"
 import type { SpecialistEventRow, SpecialistVerb } from "../src/shared/specialist-events.ts"
 import type { ViewerAgent, ViewerEvent } from "../src/shared/types.ts"
-import { normalizeEvent, parseSessionFile, sessionIdFromFile, type ParsedFile } from "./session.ts"
+import { normalizeEvent, parseSessionFile, readSessionHeader, sessionIdFromFile, type ParsedFile } from "./session.ts"
 
 /**
  * The dispatcher → activation join (XTRM-1062, docs/design/specialists.md §3).
@@ -59,7 +60,6 @@ interface Scan {
    *  offset carried from the old one would read the new file from the middle and see nothing. */
   file: string | null
   offset: number
-  carry: string
   calls: Map<string, DispatchCall>
   edges: Map<string, Edge>
   /** Every lifecycle event this transcript carried, keyed by the row's stable id. */
@@ -95,7 +95,7 @@ const DISPATCH_SLACK_MS = 120_000
 /* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
 
 function freshScan(): Scan {
-  return { file: null, offset: 0, carry: "", calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
+  return { file: null, offset: 0, calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
 }
 
 /**
@@ -126,31 +126,40 @@ function addRow(
   })
 }
 
-/** Lines appended since the last look. A shrunk file is a new transcript, so the cursor resets. */
-function appendedLines(file: string, scan: Scan): string[] {
+/** Stream the dispatcher log: lifecycle rows still derive from its entire history. */
+function* appendedLines(file: string, scan: Scan): Generator<string> {
   let size: number
   try {
     size = statSync(file).size
   } catch {
-    return []
+    return
   }
-  if (size < scan.offset) {
-    scan.offset = 0
-    scan.carry = ""
-  }
-  if (size === scan.offset) return []
-  const length = size - scan.offset
-  const buffer = Buffer.alloc(length)
+  if (size < scan.offset) scan.offset = 0
+  if (size === scan.offset) return
   const fd = openSync(file, "r")
   try {
-    readSync(fd, buffer, 0, length, scan.offset)
+    const buffer = Buffer.allocUnsafe(Math.min(size - scan.offset, 256 * 1024))
+    const decoder = new StringDecoder("utf8")
+    let position = scan.offset
+    let carry = ""
+    while (position < size) {
+      const count = readSync(fd, buffer, 0, Math.min(buffer.length, size - position), position)
+      if (count === 0) break
+      const data = buffer.subarray(0, count)
+      let start = 0
+      for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
+        const line = carry + decoder.end(data.subarray(start, end))
+        start = end + 1
+        scan.offset = position + start
+        carry = ""
+        yield line
+      }
+      if (start < count) carry += decoder.write(data.subarray(start))
+      position += count
+    }
   } finally {
     closeSync(fd)
   }
-  scan.offset = size
-  const parts = (scan.carry + buffer.toString("utf8")).split("\n")
-  scan.carry = parts.pop() ?? ""
-  return parts
 }
 
 function record(entry: Record<string, unknown>): Record<string, unknown> | null {
@@ -576,16 +585,54 @@ export function shapeOfSessionFile(file: string) {
   return shapeOf(parseSessionFile(file))
 }
 
+/**
+ * Test seam: what the ROW claims about a transcript, built through the same `toActivation` path the
+ * 10 s poll takes. Both this row and `shapeOfSessionFile` read the same tail window, so the turn and
+ * token numbers agree; the row adds what a window cannot show by itself — the worktree from the
+ * header record, and the `partial` marker when the window stepped over a record or started past
+ * byte 0 (XTRM-1225 review 6140806903).
+ */
+export function rowOfSessionFile(file: string) {
+  const edge: Edge = {
+    id: "act:seam", specialist: "executor", work: null, dispatchedAt: 0, order: 0,
+    stopped: false, resumedAt: null, settled: null, ask: null, result: null,
+  }
+  const row = toActivation(edge, file)
+  return { turns: row.turns, tokens: row.tokens, worktree: row.worktree, partial: row.partial === true }
+}
+
 function toActivation(edge: Edge, file: string | null): SpecialistActivation {
   let parsed: ParsedFile | null = null
+  let worktree: string | null = null
+  let headerPartial = false
   if (file) {
     try {
+      // The tail window, not the whole file: this row is rebuilt by every discovery poll (see
+      // `refreshSpecialists`), and a whole-file chunk larger than `THREADS_CACHE_BYTES` is not
+      // retained, so it would be re-parsed from byte 0 on every pass — the hot-path work this PR
+      // removes. Phase, model and the newest turns are all in the tail; the operator-opened detail
+      // is the surface that must not drop rows, and it reads whole (`activationEvents`).
       parsed = parseSessionFile(file)
     } catch {
       parsed = null
     }
+    // The header is a separate, bounded read: `cwd` lives only in the first record, which no tail
+    // window holds, so a windowed parse reports the worktree as unknown (XTRM-1225 review
+    // 6140428814, major). One 512 KiB read per version, retained beside the chunks.
+    const header = readSessionHeader(file)
+    worktree = header.worktree
+    headerPartial = header.partial
   }
   const shape = parsed ? shapeOf(parsed) : null
+  // The row's turn count and token spend come from the tail window, so on a transcript longer than
+  // one window they are LOWER BOUNDS, not totals. The row carries that fact instead of printing
+  // half a transcript's numbers plainly: the operator-opened detail reads whole, this row does not
+  // (XTRM-1225 review 6140428814, major). A window that stepped over a record is partial too even
+  // when it starts at byte 0: a record dropped at EOF leaves no trace in the window edge, so the
+  // marker has to come from the read itself (XTRM-1225 review 6140806903, major 1).
+  const partial = parsed
+    ? (parsed.range?.start ?? 0) > 0 || parsed.skipped !== undefined || headerPartial
+    : headerPartial
 
   let phase: ActivationPhase = shape?.phase ?? "starting"
   let askedAt = shape?.askedAt ?? null
@@ -626,11 +673,12 @@ function toActivation(edge: Edge, file: string | null): SpecialistActivation {
     askKind,
     sessionFile: file,
     sessionId: file ? sessionIdFromFile(file) : null,
-    worktree: shape?.worktree ?? null,
+    worktree: worktree ?? shape?.worktree ?? null,
     model: shape?.model ?? null,
     thinkingLevel: shape?.thinkingLevel ?? null,
     turns: shape?.turns ?? 0,
     tokens: shape?.tokens ?? null,
+    partial,
     resultStatus: edge.settled ? edge.settled.outcome : edge.result,
     note: failedNote,
   }
@@ -761,7 +809,12 @@ export function activationOf(paneId: string, activationId: string): { activation
 export function activationEvents(file: string, activation: SpecialistActivation): ViewerEvent[] {
   let parsed: ParsedFile
   try {
-    parsed = parseSessionFile(file)
+    // The whole activation transcript: this is an operator-opened detail view, not a poll, and the
+    // pre-window behaviour was the whole file. Giving `ActivationPayload` a `hasEarlier` story would
+    // add a paging surface to a single-request panel; reading the file is the smaller change and it
+    // drops nothing. The read is charged to the shared ledger, so it cannot grow unbounded (XTRM-1225
+    // review, B2).
+    parsed = parseSessionFile(file, undefined, { whole: true })
   } catch {
     return []
   }

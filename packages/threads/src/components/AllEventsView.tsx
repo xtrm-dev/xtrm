@@ -1,12 +1,13 @@
 import { ChevronRightIcon } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"
 
-import { EarlierTurns } from "@/components/EarlierTurns"
+import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { EventBody } from "@/components/EventDetail"
 import { RoleChip } from "@/components/RoleChip"
+import { SkippedRecords } from "@/components/SkippedRecords"
 import { useDetail } from "@/lib/details"
 import { clockWithSeconds, dayKey, dayLabel } from "@/lib/format"
-import type { ViewerAgent, ViewerEvent } from "@/shared/types"
+import type { ThreadPayload, ViewerAgent, ViewerEvent } from "@/shared/types"
 import { intercomPairKey } from "@/lib/thread"
 import { cn } from "@/lib/utils"
 
@@ -31,7 +32,7 @@ function EventRow({
   paired: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const detail = useDetail(session, event.agentId, event.seq, open)
+  const detail = useDetail(session, event.agentId, event.seq, open, event.chunkEnd)
 
   return (
     <div className="viewer-row">
@@ -92,6 +93,8 @@ export function AllEventsView({
   hasEarlier = false,
   earlierTurns = 0,
   earlierLoading = false,
+  unreadableEarlier = false,
+  skipped,
   onLoadEarlier,
 }: {
   events: ViewerEvent[]
@@ -100,6 +103,10 @@ export function AllEventsView({
   hasEarlier?: boolean
   earlierTurns?: number
   earlierLoading?: boolean
+  /** The history ends at a record larger than the server's scan cap, not at the transcript's start. */
+  unreadableEarlier?: boolean
+  /** Records the server had to step over because no window can hold them. */
+  skipped?: ThreadPayload["skipped"]
   onLoadEarlier?: () => void
 }) {
   const [filter, setFilter] = useState<string>("all")
@@ -184,6 +191,8 @@ export function AllEventsView({
         </div>
       )}
 
+      <SkippedRecords skipped={skipped} />
+      {unreadableEarlier ? <UnreadableEarlier /> : null}
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}

@@ -135,7 +135,14 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
               {activationId(activation)}
             </span>
             <span className="shrink-0 text-xs text-ink-muted">{activationVerb(activation)}</span>
-            <span className="shrink-0 text-2xs text-ink-muted tabular">{activationMetrics(activation)}</span>
+            <span
+              className="shrink-0 text-2xs text-ink-muted tabular"
+              title={activation.partial
+                ? "Counts cover the end of the transcript this row keeps, so they are lower bounds. Opening the activation reads the whole file."
+                : undefined}
+            >
+              {activationMetrics(activation)}
+            </span>
             <span className="ml-auto flex min-w-0 shrink items-center gap-1.5 truncate text-2xs text-ink-muted">
               {activation.model ? <span className="truncate">{activation.model}</span> : null}
               {activation.thinkingLevel ? <span className="shrink-0">{activation.thinkingLevel}</span> : null}
