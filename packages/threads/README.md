@@ -34,6 +34,14 @@ npm run build
 npm run preview    # http://127.0.0.1:5199
 ```
 
+**Pull, rebuild and restart in one step:** `npm run refresh` (`scripts/refresh.sh`). It fetches
+`origin/main`, pulls when behind, reinstalls only when `package-lock.json` moved, builds while the old
+server still serves, then stops and starts the preview and proves that the asset `index.html` names is
+the file the build just wrote. It stops instead of acting when the repo reports drift — a
+service-knowledge drift marker or uncommitted changes under this package — and `--force` (or `y` at the
+prompt on a TTY) overrides that. `--no-pull` rebuilds the current checkout, `--open` opens the browser,
+`--port` moves the serve.
+
 `npm run preview` is the whole production serve: the `/api` middleware comes from `server/plugin.ts`
 (`threadsApi()` in `vite.config.ts`), so it runs under the dev server and under `vite preview` alike.
 There is no separate node entry point today; mounting `handleApi` in your own server is possible but
