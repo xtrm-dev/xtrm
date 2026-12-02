@@ -220,9 +220,11 @@ function recordEnd(fd: number, position: number, size: number): number {
  * still being written: no window can hold it yet, but it is not unreachable (XTRM-1225 review
  * 6140806903, item 5).
  */
-/** The byte at `position`, or -1 when the file cannot be read there. One byte of evidence decides
- * whether the mark left by an unreadable record sits on its newline or inside its payload, which is
- * the difference between "this record grew" and "another record started". */
+/**
+ * One byte of evidence decides whether the mark left by an unreadable record sits on its newline or
+ * inside its payload, which is the difference between "this record grew" and "another record started".
+ * The probe reports a byte only when it read one (review 6142543507).
+ */
 /**
  * A probe that could not read answers `NO_BYTE`, and `NO_BYTE` is not evidence: a read that failed
  * says nothing about whether the record at that offset ended. Callers must treat it as unknown.
@@ -317,6 +319,8 @@ interface Coverage {
 // (XTRM-1225 review 6140806903, item 2: a bounded set of offsets re-counted a record past its
 // ceiling, 4216 records walking to 4338).
 const skipsByFile = new Map<string, Coverage>()
+/** How many counted skips were blind, i.e. booked for a gap whose boundaries were unreachable. */
+let blindSkips = 0
 /**
  * How many records of one file are logged one by one before the log goes quiet. The COUNT does not
  * stop at this limit — only the per-record line does, once, so a transcript full of unreadable
@@ -394,6 +398,7 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
       coverage.records += 1
       coverage.bytes += floor
       coverage.blindRecords += 1
+      blindSkips += 1
       skips.records += 1
       skips.bytes += floor
       coverage.blind = end
@@ -436,8 +441,8 @@ function reportSkip(file: string, start: number, end: number, from = end, identi
 }
 
 /** How many distinct transcript records the server had to step over, for /api/health. */
-export function skipStats(): { records: number; bytes: number } {
-  return { ...skips }
+export function skipStats(): { records: number; bytes: number; partial: boolean } {
+  return { records: skips.records, bytes: skips.bytes, partial: blindSkips > 0 }
 }
 
 /**
@@ -460,17 +465,17 @@ export function skipStats(): { records: number; bytes: number } {
  * {@link ThreadPayload.skipped} carries `partial` for exactly this, so the flag and this comment say
  * one thing: partial means "records is a lower bound", never "the window was cut".
  */
-/** True when {@link skipStatsFor} answers a floor rather than a count, i.e. a gap was booked blind. */
-export function skipIsFloor(file: string | null | undefined): boolean {
+export function skipStatsFor(file: string | null | undefined): { records: number; bytes: number; partial: boolean } {
   const seen = file ? skipsByFile.get(file) : undefined
-  return (seen?.blindRecords ?? 0) > 0
+  // Only the fields the page, the health payload and the skipped-records marker read: the coverage
+  // bookkeeping above is internal, and a caller that compared whole objects would otherwise see the
+  // watermarks as part of the answer.
+  return seen ? { records: seen.records, bytes: seen.bytes, partial: seen.blindRecords > 0 } : { records: 0, bytes: 0, partial: false }
 }
 
-export function skipStatsFor(file: string | null | undefined): { records: number; bytes: number } {
-  const seen = file ? skipsByFile.get(file) : undefined
-  // Only the two fields the page and /api/health read: the coverage bookkeeping above is internal, and
-  // a caller that compared whole objects would otherwise see the watermarks as part of the answer.
-  return seen ? { records: seen.records, bytes: seen.bytes } : { records: 0, bytes: 0 }
+/** True when {@link skipStatsFor} answers a floor rather than a count, i.e. a gap was booked blind. */
+export function skipIsFloor(file: string | null | undefined): boolean {
+  return skipStatsFor(file).partial
 }
 
 /**

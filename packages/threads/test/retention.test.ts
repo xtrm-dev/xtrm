@@ -832,10 +832,10 @@ test("a read books only the record it measured, so the record it walked past is 
   withBytes(t, FLOOR, 4_000_000)
   const first = readRecords(file, 5000, 9096, () => {})
   assert.deepEqual(first.skipped, { start: 0, end: 6992 }, "the page names the record it stepped over")
-  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 6992 }, "booked exactly what it measured")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 6992, partial: false }, "booked exactly what it measured")
   const second = readRecords(file, 7000, 11000, () => {})
   assert.deepEqual(second.skipped, { start: 6992, end: 11984 })
-  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 6992 + 4992 }, "the second record is counted too")
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 6992 + 4992, partial: false }, "the second record is counted too")
 })
 
 test("a record whose start is beyond the scan cap counts once and claims no span", (t) => {
@@ -855,12 +855,12 @@ test("a record whose start is beyond the scan cap counts once and claims no span
   assert.equal(size, r1Start + 73_400_457 + 148, "the fixture has the reviewer's shape")
   const read = readRecords(file, size - 4096, size, () => {})
   assert.equal(read.skipped?.start, UNREADABLE, "the page names the record it could not measure")
-  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 64 * 1024 * 1024 + 1 }, "counted, length booked as a floor")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 64 * 1024 * 1024 + 1, partial: true }, "counted, length booked as a floor")
   const walk = walkBoundary(file, r1Start, 8)
   assert.equal(walk.end, r0Start, "the walk lands on the readable record above the unreadable one")
-  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 64 * 1024 * 1024 + 1 + 5257 }, "R0 is counted, not absorbed")
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 64 * 1024 * 1024 + 1 + 5257, partial: true }, "R0 is counted, not absorbed")
   assert.equal(walkBoundary(file, r1Start, 8).end, r0Start)
-  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 64 * 1024 * 1024 + 1 + 5257 }, "a repeat walk adds nothing")
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: 64 * 1024 * 1024 + 1 + 5257, partial: true }, "a repeat walk adds nothing")
 })
 
 test("a history that ends at an unreadable record says so instead of answering a clean end", async (t) => {
@@ -1164,10 +1164,10 @@ test("two unreadable records a cap apart are counted as two", (t) => {
   // window sits more than a cap past that start.
   const r1End = r1Start + Buffer.byteLength(first)
   readRecords(file, r1End - 2000, r1End - 1000, () => {})
-  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: floor }, "the first unreadable record is counted")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: floor, partial: true }, "the first unreadable record is counted")
   const r2End = Buffer.byteLength(record("a", null, 1) + first + big("r2", 3))
   readRecords(file, r2End - 2000, r2End - 1000, () => {})
-  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: floor * 2 }, "and the one behind it is counted as its own")
+  assert.deepEqual(skipStatsFor(file), { records: 2, bytes: floor * 2, partial: true }, "and the one behind it is counted as its own")
 })
 
 test("a backfill that meets an unreadable record inside its walk says so too", async (t) => {
@@ -1348,13 +1348,17 @@ test("a blind gap spanning two unreadable records is counted once, with the floo
   assert.equal(transcriptStats().skipped.records - counted.records, 1, "the gap is one record, not two")
   assert.equal(transcriptStats().skipped.bytes - counted.bytes, 64 * 1024 * 1024 + 1, "and its length is the floor")
   assert.equal(second?.skipped?.start, UNREADABLE, "the read names the gap it could not measure")
-  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 67_108_865 }, "one record for the whole gap, floor for its length")
+  assert.deepEqual(skipStatsFor(file), { records: 1, bytes: 67_108_865, partial: true }, "one record for the whole gap, floor for its length")
   assert.equal(skipIsFloor(file), true, "and says the number is a floor")
   // The payload carries the flag, so a client never has to infer a floor from a comment.
   const get = await serveThreads(t, { name: "blind", serverId: "test", capturedAt: 0, agents: [agent("%7", file)] })
   const page = await get<ThreadPayload>("/api/thread?session=blind&p=%257&scope=branch")
   assert.equal(page.skipped?.records, 1, "the page reports the one booked record")
   assert.equal(page.skipped?.partial, true, "and marks it as a lower bound")
+  assert.equal(skipIsFloor(file), true, "the helper, the page and health agree")
+  const health = await get<{ cache: { skipped: { records: number; bytes: number; partial?: boolean } } }>("/api/health")
+  assert.equal(health.cache.skipped.partial, true, "health reports the floor as a floor, not as a count")
+  assert.equal(health.cache.skipped.records >= 1, true, "and counts at least the gap it booked")
 })
 
 test("a located unreadable record is counted, not floored", (t) => {
@@ -1365,7 +1369,8 @@ test("a located unreadable record is counted, not floored", (t) => {
   const counted = transcriptStats().skipped
   parseSessionFile(file)
   assert.equal(transcriptStats().skipped.records - counted.records, 1, "the oversized record is counted once")
-  assert.equal(skipIsFloor(file), false, "a located skip does not make the count a floor")
+  assert.equal(skipStatsFor(file).partial, false, "a located skip is a count, not a floor")
+  assert.equal(skipIsFloor(file), false, "and the helper agrees with the payload field")
 })
 
 test("a terminator and the next record arriving in one poll are still two records", (t) => {

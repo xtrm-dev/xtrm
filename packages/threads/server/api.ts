@@ -599,7 +599,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       // The skipped records are part of the answer: a later read that meets another one must not
       // serve the frame cut before it, or the page keeps saying "1 record" after health counted 2
       // (XTRM-1225 seconder round, found by the two-record test).
-      payload.skipped?.records ?? 0, payload.skipped?.bytes ?? 0,
+      payload.skipped?.records ?? 0, payload.skipped?.bytes ?? 0, payload.skipped?.partial === true,
       createHash("sha256").update(JSON.stringify([payload.agents, payload.specialists])).digest("base64url"),
     ])}` : null
     await sendThread(req, res, key, () => ({ ...payload, events: payload.events.map((event) => liteOf(event, scope)) }))
