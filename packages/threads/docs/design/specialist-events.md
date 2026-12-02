@@ -2,9 +2,14 @@
 
 > **Status:** §4 revised 2026-12-02 by operator ruling — a specialist event is an **agent row**
 > (the presence row's component, with the intercom card's two-party grammar), not the 24 px line
-> this note first proposed and XTRM-1208 shipped. The shipped line is recorded in §9 as built; §4
-> is the proposal that supersedes it. Mockup: `mockups/specialist-events.html`, frames R1 (the two
-> existing components), T1 (rows between turns), T2 (in-turn and an opened event), M1 (390).
+> this note first proposed and XTRM-1208 shipped — and **revised again 2026-12-03** after an audit
+> of the first revision against the shipped UI. That revision took its values from
+> `ui/bubble.tsx`'s *default* props, which no rendered bubble uses, and from a redrawn intercom
+> card; it also invented body copy for events that carry none. §4 now carries only measured
+> values, §4.3 records what the first revision got wrong, and §7.2 records the operator's four
+> decisions. The shipped line is recorded in §9 as built. Mockup:
+> `mockups/specialist-events.html`, frames R1 (the three existing shapes), T1 (rows between
+> turns), T2 (in-turn, a failure and a stop), M1 (390).
 
 **Status:** approved by the operator 2026-11-30 ("ok, approved"), after five revisions on the
 operator's rulings (no invented icon/font/weight; rows not nested in a turn; the ask addressed to the
@@ -22,11 +27,13 @@ surface, not the tree.
 
 ## 1. Summary
 
-1. A specialist event is a **line, not a card** (proposal). The intercom card exists because a
-   peer message is rare and its body is the point. A specialist produces a dispatch, a reply, a
-   block, a settle and a stop per activation — around ten entries for one pr-reviewer run —
-   so the same card repeated ten times would bury the conversation it is supposed to annotate.
-2. The lines are the runtime's own words: **dispatched**, **asked**, **escalated**, **finished**,
+1. A specialist event is an **agent message, not a card** (proposal). The intercom card exists
+   because a peer message is rare and its body is the point. A specialist produces a dispatch, a
+   reply, a block, a settle and a stop per activation — around ten entries for one pr-reviewer run
+   — so the same card repeated ten times would bury the conversation it is supposed to annotate.
+   The row borrows the agent turn's skeleton and draws a bubble **only where the event records
+   prose** (§4.1); a dispatch or a finish is a header and a meta row.
+2. The rows are the runtime's own words: **dispatched**, **asked**, **escalated**, **finished**,
    **failed**, **stopped**, **resumed**, **retried** (§3.4). The ask is addressed to the
    **dispatcher**, never to the operator: the operator's ruling is "a specialist doesn't 'need me',
    but the dispatcher", and the native extension already says `asked` in its wake card
@@ -40,7 +47,7 @@ surface, not the tree.
 4. One gap is real: a Claude dispatcher writes no wake cards, so an ask or a settle in a Claude
    pane has no durable thread record; the control socket's ask list and the live status supply it
    while the host runs (§7.1).
-5. Each line is a standalone row in the thread at its own timestamp, never inside a turn's
+5. Each row is a standalone row in the thread at its own timestamp, never inside a turn's
    activity run (§5); consecutive rows of one activation fold locally into `N events`.
 6. Cost: zero new reads. The events are already in `ParsedFile.events`; rendering adds no request
    and no parse (§6).
@@ -105,7 +112,7 @@ live socket (§7.1) is the only truthful source there.
 
 ### 3.4 Which native states are events
 
-| Native state | Event line | Why |
+| Native state | Event row | Why |
 |---|---|---|
 | dispatched, `starting`/`running` | **dispatched** | the edge exists; state is the row's tail |
 | `needs_reply` | **asked** | addressed to the dispatcher, not the operator; tone accent |
@@ -117,8 +124,8 @@ live socket (§7.1) is the only truthful source there.
 | `specialist_status`, `specialist_result` reads | nothing | reading is not a lifecycle event |
 | `specialist_resume`, `specialist_retry` | **resumed** / **retried** (proposal) | they reopen a finished activation; the thread should show the reopen next to the finish |
 
-**Proposal:** the line set is exactly `dispatched`, `asked`, `escalated`, `finished`, `failed`,
-`stopped`, `resumed`, `retried`. Eight lines, each a word the runtime already uses: `asked` /
+**Proposal:** the row set is exactly `dispatched`, `asked`, `escalated`, `finished`, `failed`,
+`stopped`, `resumed`, `retried`. Eight rows, each a word the runtime already uses: `asked` /
 `escalated` / `finished` / `failed` from the Pi wake card's `WAKE_VERB`
 (`config/pi-extensions/native-specialists/index.mjs`), `resumed` / `retried` from the tool results
 `specialist_resume` and `specialist_retry` return. The coordinator's answer is its own
@@ -135,6 +142,13 @@ out of line, too different etc." The merged `SpecialistEventRow` (24 px, 14 px l
 monogram, no mark) is therefore **withdrawn as a proposal**: it invented a row shape next to the two
 the app already has. What follows reuses an existing one.
 
+**Audit, 2026-12-03.** The first agent-row revision was checked against
+`packages/threads` at `a72aa4b4`. It took the bubble from `ui/bubble.tsx`'s default props
+(`rounded-xl px-3 py-2 text-sm leading-relaxed`) although neither rendered bubble uses them, drew
+the operator message with a tile it does not have, redrew the intercom card as a header above a
+bubble, and filled bubbles for verbs that record no text. Every value below is the class the app
+actually renders; §4.3 lists the corrections.
+
 ### 4.1 Anatomy
 
 A lifecycle event is an **agent message**. It takes the skeleton of an agent's turn in the thread
@@ -145,25 +159,35 @@ of the intercom card (`src/components/IntercomCard.tsx`) and the bubble a messag
 things under the bubble for messages, the alignment must be respected, the cloud size as well."
 
 ```
-[24] corefix → pr-reviewer  Worker  ●  act:9a61d0c4
-     ┌──────────────────────────────────────────────┐
-     │ Dispatched to review XTRM-1188.              │      ← the bubble
-     └──────────────────────────────────────────────┘
-     14:06 · dispatched XTRM-1188                     ⌄    ← the time, UNDER the bubble
+[24] corefix → pr-reviewer  Specialist  ●  act:9a61d0c4
+     14:06 · dispatched XTRM-1188                     ⌄
+
+[24] pr-reviewer  Specialist  ●  act:9a61d0c4
+     ┌────────────────────────────────────────────┐
+     │ The diff touches App.tsx after the base    │
+     │ moved. Rebase, or review against the merge │
+     │ base?                                      │
+     └────────────────────────────────────────────┘
+     14:09 · asked XTRM-1190                          ⌄
 ```
+
+Two shapes, one component: a header and a meta row, with a bubble only when the event records
+text. The dispatch above has none — the call in the turn already carries it (§5) — the ask does.
 
 | Part | Source | Value |
 |---|---|---|
 | tile, 24 × 24 | `ChannelView.tsx:29-35` `AgentMark` | `size-6 shrink-0 rounded-md bg-control font-mono text-2xs text-ink-muted`, `mt-0.5`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
-| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx` | one line at `text-xs`: the leading party at `font-medium text-ink`, `ArrowRightIcon` 12 px `text-ink-muted`, the other party, then `RoleChip` (16 px, mono 10 px, `bg-control`), the `StatusDot` (6 px, §4.2), and the **activation id** in `mono` 10 px `text-ink-faint`. Direction follows the operator's actor rule (2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed`. The chip describes the leading party, as it does in an agent row (`Worker` / `Specialist`) |
-| bubble | `ui/bubble.tsx` `Bubble` + `BubbleContent` | `w-fit max-w-[80%] rounded-xl border border-transparent px-3 py-2 text-[0.875rem] leading-relaxed`, surface `bg-inset/70`: the event's substance — the dispatch, the ask's question, the result line, the failure reason. It is the card's bubble with the card's own surface, at `fit-content`, so a one-line fact stays one line |
-| meta row | `ChannelView.tsx:155-205` (the operator's action row) | **under** the bubble, never right-aligned against a bare row: `text-xs tabular text-ink-muted` carrying `time · verb · work` (work in `mono` 11 px), then the outcome mark and the chevron. This is where the app already puts a message's time and recipient |
-| mark, 12 px | `IntercomCard.tsx` delivery mark | the outcome: `CircleCheck` `text-success` (finished), `CircleX` `text-danger` (failed), clock `text-ink-faint` (stopped, asked); absent when the row carries no outcome word |
-| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again, and on `failed` the reason is already in the bubble, so a chevron there would flip its meaning from "opens" to "collapses" while it means "opens" everywhere else |
+| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx:104-107` | one line at `text-xs` (**11.52 px**, `src/styles.css:357`) with `gap-2` (8 px): the leading party at `font-medium text-ink`, `ArrowRightIcon` `size-3` (12 px) `text-ink-muted`, the other party at `text-ink-muted`, then the `RoleChip`, the `StatusDot` and the **activation id** in `font-mono text-2xs` (10 px) `text-ink-faint`. Direction follows the actor rule (2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed` |
+| role chip | `RoleChip.tsx` | `h-4 px-1.5 rounded-[4px] font-mono text-2xs font-semibold` (16 px, mono 10 px), `bg-control text-ink-muted` for every role that is not manager/lead/worker. It follows **the specialist's name**, wherever the arrow puts it: the row is the specialist's message, so the chip describes the specialist, not the leading party |
+| bubble | `ui/bubble.tsx` at the radius the app renders | `w-fit max-w-[80%] rounded-lg border border-transparent px-3 py-2.5 text-sm leading-relaxed`, surface `bg-inset/70`: **8 px** radius (`rounded-lg`, `ChannelView.tsx:160`, `IntercomCard.tsx:100`), **14 px** text (`text-sm`), the intercom's padding. Not `rounded-xl`: that is `BubbleContent`'s unused default |
+| meta row | `ChannelView.tsx:196-205` (the operator's action row) | **under** the bubble, left-aligned with the bubble's left edge, `xtrm-meta flex items-center gap-1.5 text-xs tabular text-ink-muted` (11.52 px): `stamp(at)` (day-aware, `src/lib/format.ts`), the verb, the work ref in `font-mono` 11 px, then the chevron. Never right-aligned against a bare row |
+| state mark | `StatusDot.tsx` + `src/lib/status-dot.ts` | **one** mark, the 6 px dot in the header (§4.2). The intercom's `CircleCheck` is a *delivery* mark, a different fact; drawing both would show `finished` as a green dot and a green check — two marks for one state |
+| chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again. The body is never behind the chevron; it is inline or absent |
 
 **Narrow, ≤ 639 px — the app's own adaptation.** The header wraps to a second line instead of
-truncating (`flex-wrap`), the bubble takes the full column (`max-width: 100%`), and the meta row keeps
-its order. Measured at 390 px: no span truncates and nothing right-aligns against the edge.
+truncating (`flex-wrap`), and the meta row keeps its order. The bubble keeps `max-w-[80%]`, the
+same cap the operator message and the intercom card use at every width; it does **not** expand to
+the full column. Measured at 390 px: no span truncates and nothing right-aligns against the edge.
 
 **Tones inside the bubble, not new surfaces.** `failed` draws the bubble in the danger tone
 (`bg-danger/10`, `text-danger`) and carries no chevron; `stopped` draws it muted (`text-ink-muted`);
@@ -171,26 +195,37 @@ every other event uses the standard inset surface. The bubble is where an event'
 words are visible without a click — the operator's objection to the earlier design was precisely that
 the words sat in a panel nobody had a reason to open.
 
+**Body policy.** A bubble appears exactly where the event records prose: `asked` (the question),
+`escalated` (the escalation), `failed` (the reason). `dispatched`, `resumed` and `retried` are the
+tool call itself and record no separate sentence; `finished` and `stopped` record an outcome word,
+not text. `specialistEventBody` in `src/shared/specialist-events.ts` is the single source for this,
+and the note's earlier mockup copy ("Dispatched to review XTRM-1188.", "Completed: one blocker…")
+is withdrawn: the runtime never wrote it.
+
 ### 4.2 States and tones — the dot, never a new glyph
 
 | Event | Dot status | Token (existing) |
 |---|---|---|
-| dispatched, told, resumed, retried | `working` at rest | `bg-accent` |
+| dispatched, resumed, retried | `working` at rest | `bg-accent` |
 | running (the live row only) | `working` | `bg-accent viewer-pulse` |
 | asked, escalated | `attention` | `bg-accent` (fade on arrival) |
 | finished | `waiting` | `bg-success` |
 | failed | `error` | `bg-danger` |
-| stopped, uncertain | `unknown` | `border border-ink-muted/75 bg-transparent` |
+| stopped | `unknown` | `bg-ink-faint/30` |
 
-**Verified.** Every entry is a literal from `src/lib/status-dot.ts`; the animations are
-`viewer-pulse` (1.6 s) and `viewer-fade` (1.8 s), both suppressed under `prefers-reduced-motion`. The
-pulse marks the **live** row only. No new hue, icon, font, weight or size: the scale is
-`--text-xs: 0.72rem` and `--text-2xs: 0.625rem` (`src/styles.css:349`, `:351`), one medium weight,
-and the only icons are `arrowRight`, `chevronRight`, `circleCheck` and `circleX`, all already in
-`src/shell/icon.tsx`. **Operator rule (2026-11-30):** "do not invent new and non-fitting icons, fonts,
-weights. everything MUST fit the apps style".
+**Verified.** Every entry is a literal from the `STATUS_DOT` table in `src/lib/status-dot.ts:13-21`.
+The hollow ring (`border border-ink-muted/75 bg-transparent`) is `SIDEBAR_DOT['unknown']`, the
+sidebar's variant, not the thread's; the first revision of this section mixed the two tables and
+mapped `waiting` to grey, which the thread never draws. The animations are `viewer-pulse` (1.6 s)
+and `viewer-fade` (1.8 s), both suppressed under `prefers-reduced-motion`. The pulse marks the
+**live** row only (`pulse={row.live === true}`); every past `working` row draws `bg-accent` at rest,
+so scrollback never animates. No new hue, icon, font, weight or size: the scale is
+`--text-xs: 0.72rem` and `--text-2xs: 0.625rem` (`src/styles.css:357-360`), one medium weight, and
+the only icons are `arrowRight`, `chevronRight` and the marks the app already has. **Operator rule
+(2026-11-30):** "do not invent new and non-fitting icons, fonts, weights. everything MUST fit the
+apps style".
 
-### 4.3 Why the agent message, and what the two earlier shapes got wrong
+### 4.3 Why the agent message, and what the first revision got wrong
 
 The first proposal argued a lifecycle event is a **line, not a card**, because a peer message is a
 body of prose and an event is a fact with a subject, a verb and a time. The second argued the opposite
@@ -201,12 +236,36 @@ activation, nor the words.
 Neither was the app's shape for *a thing an agent says*. An agent's turn is a tile, a header with the
 name and its role, a status dot, the content, and a row **under** it carrying the time; a message from
 another party is the same skeleton with a bubble, an arrow between two names and a mark. A specialist
-event is exactly that: one party telling the other something, with a body that may be empty, one line
+event is exactly that: one party telling the other something, with a body that may be absent, one line
 or a paragraph. So it is a message — the same tile size, the same gap, the same bubble radius, the
-same bottom row — with the specialist as the speaking party.
+same bottom row — with the specialist as the speaking party. A dispatch is the call's echo, not a
+card; a finish is a state, not prose.
 
-Cost: a dispatch event is ~72 px rather than 32, and ten of them are a scroll rather than a block.
-That is the price of the recognition the operator asked for, and §3.3 already bounds the volume: one
+The 2026-12-02 revision stated this correctly and then drew it from the wrong sources. The audit
+found seven faults, all corrected above:
+
+1. **Bubble values came from `BubbleContent`'s defaults** (`rounded-xl`, 13 px in the mockup),
+   which neither rendered bubble uses. The app draws 8 px radius and 14 px text in both the operator
+   message and the intercom card. The mockup's own header comment claimed "every value is copied…
+   none invented"; the radius, the size, the padding and the line height were not.
+2. **The reference frame invented an operator tile.** `UserMessage` renders no tile
+   (`ChannelView.tsx:154-209`); R1 gave it an `op` tile and left-aligned its meta under a right-side
+   block.
+3. **The intercom card was rearranged.** It is one tinted container with the `from → to` header,
+   the mark and the time inside it (`IntercomCard.tsx:93-147`); R1 drew a header above a separate
+   bubble and a meta row below.
+4. **Bodies were invented for verbs that record none.** Five of eight rows are the call or a state
+   word; only `asked`, `escalated` and `failed` carry text (`specialistEventBody`).
+5. **The role chip sat on the tail name and hardcoded its role** (`Worker` when the dispatcher led,
+   `Specialist` when it trailed), so `corefix → pr-reviewer [Worker]` labelled pr-reviewer a Worker.
+   The row carries no role field; the chip must come from the specialist's own record.
+6. **The dot was a private table** — grey `waiting`, a hollow `unknown` borrowed from the sidebar,
+   and `working` pulsing on past rows, against `status-dot.ts` and the `live` guard.
+7. **State was drawn twice** (header dot and a meta mark) with disagreeing values (`finished` = grey
+   dot, green check), and the doc's §5 still carried the superseded "one line, no card" bullets.
+
+Cost: a dispatch row is ~52 px rather than 32, and an ask with a four-line bubble is ~120 px. That is
+the price of the recognition the operator asked for, and §3.3 already bounds the volume: one
 dispatch, one wake per activation, and the `told`/`result` reads are silent.
 
 ## 5. Placement and behaviour
@@ -221,19 +280,24 @@ renders immediately above that turn, so the reader sees the wake and then the re
 - **The tool call is not replaced**: `specialist_dispatch` still renders wherever the app renders
   tool calls, inside the turn's activity run. The lifecycle row is a second, lighter read of the
   same fact, at thread level — the call is what the agent did; the row is what happened.
-- **One line, no card** (proposal): 24 px, no surface, no monogram, no delivery mark; the leading
-  14 px slot carries the app's 6 px `StatusDot` (§4.1). The intercom card keeps its card because a
-  peer message is a body; a lifecycle event is a fact.
-- **Consecutive events of one activation fold** (proposal): a burst (dispatch in a turn, then
-  finished and asked between turns) collapses only the **standalone** lines of that activation into
-  `pr-reviewer · 3 events`, opening in place to the individual lines. The in-turn dispatch keeps its
-  tool row and is never folded into the group.
+- **The row is a header and a meta row, with an optional bubble.** No surface, no card, no tile
+  variant: the 24 px `AgentMark`, the `text-xs` header, the 6 px dot in the header, the bubble only
+  where §4.1's body policy records text, and `stamp() · verb · work` under the bubble's left edge.
+  A dispatch is therefore the same width as a turn's header line, and an ask is as tall as its
+  question.
+- **Consecutive rows of one activation fold** (proposal): a burst (dispatch in a turn, then
+  finished and asked between turns) collapses only the **standalone** rows of that activation into
+  `pr-reviewer XTRM-1190 → corefix · 3 events`, opening in place to the individual rows. The in-turn
+  dispatch keeps its tool row and is never folded into the group. Rows of one activation stack 8 px
+  apart (the thread's 24 px between turns would read as separate cards).
 - **`specialists` joins the AllEventsView filter** (proposal): the kind filter already lists
-  `intercom`; a second chip hides or shows these lines, default on.
+  `intercom`; a second chip hides or shows these rows, default on. Not built in XTRM-1208.
 - **Not in the sidebar nest**: the nest answers "what is alive under this dispatcher"; the thread
   answers "what happened, when".
-- **Read-only**: clicking a line opens the activation view (the panel XTRM-1062 builds). No buttons
-  in the line — actions stay in the activation view, where the state is current.
+- **Read-only**: clicking a row opens the activation view (the panel XTRM-1062 builds). No buttons
+  in the row — actions stay in the activation view, where the state is current. The row's words are
+  the `button` (XTRM-1208's keyboard affordance); the chevron opens the same view and appears only
+  where §4.1 says it does.
 
 ## 6. Cost
 
@@ -251,23 +315,28 @@ specialist calls out of the corefix transcript's cached events) was **8.8 ms col
 ### 7.0 What the layout gate must assert when this replaces the shipped row
 
 Requested by a peer review of the proposal (2026-12-02), extended after the operator's review of the
-agent-message revision:
+agent-message revision, and re-based on the measured values after the 2026-12-03 audit:
 
 1. **The 390 stack first**, because that is where a new row shape breaks: at 390 the header wraps
-   instead of truncating, the bubble takes the full column, and no span overflows its box.
+   instead of truncating, the bubble keeps its 80 % cap, and no span overflows its box.
 2. **The five slots** at 1440 and 390 in both themes: the 24 px tile, the header line (leading party,
-   arrow, other party, role chip, dot, activation id), the bubble, the meta row, and the mark/chevron
-   cluster — each at its measured x, with the tile `24 × 24` and the bubble radius `12 px`.
+   arrow, other party, role chip, dot, activation id at 11.52 px), the bubble (**8 px** radius,
+   **14 px** text, only where §4.1 records a body), and the meta row with the chevron — each at its
+   measured x.
 3. **The time is under the bubble**, in the meta row, left-aligned with it: its `y` must be greater
    than the bubble's bottom, and its `x` must equal the bubble's left edge. A time right-aligned
    against the row is the defect this revision removes.
-4. **The mark slot distinguishes outcomes**: a `failed` row and a `finished` row must differ in that
-   slot (cross vs check, `text-danger` vs `text-success`), otherwise the row is a uniform shape that
-   happens to be pretty.
+4. **One state mark**: the 6 px dot in the header. A terminal row must not also draw a check or a
+   cross; `finished` and `failed` differ by the dot's colour (`bg-success` vs `bg-danger`).
 5. **The chevron is present exactly where something opens**: present on `dispatched`, the live row,
    `asked`, `escalated`; absent on `failed`, `finished` and `stopped`.
-6. **The role and the activation are on the row**: a `RoleChip` in the header, and an `act:` id in
-   `mono` — the two things the operator found missing from the row revision.
+6. **The role and the activation are on the row**: a `RoleChip` after the specialist's name, and an
+   `act:` id in `font-mono` 10 px.
+7. **A bodyless row has no bubble**: a `dispatched` row is header + meta at the turn's 36 px text
+   start, and an `asked` row adds the bubble. A gate that finds a bubble on a dispatch is a gate that
+   accepts invented copy.
+8. **Rows align to the turn grid**: the turn's content starts at the same x as a row's content
+   (tile 24 + `gap-3` 12 = 36 px), so the two shapes read as one column.
 
 ### 7.1 Gaps
 
@@ -290,22 +359,34 @@ agent-message revision:
 3. **Retry/resume of a finished activation** produces a second dispatch-less run. The proposal adds
    `resumed`/`retried` lines so the thread does not read as a duplicate.
 
-### 7.2 Open for the operator
+### 7.2 Decided with the operator (2026-12-03)
 
-- **Q1.** Is the eight-line set right, or should `told`/`resumed`/`retried` stay hidden and only the
-  four classes show?
-- **Q2.** Body on demand (a chevron) or the first line of the ask/error inline, always?
-- **Q3.** Should an `asked` line also appear in the sidebar's dispatcher row as a marker (the
-  nest already shows the dot), or is the thread the only place?
-- **Q4.** Do `specialist_status` polls and `specialist_result` reads stay silent as proposed?
+- **Q1 — the eight verbs, with a body only where one is recorded.** `asked`, `escalated` and `failed`
+  carry the bubble; `dispatched`, `resumed` and `retried` are the tool call itself and render as
+  header + meta; `finished` and `stopped` render as header + meta. Uniform bubbles for all eight
+  were rejected: five verbs have no text, and filling them means the server inventing copy.
+- **Q2 — the body is inline, never behind the chevron.** An ask shows its first lines in the bubble
+  and folds the rest with the intercom's existing three-line fold; the chevron opens the activation
+  and nothing else. The ask is the reason the row exists, so hiding it defeats the row.
+- **Q3 — the marker goes on the dispatcher's row, not the specialist's.** The specialist has no
+  sidebar row; the pending ask is addressed to the dispatcher. The marker is the existing attention
+  state on that row, sourced from `pendingAsks`; no new icon. This is the only cross-scope signal,
+  and it is the same `pendingAsks` derivation §7.1 already needs for Claude.
+- **Q4 — reads stay silent.** `specialist_status` and `specialist_result` are inspection, not
+  lifecycle; recording them would fill the timeline with polls. `specialist_reply` is the transition
+  that closes an ask and already appears as the answering turn's tool row, so it needs no row of its
+  own.
 
 ---
 
 ## 8. Sequencing
 
-Nothing here starts before #592 merges and #539 lands (the nest and the activation view are its
-context). The line work is one server projection plus one component; the mockup in this note is the
-only artifact so far.
+The shipped 24 px line (XTRM-1208) stays until the agent-row revision is built. This note is the design
+change, not the implementation: the row model, the server derivation and the fold are unchanged; what
+changes is `SpecialistEventRow`'s rendering (bubble where a body exists, the header, the meta row) and
+the `ChannelView` stacking. #592 merged, so the socket derivation behind Q3 and §7.1 is available; it
+is one change with the `asked` derivation, not a second pass. The mockup in this note is the only
+artifact so far.
 
 ---
 
