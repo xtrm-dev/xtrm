@@ -37,3 +37,28 @@ def test_expansion_is_deduplicated_across_overlapping_globs(tmp_path: Path):
     paths = expand_globs(tmp_path, ["*.py", "**", "**/*"])
     files = [p for p in paths if p.is_file()]
     assert len(files) == len(set(files)) == 1
+
+
+def test_expand_globs_normalises_before_globbing(tmp_path: Path, monkeypatch):
+    """Guards the WIRING, not only the helper, on every interpreter.
+
+    `test_files_under_a_trailing_doublestar_are_found` needs CPython <= 3.12 to fail:
+    from 3.13 `Path.glob("source/**")` yields files too (gh-70303), and 3.13 is the only
+    interpreter `service-knowledge-tests.yml` runs. So dropping `normalize_glob` from the
+    call site here would leave that assertion green. This one watches the pattern that
+    actually reaches `Path.glob`, which carries no interpreter dependency.
+    """
+    seen: list[str] = []
+    original_glob = Path.glob
+
+    def spy(self: Path, pattern: str, **kwargs: object):
+        seen.append(pattern)
+        return original_glob(self, pattern, **kwargs)
+
+    monkeypatch.setattr(Path, "glob", spy)
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "main.py").write_text("x = 1\n", encoding="utf-8")
+
+    expand_globs(tmp_path, ["source/**"])
+
+    assert seen == ["source/**/*"], f"the call site must widen before globbing, got {seen}"

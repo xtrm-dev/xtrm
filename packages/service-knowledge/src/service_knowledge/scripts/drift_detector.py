@@ -187,10 +187,10 @@ def _enrich_item(item: dict, project_root: str, repo_name: str, base_ref: str | 
     changed_files = _git_diff_files(project_root, resolved_base_ref)
     symbols = [line for line in lines if item["file_path"] in line]
     processes = []
-    if status == "ok" and changed_files and item["file_path"] in changed_files:
+    if status == STATUS_OK and changed_files and item["file_path"] in changed_files:
         processes.append("compare-range")
     item["gitnexus_status"] = status
-    item["tier_source"] = "gitnexus" if status == "ok" else "mtime"
+    item["tier_source"] = "gitnexus" if status == STATUS_OK else "mtime"
     item["symbols"] = list(dict.fromkeys(symbols))
     item["processes"] = list(dict.fromkeys(processes))
     item["cross_territory"] = _extract_cross_territory(item["file_path"], item["service_id"], project_root)

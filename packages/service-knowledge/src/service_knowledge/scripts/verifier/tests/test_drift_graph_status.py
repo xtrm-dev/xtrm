@@ -48,21 +48,65 @@ def test_every_reason_maps_to_a_documented_failure_status(reason):
     assert status != STATUS_OK
 
 
-def test_call_site_stamps_the_item_through_the_helper():
-    """The wiring, not just the mapping: a re-inlined ternary at the call site failed
-    this test when the mapping lived in `scan_drift` (mutation B from the #1023 review)."""
-    from drift_detector import apply_graph_availability
+def _one_drifted_item(tmp_path, monkeypatch):
+    """A registry with one never-synced service, so `scan_drift` reaches the graph branch.
 
-    item = {"file_path": "svc/a.py", "last_sync_ref": "a" * 40}
-    apply_graph_availability(item, REASON_ABSENT)
-    assert item["gitnexus_status"] == STATUS_ABSENT
-    assert item["tier_source"] == "mtime"
-    assert item["tier"] == "unknown"
+    `SERVICE_REGISTRY_PATH` and the two git/graph probes are stubbed: the test is about
+    what `scan_drift` does with an unavailable graph, not about registry discovery.
+    """
+    import json
+
+    import drift_detector as dd
+
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    registry = tmp_path / "registry.json"
+    registry.write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "services": {
+                    "svc": {
+                        "name": "svc",
+                        "territory": ["svc/**"],
+                        "last_sync": "",
+                        "last_sync_ref": "a" * 40,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SERVICE_REGISTRY_PATH", str(registry))
+    monkeypatch.setattr(dd, "_git_tracked_files", lambda root: None)
+    return dd
 
 
-def test_call_site_keeps_a_cli_failure_distinct():
-    from drift_detector import apply_graph_availability
+def test_scan_drift_stamps_a_missing_binary_through_the_helper(tmp_path, monkeypatch):
+    """Guards the WIRING at `scan_drift`'s call site, not just the mapping.
 
-    item = {"file_path": "svc/a.py", "last_sync_ref": "a" * 40}
-    apply_graph_availability(item, "cli_error")
-    assert item["gitnexus_status"] == STATUS_CLI_ERROR
+    Re-inlining the pre-fix ternary there
+    (`"absent" if reason == REASON_DISABLED else ("no_ref" if ref is None else "cli_error")`)
+    leaves the mapping tests green and makes this one fail: a missing binary would again be
+    reported as a CLI failure.
+    """
+    dd = _one_drifted_item(tmp_path, monkeypatch)
+    monkeypatch.setattr(dd, "is_gitnexus_available", lambda timeout=None: (False, dd.REASON_ABSENT))
+
+    items = dd.scan_drift(str(tmp_path), use_gitnexus=True)
+
+    assert items, "the fixture must yield a drifted item"
+    assert {i["gitnexus_status"] for i in items} == {STATUS_ABSENT}
+    assert {i["tier_source"] for i in items} == {"mtime"}
+    assert {i["tier"] for i in items} == {"unknown"}
+
+
+def test_scan_drift_keeps_a_cli_failure_distinct(tmp_path, monkeypatch):
+    """The same call site must not flatten a real CLI failure into the absent label."""
+    dd = _one_drifted_item(tmp_path, monkeypatch)
+    monkeypatch.setattr(dd, "is_gitnexus_available", lambda timeout=None: (False, "cli_error"))
+
+    items = dd.scan_drift(str(tmp_path), use_gitnexus=True)
+
+    assert items, "the fixture must yield a drifted item"
+    assert {i["gitnexus_status"] for i in items} == {STATUS_CLI_ERROR}
