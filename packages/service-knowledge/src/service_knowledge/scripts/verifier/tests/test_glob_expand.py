@@ -40,13 +40,14 @@ def test_expansion_is_deduplicated_across_overlapping_globs(tmp_path: Path):
 
 
 def test_expand_globs_normalises_before_globbing(tmp_path: Path, monkeypatch):
-    """Guards the WIRING, not only the helper, on every interpreter.
+    """The normalisation step inside `expand_globs`, with no interpreter dependency.
 
     `test_files_under_a_trailing_doublestar_are_found` needs CPython <= 3.12 to fail:
     from 3.13 `Path.glob("source/**")` yields files too (gh-70303), and 3.13 is the only
-    interpreter `service-knowledge-tests.yml` runs. So dropping `normalize_glob` from the
-    call site here would leave that assertion green. This one watches the pattern that
-    actually reaches `Path.glob`, which carries no interpreter dependency.
+    interpreter `service-knowledge-tests.yml` runs. This one watches the pattern that
+    actually reaches `Path.glob`, so it fails on every interpreter once `expand_globs`
+    stops normalising. What it does NOT cover is whether the three call sites still route
+    through `expand_globs` — that is `test_source_corpus_and_gate_route_through_it` below.
     """
     seen: list[str] = []
     original_glob = Path.glob
@@ -62,3 +63,36 @@ def test_expand_globs_normalises_before_globbing(tmp_path: Path, monkeypatch):
     expand_globs(tmp_path, ["source/**"])
 
     assert seen == ["source/**/*"], f"the call site must widen before globbing, got {seen}"
+
+
+def test_source_corpus_and_gate_route_through_the_helper(tmp_path: Path, monkeypatch):
+    """The three call sites, which the interpreter behaviour cannot pin.
+
+    Reverting `verifier/source_corpus.py` or `verifier/gate.py` to `base_dir.glob(pattern)`
+    leaves every other test in this file green (measured: 165 passed on 3.14 with all three
+    call sites reverted), so the empty-corpus defect could return to the <= 3.12 consumers
+    this fix exists for while CI stays green. This asserts the wiring directly instead of
+    observing the interpreter.
+    """
+    from verifier import gate, source_corpus
+
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "main.py").write_text("x = 1\n", encoding="utf-8")
+
+    reached: list[tuple[str, list[str]]] = []
+
+    for module, name in ((source_corpus, "expand_globs"), (gate, "expand_globs")):
+        original = getattr(module, name)
+
+        def spy(base_dir, globs, _orig=original, _label=module.__name__):
+            reached.append((_label, list(globs)))
+            return _orig(base_dir, globs)
+
+        monkeypatch.setattr(module, name, spy)
+
+    source_corpus.SourceCorpus.from_globs(tmp_path, ["source/**"])
+    assert [label for label, _ in reached] == ["verifier.source_corpus"], reached
+
+    reached.clear()
+    gate.source_fingerprint(tmp_path, ["source/**"])
+    assert [label for label, _ in reached] == ["verifier.gate"], reached

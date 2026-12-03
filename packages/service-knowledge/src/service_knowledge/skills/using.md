@@ -93,7 +93,7 @@ Concept help: `service-knowledge help mcp`, `service-knowledge help activator`.
 
 The registry maps a service to its territory **globs** — enough to *find* the skill, but
 not to understand how the service connects to others. Once an expert is active, navigate
-with the **GitNexus knowledge graph** for anything cross-cutting:
+with the **CodeGraph** knowledge graph for anything cross-cutting:
 
 | Question | Use |
 |---|---|
@@ -106,7 +106,7 @@ This matters when a task spans services: the registry tells you *which* skills e
 graph tells you which ones a change actually **touches**. Cross-service drift signals in a
 service's SKILL.md (and in `drift_detector.py` output) come from this same graph.
 
-**Fallback:** if no GitNexus index is present, fall back to the registry territory globs
+**Fallback:** if no code-graph index is present, fall back to the registry territory globs
 and the `cross_territory` hints in drift output — navigation still works, just without
 blast-radius precision. The graph is an enhancement, never a hard dependency.
 

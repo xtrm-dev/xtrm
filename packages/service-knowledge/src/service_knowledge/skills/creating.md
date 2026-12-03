@@ -100,13 +100,13 @@ source code. Use **Serena LSP tools exclusively** — never read entire files.
 
 **Do NOT read entire files.** Map first → read only the symbols you need.
 
-#### GitNexus Graph Protocol (use FIRST for flows + blast radius)
+#### Code Graph Protocol (use FIRST for flows + blast radius)
 
 Before Serena symbol-reads, use the knowledge graph to discover *how the service hangs
 together* — this is what grounds the **Data Flows**, **Failure Modes**, and
 **Cross-Service Health Check** sections in reality rather than guesswork:
 
-| What you need | GitNexus tool |
+| What you need | CodeGraph tool |
 |---|---|
 | Producer→transformer→sink data paths | `codegraph explore "<service concept>"` |
 | Callers/callees/flows for a symbol | `codegraph callers <symbol>` |
