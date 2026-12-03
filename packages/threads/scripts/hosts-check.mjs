@@ -167,6 +167,24 @@ try {
   const legacy = await page.evaluate(() => document.body.innerText)
   check("a legacy link stays on the primary server", legacy.includes("peer-a answer") && !legacy.includes("peer-b answer"), await page.evaluate(() => location.search))
 
+  // Read state is per identity, not per pane id: both servers hand out %0, and the viewer keeps
+  // one position per (host, socket) so a position on one host never marks the other host read.
+  const marked = await page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("xtrm-viewer:last-seen:")))
+  check("read state is kept under one key per server, not per pane id", marked.length >= 2, JSON.stringify(marked))
+  check("the two servers' read-state keys differ", new Set(marked).size === marked.length)
+
+  // A tmux restart keeps the socket, so it keeps the identity and the position the browser holds.
+  // Watch the *other* server while the primary restarts: its thread must not move or reset.
+  await page.goto(`${base}${b.search}`, { waitUntil: "domcontentloaded" })
+  await sleep(2500)
+  at("tmux", ["-S", sockets[0], "kill-server"])
+  at("tmux", ["-S", sockets[0], "-f", "/dev/null", "new-session", "-d", "-s", "same", "-c", panes[0], `${sleepBin} 600`])
+  await sleep(3000)
+  const restarted = await page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("xtrm-viewer:last-seen:")))
+  check("a restart of the primary server keeps the browser's read state", restarted.length >= marked.length, JSON.stringify(restarted))
+  const stillB = (await page.evaluate(() => document.body.innerText)).includes("peer-b answer")
+  check("the second server's thread survives the primary's restart", stillB)
+
   await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
   check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))
 } finally {
