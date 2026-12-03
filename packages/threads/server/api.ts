@@ -24,7 +24,7 @@ import { activationEvents, activationOf } from "./specialists.ts"
 import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from "./specialists-control.ts"
 import { stopPlan } from "./stop.ts"
 import { answerPlan } from "./permission-answer.ts"
-import { capturePane, detectPermissionPrompt, paneCaptureSpawns } from "./attention.ts"
+import { capturePane, detectPermissionPrompt, paneCaptureSpawns, setPaneWatchOwnsReads, watchPanePrompts } from "./attention.ts"
 import { cachedThread, eventSeq, pruneCaches, releaseIdleThreadCaches, threadCacheKey } from "./thread-cache.ts"
 import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
@@ -460,10 +460,60 @@ function scheduleDiscovery(): void {
   discoveryTimer.unref()
 }
 
+/**
+ * The pane watch (XTRM-1142 gate 3): while someone is watching, permission dialogs are read on
+ * their own tick, from the screens tmux says moved, and a dialog that appears or closes wakes
+ * discovery at once. Without a viewer the discovery pass keeps the old path, so an idle server
+ * spawns no pane reads. `ATTENTION_WATCH_MS` tunes the tick; the default is one capture interval.
+ */
+export const PANE_WATCH_MS = (() => {
+  const raw = Number(process.env.ATTENTION_WATCH_MS)
+  return Number.isFinite(raw) && raw >= 100 ? raw : 800
+})()
+
+let paneWatchTimer: ReturnType<typeof setTimeout> | null = null
+
+function watching(): boolean {
+  return hostStreams.size > 0 || Date.now() - lastRequestAt < DISCOVERY_IDLE_MS
+}
+
+function schedulePaneWatch(): void {
+  if (paneWatchTimer) return
+  paneWatchTimer = setTimeout(() => {
+    paneWatchTimer = null
+    void paneWatchTick()
+      .catch(() => undefined)
+      .finally(schedulePaneWatch)
+  }, PANE_WATCH_MS)
+  paneWatchTimer.unref()
+}
+
+/** What the watch itself costs, so gate 3 can be argued with counters and not only percentages. */
+const watchStats = { ticks: 0, refreshes: 0, lastMs: 0, maxMs: 0 }
+
+async function paneWatchTick(): Promise<void> {
+  const found = snapshot
+  if (!found || seeded || !watching()) {
+    setPaneWatchOwnsReads(false)
+    return
+  }
+  setPaneWatchOwnsReads(true)
+  const started = performance.now()
+  watchStats.ticks += 1
+  const changed = await watchPanePrompts(found.sessions.flatMap((session) => session.agents))
+  watchStats.lastMs = performance.now() - started
+  watchStats.maxMs = Math.max(watchStats.maxMs, watchStats.lastMs)
+  if (changed) {
+    watchStats.refreshes += 1
+    await refreshDiscovery().catch(() => undefined)
+  }
+}
+
 async function currentDiscovery(): Promise<Discovery> {
   lastRequestAt = Date.now()
   if (seeded && snapshot) return snapshot
   scheduleDiscovery()
+  schedulePaneWatch()
   // The timer keeps the snapshot a few seconds old at most; after an idle stop it may be older.
   if (!snapshot || Date.now() - snapshotAt > DISCOVERY_STALE_MS) return refreshDiscovery()
   return snapshot
@@ -632,6 +682,13 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       pid: process.pid,
       rss: process.memoryUsage.rss(),
       capturePaneSpawns: paneCaptureSpawns(),
+      paneWatch: {
+        intervalMs: PANE_WATCH_MS,
+        ticks: watchStats.ticks,
+        refreshes: watchStats.refreshes,
+        lastMs: Math.round(watchStats.lastMs * 10) / 10,
+        maxMs: Math.round(watchStats.maxMs * 10) / 10,
+      },
       // Measured, not inferred: the RSS gate is only actionable when the heap behind it is visible.
       memory: (() => {
         const usage = process.memoryUsage()
