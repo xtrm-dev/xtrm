@@ -46,7 +46,7 @@ export function fetchSessions(): Promise<SessionsPayload> {
 }
 
 /** One activation's row and its own transcript, joined from the transcripts the poll already reads. */
-export type ActivationLocation = Pick<ThreadMeta, "session" | "host" | "tmuxServer" | "serverId">
+export type ActivationLocation = Pick<ThreadMeta, "session" | "host" | "tmuxServer" | "serverId" | "generation">
 
 export function fetchActivation(paneId: string, activationId: string, location?: ActivationLocation): Promise<ActivationPayload> {
   const query = new URLSearchParams({ p: paneId, id: activationId })
@@ -54,7 +54,7 @@ export function fetchActivation(paneId: string, activationId: string, location?:
     query.set("session", location.session)
     if (location.host !== undefined) query.set("h", location.host)
     if (location.tmuxServer !== undefined) query.set("t", location.tmuxServer)
-    query.set("generation", location.serverId)
+    query.set("generation", location.generation ?? location.serverId)
   }
   return request<ActivationPayload>(`/api/activation?${query}`)
 }
@@ -151,7 +151,7 @@ export function fetchEvent(
   paneId: string,
   seq: number,
   chunkEnd?: number,
-  identity?: Pick<ThreadMeta, "host" | "tmuxServer" | "serverId">,
+  identity?: Pick<ThreadMeta, "host" | "tmuxServer" | "serverId" | "generation">,
 ): Promise<ViewerEvent> {
   const key = `${JSON.stringify(session)}:${JSON.stringify([identity?.host, identity?.tmuxServer, identity?.serverId, paneId, seq, chunkEnd])}`
   const cached = detailCache.get(key)
@@ -160,7 +160,8 @@ export function fetchEvent(
   if (chunkEnd !== undefined) query.set("chunkEnd", String(chunkEnd))
   if (identity?.host !== undefined) query.set("h", identity.host)
   if (identity?.tmuxServer !== undefined) query.set("t", identity.tmuxServer)
-  if (identity?.serverId !== undefined) query.set("generation", identity.serverId)
+  if (identity?.generation !== undefined) query.set("generation", identity.generation)
+  else if (identity?.serverId !== undefined) query.set("generation", identity.serverId)
   const pending = request<ViewerEvent>(`/api/event?${query}`)
   detailCache.set(key, pending)
   pending.catch(() => {

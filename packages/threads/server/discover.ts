@@ -547,7 +547,8 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
   const processIndex = processIndexOf(table)
   const bySession = new Map<string, TmuxPane[]>()
   for (const pane of panes) {
-    const key = JSON.stringify([serverIdentity(pane), pane.session])
+    // Grouped by socket, not by pid: a restart must not split one session into two identities.
+    const key = JSON.stringify([pane.socketPath, pane.session])
     const list = bySession.get(key) ?? []
     list.push(pane)
     bySession.set(key, list)
@@ -603,7 +604,7 @@ function buildSessions(panes: TmuxPane[], table: Map<number, Proc>): Discovery {
     agents.sort((a, b) => a.windowIndex - b.windowIndex || a.paneIndex - b.paneIndex)
     sessions.push({
       name, host: LOCAL_HOST_ID, tmuxServer: first.socketPath, defaultSocket: first.defaultSocket,
-      serverId: serverIdentity(first), agents, capturedAt: Date.now(),
+      serverId: first.socketPath, generation: serverIdentity(first), agents, capturedAt: Date.now(),
     })
   }
   sessions.sort((a, b) => a.name.localeCompare(b.name))

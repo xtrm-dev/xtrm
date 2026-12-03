@@ -150,11 +150,11 @@ function agent(id: string, file: string): ViewerAgent {
   }
 }
 
-test("the thread API resets a cursor from another host, socket, or tmux generation", async (t) => {
+test("the thread API resets a cursor from another host or socket, and keeps it across a tmux restart", async (t) => {
   const file = join(dir, "identity.jsonl")
   writeFileSync(file, record("identity", null, 1))
   const initial = {
-    name: "identity", host: "laptop", serverId: "41:/tmux/default", capturedAt: 1, agents: [agent("%1", file)],
+    name: "identity", host: "laptop", serverId: "/tmux/default", generation: "41:/tmux/default", capturedAt: 1, agents: [agent("%1", file)],
   }
   const server = createServer((req, res) => void handleApi(req, res))
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -175,10 +175,16 @@ test("the thread API resets a cursor from another host, socket, or tmux generati
   const cursor = `&since=${first.cursor}&revision=${encodeURIComponent(first.revision)}`
   assert.equal((await get(cursor)).unchanged, true)
 
+  // A tmux restart keeps the socket, so it keeps the identity (and the read state with it):
+  // the server pid is the generation, which is only a rollout and reconnect check.
+  seedDiscovery({ sessions: [{ ...initial, generation: "42:/tmux/default" }] })
+  const restarted = await get(cursor)
+  assert.equal(restarted.unchanged, true)
+  assert.equal(restarted.revision, first.revision)
+
   for (const other of [
     { ...initial, host: "desktop" },
-    { ...initial, serverId: "41:/tmux/secondary" },
-    { ...initial, serverId: "42:/tmux/default" },
+    { ...initial, serverId: "/tmux/secondary" },
   ]) {
     seedDiscovery({ sessions: [other] })
     const response = await get(cursor)

@@ -9,7 +9,7 @@ export interface DetailState {
   error?: string
 }
 
-export const DetailIdentity = createContext<Pick<ThreadMeta, "host" | "tmuxServer" | "serverId"> | null>(null)
+export const DetailIdentity = createContext<Pick<ThreadMeta, "host" | "tmuxServer" | "serverId" | "generation"> | null>(null)
 
 export function useDetail(
   session: string | null,
@@ -22,7 +22,8 @@ export function useDetail(
   const host = identity?.host
   const tmuxServer = identity?.tmuxServer
   const serverId = identity?.serverId
-  const key = JSON.stringify([host, tmuxServer, serverId, session, paneId, seq, chunkEnd])
+  const generation = identity?.generation
+  const key = JSON.stringify([host, tmuxServer, serverId, generation, session, paneId, seq, chunkEnd])
   const [result, setResult] = useState<{ key: string; detail: DetailState }>()
 
   useEffect(() => {
@@ -39,7 +40,7 @@ export function useDetail(
     return () => {
       live = false
     }
-  }, [session, paneId, seq, enabled, chunkEnd, host, tmuxServer, serverId, key])
+  }, [session, paneId, seq, enabled, chunkEnd, host, tmuxServer, serverId, generation, key])
 
   return result?.key === key ? result.detail : { loading: enabled && Boolean(session) && seq !== undefined }
 }

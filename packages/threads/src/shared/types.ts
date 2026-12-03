@@ -81,8 +81,14 @@ export interface ViewerSession {
   host?: string
   tmuxServer?: string
   defaultSocket?: boolean
-  /** Tmux server identity (pid + socket); reusing a window/pane id after a restart is not the same thread. */
+  /**
+   * The server this session lives on, by socket. Stable across a tmux restart on purpose: an agent
+   * that comes back on the same socket is the same instance to the operator, so links, history and
+   * read state survive the restart (XTRM-1140).
+   */
   serverId: string
+  /** The live tmux generation (server pid + socket). A restart changes this and only this. */
+  generation?: string
   agents: ViewerAgent[]
   capturedAt: number
 }
@@ -191,8 +197,10 @@ export interface ThreadMeta {
   host?: string
   tmuxServer?: string
   defaultSocket?: boolean
-  /** Tmux server identity, used to scope browser read-state keys. */
+  /** The tmux server this thread lives on, by socket; scopes browser read-state keys. */
   serverId: string
+  /** The live tmux generation (server pid + socket); a restart changes this, not `serverId`. */
+  generation?: string
   version: string
   agents: ViewerAgent[]
   capturedAt: number

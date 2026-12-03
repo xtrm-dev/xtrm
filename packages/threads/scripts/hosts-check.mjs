@@ -1,0 +1,180 @@
+// Browser gate for two connected hosts: two private tmux servers that both call their session
+// "same" and their first pane "%0" (XTRM-1140, XTRM-1143 groundwork).
+//
+//   node scripts/hosts-check.mjs [screenshot-dir]
+//
+// The gate builds its own fixtures (a `pi`-named pause process per pane, a transcript per pane),
+// serves the production entry (server/serve.ts) on a free port, and clicks nothing that writes.
+// Exit 0 = every check passed. Nothing here touches the shared servers at :5199 or :5201.
+import { spawn, spawnSync } from "node:child_process"
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createRequire } from "node:module"
+import { setTimeout as sleep } from "node:timers/promises"
+
+const require = createRequire(import.meta.url)
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright")
+const SHOTS = process.argv[2] || join(tmpdir(), "threads-hosts-check")
+mkdirSync(SHOTS, { recursive: true })
+const results = []
+const check = (name, ok, detail = "") => {
+  results.push({ name, ok, detail })
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`)
+}
+
+const root = mkdtempSync(join(tmpdir(), "threads-hosts-"))
+const sockets = [join(root, "a.sock"), join(root, "b.sock")]
+const panes = [join(root, "pane-a"), join(root, "pane-b")]
+const sleepBin = join(root, "pi")
+
+/** The session directory name pi derives from a cwd (server/discover.ts, server/specialists.ts). */
+function sessionsDir(cwd) {
+  return `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`
+}
+
+function transcript(pane, peer) {
+  const dir = join(root, "home", ".pi", "agent", "sessions", sessionsDir(pane))
+  mkdirSync(dir, { recursive: true })
+  const rows = [
+    { type: "session", id: `s-${peer}`, version: 3, timestamp: "2025-01-01T00:00:00Z", cwd: pane },
+    { type: "session_info", id: "si", parentId: null, timestamp: "2025-01-01T00:00:01Z", name: peer },
+    { type: "message", id: "u1", parentId: null, timestamp: "2025-01-01T00:00:02Z", message: { role: "user", content: [{ type: "text", text: `${peer} question` }], timestamp: 1735689602000 } },
+    { type: "message", id: "a1", parentId: "u1", timestamp: "2025-01-01T00:00:03Z", message: { role: "assistant", content: [{ type: "text", text: `${peer} answer` }], stopReason: "stop", timestamp: 1735689603000 } },
+  ]
+  const file = join(dir, `${peer}.jsonl`)
+  writeFileSync(file, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`)
+}
+
+function freePort() {
+  return new Promise((resolve) => {
+    const probe = createServer()
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address()
+      const port = typeof address === "object" && address ? address.port : 0
+      probe.close(() => resolve(port))
+    })
+  })
+}
+
+const cleanup = []
+function at(name, args) {
+  const result = spawnSync(name, args, { encoding: "utf8" })
+  if (result.status !== 0) throw new Error(`${name} ${args.join(" ")}: ${result.stderr}`)
+  return result.stdout
+}
+
+// `isPiProcess` names the pane's agent by process name, so the fixture is a copy called `pi`.
+copyFileSync("/bin/sleep", sleepBin)
+for (const [index, socket] of sockets.entries()) {
+  mkdirSync(panes[index], { recursive: true })
+  transcript(panes[index], `peer-${"ab"[index]}`)
+  at("tmux", ["-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "same", "-c", panes[index], `${sleepBin} 600`])
+  cleanup.push(() => spawnSync("tmux", ["-S", socket, "kill-server"]))
+}
+
+const port = await freePort()
+const viewer = spawn(process.execPath, [new URL("../server/serve.ts", import.meta.url).pathname], {
+  env: {
+    ...process.env,
+    HOME: join(root, "home"),
+    PORT: String(port),
+    HOST: "127.0.0.1",
+    PI_VIEWER_TMUX_SOCKET: sockets[0],
+    PI_VIEWER_TMUX_SOCKETS: JSON.stringify(sockets),
+    PI_VIEWER_HOST_ID: "check-host",
+    DISCOVERY_INTERVAL_MS: "2000",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+})
+cleanup.push(() => viewer.kill("SIGTERM"))
+const log = []
+viewer.stdout.on("data", (chunk) => log.push(chunk.toString()))
+viewer.stderr.on("data", (chunk) => log.push(chunk.toString()))
+const base = `http://127.0.0.1:${port}/`
+for (let attempt = 0; attempt < 100; attempt++) {
+  if (log.join("").includes("READY")) break
+  await sleep(100)
+}
+if (!log.join("").includes("READY")) {
+  console.error(log.join(""))
+  process.exit(2)
+}
+
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {})
+cleanup.push(() => browser.close())
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+const page = await context.newPage()
+const errors = []
+page.on("console", (message) => {
+  if (["error", "warning"].includes(message.type())) errors.push(message.text().slice(0, 200))
+})
+page.on("pageerror", (error) => errors.push(`pageerror ${error.message}`))
+page.setDefaultTimeout(60000)
+
+try {
+  await page.goto(base, { waitUntil: "domcontentloaded" })
+  await page.waitForSelector('[data-testid="top-bar"]')
+  await page.waitForSelector('[role=treeitem]', { state: "attached" })
+  await sleep(2500)
+
+  const rows = () => page.evaluate(() => [...document.querySelectorAll("[role=treeitem]")].map((row) => ({
+    key: row.getAttribute("data-key"),
+    label: row.getAttribute("aria-label") ?? row.textContent?.trim() ?? "",
+    href: row.getAttribute("data-href") ?? null,
+  })))
+  const first = await rows()
+  const same = first.filter((row) => /same/.test(row.key ?? "") || /same/.test(row.label))
+  check("both servers appear as their own session rows", same.length === 2, JSON.stringify(first.map((row) => row.key)))
+  check("the two sessions carry different keys", new Set(same.map((row) => row.key)).size === same.length)
+
+  // Each server's pane row resolves to its own transcript, under its own scope.
+  async function openPane(needle) {
+    const clicked = await page.evaluate((wanted) => {
+      const row = [...document.querySelectorAll("[role=treeitem]")].find((candidate) => (candidate.textContent ?? "").includes(wanted))
+      if (!row) return null
+      row.scrollIntoView()
+      row.click()
+      return row.getAttribute("data-key")
+    }, needle)
+    await sleep(2500)
+    const body = await page.evaluate(() => document.body.innerText)
+    return { clicked, body, search: await page.evaluate(() => location.search) }
+  }
+
+  const a = await openPane("pane-a")
+  check("the primary server's pane row exists", a.clicked !== null, String(a.clicked))
+  check("peer-a's row shows peer-a's transcript", a.body.includes("peer-a answer") && !a.body.includes("peer-b answer"))
+  // The local server stays implicit: a link on it needs no host, and a legacy link finds it.
+  check("the local server's scope carries no host or socket", !/[?&][ht]=/.test(a.search), a.search)
+
+  const b = await openPane("pane-b")
+  check("the second server's pane row exists", b.clicked !== null, String(b.clicked))
+  check("peer-b's row shows peer-b's transcript", b.body.includes("peer-b answer") && !b.body.includes("peer-a answer"))
+  check("the second server's scope names its host and socket", /[?&]h=/.test(b.search) && /[?&]t=/.test(b.search), b.search)
+  check("the two servers select different rows", a.clicked !== b.clicked, `${a.clicked} vs ${b.clicked}`)
+
+  // Reload on the qualified link: it stays on the second server instead of resolving to the first.
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await sleep(2500)
+  check("a reload keeps the second server's thread", (await page.evaluate(() => document.body.innerText)).includes("peer-b answer"))
+
+  // A legacy link without host or socket must not land on the second server.
+  await page.goto(`${base}?s=same`, { waitUntil: "domcontentloaded" })
+  await page.waitForSelector('[role=treeitem]', { state: "attached" })
+  await sleep(2500)
+  const legacy = await page.evaluate(() => document.body.innerText)
+  check("a legacy link stays on the primary server", legacy.includes("peer-a answer") && !legacy.includes("peer-b answer"), await page.evaluate(() => location.search))
+
+  await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
+  check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))
+} finally {
+  for (const step of cleanup.reverse()) {
+    try { await step() } catch {}
+  }
+}
+
+const failed = results.filter((result) => !result.ok)
+console.log(`\n${results.length - failed.length}/${results.length} checks passed; screenshots in ${SHOTS}`)
+process.exit(failed.length ? 1 : 0)

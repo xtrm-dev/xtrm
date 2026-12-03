@@ -36,7 +36,9 @@ export function diffHostSnapshot(previous: SessionsPayload, next: SessionsPayloa
     const key = streamSessionKey(session)
     const prior = before.get(key)
     before.delete(key)
-    if (prior === undefined || prior.serverId !== session.serverId) {
+    // A generation change (tmux restarted on the same socket) needs a full session, not a diff: the
+    // pane ids were reused, so every agent this client holds is stale (XTRM-1140).
+    if (prior === undefined || prior.serverId !== session.serverId || prior.generation !== session.generation) {
       sessions.push({ key, session, upsert: agents, remove: prior?.agents.map(agentInstanceKey) ?? [] })
       continue
     }

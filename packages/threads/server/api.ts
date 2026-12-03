@@ -493,7 +493,7 @@ async function writeDiscovery(): Promise<Discovery> {
 
 function requireWriteGeneration(record: Record<string, unknown>, session: ViewerSession, paneId: string): void {
   const agent = session.agents.find((entry) => entry.paneId === paneId)
-  if ((record.generation !== undefined && record.generation !== session.serverId) ||
+  if ((record.generation !== undefined && record.generation !== (session.generation ?? session.serverId)) ||
       (record.panePid !== undefined && record.panePid !== agent?.panePid)) {
     throw new ApiError(409, "The tmux pane changed. Reload the thread.")
   }
@@ -535,7 +535,7 @@ function readSessions(url: URL, found: Discovery): ViewerSession[] {
 
 function requireGeneration(url: URL, session: ViewerSession): void {
   const generation = url.searchParams.get("generation")
-  if (generation !== null && generation !== session.serverId) throw new ApiError(409, "The tmux server changed. Reload the thread.")
+  if (generation !== null && generation !== (session.generation ?? session.serverId)) throw new ApiError(409, "The tmux server changed. Reload the thread.")
 }
 
 function selectSession(url: URL, found: Discovery): ViewerSession {
@@ -631,6 +631,11 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       ok: true,
       pid: process.pid,
       rss: process.memoryUsage.rss(),
+      // Measured, not inferred: the RSS gate is only actionable when the heap behind it is visible.
+      memory: (() => {
+        const usage = process.memoryUsage()
+        return { heapUsed: usage.heapUsed, heapTotal: usage.heapTotal, external: usage.external, arrayBuffers: usage.arrayBuffers }
+      })(),
       // How old the picture behind the poll is. `capturedAt` is stable while the content is, so this
       // is the field that tells an operator the server is still discovering (XTRM-1225 review, M1).
       snapshotAgeMs: snapshot ? Date.now() - snapshotAt : null,

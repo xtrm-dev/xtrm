@@ -42,10 +42,15 @@ service-knowledge drift marker or uncommitted changes under this package — and
 prompt on a TTY) overrides that. `--no-pull` rebuilds the current checkout, `--open` opens the browser,
 `--port` moves the serve.
 
-`npm run preview` is the whole production serve: the `/api` middleware comes from `server/plugin.ts`
-(`threadsApi()` in `vite.config.ts`), so it runs under the dev server and under `vite preview` alike.
-There is no separate node entry point today; mounting `handleApi` in your own server is possible but
-then that server also has to serve `dist/` (XTRM-1067).
+`npm run serve` is the production serve: `server/serve.ts` serves `dist/` from disk and mounts
+`handleApi` directly, so the process holds neither Vite's module graph nor its transform pipeline
+(XTRM-1142). Measure the service's memory here, not under Vite: the same 15-pane fixture boots at
+96 MiB behind `node server/serve.ts` and at 307 MiB behind `vite preview`. `PORT` and `HOST` move it;
+`PORT=0` prints the bound origin.
+
+`npm run preview` keeps the bundler in the loop. Its `/api` middleware comes from `server/plugin.ts`
+(`threadsApi()` in `vite.config.ts`), so the dev server, the preview and the node entry all answer from
+the same handler.
 
 To take cold-load numbers for a serve, point the measurement script at it. It opens an empty cache,
 navigates once, and reports the request count, the encoded bytes, and the time to the first message
