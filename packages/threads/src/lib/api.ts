@@ -45,8 +45,16 @@ export function fetchSessions(): Promise<SessionsPayload> {
   return request<SessionsPayload>("/api/sessions")
 }
 
-/** One activation's row and its own transcript, joined from the transcripts the poll already reads. */
-export type ActivationLocation = Pick<ThreadMeta, "session" | "host" | "tmuxServer" | "serverId" | "generation">
+/**
+ * Where a pane lives, as the activation route needs it (XTRM-1140).
+ *
+ * `generation` is a required key on purpose: a caller that forgets it would still compile against
+ * an optional field and then send a request the server cannot refuse after a tmux restart, so the
+ * field is spelled out and the omission is a type error instead of a silent downgrade.
+ */
+export interface ActivationLocation extends Pick<ThreadMeta, "session" | "host" | "tmuxServer" | "serverId"> {
+  generation: string | undefined
+}
 
 export function fetchActivation(paneId: string, activationId: string, location?: ActivationLocation): Promise<ActivationPayload> {
   const query = new URLSearchParams({ p: paneId, id: activationId })
@@ -153,7 +161,9 @@ export function fetchEvent(
   paneId: string,
   seq: number,
   chunkEnd?: number,
-  identity?: Pick<ThreadMeta, "host" | "tmuxServer" | "serverId" | "generation">,
+  // Same rule as ActivationLocation: the generation key is required, so a detail request cannot
+  // quietly lose the epoch its cache key already carries.
+  identity?: { host?: string; tmuxServer?: string; serverId: string; generation: string | undefined },
 ): Promise<ViewerEvent> {
   const key = `${JSON.stringify(session)}:${JSON.stringify([identity?.host, identity?.tmuxServer, identity?.serverId, identity?.generation, paneId, seq, chunkEnd])}`
   const cached = detailCache.get(key)

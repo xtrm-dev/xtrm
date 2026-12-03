@@ -580,12 +580,14 @@ export default function App() {
     const session = liveSessions.find((entry) => entry.name === agent.tmuxSession &&
       entry.agents.some((candidate) => paneOnServer(candidate, candidate.paneId) === pane))
     if (!session) return
-    const { name, host, tmuxServer, serverId } = session
+    const { name, host, tmuxServer, serverId, generation } = session
     const localActions = localKeys.has(pane)
     setActivationView({
       paneId: agent.paneId, id, readOnly: !localActions,
       key: key ?? specialistRowKey({ host, tmuxServer, localActions }, agent.paneId, id),
-      location: { session: name, host, tmuxServer, serverId },
+      // The epoch travels with the location: the server compares it against the live pane and
+      // refuses the request when a restart replaced the instance behind this row.
+      location: { session: name, host, tmuxServer, serverId, generation },
     })
   }
 

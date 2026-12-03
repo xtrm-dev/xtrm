@@ -42,6 +42,10 @@ function transcript(pane, peer) {
     { type: "session_info", id: "si", parentId: null, timestamp: "2025-01-01T00:00:01Z", name: peer },
     { type: "message", id: "u1", parentId: null, timestamp: "2025-01-01T00:00:02Z", message: { role: "user", content: [{ type: "text", text: `${peer} question` }], timestamp: 1735689602000 } },
     { type: "message", id: "a1", parentId: "u1", timestamp: "2025-01-01T00:00:03Z", message: { role: "assistant", content: [{ type: "text", text: `${peer} answer` }], stopReason: "stop", timestamp: 1735689603000 } },
+    // A tool call with its result, so the thread renders one activity row that fetches its own
+    // detail: that request is the one that must carry the epoch (XTRM-1140 review round 3).
+    { type: "message", id: "c1", parentId: "a1", timestamp: "2025-01-01T00:00:04Z", message: { role: "assistant", content: [{ type: "toolCall", id: `call-${peer}`, name: "bash", arguments: { command: "echo hello" } }], stopReason: "toolUse", timestamp: 1735689604000 } },
+    { type: "message", id: "r1", parentId: "c1", timestamp: "2025-01-01T00:00:05Z", message: { role: "toolResult", toolCallId: `call-${peer}`, toolName: "bash", content: [{ type: "text", text: "hello" }], isError: false, timestamp: 1735689605000 } },
   ]
   const file = join(dir, `${peer}.jsonl`)
   writeFileSync(file, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`)
@@ -107,6 +111,11 @@ cleanup.push(() => browser.close())
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await context.newPage()
 const errors = []
+const api = []
+page.on("request", (request) => {
+  const url = request.url()
+  if (url.includes("/api/")) api.push(url.replace(/^https?:\/\/[^/]+/, ""))
+})
 page.on("console", (message) => {
   if (["error", "warning"].includes(message.type())) errors.push(message.text().slice(0, 200))
 })
@@ -192,6 +201,14 @@ try {
   const afterRestart = await page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("xtrm-viewer:last-seen:")))
   const restartedPane = afterRestart.filter((key) => !restarted.includes(key))
   check("a restarted pane writes its own read position instead of inheriting the dead pane's", restartedPane.length > 0, JSON.stringify({ restarted, afterRestart }))
+  // A request that targets one pane's own data pins the epoch. The server can only refuse a pane
+  // that a restart replaced when the browser sends the generation it was looking at, so an event or
+  // activation request that names a host and a socket without one is the bug this check exists for
+  // (XTRM-1140 review round 3). The stream is socket-scoped on purpose: it is how the client learns
+  // that the generation changed, so pinning it would hide the restart instead of reporting it.
+  const targeting = api.filter((url) => /^\/api\/(event|activation)\?/.test(url))
+  const unpinned = targeting.filter((url) => !/[?&]generation=/.test(url))
+  check("no event or activation request omits the generation it was built from", unpinned.length === 0, JSON.stringify({ targeting: targeting.length, unpinned: unpinned.slice(0, 3) }))
   await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
   check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))
 } finally {

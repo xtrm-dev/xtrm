@@ -29,7 +29,7 @@ export function useDetail(
   useEffect(() => {
     if (!enabled || !session || seq === undefined) return
     let live = true
-    fetchEvent(session, paneId, seq, chunkEnd, serverId === undefined ? undefined : { host, tmuxServer, serverId })
+    fetchEvent(session, paneId, seq, chunkEnd, serverId === undefined ? undefined : { host, tmuxServer, serverId, generation })
       .then((event) => {
         if (live) setResult({ key, detail: { event, loading: false } })
       })
