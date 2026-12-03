@@ -88,10 +88,15 @@ interface ScopeView {
 const VIEWS_MAX = 12
 const PAGES_MAX = 8
 
-type SessionIdentity = Pick<ViewerSession, "host" | "serverId" | "name">
+type SessionIdentity = Pick<ViewerSession, "host" | "serverId" | "generation" | "name">
 
+/**
+ * The projection cache is content, so it is keyed by the tmux generation as well as the identity:
+ * after a restart a reused pane id starts from its own transcripts instead of inheriting the
+ * previous pane's projection. Identity itself (links, history, read state) keeps the socket only.
+ */
 export function threadCacheKey(session: SessionIdentity): string {
-  return `thread:${JSON.stringify([session.host ?? null, session.serverId, session.name])}`
+  return `thread:${JSON.stringify([session.host ?? null, session.serverId, session.generation ?? null, session.name])}`
 }
 
 let revisionSeq = 0

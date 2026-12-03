@@ -54,7 +54,9 @@ export function fetchActivation(paneId: string, activationId: string, location?:
     query.set("session", location.session)
     if (location.host !== undefined) query.set("h", location.host)
     if (location.tmuxServer !== undefined) query.set("t", location.tmuxServer)
-    query.set("generation", location.generation ?? location.serverId)
+    // Never stand in for a generation with the socket: the socket survives a restart, the
+    // generation does not, and the server compares the value it sent against the live one.
+    if (location.generation !== undefined) query.set("generation", location.generation)
   }
   return request<ActivationPayload>(`/api/activation?${query}`)
 }
@@ -153,7 +155,7 @@ export function fetchEvent(
   chunkEnd?: number,
   identity?: Pick<ThreadMeta, "host" | "tmuxServer" | "serverId" | "generation">,
 ): Promise<ViewerEvent> {
-  const key = `${JSON.stringify(session)}:${JSON.stringify([identity?.host, identity?.tmuxServer, identity?.serverId, paneId, seq, chunkEnd])}`
+  const key = `${JSON.stringify(session)}:${JSON.stringify([identity?.host, identity?.tmuxServer, identity?.serverId, identity?.generation, paneId, seq, chunkEnd])}`
   const cached = detailCache.get(key)
   if (cached) return cached
   const query = new URLSearchParams({ session, paneId, seq: String(seq) })
@@ -161,7 +163,6 @@ export function fetchEvent(
   if (identity?.host !== undefined) query.set("h", identity.host)
   if (identity?.tmuxServer !== undefined) query.set("t", identity.tmuxServer)
   if (identity?.generation !== undefined) query.set("generation", identity.generation)
-  else if (identity?.serverId !== undefined) query.set("generation", identity.serverId)
   const pending = request<ViewerEvent>(`/api/event?${query}`)
   detailCache.set(key, pending)
   pending.catch(() => {

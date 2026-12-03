@@ -707,6 +707,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
         tmuxServer: session.tmuxServer,
         defaultSocket: session.defaultSocket,
         serverId: session.serverId,
+        generation: session.generation,
         version: versionOf(session),
         agents: session.agents,
         capturedAt: Date.now(),

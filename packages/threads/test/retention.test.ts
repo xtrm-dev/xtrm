@@ -150,7 +150,7 @@ function agent(id: string, file: string): ViewerAgent {
   }
 }
 
-test("the thread API resets a cursor from another host or socket, and keeps it across a tmux restart", async (t) => {
+test("the thread API resets a cursor from another host, socket or tmux generation", async (t) => {
   const file = join(dir, "identity.jsonl")
   writeFileSync(file, record("identity", null, 1))
   const initial = {
@@ -175,12 +175,15 @@ test("the thread API resets a cursor from another host or socket, and keeps it a
   const cursor = `&since=${first.cursor}&revision=${encodeURIComponent(first.revision)}`
   assert.equal((await get(cursor)).unchanged, true)
 
-  // A tmux restart keeps the socket, so it keeps the identity (and the read state with it):
-  // the server pid is the generation, which is only a rollout and reconnect check.
+  // A tmux restart keeps the socket, so it keeps the identity: links, history and read state stay
+  // with the instance. The projection is content, so it is keyed by the generation too and a
+  // reused pane id cannot inherit the previous pane's thread — the client re-renders instead.
   seedDiscovery({ sessions: [{ ...initial, generation: "42:/tmux/default" }] })
   const restarted = await get(cursor)
-  assert.equal(restarted.unchanged, true)
-  assert.equal(restarted.revision, first.revision)
+  assert.equal(restarted.unchanged, undefined)
+  assert.equal(restarted.reset, true)
+  assert.equal(restarted.events.length, 1)
+  assert.notEqual(restarted.revision, first.revision)
 
   for (const other of [
     { ...initial, host: "desktop" },
