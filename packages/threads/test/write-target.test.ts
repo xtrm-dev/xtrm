@@ -15,11 +15,11 @@ test.after(() => rmSync(scratch, { recursive: true, force: true }))
 
 test("qualified or stale actions cannot send keys to a matching default pane", async (t) => {
   const primary: ViewerSession = {
-    name: "same", serverId: "41:/tmux/primary", defaultSocket: true, capturedAt: 0,
+    name: "same", serverId: "/tmux/primary", generation: "41:/tmux/primary", defaultSocket: true, capturedAt: 0,
     agents: [{ paneId: "%1", panePid: 777, status: "working" } as ViewerAgent],
   }
   const secondary: ViewerSession = {
-    ...primary, serverId: "82:/tmux/secondary", defaultSocket: false,
+    ...primary, serverId: "/tmux/secondary", generation: "82:/tmux/secondary", defaultSocket: false,
     agents: [...primary.agents, { paneId: "%2", panePid: 888, status: "working" } as ViewerAgent],
   }
   let discoveries = 0
@@ -43,7 +43,12 @@ test("qualified or stale actions cannot send keys to a matching default pane", a
   assert.equal((await post("/api/send?t=%2Ftmux%2Fsecondary")).status, 403)
   assert.equal((await post("/api/stop", { host: "another-host" })).status, 403)
   assert.equal(discoveries, 0)
+  // The generation is the tmux server process: after a restart a stale one is refused, even
+  // though the socket (and so the identity) is unchanged.
   assert.equal((await post("/api/send", { generation: "40:/tmux/primary" })).status, 409)
-  assert.equal((await post("/api/stop", { generation: primary.serverId, panePid: 666 })).status, 409)
+  // The live generation with a pid from before the restart: the pane id was reused, the process not.
+  assert.equal((await post("/api/stop", { generation: primary.generation, panePid: 666 })).status, 409)
+  // A socket path is identity, not generation: it cannot stand in for one.
+  assert.equal((await post("/api/stop", { generation: primary.serverId, panePid: 777 })).status, 409)
   assert.equal((await post("/api/stop", { paneId: "%2" })).status, 404)
 })
