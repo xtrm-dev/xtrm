@@ -24,7 +24,7 @@ import { activationEvents, activationOf } from "./specialists.ts"
 import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from "./specialists-control.ts"
 import { stopPlan } from "./stop.ts"
 import { answerPlan } from "./permission-answer.ts"
-import { capturePane, detectPermissionPrompt } from "./attention.ts"
+import { capturePane, detectPermissionPrompt, paneCaptureSpawns } from "./attention.ts"
 import { cachedThread, eventSeq, pruneCaches, releaseIdleThreadCaches, threadCacheKey } from "./thread-cache.ts"
 import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
@@ -631,6 +631,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       ok: true,
       pid: process.pid,
       rss: process.memoryUsage.rss(),
+      capturePaneSpawns: paneCaptureSpawns(),
       // Measured, not inferred: the RSS gate is only actionable when the heap behind it is visible.
       memory: (() => {
         const usage = process.memoryUsage()

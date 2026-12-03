@@ -183,6 +183,16 @@ const inFlight = new Map<string, Promise<void>>()
 let epoch = 0
 const generations = new Map<string, number>()
 
+/**
+ * How many pane reads this process has spawned. The prompt-detection budget (XTRM-1259 ruling 3)
+ * is stated against spawns, so the gate needs a counter rather than a wall-clock guess.
+ */
+let spawns = 0
+
+export function paneCaptureSpawns(): number {
+  return spawns
+}
+
 function invalidateRead(key: string): void {
   if (inFlight.has(key)) generations.set(key, (generations.get(key) ?? 0) + 1)
   lastRead.delete(key)
@@ -233,6 +243,7 @@ export function panePrompt(
   if (stale && !inFlight.has(key) && inFlight.size < MAX_READS_IN_FLIGHT) {
     const readEpoch = epoch
     const readGeneration = generations.get(key) ?? 0
+    spawns += 1
     const read = capture(agent.paneId, agent.tmuxServer)
       .catch(() => null)
       .then((screen) => {

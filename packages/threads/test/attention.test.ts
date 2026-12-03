@@ -9,6 +9,7 @@ import {
   CAPTURE_AFTER_MS,
   MAX_READS_IN_FLIGHT,
   detectPermissionPrompt,
+  paneCaptureSpawns,
   panePrompt,
   prunePaneReads,
   resetPaneReads,
@@ -395,6 +396,19 @@ test("the pane is read in the background for a working or quiet agent past the s
   panePrompt(agent(), NOW + 800, capture)
   await settlePaneReads()
   assert.equal(reads.length, 2)
+})
+
+test("every pane read is counted, so the prompt-detection budget has a numerator", async () => {
+  // XTRM-1259 ruling 3 states the capture budget as `capture_pane_spawns_total`; without the counter
+  // neither the baseline nor the candidate can be reported, and the gate stays unmeasurable.
+  const before = paneCaptureSpawns()
+  const capture = async () => null
+  panePrompt(agent(), NOW, capture)
+  panePrompt(agent({ paneId: "%8", id: "%8" }), NOW, capture)
+  await settlePaneReads()
+  panePrompt(agent(), NOW + 800, capture)
+  await settlePaneReads()
+  assert.equal(paneCaptureSpawns() - before, 3)
 })
 
 test("a permission prompt open past 15 minutes stays attention: quiet agents are read too", async () => {
