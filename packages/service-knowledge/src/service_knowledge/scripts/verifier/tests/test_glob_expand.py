@@ -74,14 +74,18 @@ def test_source_corpus_and_gate_route_through_the_helper(tmp_path: Path, monkeyp
     this fix exists for while CI stays green. This asserts the wiring directly instead of
     observing the interpreter.
     """
-    from verifier import gate, source_corpus
+    from verifier import __main__ as verifier_main, gate, source_corpus
 
     (tmp_path / "source").mkdir()
     (tmp_path / "source" / "main.py").write_text("x = 1\n", encoding="utf-8")
 
     reached: list[tuple[str, list[str]]] = []
 
-    for module, name in ((source_corpus, "expand_globs"), (gate, "expand_globs")):
+    for module, name in (
+        (source_corpus, "expand_globs"),
+        (gate, "expand_globs"),
+        (verifier_main, "expand_globs"),
+    ):
         original = getattr(module, name)
 
         def spy(base_dir, globs, _orig=original, _label=module.__name__):
@@ -96,3 +100,8 @@ def test_source_corpus_and_gate_route_through_the_helper(tmp_path: Path, monkeyp
     reached.clear()
     gate.source_fingerprint(tmp_path, ["source/**"])
     assert [label for label, _ in reached] == ["verifier.gate"], reached
+
+    reached.clear()
+    verifier_main._load_corpus(["source/**"], tmp_path, tmp_path / "SKILL.md", tmp_path / "current.md")
+    # `_load_corpus` unions several candidate base dirs, so one call per existing base dir.
+    assert reached and {label for label, _ in reached} == {"verifier.__main__"}, reached
