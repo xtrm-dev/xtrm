@@ -37,6 +37,7 @@ export function PresenceDetail({
   entry,
   settled,
   session,
+  host,
   onBack,
   onMessage,
   onOpenPane,
@@ -47,6 +48,8 @@ export function PresenceDetail({
   /** Set when the agent left presence while its detail was open: the turn settled or stopped. */
   settled: { at: number } | null
   session: string
+  /** The host the agent's pane lives on; absent or the local id keeps the row unchanged. */
+  host?: string
   onBack: () => void
   onMessage: () => void
   onOpenPane: () => void
@@ -152,7 +155,9 @@ export function PresenceDetail({
           {agent.model ? (
             <Row label="Model">{agent.thinkingLevel ? `${agent.model} · thinking ${agent.thinkingLevel}` : agent.model}</Row>
           ) : null}
-          <Row label="Place">{`${agent.tmuxSession} · window ${agent.windowIndex} · pane ${agent.paneId}`}</Row>
+          {/* The Place row is an identity row (design 3.1): two hosts can print the same session,
+              window and pane labels, so the host is named whenever it is not this machine. */}
+          <Row label="Place">{`${host ? `${host} · ` : ""}${agent.tmuxSession} · window ${agent.windowIndex} · pane ${agent.paneId}`}</Row>
           <Row label="Directory">
             <span className="font-mono text-2xs" title={agent.cwd}>
               {shortPath(agent.cwd)}

@@ -181,10 +181,17 @@ try {
   at("tmux", ["-S", sockets[0], "-f", "/dev/null", "new-session", "-d", "-s", "same", "-c", panes[0], `${sleepBin} 600`])
   await sleep(3000)
   const restarted = await page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("xtrm-viewer:last-seen:")))
-  check("a restart of the primary server keeps the browser's read state", restarted.length >= marked.length, JSON.stringify(restarted))
   const stillB = (await page.evaluate(() => document.body.innerText)).includes("peer-b answer")
   check("the second server's thread survives the primary's restart", stillB)
 
+  // Open the restarted pane: it is a new instance, so the viewer writes a new position key
+  // (same host and socket, new generation) instead of reusing the dead pane's one.
+  await page.goto(`${base}?s=same`, { waitUntil: "domcontentloaded" })
+  await page.waitForSelector('[role=treeitem]', { state: "attached" })
+  await sleep(3000)
+  const afterRestart = await page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("xtrm-viewer:last-seen:")))
+  const restartedPane = afterRestart.filter((key) => !restarted.includes(key))
+  check("a restarted pane writes its own read position instead of inheriting the dead pane's", restartedPane.length > 0, JSON.stringify({ restarted, afterRestart }))
   await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
   check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))
 } finally {

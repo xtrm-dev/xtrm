@@ -114,7 +114,7 @@ test("two servers with the same session and pane id keep separate identities acr
   assert.ok(untouched)
   assert.equal(restarted.agents[0].paneId, "%0")
   assert.equal(restarted.agents[0].key, a.agents[0].key)
-  assert.equal(restarted.readKey, a.readKey)
+  assert.notEqual(restarted.readKey, a.readKey, "a restart is a different pane instance, so it starts unread")
   assert.notEqual(restarted.threadKey, a.threadKey, "a restart starts the projection from the new pane's own transcripts")
   assert.notEqual(restarted.generation, a.generation)
   assert.equal(untouched.generation, b.generation)

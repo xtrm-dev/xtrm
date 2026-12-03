@@ -9,7 +9,8 @@ test("the same tmux server identity on two hosts has separate read-state keys", 
   const first = threadReadKey("41:/tmux/default", "p:%1", "laptop")
   assert.notEqual(threadReadKey("41:/tmux/default", "p:%1", "desktop"), first)
   assert.notEqual(threadReadKey("41:/tmux/secondary", "p:%1", "laptop"), first)
-  assert.notEqual(threadReadKey("42:/tmux/default", "p:%1", "laptop"), first)
+  assert.notEqual(threadReadKey("/tmux/default", "p:%1", "laptop", "42:/tmux/default"), first)
+  assert.notEqual(threadReadKey("/tmux/default", "p:%1", "laptop"), threadReadKey("/tmux/default", "p:%1", "laptop", "41:/tmux/default"))
 })
 
 const windowScope: Scope = { kind: "window", session: "xx", window: 3, windowId: "@5" }
@@ -59,11 +60,16 @@ test("the read key is the scope, not the agents that happen to be in it", () => 
 })
 
 
-test("read keys carry the tmux server identity", () => {
-  assert.equal(threadReadKey("1234:/tmp/tmux-1000/default", "p:%85"), "1234:/tmp/tmux-1000/default:p:%85")
+test("read keys carry the tmux socket and the pane instance's generation", () => {
+  assert.equal(threadReadKey("/tmp/tmux-1000/default", "p:%85"), JSON.stringify(["/tmp/tmux-1000/default", null, "p:%85"]))
   assert.notEqual(
-    threadReadKey("1234:/tmp/tmux-1000/default", "w:xx:@5"),
-    threadReadKey("5678:/tmp/tmux-1000/default", "w:xx:@5"),
+    threadReadKey("/tmp/tmux-1000/default", "w:xx:@5", undefined, "1234:/tmp/tmux-1000/default"),
+    threadReadKey("/tmp/tmux-1000/default", "w:xx:@5", undefined, "5678:/tmp/tmux-1000/default"),
+  )
+  // The socket is the identity and survives a restart; the generation is the instance and does not.
+  assert.notEqual(
+    threadReadKey("/tmp/secondary", "w:xx:@5", undefined, "1234:/tmp/secondary"),
+    threadReadKey("/tmp/tmux-1000/default", "w:xx:@5", undefined, "1234:/tmp/tmux-1000/default"),
   )
 })
 

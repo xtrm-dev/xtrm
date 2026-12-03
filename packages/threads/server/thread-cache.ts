@@ -312,6 +312,7 @@ function page(
   cache: SessionCache,
   view: ScopeView,
   serverId: string,
+  generation: string | undefined,
   scope: "branch" | "all",
   limit: number,
   before: number | null,
@@ -359,6 +360,7 @@ function page(
   const result: ThreadPayload = {
     session: cache.revision.split(":")[0],
     serverId,
+    generation,
     version: "",
     agents: [],
     capturedAt: Date.now(),
@@ -615,10 +617,10 @@ export function cachedThread(
       ? timed("transcriptDelta", () => backfill(cache, view, session.agents, query.scope, query.before as string, limit))
       : null
     if (older) {
-      result = { session: session.name, serverId: session.serverId, agents: session.agents, version: session.version, capturedAt: session.capturedAt, cursor: cache.counter, revision: view.revision, ...older }
+      result = { session: session.name, serverId: session.serverId, generation: session.generation, agents: session.agents, version: session.version, capturedAt: session.capturedAt, cursor: cache.counter, revision: view.revision, ...older }
     } else {
       const before = !reset && typeof query.before === "number" ? query.before : null
-      result = { ...page(cache, view, session.serverId, query.scope, limit, before) }
+      result = { ...page(cache, view, session.serverId, session.generation, query.scope, limit, before) }
       if (reset || typeof query.before === "string") result.reset = true
     }
   } else {
@@ -627,7 +629,7 @@ export function cachedThread(
       since === cache.counter ? [] : view.filtered.filter((event) => cursorOf(cache, event) > since)
     result = {
       session: session.name,
-      serverId: session.serverId,
+      serverId: session.serverId, generation: session.generation,
       version: session.version,
       agents: session.agents,
       capturedAt: Date.now(),
@@ -640,7 +642,7 @@ export function cachedThread(
       unchanged: fresh.length === 0,
     }
     if (since > cache.counter) {
-      result = { ...page(cache, view, session.serverId, query.scope, limit, null) }
+      result = { ...page(cache, view, session.serverId, session.generation, query.scope, limit, null) }
       result.reset = true
     }
   }

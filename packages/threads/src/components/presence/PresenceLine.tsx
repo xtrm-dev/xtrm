@@ -61,11 +61,14 @@ type View = { kind: "list" } | { kind: "detail"; agentId: string }
 export function PresenceLine({
   entries,
   session,
+  host,
   onMessage,
   onOpenPane,
 }: {
   entries: PresenceEntry[]
   session: string
+  /** The host this line describes; passed through to the detail's identity row. */
+  host?: string
   onMessage: (agent: ViewerAgent) => void
   onOpenPane: (agent: ViewerAgent) => void
 }) {
@@ -321,6 +324,7 @@ export function PresenceLine({
         entry={detailEntry}
         settled={detailSettled ? { at: settledAt.current.get(view.agentId) ?? Date.now() } : null}
         session={session}
+        host={host}
         onBack={backToList}
         onKeyDown={onDetailKey}
         onMessage={() => closeThen(() => onMessage(detailEntry.agent))}

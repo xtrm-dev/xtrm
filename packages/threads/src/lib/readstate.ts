@@ -2,9 +2,14 @@
 
 const PREFIX = "xtrm-viewer:last-seen:"
 
-/** A read-state key belongs to one tmux server: a reused window/pane id is not the same thread. */
-export function threadReadKey(serverId: string, base: string, host?: string): string {
-  return host === undefined ? `${serverId}:${base}` : JSON.stringify([host, serverId, base])
+/**
+ * A read-state key belongs to one pane instance: the identity (host, socket) plus the tmux
+ * generation. A restart reuses the socket and the pane id for a different process, so a position
+ * read on the previous one must not mark the new one read (XTRM-1140, #551 review).
+ */
+export function threadReadKey(serverId: string, base: string, host?: string, generation?: string): string {
+  const parts = host === undefined ? [serverId, generation ?? null, base] : [host, serverId, generation ?? null, base]
+  return JSON.stringify(parts)
 }
 
 export function loadLastSeen(key: string): number {

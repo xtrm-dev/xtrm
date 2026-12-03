@@ -13,7 +13,7 @@ const sessions = discovery.sessions.map((session) => ({
   serverId: session.serverId,
   generation: session.generation ?? null,
   threadKey: threadCacheKey(session),
-  readKey: threadReadKey(session.serverId, session.name, session.host),
+  readKey: threadReadKey(session.serverId, session.name, session.host, session.generation),
   agents: session.agents.map((agent) => ({
     id: agent.id,
     paneId: agent.paneId,

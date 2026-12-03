@@ -263,6 +263,7 @@ export default function App() {
       tmuxServer: payload.tmuxServer,
       defaultSocket: payload.defaultSocket,
       serverId: payload.serverId,
+      generation: payload.generation,
       version: payload.version,
       agents: payload.agents,
       capturedAt: payload.capturedAt,
@@ -1083,9 +1084,9 @@ export default function App() {
                             timeline={timeline}
                             agents={agents}
                             session={scopedBranch.session}
-                            readKey={threadReadKey(scopedBranch.serverId, scopeKey, scopedBranch.host)}
+                            readKey={threadReadKey(scopedBranch.serverId, scopeKey, scopedBranch.host, scopedBranch.generation)}
                             legacyReadKeys={!readOnly && (scopedBranch.host === undefined || scopedBranch.host === localHostId) ? [
-                              ...(scopedBranch.host === undefined ? [] : [threadReadKey(scopedBranch.serverId, scopeKey)]),
+                              ...(scopedBranch.host === undefined ? [] : [threadReadKey(scopedBranch.serverId, scopeKey, undefined, scopedBranch.generation)]),
                               scope ? scopeRowKey(scope) : scopedBranch.session,
                               `${scopedBranch.session}:${agents
                                 .map((agent) => agent.id)
@@ -1140,6 +1141,7 @@ export default function App() {
             <PresenceLine
               entries={presence}
               session={scopedBranch?.session ?? sessionName ?? ""}
+              host={scopedBranch?.host}
               onMessage={messageAgent}
               onOpenPane={(agent) => select(scopeForAgent(agent))}
             />
