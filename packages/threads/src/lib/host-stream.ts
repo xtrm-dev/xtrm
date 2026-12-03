@@ -56,11 +56,13 @@ export function viewerTransport({ supported, online, degraded }: TransportFacts)
     return { poll: supported === false, writes: true, notice: null }
   }
   if (online) return { poll: false, writes: true, notice: null }
-  if (!degraded) return { poll: false, writes: false, notice: "Reconnecting to Threads…" }
+  if (!degraded) return { poll: false, writes: true, notice: "Reconnecting to Threads…" }
+  // Polling carries the same payload the stream does, generation included, and the write routes still
+  // refuse a stale one with 409. Refusing input here would lock a working API out of reach.
   return {
     poll: true,
-    writes: false,
-    notice: `Live updates are unavailable; refreshing every 10 s while Threads reconnects. Controls stay off until the stream is back.`,
+    writes: true,
+    notice: `Live updates are unavailable; refreshing every 10 s while Threads reconnects.`,
   }
 }
 

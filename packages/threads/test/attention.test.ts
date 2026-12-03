@@ -589,3 +589,16 @@ test("the watch ignores agents that cannot hold a dialog and forgets their cache
   assert.equal(await watchPanePrompts([agent({ paneId: "%9", id: "%9", status: "waiting" })], NOW, capture, noClock), false)
   assert.deepEqual(reads, [], "a waiting agent is not read")
 })
+
+test("a settled pane stops showing the dialog it held while its turn was live", async () => {
+  // Review round 5: the previous guard returned the cached prompt from any status, so the card
+  // outlived the dialog by one poll. This test seeds the cache the way a real pass does.
+  const capture = async () => pane("pi-gate.txt")
+  const busy = agent({ provider: "pi", status: "working", statusNote: "running tools", modifiedAt: NOW - QUIET_MS - 60_000 })
+  assert.equal(panePrompt(busy, NOW, capture), null, "the first call only starts the read")
+  await settlePaneReads()
+  assert.ok(panePrompt(busy, NOW + 10, capture), "a live turn reports the dialog it read")
+  const settled = { ...busy, status: "waiting" as const, statusNote: "turn complete" }
+  assert.equal(panePrompt(settled, NOW + 20, capture), null, "a settled pane cannot hold a dialog")
+  assert.equal(withPaneAttention(settled, NOW + 20, capture).status, "waiting")
+})

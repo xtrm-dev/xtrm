@@ -12,17 +12,19 @@ test("a live stream needs no poll and allows writes", () => {
   })
 })
 
-test("a stream that is briefly offline says so, keeps writes off and does not poll yet", () => {
+test("a stream that is briefly offline says so, keeps the API reachable and does not poll yet", () => {
   const transport = viewerTransport({ supported: true, online: false, degraded: false })
   assert.equal(transport.poll, false)
-  assert.equal(transport.writes, false)
+  // Actions are plain HTTP requests: the stream being down is no reason to disable them, and the
+  // write routes still refuse a stale generation with 409 (XTRM-1140 review round 5).
+  assert.equal(transport.writes, true)
   assert.match(transport.notice ?? "", /Reconnecting/)
 })
 
 test("a stream that stays offline falls back to the polls and names the reason", () => {
   const transport = viewerTransport({ supported: true, online: false, degraded: true })
   assert.equal(transport.poll, true)
-  assert.equal(transport.writes, false)
+  assert.equal(transport.writes, true)
   assert.match(transport.notice ?? "", /Live updates are unavailable/)
   assert.ok(STREAM_FALLBACK_MS >= 10_000, "the fallback must outlast the first reconnect attempts")
 })
