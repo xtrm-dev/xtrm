@@ -12,6 +12,19 @@ export function threadReadKey(serverId: string, base: string, host?: string, gen
   return JSON.stringify(parts)
 }
 
+/**
+ * Read-state keys written before the host split, which were `${serverId}:${base}` with no tuple.
+ * The old `serverId` was `${serverPid}:${socketPath}`, which is exactly today's generation, so the
+ * position moves instead of the reader losing every divider on upgrade (XTRM-1140 review round 4).
+ */
+export function legacyThreadReadKeys(serverId: string, base: string, host: string | undefined, generation: string | undefined): string[] {
+  const keys: string[] = []
+  if (generation) keys.push(`${generation}:${base}`)
+  if (serverId) keys.push(`${serverId}:${base}`)
+  if (host) keys.push(`${host}:${serverId}:${base}`)
+  return keys.filter((key, index) => keys.indexOf(key) === index)
+}
+
 export function loadLastSeen(key: string): number {
   try {
     const raw = window.localStorage.getItem(PREFIX + key)

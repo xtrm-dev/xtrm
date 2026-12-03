@@ -32,7 +32,9 @@
     "test:stop": "node scripts/stop-check.mjs",
     "test:specialists": "node scripts/specialists-check.mjs",
     "test:specialists:events": "node scripts/specialists-events-check.mjs",
-    "serve": "node server/serve.ts"
+    "serve": "node server/serve.ts",
+    "check:hosts": "node scripts/hosts-check.mjs",
+    "check:attention": "node scripts/attention-latency-check.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

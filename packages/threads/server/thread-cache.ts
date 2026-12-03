@@ -93,7 +93,8 @@ type SessionIdentity = Pick<ViewerSession, "host" | "serverId" | "generation" | 
 /**
  * The projection cache is content, so it is keyed by the tmux generation as well as the identity:
  * after a restart a reused pane id starts from its own transcripts instead of inheriting the
- * previous pane's projection. Identity itself (links, history, read state) keeps the socket only.
+ * previous pane's projection. Links and history keep the socket only; read state is per pane
+ * instance, so it carries the generation too (see `threadReadKey`).
  */
 export function threadCacheKey(session: SessionIdentity): string {
   return `thread:${JSON.stringify([session.host ?? null, session.serverId, session.generation ?? null, session.name])}`

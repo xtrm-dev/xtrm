@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
 import { scopeRowKey, type Scope } from "../src/lib/scope.ts"
-import { migrateLastSeen, shouldSaveLastSeen, threadReadKey, unseenTimelineItems } from "../src/lib/readstate.ts"
+import { legacyThreadReadKeys, migrateLastSeen, shouldSaveLastSeen, threadReadKey, unseenTimelineItems } from "../src/lib/readstate.ts"
 import { restoreExpired } from "../src/lib/stick.ts"
 
 test("the same tmux server identity on two hosts has separate read-state keys", () => {
@@ -89,4 +89,14 @@ test("old read keys migrate once and are dropped", () => {
   assert.equal(store.has("xtrm-viewer:last-seen:xx:%1,%2"), false)
   assert.equal(store.has("xtrm-viewer:last-seen:s:xx"), false)
   assert.equal(migrateLastSeen(key, ["xx:%1,%2"]), 1500)
+})
+
+test("the colon-form keys written before the split still carry the reader's position", () => {
+  // Before XTRM-1140 a key was `${serverPid}:${socket}:${base}`, and the pid-bearing server is now
+  // the generation, so both spellings have to be searched before a divider is declared lost.
+  const keys = legacyThreadReadKeys("/tmux/default", "p:%1", "laptop", "41:/tmux/default")
+  assert.deepEqual(keys, ["41:/tmux/default:p:%1", "/tmux/default:p:%1", "laptop:/tmux/default:p:%1"])
+  assert.equal(new Set(keys).size, keys.length)
+  assert.deepEqual(legacyThreadReadKeys("/tmux/default", "p:%1", undefined, "/tmux/default"),
+    ["/tmux/default:p:%1"])
 })

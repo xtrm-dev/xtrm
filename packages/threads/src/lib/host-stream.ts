@@ -18,6 +18,50 @@ interface StreamCallbacks {
   onThreadFetch: () => void
   onThreadError: (message: string) => void
   onConnection: (connected: boolean) => void
+  /** Any frame, heartbeat included: proof that the stream itself is alive. */
+  onFrame?: () => void
+}
+
+export interface TransportFacts {
+  /** `null` until `/api/host` answers. */
+  supported: boolean | null
+  /** Whether the event stream is connected right now. */
+  online: boolean
+  /** Set after the stream has been offline past `STREAM_FALLBACK_MS`. */
+  degraded: boolean
+}
+
+export interface Transport {
+  /** Whether the classic discovery and thread polls run. */
+  poll: boolean
+  /** Whether controls that write to a pane may be used. */
+  writes: boolean
+  /** What to tell the reader while the stream is missing, if anything. */
+  notice: string | null
+}
+
+/** How long the viewer waits for a stream connection before it falls back to polling. */
+export const STREAM_FALLBACK_MS = 20_000
+
+/**
+ * The viewer never relies on one transport alone.
+ *
+ * A stream that cannot connect — a proxy that buffers `text/event-stream`, an origin that closes the
+ * connection, a browser that refuses `EventSource` — must not leave an empty sidebar and dead controls
+ * with no explanation. Once the stream has been offline past `STREAM_FALLBACK_MS` the polls take over
+ * again, writes stay off because a write needs the live generation, and the notice says why.
+ */
+export function viewerTransport({ supported, online, degraded }: TransportFacts): Transport {
+  if (supported !== true) {
+    return { poll: supported === false, writes: true, notice: null }
+  }
+  if (online) return { poll: false, writes: true, notice: null }
+  if (!degraded) return { poll: false, writes: false, notice: "Reconnecting to Threads…" }
+  return {
+    poll: true,
+    writes: false,
+    notice: `Live updates are unavailable; refreshing every 10 s while Threads reconnects. Controls stay off until the stream is back.`,
+  }
 }
 
 export function reconnectDelay(attempt: number, random = Math.random()): number {
@@ -66,6 +110,7 @@ export function subscribeHost(path: string, callbacks: StreamCallbacks): () => v
       connection.addEventListener(type, (event: MessageEvent<string>) => {
         if (!current()) return
         watch()
+        callbacks.onFrame?.()
         try {
           receive(JSON.parse(event.data) as T)
         } catch {
@@ -101,7 +146,7 @@ export function subscribeHost(path: string, callbacks: StreamCallbacks): () => v
       resume = null
       callbacks.onThreadError(error)
     })
-    listen("heartbeat", () => undefined)
+    listen("heartbeat", () => callbacks.onFrame?.())
     connection.onerror = disconnect
     watch()
   }

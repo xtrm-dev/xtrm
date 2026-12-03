@@ -293,7 +293,13 @@ export function panePrompt(
 ): PanePrompt | null {
   const key = agentInstanceKey(agent)
   const cached = lastRead.get(key)
-  if (!READ_WHILE.has(agent.status) || now - agent.modifiedAt < CAPTURE_AFTER_MS) {
+  // Only a live turn can hold a dialog. A settled agent keeps its cached screen for one more poll
+  // otherwise, and the permission card outlives the prompt it came from (XTRM-1140 review round 4).
+  if (!READ_WHILE.has(agent.status) && agent.status !== "attention") {
+    invalidateRead(key)
+    return null
+  }
+  if (now - agent.modifiedAt < CAPTURE_AFTER_MS) {
     if (refresh) invalidateRead(key)
     return cached?.prompt ?? null
   }

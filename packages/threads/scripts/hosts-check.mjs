@@ -211,6 +211,25 @@ try {
   check("no event or activation request omits the generation it was built from", unpinned.length === 0, JSON.stringify({ targeting: targeting.length, unpinned: unpinned.slice(0, 3) }))
   await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
   check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))
+
+  // The stream is the only transport once `/api/host` says so, so a blocked stream must not leave an
+  // empty sidebar with dead controls and no explanation (XTRM-1140 review round 4). Block it at the
+  // browser, wait out the fallback, and require the polls to fill the sidebar and the banner to say why.
+  const blocked = await context.newPage()
+  const blockedErrors = []
+  blocked.on("pageerror", (error) => blockedErrors.push(String(error)))
+  await blocked.route("**/api/stream*", (route) => route.abort())
+  await blocked.goto(base, { waitUntil: "load" })
+  const notice = await blocked.waitForSelector("[data-testid=transport-notice]:has-text('Live updates are unavailable')", { timeout: 40_000 }).catch(() => null)
+  const noticeText = notice ? (await notice.textContent()) ?? "" : ""
+  check("a blocked stream falls back to polling and says why", /Live updates are unavailable/.test(noticeText), noticeText.slice(0, 80))
+  // The fallback starts a discovery poll: give it one interval plus the render.
+  await sleep(5_000)
+  const rowsAfter = await blocked.$$eval("[role=treeitem]", (nodes) => nodes.length)
+  check("the polls fill the sidebar while the stream is blocked", rowsAfter > 0, JSON.stringify({ rows: rowsAfter }))
+  await blocked.screenshot({ path: join(SHOTS, "hosts-stream-blocked.png"), fullPage: true })
+  check("a blocked stream raises no page error", blockedErrors.length === 0, blockedErrors.slice(0, 2).join(" | "))
+  await blocked.close()
 } finally {
   for (const step of cleanup.reverse()) {
     try { await step() } catch {}

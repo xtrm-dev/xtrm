@@ -19,7 +19,7 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
-import { reconnectDelay, subscribeHost, supportsHostStream } from "@/lib/host-stream"
+import { reconnectDelay, STREAM_FALLBACK_MS, subscribeHost, supportsHostStream, viewerTransport } from "@/lib/host-stream"
 import { DetailIdentity } from "@/lib/details"
 import { paneOnServer } from "@/shared/agent-key"
 import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
@@ -52,7 +52,7 @@ import {
   type Scope,
   type ScopeTrack,
 } from "@/lib/scope"
-import { threadReadKey } from "@/lib/readstate"
+import { legacyThreadReadKeys, threadReadKey } from "@/lib/readstate"
 import { THEME_KEY, writeStored } from "@/lib/storage"
 import { mergeLive, specialistRowKey } from "@/lib/tree"
 import type { ParentPane, SessionsPayload, ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
@@ -164,6 +164,9 @@ export default function App() {
   const reloadSessions = useRef<() => void>(() => undefined)
   const [streamSupported, setStreamSupported] = useState<boolean | null>(null)
   const [streamOnline, setStreamOnline] = useState(false)
+  const [streamDegraded, setStreamDegraded] = useState(false)
+  // One place decides which transport the viewer uses, so the panels and the polls cannot disagree.
+  const transport = viewerTransport({ supported: streamSupported, online: streamOnline, degraded: streamDegraded })
   const [viewerId] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join("-"))
   // One root variable carries the lane width to the thread, the composer and the presence line.
   useLayoutEffect(() => {
@@ -313,6 +316,20 @@ export default function App() {
     return () => controller.abort()
   }, [])
 
+  // A stream that never connects must degrade into the polls instead of an empty sidebar: give it
+  // STREAM_FALLBACK_MS, then say so and poll. The stream keeps retrying underneath.
+  // Degradation is a fact about data, not about connection events: the reconnect loop reports a
+  // failure every second or two, so a deadline measured from the last failure never arrives. The
+  // stream is stale when no frame at all — heartbeat included — has arrived for the fallback window.
+  const streamFrameAt = useRef(Date.now())
+  useEffect(() => {
+    if (streamSupported !== true) return
+    const timer = window.setInterval(() => {
+      setStreamDegraded(Date.now() - streamFrameAt.current >= STREAM_FALLBACK_MS)
+    }, 2_000)
+    return () => window.clearInterval(timer)
+  }, [streamSupported])
+
   useEffect(() => {
     let live = true
     async function load() {
@@ -323,7 +340,7 @@ export default function App() {
         if (live) setDiscoveryError(errorText(error))
       }
     }
-    if (streamSupported !== false) {
+    if (!transport.poll) {
       reloadSessions.current = () => undefined
       return () => { live = false }
     }
@@ -334,10 +351,10 @@ export default function App() {
       live = false
       window.clearInterval(timer)
     }
-  }, [kick, streamSupported])
+  }, [kick, transport.poll])
 
   useEffect(() => {
-    if (streamSupported !== false) return
+    if (!transport.poll) return
     if (!sessionName) {
       stream.current = { key: "", view }
       setBranch(null)
@@ -407,7 +424,7 @@ export default function App() {
       controller.abort()
       if (timer != null) window.clearTimeout(timer)
     }
-  }, [sessionName, sessionKey, scopeHost, scopeSocket, view, scopePane, scopeWindow, kick, streamSupported])
+  }, [sessionName, sessionKey, scopeHost, scopeSocket, view, scopePane, scopeWindow, kick, transport.poll])
 
   useEffect(() => {
     if (!streamSupported) return
@@ -472,6 +489,7 @@ export default function App() {
     }
 
     const close = subscribeHost(`/api/stream?${query}`, {
+      onFrame: () => { streamFrameAt.current = Date.now() },
       onSessions: (payload) => acceptSessions(payload, true),
       onThread: (payload, full) => {
         unavailable = false
@@ -573,7 +591,7 @@ export default function App() {
   )
   const localAgents = useMemo(() => localSessions.flatMap((session) => session.agents), [localSessions])
   const localKeys = useMemo(() => new Set(localAgents.map((agent) => paneOnServer(agent, agent.paneId))), [localAgents])
-  const controlReady = !streamSupported || streamOnline
+  const controlReady = transport.writes
 
   function openActivation(agent: ViewerAgent, id: string, key?: string) {
     const pane = paneOnServer(agent, agent.paneId)
@@ -968,6 +986,12 @@ export default function App() {
         onNewThread={controlReady ? () => openDraft(defaultPlacement(readOnly ? null : scope)) : undefined}
       />}
 
+      {transport.notice ? (
+        <div role="status" data-testid="transport-notice" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-ink-muted">
+          {transport.notice}
+        </div>
+      ) : null}
+
       {closing ? (
         <Suspense fallback={null}>
           <CloseThreadDialog
@@ -1089,6 +1113,7 @@ export default function App() {
                             readKey={threadReadKey(scopedBranch.serverId, scopeKey, scopedBranch.host, scopedBranch.generation)}
                             legacyReadKeys={!readOnly && (scopedBranch.host === undefined || scopedBranch.host === localHostId) ? [
                               ...(scopedBranch.host === undefined ? [] : [threadReadKey(scopedBranch.serverId, scopeKey, undefined, scopedBranch.generation)]),
+                              ...legacyThreadReadKeys(scopedBranch.serverId, scopeKey, scopedBranch.host, scopedBranch.generation),
                               scope ? scopeRowKey(scope) : scopedBranch.session,
                               `${scopedBranch.session}:${agents
                                 .map((agent) => agent.id)

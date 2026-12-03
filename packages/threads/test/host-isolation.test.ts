@@ -126,8 +126,10 @@ test("a legacy link without host or socket never adopts another server", () => {
   assert.equal(legacy.tmuxServer, undefined)
   assert.equal(legacy.host, undefined)
   const sessions = [
-    { name: "same", host: "test-host", serverId: "/tmux/default", tmuxServer: "/tmux/default", agents: [pane("%0")] },
-    { name: "same", host: "test-host", serverId: "/tmux/secondary", tmuxServer: "/tmux/secondary", agents: [pane("%0")] },
+    // `defaultSocket` tells the resolver which server a link may name without saying so: only the
+    // default one. A secondary server that also claimed the default would make this test say nothing.
+    { name: "same", host: "test-host", serverId: "/tmux/default", tmuxServer: "/tmux/default", defaultSocket: true, agents: [pane("%0")] },
+    { name: "same", host: "test-host", serverId: "/tmux/secondary", tmuxServer: "/tmux/secondary", defaultSocket: false, agents: [pane("%0")] },
   ] as unknown as ViewerSession[]
   // The scope keeps no location: it never starts pointing at the second server by accident.
   const resolved = resolveScope(legacy, sessions)

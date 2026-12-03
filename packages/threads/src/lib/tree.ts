@@ -215,15 +215,23 @@ export function mergeAgents(previous: ViewerAgent[], fresh: ViewerAgent[]): View
   return changed ? merged : previous
 }
 
+/**
+ * Fold a thread payload's agents into the session they belong to.
+ *
+ * The payload has to name the instance it came from: a reply that was in flight while tmux restarted
+ * describes the pane that died, and merging it would replace the live agents with the previous
+ * instance's rows (XTRM-1140 review round 4).
+ */
 export function mergeLive(
   sessions: ViewerSession[],
   current: string | null,
-  fresh: { session: string; agents: ViewerAgent[]; host?: string; serverId?: string } | null,
+  fresh: { session: string; agents: ViewerAgent[]; host?: string; serverId?: string; generation?: string } | null,
 ): ViewerSession[] {
   if (!fresh || !current || fresh.session !== current) return sessions
   const matches = sessions.filter((candidate) => candidate.name === current &&
     (fresh.host === undefined || fresh.host === candidate.host) &&
-    (fresh.serverId === undefined || fresh.serverId === candidate.serverId))
+    (fresh.serverId === undefined || fresh.serverId === candidate.serverId) &&
+    (fresh.generation === undefined || fresh.generation === candidate.generation))
   if (matches.length !== 1) return sessions
   const [entry] = matches
   const agents = mergeAgents(entry.agents, fresh.agents)
