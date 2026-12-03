@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from .glob_expand import expand_globs
+
 _COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 
 
@@ -32,7 +34,7 @@ class SourceCorpus:
         corpus = cls(base_dir=base_dir)
         seen: set[Path] = set()
         for pattern in globs:
-            for path in sorted(base_dir.glob(pattern)):
+            for path in expand_globs(base_dir, [pattern]):
                 if not path.is_file() or path in seen:
                     continue
                 seen.add(path)

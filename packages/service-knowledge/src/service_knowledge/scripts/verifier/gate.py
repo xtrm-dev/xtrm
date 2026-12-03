@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from .glob_expand import expand_globs
 from .manifest import ClaimManifest, content_hash
 from .structural_validator import CURATED_REMOVED_ADVISORY_CODE
 from .taxonomy import Risk, Verdict
@@ -194,7 +195,7 @@ def source_fingerprint(base_dir: Path, globs: list[str]) -> str:
     files: dict[str, str] = {}
     seen: set[Path] = set()
     for pattern in globs:
-        for path in sorted(base_dir.glob(pattern)):
+        for path in expand_globs(base_dir, [pattern]):
             if not path.is_file() or path in seen:
                 continue
             seen.add(path)

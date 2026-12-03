@@ -3,7 +3,7 @@
 First-class operational **service-knowledge** package. Gives an agent persistent,
 repo-specific operational knowledge about your services — architecture, data flows,
 failure modes, runnable health checks, deploy/runbook, and diagnostic scripts — kept in
-sync with the code via a GitNexus-aware drift engine, gated by a deterministic claim
+sync with the code via a drift engine with a semantic tier, gated by a deterministic claim
 verifier, and served through a fast FTS5 evidence index and read-only MCP tools.
 
 Independent CLI. Own versioning, release cadence, and CHANGELOG. **Not** routed through

@@ -29,6 +29,7 @@ from pathlib import Path
 # from the sibling scripts/ dir (drift_detector.py path-resolution idiom).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from .glob_expand import expand_globs  # noqa: E402
 from verifier import SourceCorpus, compute_gate, verify_candidate  # noqa: E402
 from verifier.evidence_report import render_json, render_markdown  # noqa: E402
 from verifier.gate import GateDecision  # noqa: E402
@@ -63,7 +64,7 @@ def _load_corpus(globs: list[str], source_root: Path | None, candidate: Path, cu
         if not base.is_dir():
             continue
         for pattern in globs:
-            for path in sorted(base.glob(pattern)):
+            for path in expand_globs(base, [pattern]):
                 if not path.is_file():
                     continue
                 resolved = path.resolve()
