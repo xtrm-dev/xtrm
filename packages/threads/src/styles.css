@@ -770,6 +770,26 @@
   border: 1px solid var(--x-code-edge);
 }
 
+/* A drawn diagram (2026-12-04). The SVG is mermaid's own output, so the frame styles it from the
+   outside: no intrinsic size fighting the lane (the render sets width/height attributes), a hairline
+   box that scrolls at natural size, and a fit mode that scales the whole shape into the lane for a
+   reader who wants the picture rather than the words. */
+.xtrm-diagram [data-diagram] > svg {
+  display: block;
+  max-width: none;
+  height: auto;
+  margin: 0 auto;
+  font-family: var(--font-sans);
+}
+.xtrm-diagram [data-diagram][data-fit="true"] > svg {
+  max-width: 100%;
+  height: auto;
+}
+/* Mermaid leaves a hidden measurement node behind after a failed parse; never show it. */
+.xtrm-diagram [data-diagram] svg[id^="threads-diagram-"]:empty {
+  display: none;
+}
+
 /* Composer box (XTRM-1054, XTRM-1087). The box carries no border and no ring in any palette, preset,
    theme or state: a fill one step up from the canvas separates it where the palette has a step, and a
    slight drop shadow sets it above the canvas where it does not (console light and dark, threads

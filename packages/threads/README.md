@@ -517,6 +517,7 @@ npm run test:follow
 npm run test:flicker   # send → echo must reuse one bubble
 npm run test:queue     # queued prompt → delivered keeps one row
 npm run test:stop      # Stop while working sends one /api/stop, Esc on an empty box does the same
+npm run test:mermaid   # a ```mermaid fence draws, in tokens only; a broken fence keeps its source
 npm run test:docs      # every design-doc styles.css citation lands on the CSS it names
 npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 ```
@@ -525,6 +526,20 @@ npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 `docs/design/palette-console.md`, and `docs/design/tokens.md`. A cited range must exist, start on CSS,
 and contain a token or selector named on the same line when that line names one. The check validates
 the citation target. Compare the documented values with the stylesheet separately (XTRM-1180).
+
+`npm run test:mermaid` runs the app with a mocked API and a reply carrying four fences: a flowchart, a
+journey and a sequence that draw, and one mermaid cannot parse. Three drawing types are there on purpose
+— a journey and a sequence paint through their own renderer stylesheets, so a gate that draws only a
+flowchart never sees their colours. At 1440 and 390 wide, dark and light, it asserts that every parsable
+fence draws with its own labels inside the code frame's one-line meta row; that every colour **each of
+the three drawings** paints is a value of the document's own token set and that no gradient appears; that
+a theme switch redraws all three against the new tokens and never withdraws an old drawing while it does;
+that the same holds in the Console and Desktop palettes; that every label reads at 4.5:1 or better on
+the fill actually painted behind it — including the two frames where the reply supplies its own light
+or dark fill and the theme cannot colour the label; that no diagram label is under `11px`; that the
+broken fence keeps its source with a quiet note and never leaves an empty box; that the page does not
+widen (the frame scrolls inside itself);
+and that the console stays clean. The visual rule it enforces is DESIGN.md §6.6a and §2 principle 1.
 
 `npm test` covers the ordering invariant (settle anchors, pending last, stable
 ties), intercom pairing, and the incremental/earlier page merge. `npm run test:anchor` starts an isolated Vite

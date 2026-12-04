@@ -3,6 +3,8 @@ import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
 import { CodeFrame } from "@/components/CodeBlock"
+import { MermaidFrame } from "@/components/Mermaid"
+import { isMermaidLanguage } from "@/lib/mermaid"
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node)
@@ -33,7 +35,10 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
               ? ((child as ReactElement<{ className?: string }>).props.className ?? "")
               : ""
             const language = /language-([\w+#-]+)/.exec(className)?.[1]
-            return <CodeFrame text={textOf(children).replace(/\n$/, "")} language={language} />
+            const source = textOf(children).replace(/\n$/, "")
+            // A ```mermaid fence is a diagram, not source (operator, 2026-12-04).
+            if (isMermaidLanguage(language)) return <MermaidFrame source={source} />
+            return <CodeFrame text={source} language={language} />
           },
         }}
       >

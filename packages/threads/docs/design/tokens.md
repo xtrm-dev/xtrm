@@ -68,6 +68,14 @@ The overrides are in `src/styles.css:192-229` and `src/styles.css:240-275`. The 
 
 Tailwind aliases and the shadcn utility bridge resolve to these roles (`src/styles.css:277-354`). A new token needs a rendered consumer. An alternate name needs an independent semantic role or a migration path.
 
+### Drawn diagrams
+
+A ```mermaid fence draws inside the transcript (`src/components/Mermaid.tsx`, DESIGN.md §6.6a). The drawing is a consumer of this cascade, never a second palette: `src/lib/mermaid.ts` reads the twelve `--x-*` values mermaid's theme variables need at draw time, so every one of the five presets and both themes paints the diagram correctly without a mermaid theme of its own. A theme, palette or text change redraws it against the new values.
+
+Which roles a drawing uses: `deep` and `surface` for its planes, `control` and `raised` for a second plane or a note, `ink` for a title and a node label, `ink-muted` for a secondary label and an axis, `border-strong` for an edge and a node outline, `border-muted` for an internal divider, and the three roles that already carry meaning — `note` for a note, `danger` for a critical gantt bar, `accent` for today's line. `ink-faint` is deliberately unused: diagram labels are content, and `ink-faint` does not reach 4.5:1. The two ramp roles (`cScale0..11`, `pie1..12`, `git0..7`) alternate `deep`/`surface` and `control` rather than generating hues, because a tint ramp is the one thing this cascade forbids.
+
+The floor is `11px`: mermaid's own defaults put a git commit label and a gantt axis at `10px`, and both are raised to the transcript's own small-text step. `npm run test:mermaid` sweeps every palette and both themes and fails if a drawing paints a colour that is not in this table, or if a label drops below the floor.
+
 ## Type
 
 Use Figtree Variable for interface and transcript prose and Geist Mono Variable for code, shortcuts, and aligned numeric data. Keep lengths in `rem` and unitless line heights where proportion matters. Table values are equivalent pixels at a 16px root. Current CSS exposes `text-2xs` 10/14, `text-xs` 11.52/16, `text-sm` 13/20 and `text-base` 14/22 (`src/styles.css:356-365`).
