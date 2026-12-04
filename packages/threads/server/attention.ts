@@ -3,6 +3,7 @@ import { execFile } from "node:child_process"
 import { agentInstanceKey, type AgentInstance } from "../src/shared/agent-key.ts"
 import type { AgentProvider, ViewerAgent } from "../src/shared/types.ts"
 import { tmuxArgs, TMUX_SOCKET } from "./tmux.ts"
+import { bumpSpawn } from "./telemetry.ts"
 
 /**
  * Permission prompts never reach the transcript: while one is open the agent reads as
@@ -163,6 +164,7 @@ export type CapturePane = (paneId: string, socket?: string) => Promise<string | 
  */
 export const capturePane: CapturePane = (paneId, socket) =>
   new Promise((resolve) => {
+    bumpSpawn("tmux capture-pane")
     execFile(
       "tmux",
       tmuxArgs(["capture-pane", "-p", "-J", "-t", paneId], socket),
@@ -316,8 +318,10 @@ export type PaneActivity = (socket: string) => Promise<Map<string, number>>
  * together, which costs at most one extra read per pane in the rare window that runs two agents.
  * A pane missing from the map has no clock and falls back to the interval.
  */
-export const paneActivitySeconds: PaneActivity = (socket) =>
-  new Promise((resolve) => {
+export const paneActivitySeconds: PaneActivity = (socket) => {
+  // Counted: the clock read is one external process per tick per socket.
+  bumpSpawn("tmux list-panes")
+  return new Promise((resolve) => {
     execFile(
       "tmux",
       tmuxArgs(["list-panes", "-a", "-F", "#{pane_id} #{window_activity}"], socket),
@@ -337,6 +341,7 @@ export const paneActivitySeconds: PaneActivity = (socket) =>
       },
     )
   })
+}
 
 /**
  * A watched pane is re-read at least this often when its activity clock is unavailable or it shows

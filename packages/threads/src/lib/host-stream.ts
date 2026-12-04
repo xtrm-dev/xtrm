@@ -47,9 +47,11 @@ export const STREAM_FALLBACK_MS = 20_000
  * The viewer never relies on one transport alone.
  *
  * A stream that cannot connect — a proxy that buffers `text/event-stream`, an origin that closes the
- * connection, a browser that refuses `EventSource` — must not leave an empty sidebar and dead controls
- * with no explanation. Once the stream has been offline past `STREAM_FALLBACK_MS` the polls take over
- * again, writes stay off because a write needs the live generation, and the notice says why.
+ * connection, a browser that refuses `EventSource` — must not leave an empty sidebar, dead controls or
+ * no explanation. Once the stream has been offline past `STREAM_FALLBACK_MS` the polls take over again
+ * and the notice says why. Writes stay available in every state: they are plain requests that carry
+ * their own generation, and the write routes answer 409 when that generation is stale, so the stream
+ * being down is never a reason to disable them.
  */
 export function viewerTransport({ supported, online, degraded }: TransportFacts): Transport {
   if (supported !== true) {

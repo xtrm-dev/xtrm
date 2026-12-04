@@ -27,6 +27,7 @@ import { answerPlan } from "./permission-answer.ts"
 import { capturePane, detectPermissionPrompt, paneCaptureSpawns, setPaneWatchOwnsReads, watchPanePrompts } from "./attention.ts"
 import { cachedThread, eventSeq, pruneCaches, releaseIdleThreadCaches, threadCacheKey } from "./thread-cache.ts"
 import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
+import { cpuSnapshot, elapsedCpu, measureCpu, recordCpu, spawnSnapshot } from "./telemetry.ts"
 import { flattenMessage, hostVerdict, writeVerdict } from "./guard.ts"
 import { HostStreams, type StreamProjection } from "./host-stream.ts"
 import { audit } from "./audit.ts"
@@ -409,6 +410,7 @@ export function carryCapturedAt(previous: Discovery | null, found: Discovery): D
 export function refreshDiscovery(): Promise<Discovery> {
   if (refreshing) return refreshing
   const started = performance.now()
+  const cpuBefore = process.cpuUsage()
   refreshing = discoverAsync()
     .then((found) => {
       carryCapturedAt(snapshot, found)
@@ -428,6 +430,9 @@ export function refreshDiscovery(): Promise<Discovery> {
       hostStreams.publish(sessionsPayload(found), found)
       return found
     })
+    // The whole refresh, not only the scan: the pruning and the frame that follows it are part of what a
+    // warm window costs, so they land on the same label.
+    .finally(() => recordCpu("discovery", elapsedCpu(cpuBefore)))
     .catch((error: unknown): Discovery => {
       // Discovery itself failing (tmux gone, /proc empty) keeps the last good picture: a viewer that
       // shows the previous snapshot is better than one that answers 500 until tmux returns (XTRM-1109).
@@ -507,7 +512,9 @@ async function paneWatchTick(): Promise<void> {
   setPaneWatchOwnsReads(true)
   const started = performance.now()
   watchStats.ticks += 1
-  const changed = await watchPanePrompts(found.sessions.flatMap((session) => session.agents))
+  const changed = await measureCpu("watch", () =>
+    watchPanePrompts(found.sessions.flatMap((session) => session.agents)),
+  )
   watchStats.lastMs = performance.now() - started
   watchStats.maxMs = Math.max(watchStats.maxMs, watchStats.lastMs)
   if (changed) {
@@ -696,6 +703,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
         lastMs: Math.round(watchStats.lastMs * 10) / 10,
         maxMs: Math.round(watchStats.maxMs * 10) / 10,
       },
+      // Where the process spends its own CPU, so the warm-discovery budget is arguable without a quiet
+      // host: two snapshots and a subtraction attribute the time to discovery, the pane watch, or the
+      // rest of the request path (XTRM-1142 predicate 1).
+      cpu: cpuSnapshot(),
+      // External commands per label since start: a warm budget is mostly spent here, not in JS.
+      spawns: spawnSnapshot(),
       // Measured, not inferred: the RSS gate is only actionable when the heap behind it is visible.
       memory: (() => {
         const usage = process.memoryUsage()

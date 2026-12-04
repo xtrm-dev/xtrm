@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs"
 import { homedir, hostname } from "node:os"
 import { basename, join } from "node:path"
 
@@ -21,6 +21,7 @@ import {
 } from "./claude.ts"
 import { repoNameOf } from "./repo.ts"
 import { timed } from "./transcripts.ts"
+import { bumpSpawn } from "./telemetry.ts"
 import { refreshSpecialists } from "./specialists.ts"
 import { applyHostStatus, finalizeHostStatus } from "./specialists-control.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
@@ -69,6 +70,7 @@ interface Proc {
 }
 
 function run(command: string, args: string[]): string | null {
+  bumpSpawn(`${command} ${args[0] ?? ""}`.trim())
   try {
     return execFileSync(command, args, {
       encoding: "utf8",
@@ -81,6 +83,7 @@ function run(command: string, args: string[]): string | null {
 }
 
 function runAsync(command: string, args: string[]): Promise<string | null> {
+  bumpSpawn(`${command} ${args[0] ?? ""}`.trim())
   return new Promise((resolve) => {
     execFile(
       command,
@@ -114,6 +117,44 @@ const TMUX_FORMAT = [
 ].join("\t")
 const LIST_PANES = ["list-panes", "-a", "-F", TMUX_FORMAT]
 const PS_ARGS = ["-eo", "pid=,ppid=,comm=,args="]
+
+/**
+ * The process table without a subprocess (XTRM-1142 predicate 1). `ps -eo pid=,ppid=,comm=,args=` costs about
+ * 20 ms of CPU per call, and discovery made that call every interval: measured on the 15-pane bench it was the
+ * largest single item of the warm budget. Reading `/proc` directly costs a few milliseconds of this process's
+ * own time instead, and returns the same text `parseProcessTable` already parses, so the parser and its tests
+ * keep their shape.
+ */
+function psTextFromProc(): string | null {
+  // The subprocess form stays available behind a switch: it is the reference the /proc reader is
+  // measured against, and a host where /proc is unavailable needs the fallback anyway.
+  if (process.env.THREADS_PS_TABLE === "1") return null
+  const lines: string[] = []
+  let entries: string[]
+  try {
+    entries = readdirSync("/proc")
+  } catch {
+    return null
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue
+    try {
+      // `comm` can contain spaces and parentheses, so the state field is found from the right.
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8")
+      const close = stat.lastIndexOf(")")
+      if (close < 0) continue
+      const comm = stat.slice(stat.indexOf("(") + 1, close)
+      const fields = stat.slice(close + 2).split(" ")
+      const ppid = Number(fields[1])
+      if (!Number.isFinite(ppid)) continue
+      const args = readFileSync(`/proc/${entry}/cmdline`, "utf8").split("\0").filter(Boolean).join(" ")
+      lines.push(`${entry} ${ppid} ${comm} ${args}`.trim())
+    } catch {
+      // A process that exited while the table was read simply has no row, which is what `ps` would omit too.
+    }
+  }
+  return lines.join("\n")
+}
 
 /**
  * The no-server message names the socket the viewer asked, so a wrong socket is diagnosable from the page
@@ -646,7 +687,7 @@ export function nonAgentParents(
 export function discover(): Discovery {
   const { panes, error } = collectPanes(TMUX_SOCKETS.map((socket) => parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES, socket)), socket)))
   if (error) return { sessions: [], error }
-  return build(panes, parseProcessTable(run("ps", PS_ARGS)))
+  return build(panes, parseProcessTable(psTextFromProc() ?? run("ps", PS_ARGS)))
 }
 
 function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): ReturnType<typeof parseTmuxPanes> {
@@ -670,7 +711,7 @@ function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): Return
 export async function discoverAsync(): Promise<Discovery> {
   const [results, ps] = await Promise.all([
     Promise.all(TMUX_SOCKETS.map(async (socket) => parseTmuxPanes(await runAsync("tmux", tmuxArgs(LIST_PANES, socket)), socket))),
-    runAsync("ps", PS_ARGS),
+    Promise.resolve(psTextFromProc() ?? run("ps", PS_ARGS)),
   ])
   const { panes, error } = collectPanes(results)
   if (error) return { sessions: [], error }
