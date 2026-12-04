@@ -21,6 +21,7 @@ import {
 import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
 import { reconnectDelay, STREAM_FALLBACK_MS, subscribeHost, supportsHostStream, viewerTransport } from "@/lib/host-stream"
 import { DetailIdentity } from "@/lib/details"
+import { placeHost } from "@/lib/host-glyph"
 import { agentInstanceKey, paneOnServer } from "@/shared/agent-key"
 import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
@@ -1163,10 +1164,12 @@ export default function App() {
           </div>
 
           <div className="shrink-0 bg-canvas px-3 pt-1 sm:px-12">
+            {/* One host reads exactly as it did before two hosts existed: the Place row names the host only
+                when the branch is another machine (design 3.1, PR #551 review 9). */}
             <PresenceLine
               entries={presence}
               session={scopedBranch?.session ?? sessionName ?? ""}
-              host={scopedBranch?.host}
+              host={placeHost(scopedBranch?.host, localHostId)}
               onMessage={messageAgent}
               onOpenPane={(agent) => select(scopeForAgent(agent))}
             />

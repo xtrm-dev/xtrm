@@ -471,12 +471,16 @@ function scheduleDiscovery(): void {
  * discovery at once. Without a viewer the discovery pass keeps the old path, so an idle server
  * spawns no pane reads. `ATTENTION_WATCH_MS` tunes the tick.
  *
- * 1500 ms is the measured compromise, not a guess. Every tick costs one `tmux list-panes` per
- * socket: at 800 ms the warm discovery gate measured 6.11 % of a core at 15 agents, at 1500 ms it
- * measured 4.84 %, against a 5 % budget (XTRM-1142 predicate 1). The dialog still arrives inside
- * the 2000 ms p95 predicate: 32 samples at 1500 ms gave p50 1069, p95 1543, max 1618 ms, none
- * missed, one capture per prompt (predicate 3). Below ~1200 ms the CPU budget breaks; above
- * ~1700 ms the latency budget starts to.
+ * 1500 ms is the measured compromise, not a guess, and it does not clear the CPU budget on every
+ * run. Every tick costs one `tmux list-panes` per socket: at 800 ms the warm discovery gate measured
+ * 6.00-6.20 % of a core at 15 agents. Ten runs at 1500 ms on load 1-3 measured 3.84, 4.58, 4.76,
+ * 4.84, 4.84, 4.93, 5.04, 5.24, 5.38 and 5.42 % including children and the tmux daemon, against a
+ * 5 % budget (XTRM-1142 predicate 1): a median of 4.88 % that straddles the line, so the predicate
+ * is UNMET as a guarantee. Doing better needs one tick to own both the inventory and the activity
+ * clock instead of two spawns per second, which is XTRM-1263. The dialog still arrives inside the
+ * 2000 ms p95 predicate: 32 samples at 1500 ms gave p50 1069, p95 1543, max 1618 ms, none missed,
+ * one capture per prompt (predicate 3). Below ~1200 ms the CPU budget breaks; above ~1700 ms the
+ * latency budget starts to.
  */
 export const PANE_WATCH_MS = (() => {
   const raw = Number(process.env.ATTENTION_WATCH_MS)

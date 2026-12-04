@@ -22,6 +22,15 @@ export function hostGlyph(host: string | null | undefined, localHost?: string | 
   return isLocalHost(host, localHost) ? "monitor" : "server"
 }
 
+/**
+ * The host a Place row should print, or `undefined` when the agent is on this machine. One host has to read
+ * exactly as it did before two hosts existed; naming "this machine" in every row would make the single-host
+ * case noisier than the feature it introduces (design 3.1, PR #551 review 9).
+ */
+export function placeHost(host: string | null | undefined, localHost?: string | null): string | undefined {
+  return !host || isLocalHost(host, localHost) ? undefined : host
+}
+
 /** The host in words, for a row that shows one agent's host. */
 export function hostLabel(host: string | null | undefined, localHost?: string | null): string {
   return isLocalHost(host, localHost) ? LOCAL_HOST_LABEL : `host ${host}`

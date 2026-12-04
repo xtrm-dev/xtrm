@@ -73,7 +73,7 @@ The server is a Vite plugin that answers `/api/*` and nothing else (`server/plug
 | `server/intercom.ts` | agent-message normalisation for both envelopes, delivery pairing by tool call id, and the pair key that merges the two sides of one message. |
 | `server/peers.ts` | resolves a `uds:` socket address to a peer name, so a card never shows a socket path. |
 | `server/repo.ts` | the repository name of an agent cwd, from the git common dir (`:34`). |
-| `server/thread-cache.ts` | per-agent and per-session caches, one monotonic event cursor per event, a `ScopeView` per (scope, agent set), and turn paging (`ThreadQuery`, `cachedThread`, `invalidateThread`). |
+| `server/thread-cache.ts` | per-agent and per-session caches, one monotonic event cursor per event, a `ScopeView` per (scope, agent set), and turn paging (`ThreadQuery`, `cachedThread`) and idle release (`releaseIdleThreadCaches`). |
 | `server/stat-pass.ts` | one `statSync` and one `readdirSync` per file or directory per discovery pass, so a poll does not stat the same path again (XTRM-1066). |
 | `server/attention.ts` | the only behavioural read of a live pane: `tmux capture-pane -p -J` of the visible screen, 5 s after a turn opens and every 2 s after that, at most 4 reads in flight, parsed for a permission prompt and applied on top of the state model (`:231`). It never sends a key. |
 

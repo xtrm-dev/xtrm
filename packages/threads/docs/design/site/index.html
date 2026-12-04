@@ -293,7 +293,7 @@ footer.doc {
 <tr><td><code>server/intercom.ts</code></td><td>agent-message normalisation for both envelopes, delivery pairing by tool call id, and the pair key that merges the two sides of one message.</td></tr>
 <tr><td><code>server/peers.ts</code></td><td>resolves a <code>uds:</code> socket address to a peer name, so a card never shows a socket path.</td></tr>
 <tr><td><code>server/repo.ts</code></td><td>the repository name of an agent cwd, from the git common dir (<code>:34</code>).</td></tr>
-<tr><td><code>server/thread-cache.ts</code></td><td>per-agent and per-session caches, one monotonic event cursor per event, a <code>ScopeView</code> per (scope, agent set), and turn paging (<code>ThreadQuery</code>, <code>cachedThread</code>, <code>invalidateThread</code>).</td></tr>
+<tr><td><code>server/thread-cache.ts</code></td><td>per-agent and per-session caches, one monotonic event cursor per event, a <code>ScopeView</code> per (scope, agent set), and turn paging (<code>ThreadQuery</code>, <code>cachedThread</code>) and idle release (<code>releaseIdleThreadCaches</code>).</td></tr>
 <tr><td><code>server/stat-pass.ts</code></td><td>one <code>statSync</code> and one <code>readdirSync</code> per file or directory per discovery pass, so a poll does not stat the same path again (XTRM-1066).</td></tr>
 <tr><td><code>server/attention.ts</code></td><td>the only behavioural read of a live pane: <code>tmux capture-pane -p -J</code> of the visible screen, 5 s after a turn opens and every 2 s after that, at most 4 reads in flight, parsed for a permission prompt and applied on top of the state model (<code>:231</code>). It never sends a key.</td></tr>
 </tbody></table></div>
