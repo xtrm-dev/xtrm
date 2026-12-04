@@ -10,7 +10,11 @@ import path from "node:path";
 const here = path.dirname(new URL(import.meta.url).pathname);
 const root = path.resolve(here, "..");
 const cssPath = path.join(root, "src/styles.css");
-const docs = ["docs/design/DESIGN.md", "docs/design/palette-console.md"];
+const docs = [
+  "docs/design/DESIGN.md",
+  "docs/design/palette-console.md",
+  "docs/design/tokens.md",
+];
 
 const css = readFileSync(cssPath, "utf8").split("\n");
 const CITATION = /`(?:src\/)?styles\.css:(\d+)(?:-(\d+))?`/g;

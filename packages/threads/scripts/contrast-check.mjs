@@ -105,7 +105,7 @@ function mix(fg, bg, alpha) {
 // canvas, sidebar, composer-focus and code are the region roles the palette swaps; inset is the
 // quiet panel in the thread, drawn at 40% over the canvas as ActivityDisclosure draws it.
 // selected is the sidebar's selected row (the --x-selected wash over the sidebar); track is the segmented
-// controls' pressed track (the --x-pressed wash over the canvas).
+// controls' control-plane track (--x-control, the plane the three controls actually paint).
 const planes = ["deep", "surface", "raised", "control", "canvas", "sidebar", "composer-focus", "code", "inset", "selected", "track"]
 const roles = [
   { name: "ink (prose 90%)", token: "ink", alpha: 0.9 },
@@ -131,7 +131,7 @@ function plane(set, name) {
     return mix(parse(value(set, "inset"), canvas), canvas, 0.4)
   }
   if (name === "selected") return parse(value(set, "selected"), parse(value(set, "sidebar"), [255, 255, 255]))
-  if (name === "track") return parse(value(set, "pressed"), parse(value(set, "canvas"), [255, 255, 255]))
+  if (name === "track") return parse(value(set, "control"), parse(value(set, "canvas"), [255, 255, 255]))
   return parse(value(set, name), [255, 255, 255])
 }
 

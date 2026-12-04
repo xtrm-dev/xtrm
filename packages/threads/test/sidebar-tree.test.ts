@@ -11,8 +11,10 @@ import {
   navigate,
   paneKey,
   railNext,
+  selectedTreeRow,
   stateOf,
   survivingFocus,
+  treeScope,
   type FlatRow,
 } from "../src/lib/tree.ts"
 import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
@@ -179,6 +181,37 @@ test("a thread payload of another session never overrides a session's agents", (
   assert.equal(new Set(keys).size, keys.length)
 })
 
+test("a fresh thread payload only updates its matching host and server generation", () => {
+  const laptop = { ...FIXTURE[0], host: "laptop", serverId: "/tmux/default", generation: "41:/tmux/default" }
+  const desktop = { ...laptop, host: "desktop" }
+  const sessions = [laptop, desktop]
+  const agents = [{ ...desktop.agents[0], name: "desktop update" }]
+  const fresh = { session: desktop.name, host: desktop.host, serverId: desktop.serverId, generation: desktop.generation, agents }
+  const merged = mergeLive(sessions, laptop.name, fresh)
+  assert.equal(merged[0], laptop)
+  assert.deepEqual(merged[1].agents, agents)
+  // Another socket, another generation, or a payload from before the restart: nothing is merged.
+  assert.equal(mergeLive(sessions, laptop.name, { ...fresh, serverId: "/tmux/secondary" }), sessions)
+  assert.equal(mergeLive(sessions, laptop.name, { ...fresh, generation: "40:/tmux/default" }), sessions)
+  assert.equal(mergeLive(sessions, laptop.name, { session: laptop.name, agents }), sessions)
+})
+
+test("matching pane and window IDs on two sockets have separate rows and selections", () => {
+  const first = { ...FIXTURE[0], host: "laptop", tmuxServer: "/tmux/default", defaultSocket: true }
+  const second = { ...first, tmuxServer: "/tmux/second", defaultSocket: false }
+  const rows = flatten(buildTree([second, first], "laptop"), new Set())
+  const paneId = first.agents[0].paneId
+  const primary = { kind: "pane" as const, session: first.name, paneId, window: null }
+  const other = { ...primary, tmuxServer: second.tmuxServer }
+  assert.equal(new Set(rows.map((row) => row.key)).size, rows.length)
+  assert.equal(selectedTreeRow(rows, primary), paneKey(paneId))
+  const secondary = rows.find((row) => row.key === selectedTreeRow(rows, other))
+  assert.ok(secondary?.node.kind === "pane")
+  assert.equal(secondary.node.location.localActions, false)
+  assert.equal(treeScope(secondary.node).tmuxServer, second.tmuxServer)
+  assert.equal(selectedTreeRow(rows, { ...other, tmuxServer: "/tmux/missing" }), null)
+})
+
 test("an unchanged agent poll keeps every row's identity", () => {
   const mine = FIXTURE[0]
   const original = mine.agents[0]
@@ -241,4 +274,17 @@ test("buildTree: two agents on one pane id give one row, so no key repeats", () 
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(tree[0].count, 2)
   assert.equal(tree[0].windows[0].panes[0].agent.name, "first")
+})
+
+test("a payload from the instance a restart replaced never repaints the live agents", () => {
+  const live = { ...FIXTURE[0], host: "laptop", serverId: "/tmux/default", generation: "42:/tmux/default" }
+  const stale = { ...FIXTURE[0], host: "laptop", serverId: "/tmux/default", generation: "41:/tmux/default" }
+  const agents = [{ ...live.agents[0], name: "the pane that died" }]
+  // Without the generation in the key these sessions are indistinguishable and the stale rows win.
+  const merged = mergeLive([live], live.name, { session: live.name, host: stale.host, serverId: stale.serverId, generation: stale.generation, agents })
+  assert.equal(merged[0], live, "the live session must be left alone")
+  assert.notDeepEqual(merged[0].agents, agents)
+  const live10 = [{ ...live.agents[0], paneId: "%10", id: "%10", key: JSON.stringify(["laptop", "/tmux/default", "%10"]) }]
+  const same = mergeLive([live], live.name, { session: live.name, host: live.host, serverId: live.serverId, generation: live.generation, agents: live10 })
+  assert.deepEqual(same[0].agents.map((entry) => entry.paneId), ["%10"], "a payload from the live instance still merges")
 })

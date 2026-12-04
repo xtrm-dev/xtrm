@@ -23,6 +23,7 @@ function event(seq: number, at: number, kind: ViewerEvent["kind"], extra: Partia
 const sent: OptimisticMessage = {
   id: "m1",
   paneId: "a1",
+  key: "a1",
   agentName: "a1",
   text: "FLICKER PIN",
   at: 10_000,

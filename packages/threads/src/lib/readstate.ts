@@ -2,9 +2,27 @@
 
 const PREFIX = "xtrm-viewer:last-seen:"
 
-/** A read-state key belongs to one tmux server: a reused window/pane id is not the same thread. */
-export function threadReadKey(serverId: string, base: string): string {
-  return `${serverId}:${base}`
+/**
+ * A read-state key belongs to one pane instance: the identity (host, socket) plus the tmux
+ * generation. A restart reuses the socket and the pane id for a different process, so a position
+ * read on the previous one must not mark the new one read (XTRM-1140, #551 review).
+ */
+export function threadReadKey(serverId: string, base: string, host?: string, generation?: string): string {
+  const parts = host === undefined ? [serverId, generation ?? null, base] : [host, serverId, generation ?? null, base]
+  return JSON.stringify(parts)
+}
+
+/**
+ * Read-state keys written before the host split, which were `${serverId}:${base}` with no tuple.
+ * The old `serverId` was `${serverPid}:${socketPath}`, which is exactly today's generation, so the
+ * position moves instead of the reader losing every divider on upgrade (XTRM-1140 review round 4).
+ */
+export function legacyThreadReadKeys(serverId: string, base: string, host: string | undefined, generation: string | undefined): string[] {
+  const keys: string[] = []
+  if (generation) keys.push(`${generation}:${base}`)
+  if (serverId) keys.push(`${serverId}:${base}`)
+  if (host) keys.push(`${host}:${serverId}:${base}`)
+  return keys.filter((key, index) => keys.indexOf(key) === index)
 }
 
 export function loadLastSeen(key: string): number {

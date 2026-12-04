@@ -1,9 +1,9 @@
 import { Breadcrumbs, type Crumb } from "@/components/Breadcrumbs"
 import { RoleChip } from "@/components/RoleChip"
 import { trailCrumbs, type Scope, type TrailCrumb } from "@/lib/scope"
-import { cn } from "@/lib/utils"
 import { IconButton } from "@/shell/IconButton"
 import { modShortcut } from "@/shell/layout"
+import { SEGMENTED_TRACK, segmentedItem } from "@/shell/segmented"
 
 function Segmented({
   view,
@@ -13,7 +13,7 @@ function Segmented({
   onChange: (view: "channel" | "all") => void
 }) {
   return (
-    <div className="flex items-center rounded-sm bg-control p-0.5" role="tablist" aria-label="View">
+    <div className={SEGMENTED_TRACK} role="tablist" aria-label="View">
       {(
         [
           ["channel", "Channel"],
@@ -26,12 +26,7 @@ function Segmented({
           role="tab"
           aria-selected={view === value}
           onClick={() => onChange(value)}
-          className={cn(
-            "h-6 rounded-[4px] px-2 text-xs font-medium whitespace-nowrap transition-colors",
-            view === value
-              ? "bg-segment text-ink shadow-[0_0_0_1px_var(--x-border-muted)]"
-              : "text-ink-muted hover:text-ink",
-          )}
+          className={segmentedItem(view === value)}
         >
           {label}
         </button>

@@ -31,7 +31,11 @@
     "test:queue": "node scripts/queue-check.mjs",
     "test:stop": "node scripts/stop-check.mjs",
     "test:specialists": "node scripts/specialists-check.mjs",
-    "test:specialists:events": "node scripts/specialists-events-check.mjs"
+    "test:specialists:events": "node scripts/specialists-events-check.mjs",
+    "serve": "node server/serve.ts",
+    "check:hosts": "node scripts/hosts-check.mjs",
+    "check:attention": "node scripts/attention-latency-check.mjs",
+    "check:resources": "python3 scripts/resource-bench.py"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

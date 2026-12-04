@@ -2,8 +2,16 @@ import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
 import { scopeRowKey, type Scope } from "../src/lib/scope.ts"
-import { migrateLastSeen, shouldSaveLastSeen, threadReadKey, unseenTimelineItems } from "../src/lib/readstate.ts"
+import { legacyThreadReadKeys, migrateLastSeen, shouldSaveLastSeen, threadReadKey, unseenTimelineItems } from "../src/lib/readstate.ts"
 import { restoreExpired } from "../src/lib/stick.ts"
+
+test("the same tmux server identity on two hosts has separate read-state keys", () => {
+  const first = threadReadKey("41:/tmux/default", "p:%1", "laptop")
+  assert.notEqual(threadReadKey("41:/tmux/default", "p:%1", "desktop"), first)
+  assert.notEqual(threadReadKey("41:/tmux/secondary", "p:%1", "laptop"), first)
+  assert.notEqual(threadReadKey("/tmux/default", "p:%1", "laptop", "42:/tmux/default"), first)
+  assert.notEqual(threadReadKey("/tmux/default", "p:%1", "laptop"), threadReadKey("/tmux/default", "p:%1", "laptop", "41:/tmux/default"))
+})
 
 const windowScope: Scope = { kind: "window", session: "xx", window: 3, windowId: "@5" }
 
@@ -52,11 +60,16 @@ test("the read key is the scope, not the agents that happen to be in it", () => 
 })
 
 
-test("read keys carry the tmux server identity", () => {
-  assert.equal(threadReadKey("1234:/tmp/tmux-1000/default", "p:%85"), "1234:/tmp/tmux-1000/default:p:%85")
+test("read keys carry the tmux socket and the pane instance's generation", () => {
+  assert.equal(threadReadKey("/tmp/tmux-1000/default", "p:%85"), JSON.stringify(["/tmp/tmux-1000/default", null, "p:%85"]))
   assert.notEqual(
-    threadReadKey("1234:/tmp/tmux-1000/default", "w:xx:@5"),
-    threadReadKey("5678:/tmp/tmux-1000/default", "w:xx:@5"),
+    threadReadKey("/tmp/tmux-1000/default", "w:xx:@5", undefined, "1234:/tmp/tmux-1000/default"),
+    threadReadKey("/tmp/tmux-1000/default", "w:xx:@5", undefined, "5678:/tmp/tmux-1000/default"),
+  )
+  // The socket is the identity and survives a restart; the generation is the instance and does not.
+  assert.notEqual(
+    threadReadKey("/tmp/secondary", "w:xx:@5", undefined, "1234:/tmp/secondary"),
+    threadReadKey("/tmp/tmux-1000/default", "w:xx:@5", undefined, "1234:/tmp/tmux-1000/default"),
   )
 })
 
@@ -76,4 +89,14 @@ test("old read keys migrate once and are dropped", () => {
   assert.equal(store.has("xtrm-viewer:last-seen:xx:%1,%2"), false)
   assert.equal(store.has("xtrm-viewer:last-seen:s:xx"), false)
   assert.equal(migrateLastSeen(key, ["xx:%1,%2"]), 1500)
+})
+
+test("the colon-form keys written before the split still carry the reader's position", () => {
+  // Before XTRM-1140 a key was `${serverPid}:${socket}:${base}`, and the pid-bearing server is now
+  // the generation, so both spellings have to be searched before a divider is declared lost.
+  const keys = legacyThreadReadKeys("/tmux/default", "p:%1", "laptop", "41:/tmux/default")
+  assert.deepEqual(keys, ["41:/tmux/default:p:%1", "/tmux/default:p:%1", "laptop:/tmux/default:p:%1"])
+  assert.equal(new Set(keys).size, keys.length)
+  assert.deepEqual(legacyThreadReadKeys("/tmux/default", "p:%1", undefined, "/tmux/default"),
+    ["/tmux/default:p:%1"])
 })

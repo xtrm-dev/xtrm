@@ -8,15 +8,19 @@ import { fileURLToPath } from "node:url"
 import {
   CAPTURE_AFTER_MS,
   MAX_READS_IN_FLIGHT,
+  PANE_RESCAN_MS,
   detectPermissionPrompt,
+  paneCaptureSpawns,
   panePrompt,
   prunePaneReads,
   resetPaneReads,
   settlePaneReads,
+  watchPanePrompts,
   withPaneAttention,
 } from "../server/attention.ts"
 import { claudeStatusOf, parseClaudeFile } from "../server/claude.ts"
 import { QUIET_MS, statusOf, type ParsedFile } from "../server/session.ts"
+import { agentKey } from "../src/shared/agent-key.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -396,6 +400,19 @@ test("the pane is read in the background for a working or quiet agent past the s
   assert.equal(reads.length, 2)
 })
 
+test("every pane read is counted, so the prompt-detection budget has a numerator", async () => {
+  // XTRM-1259 ruling 3 states the capture budget as `capture_pane_spawns_total`; without the counter
+  // neither the baseline nor the candidate can be reported, and the gate stays unmeasurable.
+  const before = paneCaptureSpawns()
+  const capture = async () => null
+  panePrompt(agent(), NOW, capture)
+  panePrompt(agent({ paneId: "%8", id: "%8" }), NOW, capture)
+  await settlePaneReads()
+  panePrompt(agent(), NOW + 800, capture)
+  await settlePaneReads()
+  assert.equal(paneCaptureSpawns() - before, 3)
+})
+
 test("a permission prompt open past 15 minutes stays attention: quiet agents are read too", async () => {
   const quiet = agent({ provider: "pi", status: "quiet", statusNote: "no output for 16m", modifiedAt: NOW - QUIET_MS - 60_000 })
   const capture = async () => pane("pi-gate.txt")
@@ -404,6 +421,30 @@ test("a permission prompt open past 15 minutes stays attention: quiet agents are
   const out = withPaneAttention(quiet, NOW + 1_500, capture)
   assert.equal(out.status, "attention")
   assert.equal(out.statusNote, "permission: Bash")
+})
+
+test("the permission cache follows the host, socket and tmux generation", async () => {
+  const identity = (host: string, tmuxServer: string, tmuxEpoch: string) =>
+    agent({ host, tmuxServer, tmuxEpoch, key: agentKey(host, tmuxServer, "%1"), paneId: "%1" })
+  const original = identity("laptop", "/tmux/default", "41")
+  const withPrompt = async (target: string) => {
+    assert.equal(target, "%1", "tmux receives the local pane id")
+    return pane("claude-bash.txt")
+  }
+  panePrompt(original, NOW, withPrompt)
+  await settlePaneReads()
+  assert.equal(panePrompt(original, NOW + 1, withPrompt)?.tool, "Bash")
+
+  const otherTargets = [
+    identity("desktop", "/tmux/default", "41"),
+    identity("laptop", "/tmux/secondary", "41"),
+    identity("laptop", "/tmux/default", "42"),
+  ]
+  for (const target of otherTargets) {
+    assert.equal(panePrompt(target, NOW + 1, async () => null), null)
+  }
+  await settlePaneReads()
+  assert.equal(panePrompt(original, NOW + 2, withPrompt)?.tool, "Bash")
 })
 
 test("withPaneAttention turns a working agent into attention · permission with the prompt as detail", async () => {
@@ -483,4 +524,81 @@ test("the silence guard is half a second and the cadence four fifths, as promise
   panePrompt(agent(), NOW + 800, capture)
   await settlePaneReads()
   assert.equal(reads.length, 2, "a call 800 ms after the last read reads again")
+})
+
+// ── the pane watch (XTRM-1142 gate 3) ──
+
+const at = (offset: number) => NOW + offset
+
+test("the watch reads a pane whose window moved since its read and leaves an idle pane alone", async () => {
+  const reads: string[] = []
+  const capture = async (id: string) => {
+    reads.push(id)
+    return null
+  }
+  const second = Math.floor(NOW / 1_000)
+  let move = second - 5
+  const activity = async () => new Map([["%7", move]])
+  await watchPanePrompts([agent()], NOW, capture, activity)
+  assert.deepEqual(reads, ["%7"], "a pane that was never read is read on the first tick")
+  await watchPanePrompts([agent()], at(800), capture, activity)
+  assert.deepEqual(reads, ["%7"], "a window that has not moved since the read costs nothing")
+  move = second + 2
+  await watchPanePrompts([agent()], at(1_600), capture, activity)
+  assert.equal(reads.length, 2, "a window that moved past the read's second is read again")
+  await watchPanePrompts([agent()], at(2_400), capture, activity)
+  await watchPanePrompts([agent()], at(3_200), capture, activity)
+  const settled = reads.length
+  await watchPanePrompts([agent()], at(4_000), capture, activity)
+  await watchPanePrompts([agent()], at(4_800), capture, activity)
+  assert.equal(reads.length, settled, "a frozen clock stops costing reads once a read lands after it")
+})
+
+test("a pane with no activity clock falls back to the discovery interval, not to every tick", async () => {
+  const reads: string[] = []
+  const capture = async (id: string) => {
+    reads.push(id)
+    return null
+  }
+  const noClock = async () => new Map<string, number>()
+  await watchPanePrompts([agent()], NOW, capture, noClock)
+  assert.equal(reads.length, 1)
+  await watchPanePrompts([agent()], at(PANE_RESCAN_MS - 1), capture, noClock)
+  assert.equal(reads.length, 1, "the fallback is the interval the pass charged before the watch")
+  await watchPanePrompts([agent()], at(PANE_RESCAN_MS), capture, noClock)
+  assert.equal(reads.length, 2)
+})
+
+test("the watch reports a change when a read finds a dialog the session does not show", async () => {
+  const capture = async () => pane("pi-gate.txt")
+  const noClock = async () => new Map<string, number>()
+  const shown = agent({ provider: "pi", status: "attention", statusNote: "permission: Bash", modifiedAt: NOW - QUIET_MS - 60_000 })
+  assert.equal(await watchPanePrompts([shown], NOW, capture, noClock), false, "the first tick only starts the read")
+  assert.equal(await watchPanePrompts([shown], at(100), capture, noClock), false, "the dialog matches what the sidebar shows")
+  const working = agent({ provider: "pi", status: "working", statusNote: "running tools" })
+  assert.equal(await watchPanePrompts([working], at(200), capture, noClock), true, "a dialog the session hides must be published")
+})
+
+test("the watch ignores agents that cannot hold a dialog and forgets their cached prompt", async () => {
+  const reads: string[] = []
+  const capture = async (id: string) => {
+    reads.push(id)
+    return pane("pi-gate.txt")
+  }
+  const noClock = async () => new Map<string, number>()
+  assert.equal(await watchPanePrompts([agent({ paneId: "%9", id: "%9", status: "waiting" })], NOW, capture, noClock), false)
+  assert.deepEqual(reads, [], "a waiting agent is not read")
+})
+
+test("a settled pane stops showing the dialog it held while its turn was live", async () => {
+  // Review round 5: the previous guard returned the cached prompt from any status, so the card
+  // outlived the dialog by one poll. This test seeds the cache the way a real pass does.
+  const capture = async () => pane("pi-gate.txt")
+  const busy = agent({ provider: "pi", status: "working", statusNote: "running tools", modifiedAt: NOW - QUIET_MS - 60_000 })
+  assert.equal(panePrompt(busy, NOW, capture), null, "the first call only starts the read")
+  await settlePaneReads()
+  assert.ok(panePrompt(busy, NOW + 10, capture), "a live turn reports the dialog it read")
+  const settled = { ...busy, status: "waiting" as const, statusNote: "turn complete" }
+  assert.equal(panePrompt(settled, NOW + 20, capture), null, "a settled pane cannot hold a dialog")
+  assert.equal(withPaneAttention(settled, NOW + 20, capture).status, "waiting")
 })

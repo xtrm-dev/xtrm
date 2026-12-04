@@ -122,7 +122,7 @@ async function measure(files) {
     const polls = 200
     const warm = performance.now()
     let served = []
-    for (let step = 0; step < polls; step += 1) served = specialistEventsFor([paneId])
+    for (let step = 0; step < polls; step += 1) served = specialistEventsFor([agent])
     const warmMs = (performance.now() - warm) / polls
     const named = served.filter((row) => row.dispatcher === `dispatcher-${provider}`).length
     console.log(

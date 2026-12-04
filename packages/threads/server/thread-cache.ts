@@ -1,4 +1,4 @@
-import type { ThreadPayload, ViewerAgent, ViewerEvent } from "../src/shared/types.ts"
+import type { ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "../src/shared/types.ts"
 import { channelEvent, channelTurns } from "../src/lib/thread.ts"
 import { applyIntercomResults } from "./intercom.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
@@ -51,6 +51,21 @@ interface SessionCache {
   agents: Map<string, AgentEntry>
   /** Scope views, rebuilt only when the cache counter moves. */
   views: Map<string, ScopeView>
+  /**
+   * The session's full agent set on the last rebuild, in sorted id order (XTRM-1260). The cache itself
+   * holds only the agents a viewer asked for, so the reset decision cannot be read off `agents` any
+   * more: a pane-scoped request must not look like a changed agent set.
+   */
+  identity?: string
+  /**
+   * The last `agentKey` seen for every agent on the session, including the ones this cache does not
+   * normalize. A pane-scoped cache still has to notice that an unnormalized agent changed: the session
+   * counter is the client's clock, and a scope that silently freezes it would hide later changes behind
+   * a stale `since`.
+   */
+  seen: Map<string, string>
+  /** Last request served from this cache; idle sessions release their projections after a grace. */
+  lastUsedAt: number
 }
 
 /**
@@ -73,7 +88,18 @@ interface ScopeView {
 const VIEWS_MAX = 12
 const PAGES_MAX = 8
 
-const sessionKey = (name: string) => `thread:${name}`
+type SessionIdentity = Pick<ViewerSession, "host" | "serverId" | "generation" | "name">
+
+/**
+ * The projection cache is content, so it is keyed by the tmux generation as well as the identity:
+ * after a restart a reused pane id starts from its own transcripts instead of inheriting the
+ * previous pane's projection. Links and history keep the socket only; read state is per pane
+ * instance, so it carries the generation too (see `threadReadKey`).
+ */
+export function threadCacheKey(session: SessionIdentity): string {
+  return `thread:${JSON.stringify([session.host ?? null, session.serverId, session.generation ?? null, session.name])}`
+}
+
 let revisionSeq = 0
 
 /**
@@ -188,8 +214,8 @@ function eventCost(event: ViewerEvent): number {
   return 768 + 3 * (chars + (event.intercom?.body.length ?? 0))
 }
 
-function sessionOf(name: string): SessionCache {
-  let cache = retained<SessionCache>(sessionKey(name))
+function sessionOf(key: string, name: string): SessionCache {
+  let cache = retained<SessionCache>(key)
   if (!cache) {
     cache = {
       revision: `${name}:${Date.now().toString(36)}:${++revisionSeq}`,
@@ -199,22 +225,41 @@ function sessionOf(name: string): SessionCache {
       dirty: false,
       agents: new Map(),
       views: new Map(),
+      lastUsedAt: Date.now(),
+      seen: new Map(),
     }
   }
   return cache
 }
 
-function rebuild(cache: SessionCache, agents: ViewerAgent[]) {
-  const changedSet = cache.agents.size && (cache.agents.size !== agents.length || agents.some((agent) => !cache.agents.has(agent.id)))
+/**
+ * Normalize the agents this request can show, not the whole session (XTRM-1260). A pane-scoped thread
+ * used to build a normalized projection for every agent on the session, which is where the active-phase
+ * RSS on the XTRM-1142 bench went: the raw windows and the projections share one ledger, and the ledger
+ * bounds accounting, not resident memory. Whole-session requests still ask for every agent.
+ */
+function rebuild(cache: SessionCache, agents: ViewerAgent[], wanted: ReadonlySet<string> | null) {
+  const identity = agents.map((agent) => agent.id).sort().join("\u0000")
+  const changedSet = cache.identity !== undefined && cache.identity !== identity
+  cache.identity = identity
   if (changedSet) {
     cache.events.clear()
     cache.counter = 0
     cache.dirty = true
     cache.agents.clear()
+    cache.seen.clear()
     cache.revision = `${cache.revision.split(":")[0]}:${Date.now().toString(36)}:${++revisionSeq}`
   }
 
   for (const agent of agents) {
+    const key = agentKey(agent)
+    const seen = cache.seen.get(agent.id)
+    cache.seen.set(agent.id, key)
+    if (wanted && !wanted.has(agent.id)) {
+      // Unnormalized, but not unnoticed: one counter step keeps this session's clock honest.
+      if (seen !== undefined && seen !== key) cache.counter += 1
+      continue
+    }
     const previous = cache.agents.get(agent.id)
     const { entry, changed, reset: agentReset } = updateAgent(agent, previous)
     if (entry === previous) continue
@@ -268,6 +313,7 @@ function page(
   cache: SessionCache,
   view: ScopeView,
   serverId: string,
+  generation: string | undefined,
   scope: "branch" | "all",
   limit: number,
   before: number | null,
@@ -315,6 +361,7 @@ function page(
   const result: ThreadPayload = {
     session: cache.revision.split(":")[0],
     serverId,
+    generation,
     version: "",
     agents: [],
     capturedAt: Date.now(),
@@ -552,11 +599,14 @@ function viewOf(cache: SessionCache, scope: "branch" | "all", agentIds: readonly
 }
 
 export function cachedThread(
-  session: { name: string; serverId: string; agents: ViewerAgent[]; version: string; capturedAt: number },
+  session: ViewerSession & { version: string },
   query: ThreadQuery,
 ): ThreadPayload & { reset?: boolean; unchanged?: boolean } {
-  const cache = sessionOf(session.name)
-  timed("transcriptDelta", () => rebuild(cache, session.agents))
+  const key = threadCacheKey(session)
+  const cache = sessionOf(key, session.name)
+  cache.lastUsedAt = Date.now()
+  const wanted = query.agentIds ? new Set(query.agentIds) : null
+  timed("transcriptDelta", () => rebuild(cache, session.agents, wanted))
   const limit = Math.min(MAX_TURNS, Math.max(1, query.limit ?? DEFAULT_TURNS))
   const view = viewOf(cache, query.scope, query.agentIds ?? null)
   const reset = query.revision != null && query.revision !== view.revision
@@ -568,10 +618,10 @@ export function cachedThread(
       ? timed("transcriptDelta", () => backfill(cache, view, session.agents, query.scope, query.before as string, limit))
       : null
     if (older) {
-      result = { session: session.name, serverId: session.serverId, agents: session.agents, version: session.version, capturedAt: session.capturedAt, cursor: cache.counter, revision: view.revision, ...older }
+      result = { session: session.name, serverId: session.serverId, generation: session.generation, agents: session.agents, version: session.version, capturedAt: session.capturedAt, cursor: cache.counter, revision: view.revision, ...older }
     } else {
       const before = !reset && typeof query.before === "number" ? query.before : null
-      result = { ...page(cache, view, session.serverId, query.scope, limit, before) }
+      result = { ...page(cache, view, session.serverId, session.generation, query.scope, limit, before) }
       if (reset || typeof query.before === "string") result.reset = true
     }
   } else {
@@ -580,7 +630,7 @@ export function cachedThread(
       since === cache.counter ? [] : view.filtered.filter((event) => cursorOf(cache, event) > since)
     result = {
       session: session.name,
-      serverId: session.serverId,
+      serverId: session.serverId, generation: session.generation,
       version: session.version,
       agents: session.agents,
       capturedAt: Date.now(),
@@ -593,12 +643,15 @@ export function cachedThread(
       unchanged: fresh.length === 0,
     }
     if (since > cache.counter) {
-      result = { ...page(cache, view, session.serverId, query.scope, limit, null) }
+      result = { ...page(cache, view, session.serverId, session.generation, query.scope, limit, null) }
       result.reset = true
     }
   }
 
   result.session = session.name
+  result.host = session.host
+  result.tmuxServer = session.tmuxServer
+  result.defaultSocket = session.defaultSocket
   result.version = session.version
   result.agents = session.agents
   result.capturedAt = session.capturedAt
@@ -607,7 +660,7 @@ export function cachedThread(
   // name is already stamped there by the scan that produced the rows (XTRM-1208 review: one source
   // of truth, not two), so nothing is re-stamped here.
   const inScope = query.agentIds ? session.agents.filter((agent) => query.agentIds?.includes(agent.id)) : session.agents
-  result.specialists = specialistEventsFor(inScope.map((agent) => agent.paneId))
+  result.specialists = specialistEventsFor(inScope)
   // Records no window can hold: name them on the payload rather than let them vanish, so the view
   // can say a message exists and is not shown instead of showing a shorter thread (XTRM-1225, B1).
   // The count comes from the reader's own per-file accounting, the same source /api/health reads,
@@ -629,50 +682,48 @@ export function cachedThread(
   // Views/pages index the same objects; the charge includes their reference arrays, not duplicate contents.
   const indexBytes = cache.events.size * (64 + cache.views.size * 16)
     + [...cache.views.values()].reduce((sum, view) => sum + [...view.pages.values()].reduce((cost, page) => cost + 512 + 8 * page.events.length, 0), 0)
-  retain(sessionKey(session.name), cache, 1024 + indexBytes + [...cache.agents.values()].reduce((sum, a) => sum + a.bytes, 0))
+  retain(key, cache, 1024 + indexBytes + [...cache.agents.values()].reduce((sum, a) => sum + a.bytes, 0))
   return result
 }
 
-/**
- * Drop everything the current discovery no longer contains (XTRM-1109, PR #512 review, Low).
- *
- * Both caches are keyed by a live thing: an agent id that exists while its pane exists, a session name
- * that exists while its tmux session does. Without this they only grew: every pane that ever appeared
- * kept its parsed events for the life of the process, which on a long-running server is every agent the
- * operator has opened and closed all day. Pruning on each discovery keeps the cache proportional to what
- * is actually on screen.
- */
-/** Consecutive discoveries a key has been absent from, so one transient empty listing cannot drop it. */
-const misses = new Map<string, number>()
+/** Retained sessions absent from the last discovery. One transient absence keeps the cursor valid. */
+let missedSessions = new Set<string>()
 
-function absent(key: string, drop: () => void): boolean {
-  const seen = (misses.get(key) ?? 0) + 1
-  if (seen < 2) {
-    misses.set(key, seen)
-    return false
+/**
+ * Reclaim the projections of a session nobody asked about (XTRM-1260). Dropping the thread cache frees
+ * normalized events, their wire copies and the scope views; the raw transcript windows live in the
+ * transcript ledger under their own keys, so discovery and the next request stay warm and rebuild from
+ * the retained window rather than from disk. `idleMs` of 0 releases every cache, which is what an idle
+ * server wants: with no viewer and no request it has nothing to keep resident.
+ */
+export function releaseIdleThreadCaches(now: number, idleMs: number): string[] {
+  const released: string[] = []
+  for (const key of retainedKeys("thread:")) {
+    const cache = retained<SessionCache>(key)
+    if (!cache || now - cache.lastUsedAt < idleMs) continue
+    if (forget(key)) released.push(key)
   }
-  misses.delete(key)
-  drop()
-  return true
+  return released
 }
 
-export function pruneCaches(_agentIds: Set<string>, sessionNames: Set<string>): number {
+export function pruneCaches(sessions: readonly SessionIdentity[]): number {
+  const live = new Set(sessions.map(threadCacheKey))
+  const missed = new Set<string>()
   let dropped = 0
-  for (const name of sessionNames) misses.delete(`s:${name}`)
   for (const key of retainedKeys("thread:")) {
-    const name = key.slice("thread:".length)
-    if (sessionNames.has(name)) continue
-    if (absent(`s:${name}`, () => forget(key))) dropped += 1
+    if (live.has(key)) continue
+    if (missedSessions.has(key)) {
+      if (forget(key)) dropped += 1
+    } else {
+      missed.add(key)
+    }
   }
+  missedSessions = missed
   return dropped
 }
 
 export function cachedKeys(): { agents: string[]; sessions: string[] } {
-  const sessions = retainedKeys("thread:").map((key) => key.slice("thread:".length))
-  const agents = new Set(sessions.flatMap((name) => [...(retained<SessionCache>(sessionKey(name))?.agents.keys() ?? [])]))
+  const sessions = retainedKeys("thread:")
+  const agents = new Set(sessions.flatMap((key) => [...(retained<SessionCache>(key)?.agents.keys() ?? [])]))
   return { agents: [...agents], sessions }
-}
-
-export function invalidateThread(name: string) {
-  forget(sessionKey(name))
 }

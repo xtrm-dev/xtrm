@@ -154,6 +154,7 @@ function GoToRow({ label, value, onActivate, testId }: { label: string; value?: 
 
 /** The sidebar's System & settings menu: the data-source status, quick appearance, and the way into settings. */
 function SourceFooter() {
+  const menuLabel = "System and settings";
   const adapters = useAdapters();
   const connection = useConnection();
   const { repo, theme, themePreference, systemMenu } = useShell();
@@ -182,7 +183,7 @@ function SourceFooter() {
       {/* Inset from the panel edges, one compact line: it is a status strip, not a header. */}
       <ExpandPopover
         side="top"
-        label="Data sources"
+        label={menuLabel}
         open={open}
         onOpenChange={setOpen}
         triggerClassName="flex h-7 w-full items-center gap-2 rounded-md bg-strip px-2 text-left text-xs text-strip-ink shadow-strip outline-none hover:bg-strip-open hover:text-strip-ink-strong focus-visible:bg-strip-open data-[popup-open]:bg-strip-open data-[popup-open]:text-strip-ink-strong"
@@ -191,7 +192,7 @@ function SourceFooter() {
         row={({ open }) => (
           <>
             <StatusDot tone={live === items.length ? "done" : "muted"} label={`${live} of ${items.length} live`} />
-            <span className="truncate">{live === items.length ? "All sources live" : `${live} of ${items.length} live`}</span>
+            <span className="truncate">{menuLabel}</span>
             {remote?.latencyMs != null && <span className="ml-auto shrink-0 tabular">{remote.latencyMs} ms</span>}
             {/* It opens upward, so the resting chevron points up and flips down when the panel is open. */}
             <Icon name={open ? "chevronDown" : "chevronUp"} size="xs" className={cx("shrink-0", remote?.latencyMs != null ? "ml-1" : "ml-auto")} />

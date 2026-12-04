@@ -221,6 +221,7 @@ test("an app send adopts the real queued row and keeps it through delivery", () 
   const message: OptimisticMessage = {
     id: "app-1",
     paneId: AGENT.id,
+    key: AGENT.id,
     agentName: AGENT.name,
     text: TEXT,
     at: Date.parse(AT) - 1_000,
@@ -264,7 +265,7 @@ test("a prompt recorded as pasted content shows its text once and matches the co
   const users = eventsOf(file).filter((event) => event.kind === "user")
   assert.equal(users.length, 1)
   assert.equal(users[0].text, long)
-  const sent: OptimisticMessage = { id: "o1", paneId: AGENT.id, agentName: AGENT.name, text: long, at: Date.parse(LATER) - 500, status: "sent" }
+  const sent: OptimisticMessage = { id: "o1", paneId: AGENT.id, key: AGENT.id, agentName: AGENT.name, text: long, at: Date.parse(LATER) - 500, status: "sent" }
   const { visible } = matchEchoes(eventsOf(file), [sent])
   assert.equal(visible.length, 0)
 })

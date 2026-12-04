@@ -150,6 +150,57 @@ function agent(id: string, file: string): ViewerAgent {
   }
 }
 
+test("the thread API resets a cursor from another host, socket or tmux generation", async (t) => {
+  const file = join(dir, "identity.jsonl")
+  writeFileSync(file, record("identity", null, 1))
+  const initial = {
+    name: "identity", host: "laptop", serverId: "/tmux/default", generation: "41:/tmux/default", capturedAt: 1, agents: [agent("%1", file)],
+  }
+  const server = createServer((req, res) => void handleApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    resetDiscovery()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const route = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/thread?session=identity&p=%251`
+  async function get(query = ""): Promise<ThreadPayload> {
+    const res = await fetch(route + query)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+
+  seedDiscovery({ sessions: [initial] })
+  const first = await get()
+  assert.equal(first.events.length, 1)
+  const cursor = `&since=${first.cursor}&revision=${encodeURIComponent(first.revision)}`
+  assert.equal((await get(cursor)).unchanged, true)
+
+  // A tmux restart keeps the socket, so it keeps the identity: links, history and read state stay
+  // with the instance. The projection is content, so it is keyed by the generation too and a
+  // reused pane id cannot inherit the previous pane's thread — the client re-renders instead.
+  seedDiscovery({ sessions: [{ ...initial, generation: "42:/tmux/default" }] })
+  const restarted = await get(cursor)
+  assert.equal(restarted.unchanged, undefined)
+  assert.equal(restarted.reset, true)
+  assert.equal(restarted.events.length, 1)
+  assert.notEqual(restarted.revision, first.revision)
+
+  for (const other of [
+    { ...initial, host: "desktop" },
+    { ...initial, serverId: "/tmux/secondary" },
+  ]) {
+    seedDiscovery({ sessions: [other] })
+    const response = await get(cursor)
+    assert.equal(response.reset, true)
+    assert.equal(response.events.length, 1)
+    assert.notEqual(response.revision, first.revision)
+    assert.notEqual(response.version, first.version)
+  }
+
+  seedDiscovery({ sessions: [initial] })
+  assert.equal((await get(cursor)).unchanged, true, "the original cursor space survives the other sessions")
+})
+
 test("HTTP history follows the tail's Pi branch, retains readable detail, and exposes the budget", async (t) => {
   const rows = [
     big("a", null, 1), big("b", "a", 2), big("unrelated", "a", 3, 1_000),

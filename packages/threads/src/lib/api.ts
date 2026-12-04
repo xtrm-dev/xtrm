@@ -45,9 +45,28 @@ export function fetchSessions(): Promise<SessionsPayload> {
   return request<SessionsPayload>("/api/sessions")
 }
 
-/** One activation's row and its own transcript, joined from the transcripts the poll already reads. */
-export function fetchActivation(paneId: string, activationId: string): Promise<ActivationPayload> {
-  return request<ActivationPayload>(`/api/activation?p=${encodeURIComponent(paneId)}&id=${encodeURIComponent(activationId)}`)
+/**
+ * Where a pane lives, as the activation route needs it (XTRM-1140).
+ *
+ * `generation` is a required key on purpose: a caller that forgets it would still compile against
+ * an optional field and then send a request the server cannot refuse after a tmux restart, so the
+ * field is spelled out and the omission is a type error instead of a silent downgrade.
+ */
+export interface ActivationLocation extends Pick<ThreadMeta, "session" | "host" | "tmuxServer" | "serverId"> {
+  generation: string | undefined
+}
+
+export function fetchActivation(paneId: string, activationId: string, location?: ActivationLocation): Promise<ActivationPayload> {
+  const query = new URLSearchParams({ p: paneId, id: activationId })
+  if (location) {
+    query.set("session", location.session)
+    if (location.host !== undefined) query.set("h", location.host)
+    if (location.tmuxServer !== undefined) query.set("t", location.tmuxServer)
+    // Never stand in for a generation with the socket: the socket survives a restart, the
+    // generation does not, and the server compares the value it sent against the live one.
+    if (location.generation !== undefined) query.set("generation", location.generation)
+  }
+  return request<ActivationPayload>(`/api/activation?${query}`)
 }
 
 export type ActivationAction = "stop" | "resume" | "retry" | "reply"
@@ -86,6 +105,8 @@ export function fetchMeta(session: string): Promise<ThreadMeta> {
 
 export interface ThreadRequest {
   scope: "branch" | "all"
+  host?: string | null
+  tmuxServer?: string | null
   limit?: number
   before?: number | string | null
   since?: number | null
@@ -107,6 +128,8 @@ export function fetchThread(session: string, options: ThreadRequest | "branch" |
     session,
     scope: requestOptions.scope,
   })
+  if (requestOptions.host != null) params.set("h", requestOptions.host)
+  if (requestOptions.tmuxServer != null) params.set("t", requestOptions.tmuxServer)
   if (requestOptions.limit != null) params.set("limit", String(requestOptions.limit))
   if (requestOptions.before != null) params.set("before", String(requestOptions.before))
   if (requestOptions.since != null) params.set("since", String(requestOptions.since))
@@ -133,28 +156,47 @@ export function fetchThread(session: string, options: ThreadRequest | "branch" |
 
 const detailCache = new Map<string, Promise<ViewerEvent>>()
 
-export function fetchEvent(session: string, paneId: string, seq: number, chunkEnd?: number): Promise<ViewerEvent> {
-  const key = `${session}:${paneId}:${seq}:${chunkEnd ?? "tail"}`
+export function fetchEvent(
+  session: string,
+  paneId: string,
+  seq: number,
+  chunkEnd?: number,
+  // Same rule as ActivationLocation: the generation key is required, so a detail request cannot
+  // quietly lose the epoch its cache key already carries.
+  identity?: { host?: string; tmuxServer?: string; serverId: string; generation: string | undefined },
+): Promise<ViewerEvent> {
+  const key = `${JSON.stringify(session)}:${JSON.stringify([identity?.host, identity?.tmuxServer, identity?.serverId, identity?.generation, paneId, seq, chunkEnd])}`
   const cached = detailCache.get(key)
   if (cached) return cached
-  const pending = request<ViewerEvent>(
-    `/api/event?session=${encodeURIComponent(session)}&paneId=${encodeURIComponent(paneId)}&seq=${seq}${chunkEnd === undefined ? "" : `&chunkEnd=${chunkEnd}`}`,
-  )
+  const query = new URLSearchParams({ session, paneId, seq: String(seq) })
+  if (chunkEnd !== undefined) query.set("chunkEnd", String(chunkEnd))
+  if (identity?.host !== undefined) query.set("h", identity.host)
+  if (identity?.tmuxServer !== undefined) query.set("t", identity.tmuxServer)
+  if (identity?.generation !== undefined) query.set("generation", identity.generation)
+  const pending = request<ViewerEvent>(`/api/event?${query}`)
   detailCache.set(key, pending)
-  pending.catch(() => detailCache.delete(key))
+  pending.catch(() => {
+    if (detailCache.get(key) === pending) detailCache.delete(key)
+  })
   return pending
 }
 
 export function invalidateDetails(session: string): void {
+  const prefix = `${JSON.stringify(session)}:`
   for (const key of detailCache.keys()) {
-    if (key.startsWith(`${session}:`)) detailCache.delete(key)
+    if (key.startsWith(prefix)) detailCache.delete(key)
   }
 }
 
-export async function sendPrompt(paneId: string, text: string): Promise<void> {
+interface ExpectedPane {
+  generation?: string
+  panePid: number
+}
+
+export async function sendPrompt(paneId: string, text: string, expected?: ExpectedPane): Promise<void> {
   await request<{ ok: boolean }>("/api/send", {
     method: "POST",
-    body: JSON.stringify({ paneId, text }),
+    body: JSON.stringify({ paneId, text, ...expected }),
   })
 }
 
@@ -162,10 +204,10 @@ export async function sendPrompt(paneId: string, text: string): Promise<void> {
  * Stop one agent: the server sends a single Escape to that pane (XTRM-1088). The turn state in the
  * thread reports the result; the viewer never fakes an abort.
  */
-export async function stopAgent(paneId: string): Promise<void> {
+export async function stopAgent(paneId: string, expected?: ExpectedPane): Promise<void> {
   await request<{ ok: boolean }>("/api/stop", {
     method: "POST",
-    body: JSON.stringify({ paneId }),
+    body: JSON.stringify({ paneId, ...expected }),
   })
 }
 

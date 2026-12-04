@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
-import { cachedKeys, cachedThread, invalidateThread, pruneCaches } from "../server/thread-cache.ts"
+import { cachedKeys, cachedThread, pruneCaches, threadCacheKey } from "../server/thread-cache.ts"
 import { cachedFiles, parseSessionFile, pruneFileCaches } from "../server/session.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 
@@ -52,21 +52,18 @@ function session(name: string, agents: ViewerAgent[]) {
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
 test("a Pi transcript that vanished serves an empty thread instead of throwing", () => {
-  invalidateThread("probe")
   assert.doesNotThrow(() => cachedThread(session("probe", [agent({})]), { limit: 10, scope: "all" }))
   const payload = cachedThread(session("probe", [agent({})]), { limit: 10, scope: "all" })
   assert.equal(payload.events.length, 0, "no events come from a file that is not there")
 })
 
 test("a Claude transcript that vanished serves an empty thread instead of throwing", () => {
-  invalidateThread("probe-claude")
   const claude = agent({ id: "%2", paneId: "%2", provider: "claude", sessionFile: join(dir, "gone.jsonl") })
   const payload = cachedThread(session("probe-claude", [claude]), { limit: 10, scope: "all" })
   assert.equal(payload.events.length, 0)
 })
 
 test("one unreadable transcript does not hide a readable one beside it", () => {
-  invalidateThread("probe-mixed")
   const good = join(dir, "good.jsonl")
   writeFileSync(
     good,
@@ -80,40 +77,42 @@ test("one unreadable transcript does not hide a readable one beside it", () => {
 })
 
 test("pruneCaches drops the agents and sessions that are gone and keeps the live ones", () => {
-  invalidateThread("live")
-  cachedThread(session("live", [agent({ id: "%7", paneId: "%7" })]), { limit: 10, scope: "all" })
-  cachedThread(session("dead", [agent({ id: "%8", paneId: "%8" })]), { limit: 10, scope: "all" })
+  const live = { ...session("shared", [agent({ id: "%7", paneId: "%7" })]), host: "laptop" }
+  const dead = { ...session("shared", [agent({ id: "%8", paneId: "%8" })]), host: "desktop" }
+  cachedThread(live, { limit: 10, scope: "all" })
+  cachedThread(dead, { limit: 10, scope: "all" })
   // Two strikes: one discovery without a pane does not drop it (XTRM-1109 round 2).
-  pruneCaches(new Set(["%7"]), new Set(["live"]))
-  const dropped = pruneCaches(new Set(["%7"]), new Set(["live"]))
+  pruneCaches([live])
+  const dropped = pruneCaches([live])
   assert.ok(dropped >= 1, `at least the dead session is dropped (dropped ${dropped})`)
-  assert.ok(!cachedKeys().sessions.includes("dead"), "the gone session is no longer cached")
-  assert.ok(cachedKeys().sessions.includes("live"), "the live session survives")
+  assert.ok(!cachedKeys().sessions.includes(threadCacheKey(dead)), "the same-named session on another host is gone")
+  assert.ok(cachedKeys().sessions.includes(threadCacheKey(live)), "the live session survives")
   // The live entry survives: a second call is served from the cache without throwing.
-  assert.doesNotThrow(() => cachedThread(session("live", [agent({ id: "%7", paneId: "%7" })]), { limit: 10, scope: "all" }))
+  assert.doesNotThrow(() => cachedThread(live, { limit: 10, scope: "all" }))
 })
 
 test("a session cache survives one transient absence and is dropped on the second", () => {
-  invalidateThread("twice")
-  cachedThread(session("twice", [agent({ id: "%21", paneId: "%21" })]), { limit: 10, scope: "all" })
-  assert.ok(cachedKeys().sessions.includes("twice"), "cached before the prune")
+  const live = session("twice", [agent({ id: "%21", paneId: "%21" })])
+  const key = threadCacheKey(live)
+  cachedThread(live, { limit: 10, scope: "all" })
+  assert.ok(cachedKeys().sessions.includes(key), "cached before the prune")
   // First discovery without the pane: kept, so a listing that momentarily lost it cannot reset the
   // revision the client pages with.
-  pruneCaches(new Set(), new Set())
-  assert.ok(cachedKeys().sessions.includes("twice"), "a single absence keeps the session")
+  pruneCaches([])
+  assert.ok(cachedKeys().sessions.includes(key), "a single absence keeps the session")
   assert.ok(cachedKeys().agents.includes("%21"), "a single absence keeps the agent")
-  pruneCaches(new Set(), new Set())
-  assert.ok(!cachedKeys().sessions.includes("twice"), "the second absence drops the session")
+  pruneCaches([])
+  assert.ok(!cachedKeys().sessions.includes(key), "the second absence drops the session")
   assert.ok(!cachedKeys().agents.includes("%21"), "the second absence drops the agent")
 })
 
 test("a cache key that comes back between absences starts counting again", () => {
-  invalidateThread("flaps")
-  cachedThread(session("flaps", [agent({ id: "%22", paneId: "%22" })]), { limit: 10, scope: "all" })
-  pruneCaches(new Set(), new Set())
-  pruneCaches(new Set(["%22"]), new Set(["flaps"]))
-  pruneCaches(new Set(), new Set())
-  assert.ok(cachedKeys().sessions.includes("flaps"), "the strike count restarted when the key returned")
+  const live = session("flaps", [agent({ id: "%22", paneId: "%22" })])
+  cachedThread(live, { limit: 10, scope: "all" })
+  pruneCaches([])
+  pruneCaches([live])
+  pruneCaches([])
+  assert.ok(cachedKeys().sessions.includes(threadCacheKey(live)), "the strike count restarted when the key returned")
   assert.ok(cachedKeys().agents.includes("%22"))
 })
 

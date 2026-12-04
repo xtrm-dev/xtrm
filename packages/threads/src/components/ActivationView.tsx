@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { EventBody } from "@/components/EventDetail"
-import { activationAction, fetchActivation, RequestError } from "@/lib/api"
+import { activationAction, fetchActivation, RequestError, type ActivationLocation } from "@/lib/api"
 import {
   activationId,
   activationMarker,
@@ -26,7 +26,13 @@ function blockedPhase(activation: SpecialistActivation): boolean {
  * marker, identity, verb, work, metrics, model — and the body is the activation's own Pi transcript, the
  * same entries the thread view renders. The viewer never replies, steers or stops an activation (§9).
  */
-export function ActivationView({ paneId, activationId: id, onBack }: { paneId: string; activationId: string; onBack: () => void }) {
+export function ActivationView({ paneId, activationId: id, location, readOnly = false, onBack }: {
+  paneId: string
+  activationId: string
+  location?: ActivationLocation
+  readOnly?: boolean
+  onBack: () => void
+}) {
   const [payload, setPayload] = useState<ActivationPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -38,7 +44,7 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
   const load = useCallback(
     async (live: () => boolean) => {
       try {
-        const next = await fetchActivation(paneId, id)
+        const next = await fetchActivation(paneId, id, location)
         if (!live()) return
         setPayload(next)
         setError(null)
@@ -49,7 +55,7 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
         return false
       }
     },
-    [paneId, id],
+    [paneId, id, location],
   )
 
   useEffect(() => {
@@ -72,16 +78,17 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
 
   const reload = useCallback(async () => {
     try {
-      setPayload(await fetchActivation(paneId, id))
+      setPayload(await fetchActivation(paneId, id, location))
       setError(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [paneId, id])
+  }, [paneId, id, location])
 
   /** One action, then a fresh read: the host is the authority, so the view never guesses the result. */
   const run = useCallback(
     async (action: "stop" | "retry" | "reply" | "resume", extra: { reason?: string; prompt?: string; messageId?: string; body?: string } = {}) => {
+      if (readOnly) return
       setBusy(action)
       setActionError(null)
       try {
@@ -103,7 +110,7 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
         setBusy(null)
       }
     },
-    [paneId, id, reload],
+    [paneId, id, reload, readOnly],
   )
 
   const canStop = activation ? livePhase(activation) || blockedPhase(activation) : false
@@ -153,7 +160,11 @@ export function ActivationView({ paneId, activationId: id, onBack }: { paneId: s
         )}
       </div>
 
-      {activation ? (
+      {activation && readOnly ? (
+        <p data-testid="activation-readonly" className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-muted sm:px-5">
+          This connection is read-only.
+        </p>
+      ) : activation ? (
         <div className="shrink-0 border-b border-line px-3 py-2 sm:px-5" data-testid="activation-actions">
           {canReply && !canAnswer ? (
             <p className="text-xs text-ink-muted" data-testid="activation-ask-readonly">

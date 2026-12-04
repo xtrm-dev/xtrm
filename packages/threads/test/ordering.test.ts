@@ -244,7 +244,7 @@ test("a prompt without a timestamp stays with its turn", () => {
 
 test("optimistic messages anchor at their send time and stay before a pending turn", () => {
   const optimistic: OptimisticMessage[] = [
-    { id: "m1", paneId: "A", agentName: "A", text: "hello", at: 650, status: "sending" },
+    { id: "m1", paneId: "A", key: "A", agentName: "A", text: "hello", at: 650, status: "sending" },
   ]
   const items = channelTimeline(
     [prompt("A", 0, 100), settled("A", 1, 500), prompt("A", 2, 600), working("A", 3, 900)],

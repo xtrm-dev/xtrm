@@ -2,10 +2,8 @@
  * The sidebar's host glyph: whether an agent runs on the machine that serves this viewer or on
  * another host, in a form the tree can draw and speak.
  *
- * XTRM-1139 stage 1 gives every agent a host id (`ViewerAgent.host`). Until discovery reports it, an
- * absent host means this machine, so every row draws the monitor today and the server glyph lights
- * up the moment the field arrives. The viewer's own host id is optional for the same reason: once a
- * payload names the local host, the caller passes it and a matching value still reads local.
+ * The sidebar compares each agent's host with the identity reported by the viewer's server.
+ * An absent host in an older snapshot identifies a local agent.
  */
 
 /** The lucide glyphs this rule chooses between; both names are in the shell registry. */
@@ -22,6 +20,15 @@ export function isLocalHost(host: string | null | undefined, localHost?: string 
 
 export function hostGlyph(host: string | null | undefined, localHost?: string | null): HostGlyphName {
   return isLocalHost(host, localHost) ? "monitor" : "server"
+}
+
+/**
+ * The host a Place row should print, or `undefined` when the agent is on this machine. One host has to read
+ * exactly as it did before two hosts existed; naming "this machine" in every row would make the single-host
+ * case noisier than the feature it introduces (design 3.1, PR #551 review 9).
+ */
+export function placeHost(host: string | null | undefined, localHost?: string | null): string | undefined {
+  return !host || isLocalHost(host, localHost) ? undefined : host
 }
 
 /** The host in words, for a row that shows one agent's host. */

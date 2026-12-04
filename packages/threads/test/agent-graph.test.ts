@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { buildAgentGraph, edgeTo, ghostId, ghostNameText, treeSessions } from "../src/lib/agent-graph.ts"
 import { COLUMN, GHOST_H, NODE_H, ROW_GAP, TREE_GAP, edgePath, layoutForest, outlineOrder } from "../src/lib/graph-layout.ts"
 import { nonAgentParents, parseTmuxPanes } from "../server/discover.ts"
+import { paneOnServer } from "../src/shared/agent-key.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 
 function agent(paneId: string, extra: Partial<ViewerAgent> = {}): ViewerAgent {
@@ -57,6 +58,31 @@ test("live snapshot: three agree edges under the lead, four unlinked agents", ()
   assert.deepEqual(graph.edges.map((edge) => edge.state), ["agree", "agree", "agree"])
   assert.deepEqual(graph.unlinked, ["%7", "%5", "%11", "%9"])
   assert.equal(graph.cycles.size, 0)
+})
+
+test("pane and dispatcher links stay within one host, socket and tmux generation", () => {
+  const laptop = { host: "laptop", tmuxServer: "/tmux/default", tmuxEpoch: "31" }
+  const otherServers = [
+    { ...laptop, host: "desktop" },
+    { ...laptop, tmuxServer: "/tmux/secondary" },
+    { ...laptop, tmuxEpoch: "32" },
+  ]
+  const lead = agent("%1", { ...laptop, holder: "lead" })
+  const child = agent("%2", { ...laptop, parentPane: "%1", dispatcher: "lead" })
+  const others = otherServers.map((server) => agent("%2", { ...server, parentPane: "%1", dispatcher: "lead" }))
+  const shellKey = paneOnServer(otherServers[0], "%1")
+  const graph = buildAgentGraph([lead, child, ...others], {
+    [shellKey]: { paneId: "%1", session: "shell", command: "zsh", windowName: "shell" },
+  })
+
+  assert.equal(graph.nodes.size, 8)
+  assert.equal(edgeTo(graph, paneOnServer(laptop, "%2"))?.from, paneOnServer(laptop, "%1"))
+  assert.equal(edgeTo(graph, paneOnServer(otherServers[0], "%2"))?.state, "shell")
+  for (const server of otherServers.slice(1)) {
+    const edge = edgeTo(graph, paneOnServer(server, "%2"))
+    assert.equal(edge?.state, "gone")
+    assert.equal(edge?.from, ghostId(paneOnServer(server, "%1")))
+  }
 })
 
 test("a dispatcher that differs from the parent's holder keeps the pane edge, marked", () => {

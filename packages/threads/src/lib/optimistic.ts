@@ -1,13 +1,34 @@
+import { agentInstanceKey } from "../shared/agent-key.ts"
 import type { ViewerEvent } from "../shared/types.ts"
 
 export interface OptimisticMessage {
   id: string
   paneId: string
+  /**
+   * The instance the prompt was sent to — host, socket and pane as `agentInstanceKey` writes them. Two
+   * hosts can both hold `%0`, and a pending row must not appear in the other one's thread while it waits
+   * for its echo (PR #551 review 7, design §3.1).
+   */
+  key: string
   agentName: string
   text: string
   at: number
   status: "sending" | "sent" | "error"
   error?: string
+}
+
+/**
+ * The pending rows that belong to this scope's agents. Keyed by instance, not by pane id: `%0` on this socket
+ * and `%0` on a peer's are different agents, and a prompt still waiting for its echo must stay in the thread it
+ * was sent to (PR #551 review 7). Lives here, not inside the view, so the rule is exercised by a test that does
+ * not restate it (review 8).
+ */
+export function optimisticInScope<
+  Message extends { key: string },
+  Agent extends { paneId: string; key?: string; tmuxEpoch?: string },
+>(messages: readonly Message[], agents: readonly Agent[]): Message[] {
+  const keys = new Set(agents.map((agent) => agentInstanceKey(agent)))
+  return messages.filter((message) => keys.has(message.key))
 }
 
 /** Compare the composer text with the prompt text pi writes to the session file. */
@@ -24,7 +45,12 @@ export function normalizePrompt(value: string): string {
  */
 export const ECHO_WINDOW_MS = 15 * 60_000
 
-/** A session user event that is the echo of an optimistic composer message. */
+/**
+ * A session user event that is the echo of an optimistic composer message. Events carry no socket, so identity
+ * comes from the scope that selected them: `optimisticInScope` has already dropped a peer's rows before this
+ * runs, and the pane id below is then the same instance's. A second identity check here would restate that
+ * without adding a fact.
+ */
 export function isEchoOf(
   event: { kind: string; agentId: string; text?: string; at: number },
   message: OptimisticMessage,

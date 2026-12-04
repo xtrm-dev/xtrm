@@ -6,18 +6,20 @@ import type { ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
  * - window:  only the agents of one window, on the same settle-time timeline
  * - pane:    one agent
  *
- * The scope is client state over the already-fetched session payload: it filters events and
- * agents, and never reaches the server. It lives in the URL, so a reload keeps it.
+ * The scope filters the session payload. The URL can also name the host that owns the session.
  */
-export type Scope =
+type ScopeLocation = { host?: string; tmuxServer?: string }
+
+export type Scope = ScopeLocation & (
   | { kind: "session"; session: string }
   /** `windowId` is the stable tmux id (@N); `window` is the current index, for display. */
   | { kind: "window"; session: string; window: number | null; windowId?: string | null }
   /** `window` is where the pane was last seen; it is the fallback when the pane vanishes. */
   | { kind: "pane"; session: string; window: number | null; windowId?: string | null; paneId: string }
+)
 
 // ---------------------------------------------------------------------------
-// URL: ?s=<session>[&w=<windowId>[&p=<paneId>]]
+// URL: ?[h=<host>&][t=<tmux-socket>&]s=<session>[&w=<windowId>[&p=<paneId>]]
 //   ?s=xx                    session scope
 //   ?s=xx&w=%403             window scope (tmux window id @3, percent-encoded)
 //   ?s=xx&w=%403&p=%2512     pane scope (pane id %12)
@@ -31,23 +33,28 @@ export function parseScope(search: string): Scope | null {
   const params = new URLSearchParams(search)
   const session = params.get("s")
   if (!session) return null
+  const host = params.get("h")
+  const tmuxServer = params.get("t")
+  const target = { session, ...(host === null ? {} : { host }), ...(tmuxServer === null ? {} : { tmuxServer }) }
   const rawWindow = params.get("w")
   const windowId = rawWindow !== null && /^@\d+$/.test(rawWindow) ? rawWindow : null
   const window = rawWindow !== null && /^\d+$/.test(rawWindow) ? Number(rawWindow) : null
   const paneId = params.get("p")
   if (paneId !== null && PANE_ID.test(paneId)) {
     return windowId
-      ? { kind: "pane", session, window, windowId, paneId }
-      : { kind: "pane", session, window, paneId }
+      ? { kind: "pane", ...target, window, windowId, paneId }
+      : { kind: "pane", ...target, window, paneId }
   }
   if (window !== null || windowId !== null) {
-    return windowId ? { kind: "window", session, window, windowId } : { kind: "window", session, window }
+    return windowId ? { kind: "window", ...target, window, windowId } : { kind: "window", ...target, window }
   }
-  return { kind: "session", session }
+  return { kind: "session", ...target }
 }
 
 export function serialiseScope(scope: Scope): string {
   const params = new URLSearchParams()
+  if (scope.host !== undefined) params.set("h", scope.host)
+  if (scope.tmuxServer !== undefined) params.set("t", scope.tmuxServer)
   params.set("s", scope.session)
   if (scope.kind === "window") {
     if (scope.windowId) params.set("w", scope.windowId)
@@ -61,6 +68,18 @@ export function serialiseScope(scope: Scope): string {
   return `?${params.toString()}`
 }
 
+export function scopeForAgent(agent: ViewerAgent): Scope {
+  const location = agent.host && agent.tmuxServer ? { host: agent.host, tmuxServer: agent.tmuxServer } : {}
+  return {
+    kind: "pane",
+    ...location,
+    session: agent.tmuxSession,
+    paneId: agent.paneId,
+    window: agent.windowIndex,
+    windowId: agent.windowId,
+  }
+}
+
 function windowKey(scope: Extract<Scope, { kind: "window" }>): string {
   return scope.windowId ? `id:${scope.windowId}` : `index:${scope.window}`
 }
@@ -71,7 +90,7 @@ function windowKey(scope: Extract<Scope, { kind: "window" }>): string {
  */
 export function sameScope(a: Scope | null, b: Scope | null): boolean {
   if (a === b) return true
-  if (!a || !b || a.kind !== b.kind || a.session !== b.session) return false
+  if (!a || !b || a.kind !== b.kind || a.session !== b.session || a.host !== b.host || a.tmuxServer !== b.tmuxServer) return false
   if (a.kind === "window" && b.kind === "window") return windowKey(a) === windowKey(b)
   if (a.kind === "pane" && b.kind === "pane") return a.paneId === b.paneId
   return true
@@ -102,6 +121,19 @@ export function scopeRowKey(scope: Scope): string {
   return `p:${scope.paneId}`
 }
 
+function scopeLocation({ host, tmuxServer }: ScopeLocation): ScopeLocation {
+  return { ...(host === undefined ? {} : { host }), ...(tmuxServer === undefined ? {} : { tmuxServer }) }
+}
+
+function onScopeServer(session: ViewerSession, scope: ScopeLocation): boolean {
+  return (scope.host === undefined || scope.host === session.host) &&
+    (scope.tmuxServer === undefined ? session.defaultSocket !== false : scope.tmuxServer === session.tmuxServer)
+}
+
+function namesServer(scope: Scope | null): boolean {
+  return scope !== null && (scope.host !== undefined || scope.tmuxServer !== undefined)
+}
+
 // ---------------------------------------------------------------------------
 // Resolution
 // ---------------------------------------------------------------------------
@@ -124,7 +156,7 @@ function inOrder(agents: ViewerAgent[]): ViewerAgent[] {
 /** The agents a scope shows, in tree order (window index, then pane index). */
 export function agentsInScope(sessions: ViewerSession[], scope: Scope | null): ViewerAgent[] {
   if (!scope) return []
-  const session = sessions.find((entry) => entry.name === scope.session)
+  const session = sessions.find((entry) => entry.name === scope.session && onScopeServer(entry, scope))
   if (!session) return []
   const live = session.agents.filter((agent) => agent.paneId)
   if (scope.kind === "session") return inOrder(live)
@@ -141,10 +173,11 @@ export function eventsInScope(events: ViewerEvent[], agents: ViewerAgent[]): Vie
 }
 
 /** The scope a fresh page opens on: the preferred session if it has agents, else the first that has. */
-export function defaultScope(sessions: ViewerSession[], preferred = "xx"): Scope | null {
+export function defaultScope(sessions: ViewerSession[], preferred = "xx", explicitSocket = false): Scope | null {
+  const candidates = explicitSocket ? sessions : sessions.filter((session) => session.defaultSocket !== false)
   const pick =
-    sessions.find((session) => session.name === preferred && session.agents.length) ??
-    sessions.find((session) => session.agents.length)
+    candidates.find((session) => session.name === preferred && session.agents.length) ??
+    candidates.find((session) => session.agents.length)
   return pick ? { kind: "session", session: pick.name } : null
 }
 
@@ -154,9 +187,11 @@ export function defaultScope(sessions: ViewerSession[], preferred = "xx"): Scope
  * A scope that still resolves comes back as the same object, so nothing reloads.
  */
 export function resolveScope(current: Scope | null, sessions: ViewerSession[], preferred = "xx"): Scope | null {
+  const location = current ? scopeLocation(current) : {}
+  const candidates = namesServer(current) ? sessions.filter((session) => onScopeServer(session, location)) : sessions
   let scope: Scope | null = current
   while (scope) {
-    const found = agentsInScope(sessions, scope)
+    const found = agentsInScope(candidates, scope)
     if (found.length) {
       // The pane's own window is the truth; a URL may carry a stale index, and tmux may renumber.
       if (scope.kind === "session") return scope
@@ -167,17 +202,18 @@ export function resolveScope(current: Scope | null, sessions: ViewerSession[], p
     if (scope.kind === "pane") {
       scope =
         scope.windowId
-          ? { kind: "window", session: scope.session, window: null, windowId: scope.windowId }
+          ? { kind: "window", ...location, session: scope.session, window: null, windowId: scope.windowId }
           : scope.window !== null
-            ? { kind: "window", session: scope.session, window: scope.window, windowId: null }
-            : { kind: "session", session: scope.session }
+            ? { kind: "window", ...location, session: scope.session, window: scope.window, windowId: null }
+            : { kind: "session", ...location, session: scope.session }
     } else if (scope.kind === "window") {
-      scope = { kind: "session", session: scope.session }
+      scope = { kind: "session", ...location, session: scope.session }
     } else {
       scope = null
     }
   }
-  return defaultScope(sessions, preferred)
+  const fallback = defaultScope(candidates, preferred, current?.tmuxServer !== undefined)
+  return fallback && { ...fallback, ...location }
 }
 
 /** True when discovery found at least one agent: an empty or failed poll proves nothing about a scope. */
@@ -214,6 +250,7 @@ export function trackScope(
 ): ScopeTrack {
   if (!hasAgents(sessions)) return track
   const want = track.scope ?? requested
+  if (want && namesServer(want) && !sessions.some((session) => onScopeServer(session, want))) return { scope: null, absent: 0 }
   if (!want) return { scope: defaultScope(sessions, preferred), absent: 0 }
   if (agentsInScope(sessions, want).length) {
     const resolved = resolveScope(want, sessions, preferred)
@@ -229,8 +266,9 @@ export function trackScope(
  * scope resolved against what exists now, else the current one. Empty discovery keeps the current scope.
  */
 export function scopeFromUrl(search: string, current: Scope | null, sessions: ViewerSession[], preferred = "xx"): Scope | null {
-  if (!hasAgents(sessions)) return current
-  return resolveScope(parseScope(search) ?? current, sessions, preferred)
+  const requested = parseScope(search)
+  if (!hasAgents(sessions) && !namesServer(requested)) return current
+  return resolveScope(requested ?? current, sessions, preferred)
 }
 
 /** The agent a composer addresses by default: the pane itself, else the most recently active in scope. */
@@ -266,11 +304,12 @@ export interface TrailCrumb {
  */
 export function scopeTrail(scope: Scope | null, agents: ViewerAgent[]): TrailCrumb[] {
   if (!scope) return []
+  const location = scopeLocation(scope)
   const trail: TrailCrumb[] = []
   trail.push({
     key: "session",
     label: scope.session,
-    scope: scope.kind === "session" ? null : { kind: "session", session: scope.session },
+    scope: scope.kind === "session" ? null : { kind: "session", ...location, session: scope.session },
     title: `Session: ${scope.session}`,
   })
   if (scope.kind === "session") return trail
@@ -283,7 +322,7 @@ export function scopeTrail(scope: Scope | null, agents: ViewerAgent[]): TrailCru
     // next poll would otherwise land the operator on whatever took that index (XTRM-1174 finding 7).
     scope:
       scope.kind === "pane"
-        ? { kind: "window", session: scope.session, window: index, ...(scope.windowId ? { windowId: scope.windowId } : {}) }
+        ? { kind: "window", ...location, session: scope.session, window: index, ...(scope.windowId ? { windowId: scope.windowId } : {}) }
         : null,
     title: `Window ${index ?? "?"} of session ${scope.session}`,
   })

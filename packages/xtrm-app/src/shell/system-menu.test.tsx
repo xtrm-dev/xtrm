@@ -18,19 +18,22 @@ async function mount(url = "/rep/xtrm-dev/xtrm/work/issues") {
   return router;
 }
 
-const trigger = () => screen.getByRole("button", { name: "Data sources" });
-const menu = () => screen.queryByRole("dialog", { name: "Data sources" });
+const menuLabel = "System and settings";
+const trigger = () => screen.getByRole("button", { name: menuLabel });
+const menu = () => screen.queryByRole("dialog", { name: menuLabel });
 const storedTheme = () => JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY.console) ?? "{}")["appearance.theme"];
 
 async function openMenu() {
   fireEvent.click(trigger());
-  return await screen.findByRole("dialog", { name: "Data sources" });
+  return await screen.findByRole("dialog", { name: menuLabel });
 }
 
-describe("System & settings menu", () => {
+describe("System and settings menu", () => {
   it("keeps the status block first, then Appearance, then the Go to rows", async () => {
     await mount();
+    expect(trigger().textContent).toContain(menuLabel);
     const panel = await openMenu();
+    expect(within(panel).getByText("Data sources", { exact: true })).toBeTruthy();
     const status = within(panel).getByTestId("board-transport");
     const appearance = within(panel).getByRole("region", { name: "Appearance" });
     const goTo = within(panel).getByRole("navigation", { name: "Go to" });
@@ -49,7 +52,7 @@ describe("System & settings menu", () => {
     await mount();
     expect(menu()).toBeNull();
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-    expect(await screen.findByRole("dialog", { name: "Data sources" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: menuLabel })).toBeTruthy();
     fireEvent.keyDown(menu()!, { key: "Escape" });
     await waitFor(() => expect(menu()).toBeNull());
 
@@ -58,7 +61,7 @@ describe("System & settings menu", () => {
     await waitFor(() => expect(sidebarState()).toBe("collapsed"));
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     await waitFor(() => expect(sidebarState()).toBe("expanded"));
-    expect(await screen.findByRole("dialog", { name: "Data sources" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: menuLabel })).toBeTruthy();
   });
 
   it("offers the theme as a three-way radio group that applies in place", async () => {
@@ -131,7 +134,7 @@ describe("System & settings menu", () => {
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     await waitFor(() => expect(menu()).toBeNull());
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    await screen.findByRole("button", { name: "Data sources" });
+    await screen.findByRole("button", { name: menuLabel });
     expect(menu()).toBeNull();
   });
 
