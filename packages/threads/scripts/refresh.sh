@@ -7,7 +7,7 @@
 #   scripts/refresh.sh --open          the same, then open it in the browser
 #   scripts/refresh.sh --no-pull       rebuild and restart the current checkout
 #   scripts/refresh.sh --force         proceed even though the repo reports drift (see Drift below)
-#   scripts/refresh.sh --port 5200     a different port (default 5199, the package's preview port)
+#   scripts/refresh.sh --port 5200     a different port (default 5199, the serve entry's own)
 #
 # Drift. Two things make a refresh unsafe rather than merely out of date, and both are override-only:
 #   - a service-knowledge drift marker (`.xtrm/.service-knowledge-drift-pending`, legacy
@@ -195,12 +195,20 @@ HEAD_NOW=$(git -C "$REPO" rev-parse --short HEAD)
 [ "$SERVED" = "$NEW_ASSET" ] || fail "index.html serves $SERVED, build wrote $NEW_ASSET; restart did not take"
 [ "$API" = "200" ] || fail "/api/health answered $API"
 [ -n "$NEW_PID" ] || fail "/api/health reported no pid"
-ps -p "$NEW_PID" -o args= 2>/dev/null | grep -q "server/serve.ts" ||
-  fail "/api/health reports pid $NEW_PID, which is not a serve from this checkout"
+# argv, not `ps -o args=`: ps pads and truncates to the terminal width, so a narrow COLUMNS cut the
+# path off and failed a healthy run. /proc/<pid>/cmdline is the bytes the kernel has, and the needle
+# is the absolute serve path of this checkout, so another checkout's serve cannot match it.
+[ -r "/proc/$NEW_PID/cmdline" ] || fail "/api/health reports pid $NEW_PID, which is not running"
+tr '\0' '\n' <"/proc/$NEW_PID/cmdline" | grep -qxF "$SERVE" ||
+  fail "/api/health reports pid $NEW_PID, which is not $SERVE"
 
 say "serving $HEAD_NOW, asset $SERVED, api ok, pid $NEW_PID"
-if ! grep -m1 'tmux socket' "$LOG" | sed 's/^/           /'; then
-  say "warning: $LOG names no tmux socket; a reader cannot tell which server this reads"
+if grep -m1 'tmux socket' "$LOG" | sed 's/^/           /'; then
+  :
+else
+  # The header promises this check, so it fails rather than warns: without the line a reader cannot
+  # tell which tmux server the preview reads, which is the question the line exists to answer.
+  fail "$LOG names no tmux socket; restart did not report which server it reads"
 fi
 
 if [ "$OPEN" -eq 1 ]; then
