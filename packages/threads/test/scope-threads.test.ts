@@ -1,10 +1,9 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
-import { agentInstanceKey } from "../src/shared/agent-key.ts"
 import { agentsInScope, eventsInScope, type Scope } from "../src/lib/scope.ts"
 import { channelTimeline, channelTurns } from "../src/lib/thread.ts"
-import type { OptimisticMessage } from "../src/lib/optimistic.ts"
+import { optimisticInScope, type OptimisticMessage } from "../src/lib/optimistic.ts"
 import type { IntercomMeta, ViewerAgent, ViewerEvent, ViewerSession } from "../src/shared/types.ts"
 
 /**
@@ -131,17 +130,17 @@ test("settle-time anchoring and pending-last hold in every scope", () => {
 
 test("composer messages follow the scope's agent instances, not their pane ids", () => {
   // The same pane id on two sockets is two agents: a prompt sent to `%1` here must never appear in a peer
-  // socket's `%1` thread while it waits for its echo (PR #551 review 7, design §3.1).
+  // socket's `%1` thread while it waits for its echo (PR #551 review 7, design §3.1). Runs the function the
+  // view calls, so the rule cannot drift from the one under test (review 8).
   const sent = (paneId: string, at: number, key = paneId): OptimisticMessage => ({ id: `o${key}-${at}`, paneId, key, agentName: paneId, text: "hi", at, status: "sent" })
-  const inScope = (scope: Scope, messages: OptimisticMessage[]) => {
-    const keys = new Set(agentsInScope(SESSIONS, scope).map((entry) => agentInstanceKey(entry)))
-    return messages.filter((message) => keys.has(message.key))
-  }
   const local = sent("%1", 500)
-  const peer = { ...sent("%1", 501), key: JSON.stringify([JSON.stringify(["peer", "/tmp/peer.sock", "%1"]), undefined]) }
-  assert.deepEqual(inScope({ kind: "window", session: "xx", window: 0 }, [local, peer]).map((message) => message.key), [local.key])
-  assert.deepEqual(inScope({ kind: "window", session: "xx", window: 0 }, [local, peer]).map((message) => message.paneId), ["%1"])
-  assert.deepEqual(rows({ kind: "window", session: "xx", window: 1 }, inScope({ kind: "window", session: "xx", window: 1 }, [sent("%3", 501)])).at(-1), "optimistic:o%3-501")
+  const peer = sent("%1", 501, JSON.stringify([JSON.stringify(["peer", "/tmp/peer.sock", "%1"]), undefined]))
+  const scope = { kind: "window", session: "xx", window: 0 } as Scope
+  const agents = agentsInScope(SESSIONS, scope)
+  assert.deepEqual(optimisticInScope([local, peer], agents).map((message) => message.key), [local.key])
+  assert.deepEqual(optimisticInScope([local, peer], agents).map((message) => message.paneId), ["%1"])
+  const other = [sent("%3", 501)]
+  assert.deepEqual(rows({ kind: "window", session: "xx", window: 1 }, optimisticInScope(other, agentsInScope(SESSIONS, { kind: "window", session: "xx", window: 1 }))).at(-1), "optimistic:o%3-501")
 })
 
 test("a result pairs with its own call when one event issues several tool calls", () => {

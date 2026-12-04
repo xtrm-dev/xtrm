@@ -221,8 +221,45 @@ try {
   const liveEpoch = await ask(primary.generation)
   check(
     "the guarded routes refuse the socket where the epoch belongs and accept the live epoch",
-    primary.generation !== undefined && socketAsEpoch === 409 && liveEpoch !== 409,
+    primary.generation !== undefined && socketAsEpoch === 409 && (liveEpoch === 200 || liveEpoch === 404),
     JSON.stringify({ socketAsEpoch, liveEpoch, generation: primary.generation }),
+  )
+  // A configured peer whose server is down is a state the operator can see, not an absence of agents
+  // (XTRM-1140 review round 7). This server is started with one socket that was never created.
+  const dead = `http://127.0.0.1:${await freePort()}/`
+  const deadServer = spawn(process.execPath, [new URL("../server/serve.ts", import.meta.url).pathname], {
+    env: {
+      ...process.env,
+      PORT: new URL(dead).port,
+      HOST: "127.0.0.1",
+      PI_VIEWER_TMUX_SOCKET: sockets[0],
+      PI_VIEWER_TMUX_SOCKETS: JSON.stringify([sockets[0], join(root, "gone.sock")]),
+      PI_VIEWER_HOST_ID: "check-host",
+      DISCOVERY_INTERVAL_MS: "2000",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  cleanup.push(() => deadServer.kill("SIGTERM"))
+  const deadLog = []
+  deadServer.stdout.on("data", (chunk) => deadLog.push(chunk.toString()))
+  deadServer.stderr.on("data", (chunk) => deadLog.push(chunk.toString()))
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (deadLog.join("").includes("READY")) break
+    await sleep(100)
+  }
+  // Health reports the last discovery, so ask for a picture first and then wait for the pass to finish.
+  await fetch(`${dead}api/sessions`).catch(() => undefined)
+  const deadKey = join(root, "gone.sock")
+  let deadHealth = {}
+  for (let attempt = 0; attempt < 60; attempt++) {
+    deadHealth = await (await fetch(`${dead}api/health`)).json()
+    if (deadHealth.sockets?.failed?.[deadKey]) break
+    await sleep(500)
+  }
+  check(
+    "a configured socket that does not answer is reported in health and in the log",
+    deadHealth.sockets?.configured === 2 && Boolean(deadHealth.sockets?.failed?.[deadKey]) && deadLog.join("").includes(`socket ${deadKey} did not answer`),
+    JSON.stringify({ sockets: deadHealth.sockets, logged: deadLog.join("").includes("did not answer") }),
   )
   await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
   check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))

@@ -27,7 +27,7 @@ import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
 import type { LaunchPlacement } from "@/shared/launch"
 
-import { matchEchoes, type OptimisticMessage } from "@/lib/optimistic"
+import { matchEchoes, optimisticInScope, type OptimisticMessage } from "@/lib/optimistic"
 import { splitPresence } from "@/lib/presence"
 import { replyBarAgent, replyIdFor } from "@/lib/reply"
 import { specialistRowsChanged, specialistTimeline } from "@/lib/specialist-events"
@@ -628,12 +628,7 @@ export default function App() {
 
   const scopeEvents = useMemo<ViewerEvent[]>(() => eventsInScope(scopedBranch?.events ?? [], agents), [scopedBranch, agents])
   const scopeAllEvents = useMemo<ViewerEvent[]>(() => eventsInScope(scopedAll?.events ?? [], agents), [scopedAll, agents])
-  const scopeOptimistic = useMemo(() => {
-    // Keyed by instance, not by pane id: `%0` on this socket and `%0` on a peer's are different agents, and a
-    // prompt still waiting for its echo must stay in the thread it was sent to (PR #551 review 7).
-    const keys = new Set(agents.map((agent) => agentInstanceKey(agent)))
-    return optimistic.filter((message) => keys.has(message.key))
-  }, [optimistic, agents])
+  const scopeOptimistic = useMemo(() => optimisticInScope(optimistic, agents), [optimistic, agents])
 
   // An optimistic prompt and its transcript echo are one row. Replacing the optimistic message
   // during render (not in an effect afterwards) avoids a frame with two bubbles, and the echo

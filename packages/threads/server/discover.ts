@@ -690,22 +690,33 @@ export function nonAgentParents(
 
 /** Blocking: waits for tmux and ps. Kept for callers that cannot await. */
 export function discover(): Discovery {
-  const { panes, error, socketErrors } = collectPanes(TMUX_SOCKETS.map((socket) => parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES, socket)), socket)))
+  const { panes, error, socketErrors } = collectPanes(
+    TMUX_SOCKETS.map((socket) => ({ socket, result: parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES, socket)), socket) })),
+  )
   if (error) return { sessions: [], error, socketErrors }
-  return build(panes, parseProcessTable(psTextFromProc() ?? run("ps", PS_ARGS)))
+  const found = build(panes, parseProcessTable(psTextFromProc() ?? run("ps", PS_ARGS)))
+  if (socketErrors) found.socketErrors = socketErrors
+  return found
 }
 
 type CollectedPanes = ReturnType<typeof parseTmuxPanes> & { socketErrors?: Record<string, string> }
 
-export function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): CollectedPanes {
+/** One socket's read, so a failure is recorded against the socket that produced it. */
+export interface SocketRead {
+  socket: string
+  result: ReturnType<typeof parseTmuxPanes>
+}
+
+export function collectPanes(reads: SocketRead[]): CollectedPanes {
   const failed: Record<string, string> = {}
-  for (const result of results) {
-    if (!result.error) continue
-    // The message names the socket it could not reach, so the record is keyed by it rather than by index.
-    const socket = /no server running on (.+)$/.exec(result.error)?.[1]?.trim() ?? result.error
-    failed[socket] = result.error
+  for (const { socket, result } of reads) {
+    // Keyed by the configured socket, never by text in the message: the production message is
+    // "tmux is not running on <socket> (...)", and a message-shaped key would silently miss it
+    // (PR #551 review 8).
+    if (result.error) failed[socket] = result.error
   }
   const socketErrors = Object.keys(failed).length ? failed : undefined
+  const results = reads.map((read) => read.result)
   const available = results.filter((result) => !result.error)
   if (!available.length) {
     return { panes: [], error: results.map((result) => result.error).join(". "), socketErrors }
@@ -730,7 +741,12 @@ let lastSocketErrors: string | undefined
 /** The same result without blocking the event loop on tmux or ps. */
 export async function discoverAsync(): Promise<Discovery> {
   const [results, ps] = await Promise.all([
-    Promise.all(TMUX_SOCKETS.map(async (socket) => parseTmuxPanes(await runAsync("tmux", tmuxArgs(LIST_PANES, socket)), socket))),
+    Promise.all(
+      TMUX_SOCKETS.map(async (socket) => ({
+        socket,
+        result: parseTmuxPanes(await runAsync("tmux", tmuxArgs(LIST_PANES, socket)), socket),
+      })),
+    ),
     Promise.resolve(psTextFromProc() ?? run("ps", PS_ARGS)),
   ])
   const { panes, error, socketErrors } = collectPanes(results)
