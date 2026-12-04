@@ -95,7 +95,7 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:833-855` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:845-866` |
 | palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:190-247` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
@@ -413,7 +413,7 @@ how long" without opening the presence panel.
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:833-855`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:845-866`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -877,17 +877,25 @@ private ports.
 | All-events view | in the single chunk | `9.04 kB`, loaded on demand | `2.58 kB` |
 | CSS | `78.00 kB` | `75.87 kB` | `13.64 kB` |
 | fonts | 8 subsets, `101.4 kB` | 2 latin faces, `43.27 kB` | — |
-| app as built today | `307.21 kB` | `320.85 kB` | `100.35 kB` |
-| mermaid (diagram fences, §6.6a) | not shipped | `5,386.07 kB`, loaded on demand | `1,536.76 kB` |
+| app as built today | `307.21 kB` | `317.82 kB` | `99.16 kB` |
+| mermaid (diagram fences, §6.6a) | not shipped | `5,386 kB` total, split into lazy chunks | — |
 
 The split is a table of matchers in `vite.config.ts` (`build.rollupOptions.output.manualChunks`): react,
-the markdown stack, motion, and mermaid. Mermaid is the one entry that is *never* on the cold path: it is
-only imported when a reply carries a diagram fence, so the `5.4 MB` chunk (mermaid plus the layout and
-render dependencies it pulls — d3, elkjs, cytoscape, katex) is a request a reader sees only when there is
-something to draw. The app chunk grew from `307.21 kB` to `320.85 kB` (`96.45 kB` to `100.35 kB` gzip)
-because the frame, the token bridge and the fence detection are ordinary code; the drawing library itself
-adds nothing to it. If cold load regresses past the §8.2 table, the lazy import is the first thing to
-suspect. The fonts are two `@font-face` rules against the pinned fontsource
+the markdown stack and motion. Mermaid is deliberately **not** in that table, and the next paragraph
+explains why, because the obvious thing to do is wrong.
+
+A named chunk is not neutral for a package that is imported dynamically. Naming mermaid made Vite hoist
+its `__vitePreload` helper *into* the mermaid chunk, after which the entry chunk imported that helper
+statically and the emitted `index.html` carried `<link rel="modulepreload" href="/assets/mermaid-*.js">`.
+Every cold load therefore fetched 5.4 MB before the thread appeared — measured at `6,306,618` bytes
+transferred for a page with no diagram at all. Left out of the matcher table, Rollup keeps the
+dynamic-import boundary and mermaid is a request a reader makes only when there is something to draw:
+the mermaid graph, `elk` (`1,503.47 kB`), `cytoscape` (`441.71 kB`) and mermaid's own chunks are fetched on
+first draw, not on load. Cold load is `13` requests and `925,329` bytes to the first thread, and
+`scripts/load-check.mjs` is the instrument that measures it. Do not re-add the entry without re-measuring.
+
+The app chunk grew from `307.21 kB` to `317.82 kB` (`96.45 kB` to `99.16 kB` gzip) because the frame, the
+token bridge and the fence detection are ordinary code. The fonts are two `@font-face` rules against the pinned fontsource
 packages (`src/styles.css:9-23`): Figtree Variable 300–900 and Geist Mono Variable 100–900, latin only.
 The viewer reads English tmux and agent text, so the four latin-ext and cyrillic faces were 58 kB of build
 weight for nothing.

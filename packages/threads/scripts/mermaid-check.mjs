@@ -74,6 +74,14 @@ const AUTHOR_DARK = [
   "  class B good",
 ].join("\n")
 
+// A drawing wider than the lane. DESIGN.md §5.4 says a wide block scrolls inside its own box rather
+// than widening the page; a diagram that is merely clipped at the frame edge silently hides half its
+// meaning, and it was clipped for one round because the drawn box had no `overflow-x`.
+const WIDE = [
+  "flowchart LR",
+  ...Array.from({ length: 14 }, (_, i) => `  n${i}[step ${i}] --> n${i + 1}[step ${i + 1}]`),
+].join("\n")
+
 const REPLY = [
   "Here it is.",
   "",
@@ -95,6 +103,10 @@ const REPLY = [
   "",
   "```mermaid",
   AUTHOR_DARK,
+  "```",
+  "",
+  "```mermaid",
+  WIDE,
   "```",
   "",
   "And a broken one.",
@@ -333,24 +345,16 @@ function parseColour(value) {
 
 const sameRgb = (left, right) => left[0] === right[0] && left[1] === right[1] && left[2] === right[2]
 
-/** The smallest font size any drawn label resolves to, or null when the drawing has no text. */
-async function smallestLabel(page) {
-  return page.evaluate(() => {
-    const svg = document.querySelector('[data-diagram="drawn"] svg')
-    if (!svg) return null
-    const sizes = [...svg.querySelectorAll("text, tspan, div, span")]
-      .filter((node) => (node.textContent ?? "").trim().length > 0)
-      .map((node) => parseFloat(getComputedStyle(node).fontSize))
-      .filter((size) => Number.isFinite(size) && size > 0)
-    return sizes.length ? Math.min(...sizes) : null
-  })
-}
-
-function assertTokenPaints(paints, tokens, label) {
-  assert.ok(paints && paints.length > 0, `${label}: the drawing paints something`)
+/**
+ * The paints that are not a document token. Split out of the assertion so a caller can *classify*
+ * frames by it: a frame with no strays is one the theme painted, a frame with strays is one whose
+ * reply supplied its own colour. Position in the fixture is a proxy for that, and a proxy misaligns
+ * the moment a fence is added.
+ */
+function straysOf(paints, tokens) {
   const allowed = Object.entries(tokens).map(([name, value]) => [name, parseColour(value)])
   const stray = []
-  for (const paint of paints) {
+  for (const paint of paints ?? []) {
     const parsed = parseColour(paint)
     if (!parsed) { stray.push(`${paint} (unparsed)`); continue }
     // A token at partial alpha is still that token: the frame fades a label background with
@@ -359,7 +363,12 @@ function assertTokenPaints(paints, tokens, label) {
     if (allowed.some(([, token]) => sameRgb(token, parsed))) continue
     stray.push(paint)
   }
-  assert.deepEqual(stray, [], `${label}: every painted colour is a document token (${Object.keys(tokens).length} tokens)`)
+  return stray
+}
+
+function assertTokenPaints(paints, tokens, label) {
+  assert.ok(paints && paints.length > 0, `${label}: the drawing paints something`)
+  assert.deepEqual(straysOf(paints, tokens), [], `${label}: every painted colour is a document token (${Object.keys(tokens).length} tokens)`)
 }
 
 try {
@@ -386,11 +395,11 @@ try {
         }
       })
       await page.waitForFunction(
-        () => document.querySelectorAll('[data-diagram="drawn"]').length === 5,
+        () => document.querySelectorAll('[data-diagram="drawn"]').length === 6,
         undefined,
         { timeout: 60_000 },
       )
-      assert.equal(await page.locator('[data-diagram="drawn"]').count(), 5, `${tag}: every parsable fence draws`)
+      assert.equal(await page.locator('[data-diagram="drawn"]').count(), 6, `${tag}: every parsable fence draws`)
       assert.equal(await page.locator('[data-diagram="failed"]').count(), 1, `${tag}: the broken fence is marked`)
 
       const labels = await page.locator('[data-diagram="drawn"] svg').first().textContent()
@@ -405,12 +414,19 @@ try {
       // order: the fixture's first three fences are the theme's, the last two declare their own fill.
       const tokens = await themeTokens(page)
       const frames = await allPaintedColours(page)
-      assert.equal(frames.length, 5, `${tag}: five frames are painted`)
-      for (const frame of frames.slice(0, 3)) {
-        assertTokenPaints(frame.colours, tokens, `${tag} ${frame.id}`)
+      assert.equal(frames.length, 6, `${tag}: six frames are painted`)
+      // Which frames are the theme's is decided by measuring, not by counting positions: a frame is
+      // the theme's when none of its colours is outside the token set. Position was a proxy that a
+      // fixture edit could silently misalign; the author fills are the only frames that must differ,
+      // so their count is the assertion.
+      const classified = frames.map((frame) => ({ ...frame, strays: straysOf(frame.colours, tokens) }))
+      const authorFrames = classified.filter((frame) => frame.strays.length > 0)
+      const themeFrames = classified.filter((frame) => frame.strays.length === 0)
+      assert.equal(authorFrames.length, 2, `${tag}: exactly the two author fills paint their own colour`)
+      for (const frame of themeFrames) {
+        assert.ok(frame.colours.length > 0, `${tag} ${frame.id}: the theme paints a shape`)
       }
-      for (const frame of frames.slice(3)) {
-        // An author fill is theirs; it must at least paint something.
+      for (const frame of authorFrames) {
         assert.ok(frame.colours.length > 0, `${tag} ${frame.id}: the author's own fill paints a shape`)
       }
       assert.equal(await gradients(page), 0, `${tag}: a flat drawing carries no gradient`)
@@ -452,14 +468,47 @@ try {
       // 5. Nothing widens the page; a wide diagram scrolls inside its own frame (§5.4).
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
       assert.ok(overflow <= 1, `${tag}: no horizontal overflow (${overflow})`)
+      // A wide drawing must SCROLL, not clip. `scrollWidth >= clientWidth` is true of any element
+      // and proved nothing: the drawn box had `overflow-x: visible` under a wrapper with
+      // `overflow: hidden`, so a 2,836 px diagram was silently cut at the frame edge at both widths.
+      // What distinguishes scrolling from clipping is the computed `overflow-x` on the box that
+      // actually overflows, plus a scrollWidth that exceeds it.
       const box = await page.evaluate(() => {
-        const frame = document.querySelector('[data-diagram="drawn"]')
-        if (!frame) return null
+        const frames = [...document.querySelectorAll('[data-diagram="drawn"]')]
+        if (frames.length === 0) return null
+        // The WIDE fixture, not whichever fence came first: the widest box is the one that has to
+        // scroll. Selecting by position would assert on the small flowchart and pass while the wide
+        // drawing clipped.
+        const frame = frames.reduce((widest, node) => (node.scrollWidth > widest.scrollWidth ? node : widest), frames[0])
         const rect = frame.getBoundingClientRect()
-        return { client: rect.width, viewport: window.innerWidth, scrollable: frame.scrollWidth >= frame.clientWidth }
+        return {
+          id: frame.querySelector("svg")?.id ?? "",
+          client: rect.width,
+          viewport: window.innerWidth,
+          scrollWidth: frame.scrollWidth,
+          overflowX: getComputedStyle(frame).overflowX,
+        }
       })
       assert.ok(box && box.client <= box.viewport + 1, `${tag}: the frame fits the lane (${box?.client} of ${box?.viewport})`)
-      assert.ok(box?.scrollable, `${tag}: the drawn frame is the block's scroll box`)
+      assert.ok(
+        box?.scrollWidth > box.client + 1,
+        `${tag}: the fixture carries a drawing wider than the lane (${box?.scrollWidth} of ${box?.client})`,
+      )
+      assert.ok(
+        box?.overflowX === "auto" || box?.overflowX === "scroll",
+        `${tag}: a wide drawing scrolls inside its frame rather than clipping (overflow-x: ${box?.overflowX})`,
+      )
+      // And the last node must be reachable: a clipped drawing scrolls to it, a clipped one cannot.
+      const reach = await page.evaluate(() => {
+        const frames = [...document.querySelectorAll('[data-diagram="drawn"]')]
+        if (frames.length === 0) return null
+        const frame = frames.reduce((widest, node) => (node.scrollWidth > widest.scrollWidth ? node : widest), frames[0])
+        frame.scrollLeft = frame.scrollWidth
+        const left = frame.scrollLeft
+        frame.scrollLeft = 0
+        return { left, max: frame.scrollWidth - frame.clientWidth }
+      })
+      assert.ok(reach && reach.left > 0, `${tag}: the drawing scrolls to its far edge (${reach?.left} of ${reach?.max})`)
 
       await page.screenshot({ path: join(SHOTS, `mermaid-${label}-${theme}.png`) })
 
@@ -474,14 +523,14 @@ try {
       await page.waitForFunction(
         (were) => {
           const ids = [...document.querySelectorAll('[data-diagram="drawn"] svg')].map((s) => s.id)
-          return ids.length === 5 && ids.every((id) => id !== "" && !were.includes(id))
+          return ids.length === 6 && ids.every((id) => id !== "" && !were.includes(id))
         },
         beforeIds,
         { timeout: 30_000 },
       )
       // The old drawing stayed on screen until the new one was ready: no window in which the source
       // reappeared (the frame never falls back to the `pre` between draws).
-      assert.equal(await page.locator("[data-diagram=\"drawn\"] svg").count(), 5, `${tag}: every drawing survives a redraw (none falls back to source)`)
+      assert.equal(await page.locator('[data-diagram="drawn"] svg').count(), 6, `${tag}: every drawing survives a redraw (none falls back to source)`)
       const after = await paintedColours(page)
       const swapped = await themeTokens(page)
       assert.notDeepEqual(after, before, `${tag}: a theme change repaints the drawing`)
@@ -504,7 +553,7 @@ try {
         }
         return out
       })
-      assert.equal(floors.length, 5, `${tag}: every drawing has text`)
+      assert.equal(floors.length, 6, `${tag}: every drawing has text`)
       for (const entry of floors) {
         assert.ok(entry.floor >= 11, `${tag}: no label below 11px in ${entry.id} (${entry.floor})`)
       }
@@ -522,16 +571,19 @@ try {
           await page.waitForFunction(
             (were) => {
               const ids = [...document.querySelectorAll('[data-diagram="drawn"] svg')].map((s) => s.id)
-              return ids.length === 5 && ids.every((id) => id !== "" && !were.includes(id))
+              return ids.length === 6 && ids.every((id) => id !== "" && !were.includes(id))
             },
             seenIds,
             { timeout: 30_000 },
           )
           const paletteTokens = await themeTokens(page)
           const paletteFrames = await allPaintedColours(page)
-          // The same split as above: the theme's three frames are token-only, an author's two keep
-          // their own fill and owe a legible label instead.
-          for (const frame of paletteFrames.slice(0, 3)) {
+          // The same measurement as above, not the same positions: a theme-painted frame carries no
+          // colour outside the token set, and an author's frame keeps its own fill and owes a
+          // legible label instead (asserted next).
+          const paletteThemeFrames = paletteFrames.filter((frame) => straysOf(frame.colours, paletteTokens).length === 0)
+          assert.equal(paletteThemeFrames.length, 4, `${tag} ${palette}-${text}: four frames are the theme's`)
+          for (const frame of paletteThemeFrames) {
             assertTokenPaints(frame.colours, paletteTokens, `${tag} ${palette}-${text} ${frame.id}`)
           }
           assert.deepEqual(

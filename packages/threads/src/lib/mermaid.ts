@@ -280,9 +280,11 @@ type MermaidModule = typeof import("mermaid")["default"]
 let loader: Promise<MermaidModule> | undefined
 
 /**
- * The library is ~11 MB of chunks on disk and none of it is needed until a reply carries a diagram,
- * so it is a dynamic import and lands in its own on-demand chunk (vite.config.ts), not in the cold
- * load (scripts/load-check.mjs).
+ * The library is ~5.4 MB as built (mermaid plus elk, cytoscape and d3) and none of it is needed until
+ * a reply carries a diagram, so this is a dynamic import. It stays lazy only because mermaid has NO
+ * entry in `vite.config.ts`'s chunk table: naming it made Vite hoist its preload helper into the
+ * mermaid chunk, which the entry then imported statically, which put the whole library on every cold
+ * load. `scripts/load-check.mjs` is what proves the boundary still holds.
  */
 export function loadMermaid(): Promise<MermaidModule> {
   loader ??= import("mermaid").then((module) => module.default)

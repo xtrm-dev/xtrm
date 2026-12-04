@@ -113,9 +113,12 @@ export const MermaidFrame = memo(function MermaidFrame({ source }: { source: str
         <div
           data-diagram="drawn"
           data-fit={fit ? "true" : "false"}
-          className="scrollbar-thin px-3 pt-1 pb-3"
-          // Mermaid sanitises at `securityLevel: "strict"` (its own DOMPurify pass), and the markup is
-          // mermaid's output, never the reply's.
+          className="scrollbar-thin overflow-x-auto px-3 pt-1 pb-3"
+          // Mermaid sanitises its own output at `securityLevel: "strict"` (a DOMPurify pass), and the
+          // markup is mermaid's, never the reply's. A reply CAN change rendering through a directive
+          // (`%%{init: ...}%%`), including `htmlLabels: true`, which puts label text in a
+          // foreignObject and lets a remote `<img src>` fetch — mermaid strips event handlers and
+          // scripts, so this is a privacy leak for a hostile reply, not script execution.
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (

@@ -785,10 +785,6 @@
   max-width: 100%;
   height: auto;
 }
-/* Mermaid leaves a hidden measurement node behind after a failed parse; never show it. */
-.xtrm-diagram [data-diagram] svg[id^="threads-diagram-"]:empty {
-  display: none;
-}
 
 /* Composer box (XTRM-1054, XTRM-1087). The box carries no border and no ring in any palette, preset,
    theme or state: a fill one step up from the canvas separates it where the palette has a step, and a
