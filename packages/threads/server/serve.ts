@@ -16,6 +16,7 @@ import type { ServerResponse } from "node:http"
 import { extname, join, normalize, resolve, sep } from "node:path"
 
 import { handleApi, INTERNAL_ERROR } from "./api.ts"
+import { TMUX_SOCKET } from "./tmux.ts"
 
 const ROOT = resolve(import.meta.dirname, "..", "dist")
 const INDEX = join(ROOT, "index.html")
@@ -103,5 +104,10 @@ server.listen(PORT, HOST, () => {
   const address = server.address()
   const origin = typeof address === "object" && address ? `http://${HOST}:${address.port}` : `${HOST}:${PORT}`
   console.info(`[threads] serving ${ROOT}`)
+  // Same line the Vite plugin prints (server/plugin.ts), so a reader of the log learns which tmux
+  // server every call names without knowing which entry is running (XTRM-1162 item 2).
+  console.info(
+    `[threads] tmux socket: ${TMUX_SOCKET}${process.env.PI_VIEWER_TMUX_SOCKET?.trim() ? " (PI_VIEWER_TMUX_SOCKET)" : " (default)"}`,
+  )
   console.info(`READY ${origin}`)
 })

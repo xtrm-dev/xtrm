@@ -18,14 +18,15 @@
 # and changes nothing.
 #
 # Verification is not "the process started": the script checks that the asset index.html references is
-# the file the build just wrote, and that /api/health answers with the new pid. The preview is
-# dev-tooling, not a supervised service, so a restart of this script is a deploy, and nothing restarts
-# it if it dies later.
+# the file the build just wrote, that /api/health answers with the pid of a live server whose argv is
+# this checkout's `server/serve.ts`, and that the log names the tmux socket the server reads.
 #
 # The server is `server/serve.ts` (`npm run serve`), not `vite preview`. Vite keeps a module graph, a
 # transform pipeline and esbuild's native code resident, which measured 304 MiB before a single pane
 # was discovered; serve.ts mounts the same `handleApi` over `dist/` and boots at 96 MiB (XTRM-1142).
-# Both answer the same routes, so the gate scripts and the health check below are unchanged.
+# Both answer the same routes, so the gate scripts and the health check below are unchanged. The
+# preview is dev-tooling, not a supervised service, so a restart of this script is a deploy, and
+# nothing restarts it if it dies later.
 set -uo pipefail
 
 PORT=5199
@@ -38,7 +39,7 @@ POLL=60 # x0.5s = 30s budget for the server to bind
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -143,13 +144,17 @@ server_pids() { ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | 
 OLD=$(server_pids | tr '\n' ' ' | sed 's/ *$//')
 if [ -n "${OLD// /}" ]; then
   say "stopping the server on :$PORT (pid ${OLD// /,})"
-  for pid in $OLD; do kill -TERM "$pid" 2>/dev/null; done
+  for pid in $OLD; do say "  TERM $pid"; kill -TERM "$pid" 2>/dev/null; done
   for _ in $(seq 1 20); do [ -z "$(server_pids)" ] && break; sleep 0.25; done
-  for pid in $(server_pids); do kill -KILL "$pid" 2>/dev/null; done
-  # A server whose parent survived TERM still holds the port; it is this checkout's only. Match both
-  # servers so a checkout mid-switch cannot leave the previous one bound.
-  for pattern in "$HERE/node_modules/.bin/vite preview --port $PORT" "$HERE/server/serve.ts"; do
-    pgrep -f "$pattern" | while read -r pid; do kill -TERM "$pid" 2>/dev/null; done
+  for pid in $(server_pids); do say "  KILL $pid"; kill -KILL "$pid" 2>/dev/null; done
+  # A `vite preview` started from this checkout keeps a parent outside the listening pid, and that
+  # parent is port-scoped in its argv, so match it by port only. A serve has no such parent, and the
+  # bare "$HERE/server/serve.ts" pattern that used to sit here matched any process whose argv merely
+  # mentioned the path — a second checkout, an editor holding it — and TERMed it with no log line.
+  # Everything this script starts is found through the port above; anything else is not ours to kill.
+  pgrep -f "$HERE/node_modules/.bin/vite preview --port $PORT" | while read -r pid; do
+    say "  TERM $pid (vite parent on :$PORT)"
+    kill -TERM "$pid" 2>/dev/null
   done
   for _ in $(seq 1 20); do [ -z "$(server_pids)" ] && break; sleep 0.25; done
   [ -z "$(server_pids)" ] || fail "port $PORT is still held after stop"
@@ -165,7 +170,6 @@ fi
 SERVE="$HERE/server/serve.ts"
 [ -f "$SERVE" ] || fail "$SERVE is missing; this checkout predates the serve entry"
 NODE=$(command -v node) || fail "node is not on PATH"
-[ -d "$HERE/dist" ] || fail "$HERE/dist is missing; the build above did not produce it"
 
 : >"$LOG"
 # 9>&- : the child must not inherit the refresh lock, or the lock outlives this run and the next
@@ -190,9 +194,14 @@ HEAD_NOW=$(git -C "$REPO" rev-parse --short HEAD)
 
 [ "$SERVED" = "$NEW_ASSET" ] || fail "index.html serves $SERVED, build wrote $NEW_ASSET; restart did not take"
 [ "$API" = "200" ] || fail "/api/health answered $API"
+[ -n "$NEW_PID" ] || fail "/api/health reported no pid"
+ps -p "$NEW_PID" -o args= 2>/dev/null | grep -q "server/serve.ts" ||
+  fail "/api/health reports pid $NEW_PID, which is not a serve from this checkout"
 
-say "serving $HEAD_NOW, asset $SERVED, api ok, pid ${NEW_PID:-unknown}"
-grep -m1 'tmux socket' "$LOG" | sed 's/^/           /' || true
+say "serving $HEAD_NOW, asset $SERVED, api ok, pid $NEW_PID"
+if ! grep -m1 'tmux socket' "$LOG" | sed 's/^/           /'; then
+  say "warning: $LOG names no tmux socket; a reader cannot tell which server this reads"
+fi
 
 if [ "$OPEN" -eq 1 ]; then
   xdg-open "http://127.0.0.1:$PORT/" >/dev/null 2>&1 &
