@@ -572,6 +572,11 @@ export interface Discovery {
   /** Live panes that some agent names as its parent but that run no agent (XTRM-1181 §5.1). */
   parentPanes?: Record<string, ParentPane>
   error?: string
+  /**
+   * Sockets that could not be read this pass, keyed by socket, with the message tmux gave. A configured peer
+   * whose server is down must not look like a peer with no agents (PR #551 review 7).
+   */
+  socketErrors?: Record<string, string>
   stale?: true
 }
 
@@ -685,14 +690,26 @@ export function nonAgentParents(
 
 /** Blocking: waits for tmux and ps. Kept for callers that cannot await. */
 export function discover(): Discovery {
-  const { panes, error } = collectPanes(TMUX_SOCKETS.map((socket) => parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES, socket)), socket)))
-  if (error) return { sessions: [], error }
+  const { panes, error, socketErrors } = collectPanes(TMUX_SOCKETS.map((socket) => parseTmuxPanes(run("tmux", tmuxArgs(LIST_PANES, socket)), socket)))
+  if (error) return { sessions: [], error, socketErrors }
   return build(panes, parseProcessTable(psTextFromProc() ?? run("ps", PS_ARGS)))
 }
 
-function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): ReturnType<typeof parseTmuxPanes> {
+type CollectedPanes = ReturnType<typeof parseTmuxPanes> & { socketErrors?: Record<string, string> }
+
+export function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): CollectedPanes {
+  const failed: Record<string, string> = {}
+  for (const result of results) {
+    if (!result.error) continue
+    // The message names the socket it could not reach, so the record is keyed by it rather than by index.
+    const socket = /no server running on (.+)$/.exec(result.error)?.[1]?.trim() ?? result.error
+    failed[socket] = result.error
+  }
+  const socketErrors = Object.keys(failed).length ? failed : undefined
   const available = results.filter((result) => !result.error)
-  if (!available.length) return { panes: [], error: results.map((result) => result.error).join(". ") }
+  if (!available.length) {
+    return { panes: [], error: results.map((result) => result.error).join(". "), socketErrors }
+  }
   const seen = new Set<string>()
   const panes: TmuxPane[] = []
   for (const result of available) {
@@ -704,8 +721,11 @@ function collectPanes(results: Array<ReturnType<typeof parseTmuxPanes>>): Return
     seen.add(key)
     panes.push(...result.panes)
   }
-  return { panes }
+  return { panes, socketErrors }
 }
+
+/** Last reported socket failures, so a peer that stays down logs once rather than once per pass. */
+let lastSocketErrors: string | undefined
 
 /** The same result without blocking the event loop on tmux or ps. */
 export async function discoverAsync(): Promise<Discovery> {
@@ -713,9 +733,23 @@ export async function discoverAsync(): Promise<Discovery> {
     Promise.all(TMUX_SOCKETS.map(async (socket) => parseTmuxPanes(await runAsync("tmux", tmuxArgs(LIST_PANES, socket)), socket))),
     Promise.resolve(psTextFromProc() ?? run("ps", PS_ARGS)),
   ])
-  const { panes, error } = collectPanes(results)
-  if (error) return { sessions: [], error }
+  const { panes, error, socketErrors } = collectPanes(results)
+  if (error) return { sessions: [], error, socketErrors }
   const found = build(panes, parseProcessTable(ps))
+  if (socketErrors) {
+    found.socketErrors = socketErrors
+    // One line per socket per change of state, not per pass: a peer that stays down must not fill the log.
+    const key = JSON.stringify(socketErrors)
+    if (key !== lastSocketErrors) {
+      lastSocketErrors = key
+      for (const [socket, message] of Object.entries(socketErrors)) {
+        console.warn(`[threads] socket ${socket} did not answer: ${message}`)
+      }
+    }
+  } else if (lastSocketErrors !== undefined) {
+    lastSocketErrors = undefined
+    console.info("[threads] every configured socket answered again")
+  }
   // The host's own answer beats the transcript reconstruction (docs/design/specialists.md §9.1).
   // A pane whose host stays silent keeps the transcript projection untouched.
   await applyHostStatus(found.sessions)

@@ -709,6 +709,11 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       cpu: cpuSnapshot(),
       // External commands per label since start: a warm budget is mostly spent here, not in JS.
       spawns: spawnSnapshot(),
+      // A configured peer whose server is down is a state, not an absence of agents (PR #551 review 7).
+      sockets: {
+        configured: TMUX_SOCKETS.length,
+        failed: snapshot?.socketErrors ?? {},
+      },
       // Measured, not inferred: the RSS gate is only actionable when the heap behind it is visible.
       memory: (() => {
         const usage = process.memoryUsage()

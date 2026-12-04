@@ -3,6 +3,12 @@ import type { ViewerEvent } from "../shared/types.ts"
 export interface OptimisticMessage {
   id: string
   paneId: string
+  /**
+   * The instance the prompt was sent to — host, socket and pane as `agentInstanceKey` writes them. Two
+   * hosts can both hold `%0`, and a pending row must not appear in the other one's thread while it waits
+   * for its echo (PR #551 review 7, design §3.1).
+   */
+  key: string
   agentName: string
   text: string
   at: number

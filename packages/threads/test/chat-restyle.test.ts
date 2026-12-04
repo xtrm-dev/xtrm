@@ -118,7 +118,7 @@ test("delivery: only the newest operator message per agent carries a state", () 
 })
 
 test("delivery: an optimistic message counts as the newest message of its agent", () => {
-  const message: OptimisticMessage = { id: "m", paneId: "a", agentName: "a", text: "x", at: 5_000, status: "sent" }
+  const message: OptimisticMessage = { id: "m", paneId: "a", key: "a", agentName: "a", text: "x", at: 5_000, status: "sent" }
   const items = channelTimeline([event("a", 1, 1_000, "user", { text: "one" })], [message])
   const ids = latestUserIds(items)
   assert.deepEqual(Array.from(ids), ["optimistic:m"])

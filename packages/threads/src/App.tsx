@@ -21,7 +21,7 @@ import {
 import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
 import { reconnectDelay, STREAM_FALLBACK_MS, subscribeHost, supportsHostStream, viewerTransport } from "@/lib/host-stream"
 import { DetailIdentity } from "@/lib/details"
-import { paneOnServer } from "@/shared/agent-key"
+import { agentInstanceKey, paneOnServer } from "@/shared/agent-key"
 import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
@@ -629,8 +629,10 @@ export default function App() {
   const scopeEvents = useMemo<ViewerEvent[]>(() => eventsInScope(scopedBranch?.events ?? [], agents), [scopedBranch, agents])
   const scopeAllEvents = useMemo<ViewerEvent[]>(() => eventsInScope(scopedAll?.events ?? [], agents), [scopedAll, agents])
   const scopeOptimistic = useMemo(() => {
-    const ids = new Set(agents.map((agent) => agent.id))
-    return optimistic.filter((message) => ids.has(message.paneId))
+    // Keyed by instance, not by pane id: `%0` on this socket and `%0` on a peer's are different agents, and a
+    // prompt still waiting for its echo must stay in the thread it was sent to (PR #551 review 7).
+    const keys = new Set(agents.map((agent) => agentInstanceKey(agent)))
+    return optimistic.filter((message) => keys.has(message.key))
   }, [optimistic, agents])
 
   // An optimistic prompt and its transcript echo are one row. Replacing the optimistic message
@@ -884,6 +886,7 @@ export default function App() {
     const message: OptimisticMessage = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       paneId: agent.id,
+      key: agentInstanceKey(agent),
       agentName: agent.name,
       text,
       at: Date.now(),

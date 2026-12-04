@@ -206,9 +206,24 @@ try {
   // activation request that names a host and a socket without one is the bug this check exists for
   // (XTRM-1140 review round 3). The stream is socket-scoped on purpose: it is how the client learns
   // that the generation changed, so pinning it would hide the restart instead of reporting it.
-  const targeting = api.filter((url) => /^\/api\/(event|activation)\?/.test(url))
-  const unpinned = targeting.filter((url) => !/[?&]generation=/.test(url))
-  check("no event or activation request omits the generation it was built from", unpinned.length === 0, JSON.stringify({ targeting: targeting.length, unpinned: unpinned.slice(0, 3) }))
+  // The epoch has to reach the guarded routes, so the gate asks them itself rather than hoping a fixture
+  // produces an event request: the socket alone (the round-1 bug) must be refused, the live generation must
+  // not be (XTRM-1140 review rounds 3 and 7).
+  const inventory = await (await fetch(`${base}api/sessions`)).json()
+  const primary = inventory.sessions.find((entry) => entry.name === "same" && !entry.host) ?? inventory.sessions[0]
+  const ask = async (generation) =>
+    (
+      await fetch(
+        `${base}api/event?${new URLSearchParams({ h: "check-host", t: primary.serverId, s: primary.name, w: "0", p: "%0", paneId: "%0", seq: "0", ...(generation ? { generation } : {}) })}`,
+      )
+    ).status
+  const socketAsEpoch = await ask(primary.serverId)
+  const liveEpoch = await ask(primary.generation)
+  check(
+    "the guarded routes refuse the socket where the epoch belongs and accept the live epoch",
+    primary.generation !== undefined && socketAsEpoch === 409 && liveEpoch !== 409,
+    JSON.stringify({ socketAsEpoch, liveEpoch, generation: primary.generation }),
+  )
   await page.screenshot({ path: join(SHOTS, "hosts-both.png"), fullPage: true })
   check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "))
 
