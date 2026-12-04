@@ -19,8 +19,13 @@
 #
 # Verification is not "the process started": the script checks that the asset index.html references is
 # the file the build just wrote, and that /api/health answers with the new pid. The preview is
-# dev-tooling, not a supervised service (XTRM-1067 ships `build` + `preview` as the serve), so a
-# restart of this script is a deploy, and nothing restarts it if it dies later.
+# dev-tooling, not a supervised service, so a restart of this script is a deploy, and nothing restarts
+# it if it dies later.
+#
+# The server is `server/serve.ts` (`npm run serve`), not `vite preview`. Vite keeps a module graph, a
+# transform pipeline and esbuild's native code resident, which measured 304 MiB before a single pane
+# was discovered; serve.ts mounts the same `handleApi` over `dist/` and boots at 96 MiB (XTRM-1142).
+# Both answer the same routes, so the gate scripts and the health check below are unchanged.
 set -uo pipefail
 
 PORT=5199
@@ -137,31 +142,36 @@ server_pids() { ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | 
 
 OLD=$(server_pids | tr '\n' ' ' | sed 's/ *$//')
 if [ -n "${OLD// /}" ]; then
-  say "stopping preview on :$PORT (pid ${OLD// /,})"
+  say "stopping the server on :$PORT (pid ${OLD// /,})"
   for pid in $OLD; do kill -TERM "$pid" 2>/dev/null; done
   for _ in $(seq 1 20); do [ -z "$(server_pids)" ] && break; sleep 0.25; done
   for pid in $(server_pids); do kill -KILL "$pid" 2>/dev/null; done
-  # A vite preview whose parent survived TERM still holds the port; it is this checkout's only.
-  pgrep -f "$HERE/node_modules/.bin/vite preview --port $PORT" | while read -r pid; do kill -TERM "$pid" 2>/dev/null; done
+  # A server whose parent survived TERM still holds the port; it is this checkout's only. Match both
+  # servers so a checkout mid-switch cannot leave the previous one bound.
+  for pattern in "$HERE/node_modules/.bin/vite preview --port $PORT" "$HERE/server/serve.ts"; do
+    pgrep -f "$pattern" | while read -r pid; do kill -TERM "$pid" 2>/dev/null; done
+  done
   for _ in $(seq 1 20); do [ -z "$(server_pids)" ] && break; sleep 0.25; done
   [ -z "$(server_pids)" ] || fail "port $PORT is still held after stop"
 else
-  say "no preview on :$PORT; starting a fresh one"
+  say "no server on :$PORT; starting a fresh one"
 fi
 
 # ---------------------------------------------------------------- start
 
 # `npm run preview` hardcodes `--port 5199` (package.json) and vite.config.ts sets strictPort, so the
-# package script cannot be moved and ignores --port. Drive the same binary the script wraps instead;
-# this is the form the gate scripts use too (scripts/launch-gate.sh).
-VITE="$HERE/node_modules/.bin/vite"
-[ -x "$VITE" ] || fail "$VITE is missing; run npm ci"
+# package script cannot be moved and ignores --port. Run the serve entry directly with PORT instead;
+# `npm run serve` is the same command with the default port.
+SERVE="$HERE/server/serve.ts"
+[ -f "$SERVE" ] || fail "$SERVE is missing; this checkout predates the serve entry"
+NODE=$(command -v node) || fail "node is not on PATH"
+[ -d "$HERE/dist" ] || fail "$HERE/dist is missing; the build above did not produce it"
 
 : >"$LOG"
 # 9>&- : the child must not inherit the refresh lock, or the lock outlives this run and the next
 # refresh is refused while the server it started is still serving.
-setsid nohup "$VITE" preview --port "$PORT" --strictPort --host 127.0.0.1 >"$LOG" 2>&1 9>&- &
-say "started preview on :$PORT (log $LOG)"
+setsid nohup env PORT="$PORT" HOST=127.0.0.1 "$NODE" "$SERVE" >"$LOG" 2>&1 9>&- &
+say "started serve on :$PORT (log $LOG)"
 
 STATUS=""
 for _ in $(seq 1 "$POLL"); do
@@ -169,7 +179,7 @@ for _ in $(seq 1 "$POLL"); do
   [ "$STATUS" = "200" ] && break
   sleep 0.5
 done
-[ "$STATUS" = "200" ] || { tail -20 "$LOG" >&2; fail "preview did not answer on :$PORT; see $LOG"; }
+[ "$STATUS" = "200" ] || { tail -20 "$LOG" >&2; fail "serve did not answer on :$PORT; see $LOG"; }
 
 # ---------------------------------------------------------------- verify the new bytes are what serves
 
