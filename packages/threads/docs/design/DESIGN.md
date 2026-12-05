@@ -643,9 +643,10 @@ Width: a wide diagram keeps its natural size and scrolls inside its own frame, t
 rendered markdown already follows (§5.4). Fit-to-lane is a reader's choice, not the default, because
 scaling a wide diagram down turns its words into a grey smear.
 
-An author's own fill is theirs to keep. A reply may write `classDef bad fill:#fde8e8` or an
-`%%{init: themeVariables: {...}}%%` header, and that tint carries the meaning the diagram was drawn to
-show, so the console does not override it. What the console owes a reader is the other half: the label
+An author's own fill is theirs to keep. A reply may write `classDef bad fill:#fde8e8`, and that tint
+carries the meaning the diagram was drawn to show, so the console does not override it. (`classDef` is
+the route that works; mermaid 12.4.1 ignores a directive's `themeVariables` for flowchart node fills, so
+a `%%{init: themeVariables}%%` header paints nothing — the pass below covers both regardless.) What the console owes a reader is the other half: the label
 on that shape must still read. Mermaid colours a label from its theme and does not follow a fill the
 author supplied, so before the drawing is placed every label's actual ground is measured and a label
 under the contrast floor is repainted with whichever token reads best on that ground — never a new

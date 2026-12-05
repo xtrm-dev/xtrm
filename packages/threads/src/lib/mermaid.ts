@@ -297,8 +297,12 @@ export function loadMermaid(): Promise<MermaidModule> {
  * visible"). A reply that writes `classDef bad fill:#fde8e8` gets a light box under mermaid's `base`
  * theme, while the label keeps whatever `textColor` the theme supplied — so in a dark transcript the
  * operator's own red/green tint diagrams came out as pale text on a pale box, contrast about 1.1:1.
- * The same happens with `%%{init: themeVariables: {primaryColor: ...}}%%`, which is how a reply asks
- * for a colour of its own.
+ *
+ * `classDef` is the only route that actually works: mermaid 12.4.1 ignores a directive's
+ * `themeVariables` for a flowchart's node fills (measured — a `primaryColor: "#ff00ff"` directive left
+ * every box at the theme's `--x-code`), so `%%{init: themeVariables}%%` is not an author-fill path
+ * whatever the docs of an older mermaid said. The pass below still covers it if a future version
+ * starts honouring it, and it is what makes a `classDef` fill legible today.
  *
  * The fix is not to override the author's colour: their tint carries meaning, and the console only
  * guarantees that the *label* is readable. After mermaid returns the SVG it is placed in a detached
@@ -395,7 +399,7 @@ function repairLabelContrast(markup: string, tokens: ThemeTokens): string {
       )
       if (current === null || ground === null) continue
       if (contrastRatio(current, ground) >= CONTRAST_FLOOR) continue
-      let best = { value: tokens.ink, luminance: current, ratio: contrastRatio(current, ground) }
+      let best = { value: tokens.ink, ratio: contrastRatio(current, ground) }
       for (const candidate of candidates) {
         const ratio = contrastRatio(candidate.luminance, ground)
         if (ratio > best.ratio) best = { ...candidate, ratio }
@@ -487,6 +491,11 @@ let observer: MutationObserver | undefined
  * Re-render on a theme or palette change. The app writes `data-theme`, and `applyColours` writes
  * `data-palette`/`data-sidebar`/`data-text` on `<html>` (`src/lib/palette.ts`); an SVG already on
  * screen carries the old colours in attributes, so the only reliable signal is the attribute.
+ *
+ * The observer is created once and never disconnected, which is correct for a page whose lifetime is
+ * the document's: there is no state after a diagram to return to. One mounted diagram, a hundred, or
+ * none, it is a single observer on one element — it does not grow with the transcript. Every caller
+ * still unsubscribes, so an unmounted frame is dropped from the set rather than called.
  */
 export function watchTheme(listener: Listener): () => void {
   listeners.add(listener)
