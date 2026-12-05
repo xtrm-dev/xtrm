@@ -653,6 +653,15 @@ colour, only `--x-ink`, `--x-deep`, `--x-surface`, `--x-control` or `--x-raised`
 resolves correctly in all five palettes and both themes. Without it, a light author fill under a dark
 transcript came out as pale text on a pale box at about 1.1:1 (operator, 2026-12-04).
 
+A reply may also steer the renderer itself with a `%%{init: ...}%%` directive, and mermaid merges a
+directive into its config for that render. Two of those keys would take the console's styling away from
+it: `themeCSS` replaces the scoped stylesheet above (measured: a directive painting `#ff00ff` recoloured
+every node box) and `htmlLabels` moves labels into a foreignObject, where a remote `<img src>` is
+fetched. The render therefore names a `secure` list — `theme`, `themeCSS`, `themeVariables`,
+`htmlLabels`, `look`, `layout` — so those keys are dropped before the render and a drawing is always the
+console's. `securityLevel: "strict"` is the other half: mermaid's DOMPurify pass strips handlers and
+scripts, and what survives a hostile reply is at worst a fetched image, not executed code.
+
 Failure: a fence mermaid cannot parse keeps its source on screen with a quiet `Shown as source: <reason>`
 note. The block is never an empty box and never throws into the thread.
 
@@ -661,8 +670,10 @@ the journey palettes, the gantt axis — are reached by a small scoped styleshee
 every value is still a `var(--x-*)` resolved against the document; the journey palettes it keeps in a
 separate config are set the same way, and its actor marks are `circle.actor-N` as well as `rect.actor-N`,
 because a journey with several actors draws both (`src/lib/mermaid.ts`). `npm run test:mermaid` draws a
-flowchart, a journey and a sequence and asserts that every colour **each of them** paints is a token
-value, in both themes and across the palettes. That breadth is the point: a journey's actor circles were
+flowchart, a journey, a sequence, an over-wide one and one carrying a `%%{init}%%` directive that tries to
+replace `themeCSS`, and asserts that every colour the theme's drawings paint is a token value, that a
+wide drawing scrolls rather than clips, and that the directive's magenta appears nowhere, in both themes
+and across the palettes. That breadth is the point: a journey's actor circles were
 still mermaid's chartreuse and lawn green for one round because the gate drew only a flowchart, and a
 chartreuse circle is invisible to a test that reads one frame.
 
@@ -877,7 +888,7 @@ private ports.
 | All-events view | in the single chunk | `9.04 kB`, loaded on demand | `2.58 kB` |
 | CSS | `78.00 kB` | `75.87 kB` | `13.64 kB` |
 | fonts | 8 subsets, `101.4 kB` | 2 latin faces, `43.27 kB` | — |
-| app as built today | `307.21 kB` | `317.82 kB` | `99.16 kB` |
+| app as built today | `307.21 kB` | `325.51 kB` | `102.24 kB` |
 | mermaid (diagram fences, §6.6a) | not shipped | `5,386 kB` total, split into lazy chunks | — |
 
 The split is a table of matchers in `vite.config.ts` (`build.rollupOptions.output.manualChunks`): react,
@@ -891,10 +902,12 @@ Every cold load therefore fetched 5.4 MB before the thread appeared — measured
 transferred for a page with no diagram at all. Left out of the matcher table, Rollup keeps the
 dynamic-import boundary and mermaid is a request a reader makes only when there is something to draw:
 the mermaid graph, `elk` (`1,503.47 kB`), `cytoscape` (`441.71 kB`) and mermaid's own chunks are fetched on
-first draw, not on load. Cold load is `13` requests and `925,329` bytes to the first thread, and
-`scripts/load-check.mjs` is the instrument that measures it. Do not re-add the entry without re-measuring.
+first draw, not on load. Served from `dist/`, a cold load is `13` requests and about `925 kB` to the
+first thread, with no request for any mermaid asset (`scripts/load-check.mjs` is the instrument; a
+served `dist/` is what proves the boundary, not the chunk names). Do not re-add the entry without
+re-measuring.
 
-The app chunk grew from `307.21 kB` to `317.82 kB` (`96.45 kB` to `99.16 kB` gzip) because the frame, the
+The app chunk grew from `307.21 kB` to `325.51 kB` (`96.45 kB` to `102.24 kB` gzip) because the frame, the
 token bridge and the fence detection are ordinary code. The fonts are two `@font-face` rules against the pinned fontsource
 packages (`src/styles.css:9-23`): Figtree Variable 300–900 and Geist Mono Variable 100–900, latin only.
 The viewer reads English tmux and agent text, so the four latin-ext and cyrillic faces were 58 kB of build
@@ -913,6 +926,9 @@ message bubble.
 The preview row's remaining bytes are dominated by the thread JSON: two `/api/thread` calls, `422 kB` in
 that run (`README.md:44`). That is server territory, not bundle weight. `npm run preview` is the whole
 production serve, because the `/api` middleware comes from the Vite plugin (`README.md:24-25`).
+
+This table was taken before the diagram block (§6.6a) and its numbers still hold for it: mermaid is not
+in any asset the cold load fetches, which is the whole point of the chunking note in §8.1.
 
 ### 8.3 The request path (XTRM-1066)
 

@@ -429,10 +429,21 @@ export function renderDiagram(source: string): Promise<string> {
       themeVariables: themeVariablesFrom(themeTokens),
       themeCSS: SCOPE_CSS,
       fontFamily: FONT,
-      // Sanitised by mermaid's own DOMPurify pass; labels are SVG text, never foreign HTML, so the
-      // reply's markup cannot reach the DOM through a diagram.
+      // Sanitised by mermaid's own DOMPurify pass at `strict`. That pass strips event handlers and
+      // <script>, but it does not stop a reply from changing HOW the diagram is rendered: a fence may
+      // carry `%%{init: ...}%%` directives, and `themeCSS` and the per-diagram options are not in
+      // mermaid's `secure` list (only secure/securityLevel/startOnLoad/maxTextSize/
+      // suppressErrorRendering/maxEdges are). A directive can therefore replace SCOPE_CSS or set
+      // `htmlLabels: true`, which puts label text in a foreignObject where a remote `<img src>` is
+      // fetched — a privacy leak for a hostile reply, not script execution. The gate draws a
+      // directive fence so this stays observed rather than remembered.
       securityLevel: "strict",
       suppressErrorRendering: true,
+      // The other half of that boundary: directives are merged into the config before a render, and
+      // only the keys in `secure` are refused. Listing the ones that decide how a diagram looks means
+      // a reply cannot swap the theme, replace SCOPE_CSS, or turn on foreign-HTML labels for the whole
+      // document. `scripts/mermaid-check.mjs` draws a directive fence and asserts the reply lost.
+      secure: ["theme", "themeCSS", "themeVariables", "htmlLabels", "look", "layout"],
       look: "classic",
       // Natural size, scrolled by the frame: scaling a wide diagram down to the lane turns its text
       // into a grey smear, and the transcript's own rule is a box that scrolls (§5.4).

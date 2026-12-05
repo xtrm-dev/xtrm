@@ -527,9 +527,10 @@ npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 and contain a token or selector named on the same line when that line names one. The check validates
 the citation target. Compare the documented values with the stylesheet separately (XTRM-1180).
 
-`npm run test:mermaid` runs the app with a mocked API and a reply carrying six fences: a flowchart, a
+`npm run test:mermaid` runs the app with a mocked API and a reply carrying seven fences: a flowchart, a
 journey, a sequence and a deliberately over-wide flowchart that draw, two that declare their own fill
-(`classDef … fill:#fde8e8` and a dark counterpart), and one mermaid cannot parse. The variety is there on
+(`classDef … fill:#fde8e8` and a dark counterpart), one carrying a `%%{init}%%` directive that tries to
+replace `themeCSS` with a magenta fill and switch the theme, and one mermaid cannot parse. The variety is there on
 purpose — a journey and a sequence paint through their own renderer stylesheets, so a gate that draws only
 a flowchart never sees their colours; and a drawing narrower than the lane never exercises the scroll box.
 At 1440 and 390 wide, dark and light, it asserts that every parsable fence draws with its own labels inside
@@ -542,7 +543,9 @@ where the reply supplies its own fill and the theme cannot colour the label; tha
 `11px`; that the broken fence keeps its source with a quiet note and never leaves an empty box; that the
 **wide** drawing scrolls inside its own box — `scrollWidth` beyond `clientWidth`, computed
 `overflow-x: auto`, and a `scrollLeft` that actually reaches the far edge, which is what distinguishes
-scrolling from a clipped picture; and that the console stays clean. The visual rule it enforces is
+scrolling from a clipped picture; that the directive's magenta appears in no drawing (the render's
+`secure` list drops the directive's `themeCSS` and `theme` before the draw); and that the console stays
+clean. The visual rule it enforces is
 DESIGN.md §6.6a and §2 principle 1.
 
 `npm test` covers the ordering invariant (settle anchors, pending last, stable

@@ -82,6 +82,17 @@ const WIDE = [
   ...Array.from({ length: 14 }, (_, i) => `  n${i}[step ${i}] --> n${i + 1}[step ${i + 1}]`),
 ].join("\n")
 
+// A reply can steer the renderer with a `%%{init}%%` directive, and mermaid merges a directive into
+// its config for that one render. Without an explicit `secure` list a reply's `themeCSS` really does
+// replace the scope stylesheet — measured, a directive painting `#ff00ff` recoloured all four node
+// boxes — so the console's own styling was only advisory. The fence below asks for exactly that, in a
+// colour no token can be; `MAGENTA` is then asserted absent from every drawing.
+const MAGENTA = "rgb(255, 0, 255)"
+const DIRECTIVE = [
+  '%%{init: {"themeCSS": ".node rect { fill: #ff00ff; stroke: #ff00ff }", "theme": "forest"}}%%',
+  ...GOOD.split("\n"),
+].join("\n")
+
 const REPLY = [
   "Here it is.",
   "",
@@ -107,6 +118,10 @@ const REPLY = [
   "",
   "```mermaid",
   WIDE,
+  "```",
+  "",
+  "```mermaid",
+  DIRECTIVE,
   "```",
   "",
   "And a broken one.",
@@ -395,11 +410,11 @@ try {
         }
       })
       await page.waitForFunction(
-        () => document.querySelectorAll('[data-diagram="drawn"]').length === 6,
+        () => document.querySelectorAll('[data-diagram="drawn"]').length === 7,
         undefined,
         { timeout: 60_000 },
       )
-      assert.equal(await page.locator('[data-diagram="drawn"]').count(), 6, `${tag}: every parsable fence draws`)
+      assert.equal(await page.locator('[data-diagram="drawn"]').count(), 7, `${tag}: every parsable fence draws`)
       assert.equal(await page.locator('[data-diagram="failed"]').count(), 1, `${tag}: the broken fence is marked`)
 
       const labels = await page.locator('[data-diagram="drawn"] svg').first().textContent()
@@ -410,11 +425,31 @@ try {
       // 2. Every painted colour is a document token — in the frames the theme paints. The two author
       // fills are exempt and must be: `classDef bad fill:#fde8e8` is the reply's own meaning, and
       // overriding it would erase the distinction the diagram was drawn to make. What the console
-      // owes a reader in that case is a legible label, which 2b asserts. The split is by document
-      // order: the fixture's first three fences are the theme's, the last two declare their own fill.
+      // owes a reader in that case is a legible label, which 2b asserts.
       const tokens = await themeTokens(page)
       const frames = await allPaintedColours(page)
-      assert.equal(frames.length, 6, `${tag}: six frames are painted`)
+      assert.equal(frames.length, 7, `${tag}: seven frames are painted`)
+      // 2c. A reply cannot re-style the console. The DIRECTIVE fence carries
+      // `%%{init: {"themeCSS": ".node rect { fill: #ff00ff }", "theme": "forest"}}%%`; both keys are
+      // in the render's `secure` list, so they are dropped before the render. This is the assertion
+      // that makes that list load-bearing: with the list removed, all four node boxes came out
+      // `rgb(255, 0, 255)`, and a drawing in the reply's colours is a design-language breach the
+      // token test above cannot see (magenta is not a token, but neither is it in a themed frame's
+      // paints when the frame is exempt from the token rule).
+      const leaked = await page.evaluate((magenta) => {
+        const hits = []
+        for (const svg of document.querySelectorAll('[data-diagram="drawn"] svg')) {
+          for (const node of [svg, ...svg.querySelectorAll("*")]) {
+            const style = getComputedStyle(node)
+            for (const property of ["fill", "stroke", "stop-color"]) {
+              if (style.getPropertyValue(property) === magenta) hits.push(`${svg.id}:${node.tagName}.${property}`)
+            }
+          }
+        }
+        return hits
+      }, MAGENTA)
+      assert.deepEqual(leaked, [], `${tag}: a reply's directive cannot re-colour the drawing`)
+
       // Which frames are the theme's is decided by measuring, not by counting positions: a frame is
       // the theme's when none of its colours is outside the token set. Position was a proxy that a
       // fixture edit could silently misalign; the author fills are the only frames that must differ,
@@ -523,14 +558,14 @@ try {
       await page.waitForFunction(
         (were) => {
           const ids = [...document.querySelectorAll('[data-diagram="drawn"] svg')].map((s) => s.id)
-          return ids.length === 6 && ids.every((id) => id !== "" && !were.includes(id))
+          return ids.length === 7 && ids.every((id) => id !== "" && !were.includes(id))
         },
         beforeIds,
         { timeout: 30_000 },
       )
       // The old drawing stayed on screen until the new one was ready: no window in which the source
       // reappeared (the frame never falls back to the `pre` between draws).
-      assert.equal(await page.locator('[data-diagram="drawn"] svg').count(), 6, `${tag}: every drawing survives a redraw (none falls back to source)`)
+      assert.equal(await page.locator('[data-diagram="drawn"] svg').count(), 7, `${tag}: every drawing survives a redraw (none falls back to source)`)
       const after = await paintedColours(page)
       const swapped = await themeTokens(page)
       assert.notDeepEqual(after, before, `${tag}: a theme change repaints the drawing`)
@@ -553,7 +588,7 @@ try {
         }
         return out
       })
-      assert.equal(floors.length, 6, `${tag}: every drawing has text`)
+      assert.equal(floors.length, 7, `${tag}: every drawing has text`)
       for (const entry of floors) {
         assert.ok(entry.floor >= 11, `${tag}: no label below 11px in ${entry.id} (${entry.floor})`)
       }
@@ -571,7 +606,7 @@ try {
           await page.waitForFunction(
             (were) => {
               const ids = [...document.querySelectorAll('[data-diagram="drawn"] svg')].map((s) => s.id)
-              return ids.length === 6 && ids.every((id) => id !== "" && !were.includes(id))
+              return ids.length === 7 && ids.every((id) => id !== "" && !were.includes(id))
             },
             seenIds,
             { timeout: 30_000 },
@@ -582,7 +617,7 @@ try {
           // colour outside the token set, and an author's frame keeps its own fill and owes a
           // legible label instead (asserted next).
           const paletteThemeFrames = paletteFrames.filter((frame) => straysOf(frame.colours, paletteTokens).length === 0)
-          assert.equal(paletteThemeFrames.length, 4, `${tag} ${palette}-${text}: four frames are the theme's`)
+          assert.equal(paletteThemeFrames.length, 5, `${tag} ${palette}-${text}: five frames are the theme's`)
           for (const frame of paletteThemeFrames) {
             assertTokenPaints(frame.colours, paletteTokens, `${tag} ${palette}-${text} ${frame.id}`)
           }
