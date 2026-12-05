@@ -298,11 +298,11 @@ export function loadMermaid(): Promise<MermaidModule> {
  * theme, while the label keeps whatever `textColor` the theme supplied — so in a dark transcript the
  * operator's own red/green tint diagrams came out as pale text on a pale box, contrast about 1.1:1.
  *
- * `classDef` is the only route that actually works: mermaid 12.4.1 ignores a directive's
- * `themeVariables` for a flowchart's node fills (measured — a `primaryColor: "#ff00ff"` directive left
- * every box at the theme's `--x-code`), so `%%{init: themeVariables}%%` is not an author-fill path
- * whatever the docs of an older mermaid said. The pass below still covers it if a future version
- * starts honouring it, and it is what makes a `classDef` fill legible today.
+ * A reply's colour can arrive two ways: `classDef … fill:` in the source, or a
+ * `%%{init: themeVariables}%%` directive. Both repaint a box, and both leave the label on the theme's
+ * ink (measured: a `mainBkg: "#ff00ff"` directive fills every node rectangle, and `primaryColor`
+ * happens to be inert only because this renderer pins `mainBkg`/`nodeBkg`). The pass below reads the
+ * ground each label actually lands on, so it is indifferent to which route the reply took.
  *
  * The fix is not to override the author's colour: their tint carries meaning, and the console only
  * guarantees that the *label* is readable. After mermaid returns the SVG it is placed in a detached

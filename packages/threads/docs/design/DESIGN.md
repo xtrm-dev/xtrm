@@ -644,9 +644,10 @@ rendered markdown already follows (§5.4). Fit-to-lane is a reader's choice, not
 scaling a wide diagram down turns its words into a grey smear.
 
 An author's own fill is theirs to keep. A reply may write `classDef bad fill:#fde8e8`, and that tint
-carries the meaning the diagram was drawn to show, so the console does not override it. (`classDef` is
-the route that works; mermaid 12.4.1 ignores a directive's `themeVariables` for flowchart node fills, so
-a `%%{init: themeVariables}%%` header paints nothing — the pass below covers both regardless.) What the console owes a reader is the other half: the label
+carries the meaning the diagram was drawn to show, so the console does not override it. A
+`%%{init: themeVariables}%%` directive is the other route to the same thing and also repaints a box
+(`mainBkg` reaches every node rectangle), which is why the pass below measures the ground a label lands
+on rather than knowing where the colour came from. What the console owes a reader is the other half: the label
 on that shape must still read. Mermaid colours a label from its theme and does not follow a fill the
 author supplied, so before the drawing is placed every label's actual ground is measured and a label
 under the contrast floor is repainted with whichever token reads best on that ground — never a new
@@ -660,7 +661,10 @@ it: `themeCSS` replaces the scoped stylesheet above (measured: a directive paint
 every node box) and `htmlLabels` moves labels into a foreignObject, where a remote `<img src>` is
 fetched. The render therefore names a `secure` list — `theme`, `themeCSS`, `themeVariables`,
 `htmlLabels`, `look`, `layout` — so those keys are dropped before the render and a drawing is always the
-console's. `securityLevel: "strict"` is the other half: mermaid's DOMPurify pass strips handlers and
+console's. Three of those entries are the security half (`themeCSS`, `htmlLabels`, and `theme`, which
+would otherwise let a directive regenerate the palette); `themeVariables` is a design decision on top —
+a directive's values are already character-filtered by mermaid, so blocking them is "the console owns
+the palette", not a closed hole. `securityLevel: "strict"` is the other half: mermaid's DOMPurify pass strips handlers and
 scripts, and what survives a hostile reply is at worst a fetched image, not executed code.
 
 Failure: a fence mermaid cannot parse keeps its source on screen with a quiet `Shown as source: <reason>`
@@ -885,9 +889,9 @@ private ports.
 | react + react-dom + scheduler | in the single chunk | `210.54 kB` | `65.70 kB` |
 | the markdown stack | in the single chunk | `172.39 kB` | `52.00 kB` |
 | app | `766.22 kB` | `228.36 kB` | `72.00 kB` |
-| runtime | — | `0.72 kB` | `0.42 kB` |
-| All-events view | in the single chunk | `9.04 kB`, loaded on demand | `2.58 kB` |
-| CSS | `78.00 kB` | `75.87 kB` | `13.64 kB` |
+| runtime | — | `1.09 kB` | `0.61 kB` |
+| All-events view | in the single chunk | `4.77 kB`, loaded on demand | `1.81 kB` |
+| CSS | `78.00 kB` | `90.36 kB` | `15.82 kB` |
 | fonts | 8 subsets, `101.4 kB` | 2 latin faces, `43.27 kB` | — |
 | app as built today | `307.21 kB` | `325.51 kB` | `102.24 kB` |
 | mermaid (diagram fences, §6.6a) | not shipped | `5,386 kB` total, split into lazy chunks | — |
