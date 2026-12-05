@@ -95,7 +95,7 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:813-835` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:845-866` |
 | palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:190-247` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
@@ -316,7 +316,7 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `6px` vertically on a pane row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:836-848` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:856-868` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
 Radii come from three tokens (`src/styles.css:317-319`): `--radius-sm` 6px, `--radius-md` 8px,
@@ -413,7 +413,7 @@ how long" without opening the presence panel.
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:813-835`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:845-866`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -620,6 +620,68 @@ with its own duration and tool count. The settled reply's own text parts are exc
 repeated. The operator asked for narration inline rather than folded, because it is the agent saying what
 it is doing, not another tool.
 
+### 6.6a A diagram in a reply
+
+Purpose: a ```mermaid fence in a reply is a picture, not source (operator, 2026-12-04).
+
+States: idle off-screen (nothing drawn, nothing loaded); drawing; drawn; failed. Only a fence near the
+viewport is drawn, so one diagram in a long transcript costs nothing up front — the library is imported
+on demand and arrives as its own chunk (§8.1). While a redraw runs the previous drawing stays on screen.
+A theme, palette or text change redraws it in place; the block never returns to source between draws.
+
+Look: the code frame's own family (`src/components/Mermaid.tsx`). The frame is `.xtrm-code` (`.xtrm-diagram`
+beside it), the meta row is the same `[data-action-row="code"]` line with the word `mermaid` where a code
+frame names its language, and the actions are the code frame's copy — which copies the source, since the
+source is what a reader can use again — plus one toggle the code frame has no use for: fit to the lane, or
+original size (`src/shell/icon.tsx:48-50`). The chart uses the document's tokens at draw time, so all five
+palettes and both themes come out right with no second palette to maintain. Titles are ink, labels are ink
+or muted, and a note or a critical bar keeps the token that already means it. There is no gradient and no
+drop shadow, because the console paints with planes and hairlines. A diagram label never goes below
+`11px`.
+
+Width: a wide diagram keeps its natural size and scrolls inside its own frame, the rule every table in
+rendered markdown already follows (§5.4). Fit-to-lane is a reader's choice, not the default, because
+scaling a wide diagram down turns its words into a grey smear.
+
+An author's own fill is theirs to keep. A reply may write `classDef bad fill:#fde8e8`, and that tint
+carries the meaning the diagram was drawn to show, so the console does not override it. A
+`%%{init: themeVariables}%%` directive is the other route to the same thing and also repaints a box
+(`mainBkg` reaches every node rectangle), which is why the pass below measures the ground a label lands
+on rather than knowing where the colour came from. What the console owes a reader is the other half: the label
+on that shape must still read. Mermaid colours a label from its theme and does not follow a fill the
+author supplied, so before the drawing is placed every label's actual ground is measured and a label
+under the contrast floor is repainted with whichever token reads best on that ground — never a new
+colour, only `--x-ink`, `--x-deep`, `--x-surface`, `--x-control` or `--x-raised`, which is why one pass
+resolves correctly in all five palettes and both themes. Without it, a light author fill under a dark
+transcript came out as pale text on a pale box at about 1.1:1 (operator, 2026-12-04).
+
+A reply may also steer the renderer itself with a `%%{init: ...}%%` directive, and mermaid merges a
+directive into its config for that render. Two of those keys would take the console's styling away from
+it: `themeCSS` replaces the scoped stylesheet above (measured: a directive painting `#ff00ff` recoloured
+every node box) and `htmlLabels` moves labels into a foreignObject, where a remote `<img src>` is
+fetched. The render therefore names a `secure` list — `theme`, `themeCSS`, `themeVariables`,
+`htmlLabels`, `look`, `layout` — so those keys are dropped before the render and a drawing is always the
+console's. Three of those entries are the security half (`themeCSS`, `htmlLabels`, and `theme`, which
+would otherwise let a directive regenerate the palette); `themeVariables` is a design decision on top —
+a directive's values are already character-filtered by mermaid, so blocking them is "the console owns
+the palette", not a closed hole. `securityLevel: "strict"` is the other half: mermaid's DOMPurify pass strips handlers and
+scripts, and what survives a hostile reply is at worst a fetched image, not executed code.
+
+Failure: a fence mermaid cannot parse keeps its source on screen with a quiet `Shown as source: <reason>`
+note. The block is never an empty box and never throws into the thread.
+
+The colours mermaid bakes past its theme variables — a sequence actor box, the ER cardinality markers,
+the journey palettes, the gantt axis — are reached by a small scoped stylesheet the library accepts, where
+every value is still a `var(--x-*)` resolved against the document; the journey palettes it keeps in a
+separate config are set the same way, and its actor marks are `circle.actor-N` as well as `rect.actor-N`,
+because a journey with several actors draws both (`src/lib/mermaid.ts`). `npm run test:mermaid` draws a
+flowchart, a journey, a sequence, an over-wide one and one carrying a `%%{init}%%` directive that tries to
+replace `themeCSS`, and asserts that every colour the theme's drawings paint is a token value, that a
+wide drawing scrolls rather than clips, and that the directive's magenta appears nowhere, in both themes
+and across the palettes. That breadth is the point: a journey's actor circles were
+still mermaid's chartreuse and lawn green for one round because the gate drew only a flowchart, and a
+chartreuse circle is invisible to a test that reads one frame.
+
 ### 6.7 Intercom cards
 
 Purpose: peer traffic shown as a card, not folded into tool noise (`README.md:177`).
@@ -701,7 +763,7 @@ Geometry: a 56px one-line box that grows to `max-h-52` (`208px`), no border and 
 state, a fill one step above the canvas, a slight drop shadow, `16px/24px` prompt, a 32px bare send glyph
 at the box's bottom right, and an empty attach slot on the left for a control that does not exist yet
 (`src/components/Composer.tsx:225-319`). The box carries `--x-composer-fill`, `--x-composer-focus`,
-`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:774-780`), so
+`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:794-800`), so
 a palette decides the step, the elevation and the focus signal without touching the component.
 
 The two controls are bare glyphs (XTRM-1149). Send is a `16px` `CornerDownLeftIcon` — a return arrow, the
@@ -827,13 +889,31 @@ private ports.
 | react + react-dom + scheduler | in the single chunk | `210.54 kB` | `65.70 kB` |
 | the markdown stack | in the single chunk | `172.39 kB` | `52.00 kB` |
 | app | `766.22 kB` | `228.36 kB` | `72.00 kB` |
-| runtime | — | `0.72 kB` | `0.42 kB` |
-| All-events view | in the single chunk | `9.04 kB`, loaded on demand | `2.58 kB` |
-| CSS | `78.00 kB` | `75.87 kB` | `13.64 kB` |
+| runtime | — | `1.09 kB` | `0.61 kB` |
+| All-events view | in the single chunk | `4.77 kB`, loaded on demand | `1.81 kB` |
+| CSS | `78.00 kB` | `90.36 kB` | `15.82 kB` |
 | fonts | 8 subsets, `101.4 kB` | 2 latin faces, `43.27 kB` | — |
+| app as built today | `307.21 kB` | `325.51 kB` | `102.24 kB` |
+| mermaid (diagram fences, §6.6a) | not shipped | `5,386 kB` total, split into lazy chunks | — |
 
 The split is a table of matchers in `vite.config.ts` (`build.rollupOptions.output.manualChunks`): react,
-the markdown stack, and motion. The fonts are two `@font-face` rules against the pinned fontsource
+the markdown stack and motion. Mermaid is deliberately **not** in that table, and the next paragraph
+explains why, because the obvious thing to do is wrong.
+
+A named chunk is not neutral for a package that is imported dynamically. Naming mermaid made Vite hoist
+its `__vitePreload` helper *into* the mermaid chunk, after which the entry chunk imported that helper
+statically and the emitted `index.html` carried `<link rel="modulepreload" href="/assets/mermaid-*.js">`.
+Every cold load therefore fetched 5.4 MB before the thread appeared — measured at `6,306,618` bytes
+transferred for a page with no diagram at all. Left out of the matcher table, Rollup keeps the
+dynamic-import boundary and mermaid is a request a reader makes only when there is something to draw:
+the mermaid graph, `elk` (`1,503.47 kB`), `cytoscape` (`441.71 kB`) and mermaid's own chunks are fetched on
+first draw, not on load. Served from `dist/`, a cold load is `13` requests and about `925 kB` to the
+first thread, with no request for any mermaid asset (`scripts/load-check.mjs` is the instrument; a
+served `dist/` is what proves the boundary, not the chunk names). Do not re-add the entry without
+re-measuring.
+
+The app chunk grew from `307.21 kB` to `325.51 kB` (`96.45 kB` to `102.24 kB` gzip) because the frame, the
+token bridge and the fence detection are ordinary code. The fonts are two `@font-face` rules against the pinned fontsource
 packages (`src/styles.css:9-23`): Figtree Variable 300–900 and Geist Mono Variable 100–900, latin only.
 The viewer reads English tmux and agent text, so the four latin-ext and cyrillic faces were 58 kB of build
 weight for nothing.
@@ -851,6 +931,9 @@ message bubble.
 The preview row's remaining bytes are dominated by the thread JSON: two `/api/thread` calls, `422 kB` in
 that run (`README.md:44`). That is server territory, not bundle weight. `npm run preview` is the whole
 production serve, because the `/api` middleware comes from the Vite plugin (`README.md:24-25`).
+
+This table was taken before the diagram block (§6.6a) and its numbers still hold for it: mermaid is not
+in any asset the cold load fetches, which is the whole point of the chunking note in §8.1.
 
 ### 8.3 The request path (XTRM-1066)
 

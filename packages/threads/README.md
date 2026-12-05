@@ -517,6 +517,7 @@ npm run test:follow
 npm run test:flicker   # send → echo must reuse one bubble
 npm run test:queue     # queued prompt → delivered keeps one row
 npm run test:stop      # Stop while working sends one /api/stop, Esc on an empty box does the same
+npm run test:mermaid   # a ```mermaid fence draws, in tokens only; a broken fence keeps its source
 npm run test:docs      # every design-doc styles.css citation lands on the CSS it names
 npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 ```
@@ -525,6 +526,27 @@ npm run measure:load http://127.0.0.1:5199/   # cold-load numbers, see Run
 `docs/design/palette-console.md`, and `docs/design/tokens.md`. A cited range must exist, start on CSS,
 and contain a token or selector named on the same line when that line names one. The check validates
 the citation target. Compare the documented values with the stylesheet separately (XTRM-1180).
+
+`npm run test:mermaid` runs the app with a mocked API and a reply carrying seven fences: a flowchart, a
+journey, a sequence and a deliberately over-wide flowchart that draw, two that declare their own fill
+(`classDef … fill:#fde8e8` and a dark counterpart), one carrying a `%%{init}%%` directive that tries to
+replace `themeCSS` with a magenta fill and switch the theme, and one mermaid cannot parse. The variety is there on
+purpose — a journey and a sequence paint through their own renderer stylesheets, so a gate that draws only
+a flowchart never sees their colours; and a drawing narrower than the lane never exercises the scroll box.
+At 1440 and 390 wide, dark and light, it asserts that every parsable fence draws with its own labels inside
+the code frame's one-line meta row; that the frames the *theme* painted carry no colour outside the
+document's token set (frames are classified by measuring their paints, not by their position in the
+fixture) and that no gradient appears; that a theme switch redraws all of them against the new tokens and
+never withdraws an old drawing while it does; that the same holds in the Console and Desktop palettes;
+that every label reads at 4.5:1 or better on the fill actually painted behind it — including the two frames
+where the reply supplies its own fill and the theme cannot colour the label; that no diagram label is under
+`11px`; that the broken fence keeps its source with a quiet note and never leaves an empty box; that the
+**wide** drawing scrolls inside its own box — `scrollWidth` beyond `clientWidth`, computed
+`overflow-x: auto`, and a `scrollLeft` that actually reaches the far edge, which is what distinguishes
+scrolling from a clipped picture; that the directive's magenta appears in no drawing (the render's
+`secure` list drops the directive's `themeCSS` and `theme` before the draw); and that the console stays
+clean. The visual rule it enforces is
+DESIGN.md §6.6a and §2 principle 1.
 
 `npm test` covers the ordering invariant (settle anchors, pending last, stable
 ties), intercom pairing, and the incremental/earlier page merge. `npm run test:anchor` starts an isolated Vite
