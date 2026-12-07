@@ -216,6 +216,116 @@ test("a Pi transcript yields one row per event, in time order", () => {
   assert.equal(new Set([...rows, ...again].map((entry) => entry.id)).size, rows.length)
 })
 
+/**
+ * A dispatch made inside a `codemode` cell (XTRM-1279): the tool call is nested on the cell's
+ * result, and the nested result is not recorded, so the cell's own text is the only place the
+ * activation id appears — which the join must NOT read.
+ */
+function codemodeEntries(options: { wake?: boolean; text?: string } = {}): Record<string, unknown>[] {
+  const entries: Record<string, unknown>[] = [
+    {
+      type: "assistant",
+      timestamp: at(0),
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "toolu_cell",
+            name: "codemode",
+            arguments: { code: "await tools.specialist_dispatch({ specialist: 'executor' })" },
+          },
+        ],
+      },
+    },
+    {
+      type: "toolResult",
+      timestamp: at(6),
+      message: {
+        role: "toolResult",
+        toolCallId: "toolu_cell",
+        content: [{ type: "text", text: options.text ?? "" }],
+        nestedCalls: {
+          complete: true,
+          calls: [
+            {
+              id: "toolu_cell/1",
+              name: "specialist_dispatch",
+              status: "ok",
+              arguments: { specialist: "executor", issue_ref: "XTRM-1276" },
+              durationMs: 5885,
+            },
+          ],
+        },
+      },
+    },
+  ]
+  if (options.wake) {
+    entries.push({
+      type: "custom_message",
+      timestamp: at(1800),
+      customType: "specialist_settled",
+      details: {
+        activationId: "act:nested",
+        specialist: "executor",
+        issueRef: "XTRM-1276",
+        outcome: "completed",
+      },
+    })
+  }
+  return entries
+}
+
+test("a nested dispatch becomes dispatched + settled rows when the wake names the activation", () => {
+  resetSpecialists()
+  const rows = scanTranscriptRows(codemodeEntries({ wake: true }), "pi")
+  assert.deepEqual(
+    rows.map((entry) => entry.verb),
+    ["dispatched", "finished"],
+  )
+  assert.equal(rows[0].activationId, "act:nested")
+  assert.equal(rows[0].specialist, "executor")
+  assert.equal(rows[0].work, "XTRM-1276")
+  // The dispatch moment comes from the nested call's own duration, not from the cell's completion.
+  assert.equal(rows[0].at, ms(6) - 5885)
+  assert.equal(rows[1].at, ms(1800))
+  assert.equal(rows[1].waking, true)
+})
+
+test("a nested dispatch alone establishes nothing, and cell output is never parsed", () => {
+  resetSpecialists()
+  // The cell printed the dispatch result, activation id included: reading it would be a heuristic
+  // on model-authored text, so a transcript with no wake states no lifecycle at all.
+  const rows = scanTranscriptRows(
+    codemodeEntries({ text: JSON.stringify({ status: "dispatched", activation_id: "act:from-text" }) }),
+    "pi",
+  )
+  assert.deepEqual(rows, [])
+})
+
+test("a wake with no dispatch record still names the specialist and its work", () => {
+  resetSpecialists()
+  const rows = scanTranscriptRows(
+    [
+      {
+        type: "custom_message",
+        timestamp: at(30),
+        customType: "specialist_settled",
+        details: { activationId: "act:orphan", specialist: "advisor", issueRef: "XTRM-1278", outcome: "completed" },
+      },
+    ],
+    "pi",
+  )
+  assert.deepEqual(
+    rows.map((entry) => entry.verb),
+    ["dispatched", "finished"],
+  )
+  assert.equal(rows[0].specialist, "advisor")
+  assert.equal(rows[0].work, "XTRM-1278")
+  // No dispatch record: the wake's own time stands in, so the row is one moment late, not missing.
+  assert.equal(rows[0].at, ms(30))
+})
+
 test("a failed settlement is a failure row carrying the error", () => {
   resetSpecialists()
   const entries: Record<string, unknown>[] = piEntries().slice(0, 2)
