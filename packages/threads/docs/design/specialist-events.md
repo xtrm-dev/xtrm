@@ -404,7 +404,7 @@ derivation against a warm poll. Measured 2026-12-01 on the corefix Pi transcript
   built row draws `working` at rest everywhere else, so a scrollback full of past dispatches does
   not pulse.
 
-## 11. A dispatch made through `codemode` or AgentRun (XTRM-1279)
+## 11. A dispatch made inside a `codemode` cell (XTRM-1279)
 
 The join in §3.1 reads an assistant `toolCall` named `specialist_dispatch` from the dispatcher's own
 transcript. Programmatic tool calling breaks that premise: the tool runs inside a `codemode` cell, so
@@ -444,3 +444,9 @@ limits are recorded rather than papered over:
 The lifecycle row renders outside the turn body (`ChannelView` draws `SpecialistEventGroup` above the
 transcript), so a dispatch is legible at rest in a focused chat as soon as the join lands: a run's
 steps may stay folded, the row does not (XTRM-1280's decision, recorded here).
+
+**Not covered: AgentRun and any other programmatic caller.** The join reads a Pi dispatcher
+transcript (`ingestNested` and the wake branch of `onWake` are both Pi shapes). A dispatch made by an
+AgentRun workflow, a script driving the specialists CLI, or any other surface that does not write
+`nestedCalls` to a Pi transcript yields no row. Covering those means the same treatment on their
+transcript shape, not a wider match here.
