@@ -75,6 +75,8 @@ interface Scan {
 
 /** A dispatch seen only through a nested tool call: no result, so no activation id yet. */
 interface PendingDispatch {
+  /** The nested call's own id: distinguishes two dispatches that share specialist, work and time. */
+  id: string
   specialist: string
   work: string | null
   /** The nested call's own start, from the result's timestamp minus the call's duration. */
@@ -105,6 +107,12 @@ function encodeCwd(cwd: string): string {
 const INDEX_TTL_MS = 60_000
 /** A transcript's creation may trail its dispatch call by a moment; a resume/stop stands earlier. */
 const DISPATCH_SLACK_MS = 120_000
+/**
+ * How long an unclaimed nested dispatch may stand in for a wake's dispatch time. A dispatch is
+ * normally settled within minutes; this bound exists so a record left behind by a crashed or
+ * interrupted activation cannot time an unrelated later dispatch of the same specialist.
+ */
+const PENDING_WINDOW_MS = 6 * 60 * 60 * 1000
 
 /* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
 
@@ -372,7 +380,11 @@ function ingestNested(scan: Scan, message: Record<string, unknown>, at: number):
           ? args.bead_id
           : null
     const duration = typeof call.durationMs === "number" ? call.durationMs : 0
-    scan.pending.push({ specialist, work, at: at - Math.max(0, duration) })
+    const id = typeof call.id === "string" ? call.id : `${specialist}:${at}`
+    const pending: PendingDispatch = { id, specialist, work, at: at - Math.max(0, duration) }
+    // An offset reset replays the bytes already read; the same nested call must not stack up twice,
+    // while two calls that merely share specialist, work and timestamp still both stand.
+    if (!scan.pending.some((entry) => entry.id === pending.id)) scan.pending.push(pending)
   }
 }
 
@@ -404,11 +416,14 @@ function edgeFromWake(
   // the single candidate for that specialist: an inline-contract dispatch states no work ref in its
   // arguments, and choosing between two pending calls is exactly the timing heuristic this join
   // refuses.
-  let index = work ? scan.pending.findIndex((pending) => sameSpecialist(pending) && pending.work === work) : -1
+  const inWindow = (pending: PendingDispatch): boolean => pending.at <= at && at - pending.at <= PENDING_WINDOW_MS
+  let index = work
+    ? scan.pending.findIndex((pending) => inWindow(pending) && sameSpecialist(pending) && pending.work === work)
+    : -1
   if (index < 0) {
     const candidates = scan.pending
       .map((pending, position) => ({ pending, position }))
-      .filter((entry) => sameSpecialist(entry.pending))
+      .filter((entry) => inWindow(entry.pending) && sameSpecialist(entry.pending))
     if (candidates.length === 1) index = candidates[0].position
   }
   const pending = index >= 0 ? scan.pending.splice(index, 1)[0] : null
@@ -440,7 +455,8 @@ function scanDispatcher(agent: ViewerAgent, paneKey: string): Map<string, Edge> 
     const edges = new Map(scan?.edges ?? [])
     const calls = new Map(scan?.calls ?? [])
     const rows = new Map(scan?.rows ?? [])
-    scan = { ...freshScan(), file: agent.sessionFile, edges, calls, rows, order: scan?.order ?? 0 }
+    const pending = [...(scan?.pending ?? [])]
+    scan = { ...freshScan(), file: agent.sessionFile, edges, calls, rows, pending, order: scan?.order ?? 0 }
     scans.set(paneKey, scan)
   }
   for (const line of appendedLines(agent.sessionFile, scan)) {

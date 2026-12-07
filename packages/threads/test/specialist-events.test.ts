@@ -326,6 +326,89 @@ test("a wake with no dispatch record still names the specialist and its work", (
   assert.equal(rows[0].at, ms(30))
 })
 
+/** Two nested dispatches in one cell, so the match orderings can be exercised. */
+function twoNestedDispatches(first: { specialist: string; work: string | null }, second: { specialist: string; work: string | null }): Record<string, unknown>[] {
+  return [
+    {
+      type: "assistant",
+      timestamp: at(0),
+      message: { role: "assistant", content: [{ type: "toolCall", id: "toolu_cell", name: "codemode", arguments: { code: "…" } }] },
+    },
+    {
+      type: "toolResult",
+      timestamp: at(4),
+      message: {
+        role: "toolResult",
+        toolCallId: "toolu_cell",
+        content: [{ type: "text", text: "" }],
+        nestedCalls: {
+          complete: true,
+          calls: [
+            {
+              id: "toolu_cell/1",
+              name: "specialist_dispatch",
+              status: "ok",
+              arguments: { specialist: first.specialist, ...(first.work ? { issue_ref: first.work } : {}) },
+              durationMs: 1000,
+            },
+            {
+              id: "toolu_cell/2",
+              name: "specialist_dispatch",
+              status: "ok",
+              arguments: { specialist: second.specialist, ...(second.work ? { issue_ref: second.work } : {}) },
+              durationMs: 1000,
+            },
+          ],
+        },
+      },
+    },
+  ]
+}
+
+function wake(seconds: number, activationId: string, specialist: string, issueRef: string | null): Record<string, unknown> {
+  return {
+    type: "custom_message",
+    timestamp: at(seconds),
+    customType: "specialist_settled",
+    details: { activationId, specialist, ...(issueRef ? { issueRef } : {}), outcome: "completed" },
+  }
+}
+
+test("two pendings of one specialist are told apart by their work ref", () => {
+  resetSpecialists()
+  const entries = [
+    ...twoNestedDispatches({ specialist: "executor", work: "XTRM-1" }, { specialist: "executor", work: "XTRM-2" }),
+    wake(600, "act:one", "executor", "XTRM-2"),
+    wake(900, "act:two", "executor", "XTRM-1"),
+  ]
+  const rows = scanTranscriptRows(entries, "pi")
+  const dispatched = rows.filter((row) => row.verb === "dispatched")
+  assert.equal(dispatched.length, 2)
+  assert.equal(dispatched.find((row) => row.activationId === "act:one")?.work, "XTRM-2")
+  assert.equal(dispatched.find((row) => row.activationId === "act:two")?.work, "XTRM-1")
+})
+
+test("two pendings of one specialist with no work ref stay unmatched rather than guessed", () => {
+  resetSpecialists()
+  const entries = [
+    ...twoNestedDispatches({ specialist: "advisor", work: null }, { specialist: "advisor", work: null }),
+    wake(600, "act:amb", "advisor", null),
+  ]
+  const rows = scanTranscriptRows(entries, "pi")
+  assert.equal(rows.filter((row) => row.verb === "dispatched").length, 1)
+  // Ambiguous: the wake's own time stands in, so the row is late, never wrong.
+  assert.equal(rows.find((row) => row.verb === "dispatched")?.at, ms(600))
+})
+
+test("a pending left behind hours earlier cannot time a later dispatch", () => {
+  resetSpecialists()
+  const stale = twoNestedDispatches({ specialist: "executor", work: "XTRM-9" }, { specialist: "executor", work: null })
+  const entries = [...stale, wake(7 * 60 * 60, "act:late", "executor", "XTRM-9")]
+  const rows = scanTranscriptRows(entries, "pi")
+  const dispatched = rows.find((row) => row.verb === "dispatched")
+  assert.equal(dispatched?.at, ms(7 * 60 * 60))
+})
+
 test("a failed settlement is a failure row carrying the error", () => {
   resetSpecialists()
   const entries: Record<string, unknown>[] = piEntries().slice(0, 2)
