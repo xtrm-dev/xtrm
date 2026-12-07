@@ -6,26 +6,21 @@ import { researchCliApi } from "./server/research-cli.ts";
 import { agentHostSshApi } from "./server/agent-host-ssh.ts";
 import { statusBoardApi } from "./server/status-board-api.ts";
 import { jiraApi } from "./server/jira-api.ts";
+import { githubApi } from "./server/github-api.ts";
 
-// Console v1 backend that still owns GitHub fetch/cache (shell architecture §9.3).
-const consoleUrl = process.env.XTRM_CONSOLE_URL ?? "http://127.0.0.1:3030";
+// Every /api surface is an in-process plugin now (XTRM-1276): GitHub included, so Console v2
+// needs no Console v1 backend and its 41 GB forensic store at runtime.
 
-// Same /api proxies for `vite dev` and `vite preview`: the production serve mode
-// (`npm run research:serve`) is the same app without the dev server's per-module cost.
-const proxy = {
-  "/api/github": { target: consoleUrl, changeOrigin: true },
-};
 // Tailnet access via MagicDNS; not public.
 const allowedHosts = [".ts.net"];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), substrateCliApi(), researchCliApi(), agentHostSshApi(), statusBoardApi(), jiraApi()],
+  plugins: [react(), tailwindcss(), substrateCliApi(), researchCliApi(), agentHostSshApi(), statusBoardApi(), jiraApi(), githubApi()],
   server: {
     port: 5178,
     allowedHosts,
-    proxy,
   },
-  preview: { port: 5178, allowedHosts, proxy },
+  preview: { port: 5178, allowedHosts },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

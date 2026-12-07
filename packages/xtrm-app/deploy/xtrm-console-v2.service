@@ -42,7 +42,6 @@ WorkingDirectory=%h/.xtrm/console-v2/packages/xtrm-app
 ExecStart=%h/.nvm/versions/node/v24.15.0/bin/npm run research:serve -- --host 127.0.0.1 --port 5178 --strictPort
 Environment=PATH=%h/.nvm/versions/node/v24.15.0/bin:/usr/local/bin:/usr/bin:/bin
 Environment=XTRM_SB_BIN=%h/.xtrm/console-v2/packages/substrate/cli/sb-ux.ts
-Environment=XTRM_CONSOLE_URL=http://127.0.0.1:3030
 Restart=always
 RestartSec=3
 MemoryMax=2G
