@@ -1,0 +1,109 @@
+# ADR-003 — GitHub is served in-process; Console v1 is retired from the runtime
+
+> Status: ACCEPTED (adjudicated in XTRM-1278 journal seq 3; built in XTRM-1276)
+> Date: 2026-12-07
+> Deciders: operator; recorded by the `xtrm-sp-executor-xtrm-1276` specialist
+> Work: XTRM-1276 (this change), XTRM-1278 (advisory), phase 2 (cutover: stop and disable `console.service`)
+> Numbering: xtrm-app ADR series (`packages/xtrm-app/docs/adr/`), separate from `docs/runtime/adr/`
+> Related: `console-v2-audit-github-data-and-auth.md` (XTRM-395), `console-v2-shell-architecture.md` §9.3, ADR-002
+> Amends: shell architecture §9.3 ("the Console v1 backend owns fetching")
+
+## 1. Context
+
+Console v2 (`packages/xtrm-app`) had exactly one API route that left the process: `vite.config.ts`
+proxied `/api/github` to Console v1 at `XTRM_CONSOLE_URL` (`http://127.0.0.1:3030` by default), in
+both `server` and `preview`. Every other v2 route is an in-process Vite plugin (`substrate-cli`,
+`research-cli`, `agent-host-ssh`, `status-board-api`, `jira-api`).
+
+The proxy made Console v1 load-bearing for v2's GitHub surface. That is expensive:
+
+- Console v1 wrote `~/.agent-forge/xtrm.sqlite`: **41.4 GB**, of which **33.68 GB (14,158,118 rows)**
+  was `xtrm_forensic_events`, duplicating per-repo specialists telemetry that v2 never reads.
+- A 2026-12-07 vacuum brought the file to 226 MB. Restarting v1 for the proxy undid it.
+
+Stopping Console v1 would have broken v2's GitHub surface. The order of the two facts matters:
+
+- **The forensic writer is v1's materializer, not the GitHub poller.** The write path is
+  `console packages/core/src/materializer/observability-adapter.ts`, with the retention sweep at
+  `apps/console/src/server/index.ts:67`. Any option that keeps v1 running inherits the bleed, so the
+  **read path** is what has to move.
+- **The read path does not need v1's store.** The data v2 renders — repos, stats, events, PRs,
+  issues, releases, README/CHANGELOG, reports, SVG diagrams — all come from `api.github.com`.
+  v1's poller only cached it in SQLite.
+
+`node:sqlite` is unflagged on the pinned runtime (`engines.node >= 24.0.0` at
+`packages/xtrm-app/package.json:7-9`; verified on v25.2.1), so a local archive read was never
+excluded by dependency cost. The in-process option is chosen because it makes Console v1
+**deletable**, not because it is cheaper to build.
+
+## 2. Decision
+
+Console v2 serves `/api/github` itself, from `api.github.com`:
+
+- `server/github-api.ts` — a Vite plugin (both `configureServer` and `configurePreviewServer`) that
+  answers the read paths `src/adapters/github/live.ts` actually calls: `/repos`, `/repos/stats`,
+  `/events`, `/prs`, `/prs/:owner/:repo/:number`, `…/detail`, `…/checks`, `/issues`,
+  `/issues/:owner/:repo/:number`, `/releases`, `/repo/:owner/:name/markdown`, `…/raw-svg`,
+  `…/reports`, `…/reports/:file`, and `/auth/status`.
+- `server/github-registry.ts` — the tracked-repository list as an operator config file
+  (`~/.config/xtrm/github-repos.json`, `XTRM_GITHUB_REPOS` overrides the path), seeded from
+  `sb project links` plus each checkout's `git remote get-url origin`.
+- `vite.config.ts` — no `proxy` key in `server` or `preview`; `XTRM_CONSOLE_URL` is read nowhere in
+  `packages/xtrm-app`.
+
+**Drop-in, not a rewrite.** `src/adapters/github/live.ts` is unmodified. Every wire shape stays
+byte-shape for byte-shape: `{ data }` where the client calls `getData()`, an unwrapped row where it
+calls `getRaw()`, `{ releases }` for releases, raw bytes for `raw-svg`. An unknown path answers 404,
+so the client's documented fallbacks (NOT_CONFIGURED, capabilities fallback, installations fallback)
+stay in force. Where a live GitHub response lacks a field the wire row carries, the plugin emits
+`null`, never `0`: the UI renders unknown, never zero.
+
+**Credential.** The shared chain Console v1 already used
+(`console packages/core/src/github/token.ts:34-43`): `GITHUB_TOKEN`, else `gh auth token`. Read
+server-side per request (60 s in-memory TTL on the resolved value, never on a failure); no token
+reaches the browser bundle or a response body. The v2 auth adapter already models this as
+`auth_source: "shared"`, so `/auth/status` answers
+`{ state: "signed_out", auth_source: "shared" }` with a token and
+`{ state: "not_configured", auth_source: "none" }` without one.
+
+**Cache.** One bounded, memory-only map: PR detail at Console v1's TTLs (60 s open, 10 min
+closed/merged, 200 entries) and the resolved credential. Nothing is written to disk and nothing
+survives the process.
+
+**Guards.** `server/github-proxy-guard.test.ts` reads the real `vite.config.ts` and fails if
+`/api/github` is proxied to any external address (or if any proxy appears at all), and fails if
+`server/github-api.ts` / `server/github-registry.ts` opens a sqlite database or a writable store.
+
+## 3. Accepted degradations
+
+These are consequences of reading the live API instead of v1's SQLite cache. Each is recorded here
+because the UI must render it as unknown, and because phase 2 may revisit them.
+
+1. **Event history is the live window, not the archive.** The live events API exposes ~300 events per
+   repository (3 pages of 100). Measured 2026-12-07 on `xtrm-dev/xtrm`: 3 pages covered
+   2026-11-27..2026-12-07. Activity older than that window is absent — not empty, absent. v1's
+   poller kept a longer history in SQLite; that history is out of scope until phase 2 reads the
+   vacuumed archive with `node:sqlite`.
+2. **Push counters are null.** `additions`, `deletions`, `changed_files` and `commit_count` on a
+   `PushEvent` are only known after a compare call (`GET /repos/{o}/{r}/compare/{base}...{head}`),
+   which this route does not make. They emit `null`, which the Activity row renders as absent meta,
+   not as `+0 −0`.
+3. **No per-user identity yet.** Browser sign-in (device flow, token file store),
+   `/auth/installations` and `/capabilities` are deferred to their own issue. Until then the surface
+   is read-only through the shared token, and the client's 404 fallbacks cover the missing routes.
+4. **`/repos/stats` costs one events read per tracked repository.** Console v1 answered it from a
+   poller-maintained table. The in-process route fans out one 100-event read per repository; it is
+   not cached (the sidebar's `staleTime` is 60 s), so a wide registry makes it proportional to
+   registry size. Acceptable at the current registry size; a cache is the fix if it grows.
+
+## 4. Consequences
+
+- `console.service` can be stopped **and disabled** without any v2 surface degrading. That is the
+  phase 2 cutover; this issue does not stop it.
+- The deploy unit (`packages/xtrm-app/deploy/xtrm-console-v2.service`) still sets
+  `XTRM_CONSOLE_URL`. Nothing reads it now, so the variable is inert; removing it belongs to the
+  phase 2 cutover, which also stops and disables `console.service`. Do not reintroduce a reader.
+- The v1 database (`~/.agent-forge/xtrm.sqlite`), its `github_*` mirror tables and its substrate
+  tables are untouched. Deleting or migrating them is a separate operator action after the cutover.
+- Seeding the registry is an operator step. An absent file yields an empty `/repos` and a start-up
+  line naming the path; it is not an error, because a host may legitimately track no repository.

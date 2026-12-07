@@ -280,7 +280,8 @@ src/surfaces/    Activity (mixed feed, below), Repositories, Research (runs, com
 src/activity/    the mixed Activity feed: row contract, merge/counts, one loader per source
 src/app/         TanStack Router routes, one TanStack Query layer
 server/          dev-server bridge: read-only `sb … --json` allow-list, read-only `xtrm-research --json` allow-list,
-                 agent host over SSH (bootstrap, forward, Open in terminal), agent host read routes (sessions, event stream)
+                 in-process GitHub REST bridge (repos registry + shared credential), agent host over SSH
+                 (bootstrap, forward, Open in terminal), agent host read routes (sessions, event stream)
 host/            agent-host-side sketches: FrameProjector, provider adapter contract, Pi/Claude adapters (not bundled)
 scripts/         research-dev.mjs (resolve the research read surface + start Vite), screenshot capture
 ```
@@ -289,7 +290,7 @@ Data sources (select with `VITE_XTRM_GITHUB|SUBSTRATE|STATUS_BOARD|JIRA|RESEARCH
 
 | surface | default | source |
 |---|---|---|
-| GitHub / repository Activity, repository list | live | Console v1 backend (`XTRM_CONSOLE_URL`, default `http://127.0.0.1:3030`) via Vite proxy. Activity is a MIXED feed (XTRM-757): Substrate journal entries (`/xtrm-api/substrate/journal-feed`), GitHub pull requests, issues, reviews and comments, and the local git log (`/xtrm-api/substrate/git-log`, resolved from the checkouts `sb project links` reports — the request names a repository, never a path). GitHub never supplies commits, so a commit row has exactly one producer. Jira is absent from the filter row until it is connected, and the design mock lives at `docs/mocks/sidebar-weight-connection-activity.html` |
+| GitHub / repository Activity, repository list | live | In-process GitHub REST bridge (`server/github-api.ts`, XTRM-1276) reading `api.github.com` directly, with no Console v1 backend and no store of its own: no surface degrades when `console.service` is stopped and disabled. The tracked-repository registry is the operator file `~/.config/xtrm/github-repos.json` (`XTRM_GITHUB_REPOS` overrides the path), seeded from the checkouts `sb project links` reports plus each `git remote get-url origin`; an absent file is an empty list, not an error. The credential is the shared chain `GITHUB_TOKEN`, else `gh auth token`, read server-side per request — the browser never receives a token. Transient reads go through one bounded, memory-only cache (60 s open PR detail, 10 min closed). `XTRM_GITHUB_API_BASE_URL` points the bridge at a fake origin in tests. Activity is a MIXED feed (XTRM-757): Substrate journal entries (`/xtrm-api/substrate/journal-feed`), GitHub pull requests, issues, reviews and comments, and the local git log (`/xtrm-api/substrate/git-log`, resolved from the checkouts `sb project links` reports — the request names a repository, never a path). GitHub never supplies commits, so a commit row has exactly one producer. Accepted degradations (ADR-003): live events history is the ~300-event API window (3 pages, measured 2026-12-07 on `xtrm-dev/xtrm`: 2026-11-27..2026-12-07), and a push row's additions/deletions/changed_files/commit_count are null unless a compare call is made. Jira is absent from the filter row until it is connected, and the design mock lives at `docs/mocks/sidebar-weight-connection-activity.html` |
 | Substrate Issues list, issue page, issue drawer, Jira-style editing | live | installed `sb` CLI envelope `substrate-cli/v1` through an allow-listed bridge; reads plus writes via `sb issue edit/state/note/create` (`XTRM_SUBSTRATE_WRITES=0` for read-only, `XTRM_SB_DB=<path>` for a dev database); never SQLite. `sb` is resolved first-match along `PATH`, so an older install in any ancestor `node_modules/.bin` wins over a newer global one: set `XTRM_SB_BIN=<absolute path>` to pin it, and read the resolved path and version from `/xtrm-api/substrate/capabilities` (`sb`, `sbVersion`) |
 | Project status board (workers, schedule, questions, answers, follow-ups, status, proposals) | fixture | read-only here.now document store through `server/status-board-api.ts`; the binding comes from `project-management.json` and the bearer is read server-side per request (`VITE_XTRM_STATUS_BOARD=live`) |
 | Project Jira reads and links | fixture | read-only Jira Cloud REST through `server/jira-api.ts`; the token is read per request from the binding's `jira_token_file`, and a key's durable link (`syncState`, `issueRef`) is joined from Substrate `external_bindings` via `sb external list` (`VITE_XTRM_JIRA=live`) |
@@ -304,8 +305,10 @@ credential. Console v2 signs in through the **xtrm-console GitHub App**
 (owner: the `xtrm-dev` org, installable on any account) using the OAuth device
 flow against the App's `client_id`: the app shows a code, the operator enters
 it at `github.com/login/device`, and the backend polls GitHub itself until the
-flow completes. The browser never receives or stores tokens and xtrm-app never
-calls `api.github.com` directly.
+flow completes. The browser never receives or stores tokens. Until this lands,
+the GitHub **read** path is the in-process bridge in `server/github-api.ts`
+(XTRM-1276), which holds the shared credential server-side and reaches
+`api.github.com` on the browser's behalf.
 
 1. **Install the app.** Open Settings → GitHub in Console v2 (or go to
    `https://github.com/apps/xtrm-console/installations/new`) and install
