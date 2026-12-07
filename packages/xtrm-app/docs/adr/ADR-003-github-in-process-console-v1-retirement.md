@@ -60,7 +60,9 @@ stay in force. Where a live GitHub response lacks a field the wire row carries, 
 
 **Credential.** The shared chain Console v1 already used
 (`console packages/core/src/github/token.ts:34-43`): `GITHUB_TOKEN`, else `gh auth token`. Read
-server-side per request (60 s in-memory TTL on the resolved value, never on a failure); no token
+server-side per request (60 s in-memory TTL on the resolved value; a failed resolution is not
+cached, so a transient `gh auth token` failure cannot keep answering 503 after the credential
+returns); no token
 reaches the browser bundle or a response body. The v2 auth adapter already models this as
 `auth_source: "shared"`, so `/auth/status` answers
 `{ state: "signed_out", auth_source: "shared" }` with a token and
@@ -78,6 +80,22 @@ survives the process.
 
 These are consequences of reading the live API instead of v1's SQLite cache. Each is recorded here
 because the UI must render it as unknown, and because phase 2 may revisit them.
+
+**Counters carry v1's meaning, over a shorter history.** `/repos/stats` reproduces
+`getRepoStats` from console v1 (`packages/core/src/github/store.ts:411-423`): a 24-hour window, and
+`opened` only for the PR and issue counters. The sidebar renders these as "N PR events (24h)", so the
+window and the action filter are the contract, not an optimisation. The HISTOGRAM behind them is
+shorter than v1's table: the plugin reads at most three 100-event pages, which measured about ten
+days on an active repository, so a busy repository's 24-hour counts are complete while a quiet one's
+`last_event_at` can reach back only as far as that window.
+
+**A bounded read can return fewer rows than `limit`.** GitHub's list endpoints are read from the
+newest end (closed PRs by update time, issues including pull requests), so a page is truncated by an
+upstream window rather than by the table v1 queried: `state=closed` on a repository whose
+recent-updated closed pull requests are mostly merged returns fewer than the requested unmerged rows,
+and `/issues` caps its raw headroom, so a pull-request-heavy update stream can answer with fewer real
+issues than asked. The client renders the short list it receives; it is a smaller answer, never a
+wrong row.
 
 1. **Event history is the live window, not the archive.** The live events API exposes ~300 events per
    repository (3 pages of 100). Measured 2026-12-07 on `xtrm-dev/xtrm`: 3 pages covered
@@ -100,9 +118,9 @@ because the UI must render it as unknown, and because phase 2 may revisit them.
 
 - `console.service` can be stopped **and disabled** without any v2 surface degrading. That is the
   phase 2 cutover; this issue does not stop it.
-- The deploy unit (`packages/xtrm-app/deploy/xtrm-console-v2.service`) still sets
-  `XTRM_CONSOLE_URL`. Nothing reads it now, so the variable is inert; removing it belongs to the
-  phase 2 cutover, which also stops and disables `console.service`. Do not reintroduce a reader.
+- The deploy unit (`packages/xtrm-app/deploy/xtrm-console-v2.service`) no longer sets
+  `XTRM_CONSOLE_URL`: this change removes the line, because a value naming a retired backend is a
+  trap for the next reader. Do not reintroduce a reader, and do not reintroduce the variable.
 - The v1 database (`~/.agent-forge/xtrm.sqlite`), its `github_*` mirror tables and its substrate
   tables are untouched. Deleting or migrating them is a separate operator action after the cutover.
 - Seeding the registry is an operator step. An absent file yields an empty `/repos` and a start-up

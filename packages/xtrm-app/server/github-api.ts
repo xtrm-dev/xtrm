@@ -483,11 +483,14 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
     }
     return hit.value;
   };
-  let credential: { value: GithubCredential | null; at: number } | null = null;
+  let credential: { value: GithubCredential; at: number } | null = null;
   const currentCredential = async (): Promise<GithubCredential | null> => {
     if (credential && now() - credential.at < TOKEN_TTL_MS) return credential.value;
     const value = await readCredential();
-    credential = { value, at: now() };
+    // A failed resolution is not cached: `gh auth token` can fail on a transient timeout, so holding
+    // the null for the TTL would keep answering 503 after the credential came back (ADR-003 §2).
+    if (value) credential = { value, at: now() };
+    else credential = null;
     return value;
   };
 
@@ -759,24 +762,46 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
     }
     // The registry is the only source that needs no credential: an unseeded file is an empty list.
     if (path === "/repos") {
-      const { repos } = registry();
+      const { repos, error } = registry();
+      // A registry corrupted after startup would otherwise answer an empty repository list with no
+      // signal at all beyond the one startup line.
+      if (error) console.log(`[github] /repos served from an unreadable registry: ${error}`);
       const rows: WireRepo[] = repos.map((fullName) => ({ full_name: fullName, display_name: fullName.split("/")[1] ?? fullName, tracked: 1, last_polled_at: null }));
       return { status: 200, body: { data: rows } };
     }
     if (path === "/repos/stats") {
-      const { repos } = registry();
+      const { repos, error } = registry();
+      if (error) console.log(`[github] /repos/stats served from an unreadable registry: ${error}`);
       return withToken(async (token) => {
         const rows: WireStats[] = [];
         const pages = await Promise.allSettled(repos.map((repo) => eventPages(repo, EVENTS_PAGE, token)));
         pages.forEach((page, index) => {
           const repo = repos[index];
-          if (!repo || page.status !== "fulfilled") return;
+          if (!repo) return;
+          if (page.status !== "fulfilled") {
+            // A renamed, deleted or unauthorized repository drops out of this route while /repos
+            // still lists it; say so rather than letting the row vanish in silence.
+            console.log(`[github] /repos/stats skipped ${repo}: ${page.reason instanceof Error ? page.reason.message : String(page.reason)}`);
+            return;
+          }
           const events = page.value;
+          // Console v1's meaning (packages/core/src/github/store.ts getRepoStats): a 24-hour window,
+          // and `opened` only for the PR and issue counters. The sidebar renders these as
+          // "N PR events (24h)", so counting every action over the whole fetched span inflates them:
+          // the 100-event span here measures about ten days on an active repository.
+          const since = Date.now() - 24 * 60 * 60 * 1000;
+          const recent = (type: string, action?: string) =>
+            events.filter(
+              (event) =>
+                event.type === type &&
+                (action === undefined || event.action === action) &&
+                Date.parse(event.created_at) >= since,
+            ).length;
           rows.push({
             full_name: repo,
-            pushes: events.filter((event) => event.type === "PushEvent").length,
-            prs_open: events.filter((event) => event.type === "PullRequestEvent").length,
-            issues_open: events.filter((event) => event.type === "IssuesEvent").length,
+            pushes: recent("PushEvent"),
+            prs_open: recent("PullRequestEvent", "opened"),
+            issues_open: recent("IssuesEvent", "opened"),
             last_event_at: events.map((event) => event.created_at).sort().at(-1) ?? null,
           });
         });

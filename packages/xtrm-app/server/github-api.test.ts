@@ -357,6 +357,72 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     expect(pages).toEqual([1, 2]);
   });
 
+  it("serves /repos/stats with Console v1's meaning: 24 hours, and `opened` only", async () => {
+    // The sidebar renders these as "N PR events (24h)", so the window and the action filter are the
+    // contract (console v1 packages/core/src/github/store.ts:411-423). The fake window is wider than
+    // a day, as the live one measures about ten days, and every event outside it must not count.
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const old = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
+    const event = (type: string, action: string | undefined, created_at: string) => ({
+      id: `${type}:${action ?? "-"}:${created_at}`,
+      type,
+      actor: { login: "Jaggerxtrm" },
+      repo: { name: REPO },
+      created_at,
+      payload: { action },
+    });
+    const events = [
+      event("PushEvent", undefined, recent),
+      event("PushEvent", undefined, old),
+      event("PullRequestEvent", "opened", recent),
+      event("PullRequestEvent", "closed", recent),
+      event("PullRequestEvent", "opened", old),
+      event("IssuesEvent", "opened", recent),
+      event("IssuesEvent", "closed", recent),
+    ];
+    const { fetchImpl } = responder((url) => (url.pathname === `/repos/${REPO}/events` ? { status: 200, body: events } : undefined));
+    const res = await send(mount(plugin({ fetchImpl }), hook), "GET", "/api/github/repos/stats");
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.data).toEqual([
+      // One push inside the day; the 72-hour-old one is out. A closed PR is not an open one.
+      { full_name: REPO, pushes: 1, prs_open: 1, issues_open: 1, last_event_at: events.map((e) => e.created_at).sort().at(-1) },
+    ]);
+  });
+
+  it("does not cache a failed credential resolution, so a transient failure cannot hold 503", async () => {
+    // A transient `gh auth token` failure returned null; caching that null for the TTL would keep
+    // answering 503 after the credential came back (ADR-003 §2 records this behaviour).
+    let credential: { token: string; source: "env" } | null = null;
+    let reads = 0;
+    const { fetchImpl } = responder((url) => (url.pathname === `/repos/${REPO}/events` ? { status: 200, body: [] } : undefined));
+    const dir = mkdtempSync(join(tmpdir(), "github-api-"));
+    const registryPath = join(dir, "github-repos.json");
+    writeFileSync(registryPath, JSON.stringify([REPO]));
+    const middleware = mount(
+      githubApi({
+        apiBase: ORIGIN,
+        registryPath,
+        fetchImpl,
+        credential: () => {
+          reads += 1;
+          return Promise.resolve(credential);
+        },
+      }),
+      hook,
+    );
+
+    const first = await send(middleware, "GET", "/api/github/repos/stats");
+    expect(first.status).toBe(503);
+    const failedReads = reads;
+
+    credential = { token: TOKEN, source: "env" as const };
+    const second = await send(middleware, "GET", "/api/github/repos/stats");
+    expect(second.status).toBe(200);
+    // The second request re-resolved instead of replaying the cached null.
+    expect(reads).toBeGreaterThan(failedReads);
+  });
+
   it("answers 404 for an unknown path, a POST and a non-GET so the client fallbacks stay in force", async () => {
     const { fetchImpl } = responder(() => ({ status: 200, body: [] }));
     const middleware = mount(plugin({ fetchImpl }), hook);
