@@ -403,3 +403,44 @@ derivation against a warm poll. Measured 2026-12-01 on the corefix Pi transcript
 - **A row's `live` flag is the only animated one.** §4.2 puts the pulse on the live line; the
   built row draws `working` at rest everywhere else, so a scrollback full of past dispatches does
   not pulse.
+
+## 11. A dispatch made through `codemode` or AgentRun (XTRM-1279)
+
+The join in §3.1 reads an assistant `toolCall` named `specialist_dispatch` from the dispatcher's own
+transcript. Programmatic tool calling breaks that premise: the tool runs inside a `codemode` cell, so
+the transcript records a `codemode` call and the cell's result, not a top-level dispatch. Measured on
+one dispatcher transcript: `bash` 83, `codemode` 7, `specialist_result` 1, `specialist_dispatch` 0 —
+and therefore zero rows, while two activations had in fact run.
+
+The cell result already carries what the join needs, so no store and no new channel is required:
+
+```
+message.nestedCalls = { complete: true,
+  calls: [ { id, name, status, arguments?, argumentsBytes?, durationMs } ] }
+```
+
+Two facts decide the shape of this join.
+
+- **The nested RESULT is not recorded.** `activation_id` lives in the tool's result, and for a nested
+  call the result is not written. It therefore cannot come from the nested call, and it must never be
+  read from the cell's printed output: that text is the model's own `console.log`, and one capture on
+  this host was truncated by the model itself with `slice(0, 2500)`.
+- **The activation id arrives anyway, from the wake.** A settlement or ask wake is a `custom_message`
+  the runtime writes, and its `details` carry `activationId`, `specialist`, `issueRef`/`beadId` and
+  `outcome` — the runtime's own record, not the model's prose.
+
+So the scan holds each nested `specialist_dispatch` as a *pending* dispatch (specialist, work ref, and
+the call's own start from the result's timestamp minus `durationMs`) and consumes it when the wake
+names the activation. The resulting row is exact for activation, specialist, work ref and outcome. Two
+limits are recorded rather than papered over:
+
+- With no wake, a nested dispatch states nothing: no row. A dispatch that is still running is not
+  visible until it settles or asks. Closing that gap needs the nested result to be recorded upstream.
+- A call whose `arguments` exceed a size threshold carries `argumentsBytes` instead of `arguments`
+  (measured: an 8432-byte inline contract). There is then no specialist name to hold, so the wake's
+  own timestamp stands in as the dispatch time and the row appears one moment late, not missing.
+  Matching on a timestamp alone is the heuristic §3 refuses, so it is not attempted.
+
+The lifecycle row renders outside the turn body (`ChannelView` draws `SpecialistEventGroup` above the
+transcript), so a dispatch is legible at rest in a focused chat as soon as the join lands: a run's
+steps may stay folded, the row does not (XTRM-1280's decision, recorded here).

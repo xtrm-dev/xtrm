@@ -65,7 +65,20 @@ interface Scan {
   edges: Map<string, Edge>
   /** Every lifecycle event this transcript carried, keyed by the row's stable id. */
   rows: Map<string, SpecialistEventRow>
+  /**
+   * Dispatches the transcript states without naming their activation (a call made inside a
+   * `codemode` cell): specialist and work ref only, consumed by the wake that names the activation.
+   */
+  pending: PendingDispatch[]
   order: number
+}
+
+/** A dispatch seen only through a nested tool call: no result, so no activation id yet. */
+interface PendingDispatch {
+  specialist: string
+  work: string | null
+  /** The nested call's own start, from the result's timestamp minus the call's duration. */
+  at: number
 }
 
 interface PaneState {
@@ -96,7 +109,7 @@ const DISPATCH_SLACK_MS = 120_000
 /* ── dispatcher transcript: incremental scan ──────────────────────────────────────────────── */
 
 function freshScan(): Scan {
-  return { file: null, offset: 0, calls: new Map(), edges: new Map(), rows: new Map(), order: 0 }
+  return { file: null, offset: 0, calls: new Map(), edges: new Map(), rows: new Map(), pending: [], order: 0 }
 }
 
 /**
@@ -276,9 +289,9 @@ function onWake(scan: Scan, entry: Record<string, unknown>): void {
   if (!details) return
   const activationId = typeof details.activationId === "string" ? details.activationId : null
   if (!activationId) return
-  const edge = scan.edges.get(activationId)
-  if (!edge) return
   const at = atOf(entry)
+  const edge = scan.edges.get(activationId) ?? edgeFromWake(scan, activationId, details, at)
+  if (!edge) return
   if (customType === "specialist_settled") {
     const outcome = details.outcome === "failed" ? "failed" : "completed"
     const error = typeof details.error === "string" ? details.error : null
@@ -330,7 +343,90 @@ function ingest(scan: Scan, entry: Record<string, unknown>, provider: "pi" | "cl
     }
   } else if (role === "toolResult" && typeof message.toolCallId === "string") {
     onResult(scan, message.toolCallId, textOfContent(message.content), at)
+    ingestNested(scan, message, at)
   }
+}
+
+/**
+ * A programmatic dispatch leaves no top-level `specialist_dispatch` call: the tool ran inside a
+ * `codemode` cell, and the cell's result carries the calls it made as
+ * `nestedCalls.calls[] = {id, name, status, arguments, durationMs}` (XTRM-1279). The nested RESULT is
+ * not recorded, so the activation id is absent; the arguments are enough to hold the dispatch until
+ * the wake names the activation (`edgeFromWake`). Cell output is never parsed: it is the model's own
+ * `console.log`, and one capture on this host was truncated by the model with slice().
+ */
+function ingestNested(scan: Scan, message: Record<string, unknown>, at: number): void {
+  const nested = record(message.nestedCalls as Record<string, unknown>)
+  const calls = Array.isArray(nested?.calls) ? (nested.calls as unknown[]) : null
+  if (!calls) return
+  for (const raw of calls) {
+    const call = record(raw as Record<string, unknown>)
+    if (!call || typeof call.name !== "string" || toolBase(call.name) !== TOOL.dispatch) continue
+    const args = record(call.arguments as Record<string, unknown>)
+    const specialist = typeof args?.specialist === "string" ? args.specialist : null
+    if (!specialist) continue
+    const work =
+      typeof args?.issue_ref === "string"
+        ? args.issue_ref
+        : typeof args?.bead_id === "string"
+          ? args.bead_id
+          : null
+    const duration = typeof call.durationMs === "number" ? call.durationMs : 0
+    scan.pending.push({ specialist, work, at: at - Math.max(0, duration) })
+  }
+}
+
+/**
+ * The edge a settlement or ask wake establishes when no dispatch call named it (§3.3, XTRM-1279).
+ *
+ * The wake is the runtime's own record and carries the activation id, the specialist and the work
+ * ref, so the row is exact for those fields. Only the dispatch moment comes from a pending nested
+ * call, matched on specialist and work ref — never on timing alone. Without a match the wake's own
+ * time is the dispatch time: the row still appears, one moment late.
+ */
+function edgeFromWake(
+  scan: Scan,
+  activationId: string,
+  details: Record<string, unknown>,
+  at: number,
+): Edge | null {
+  const specialist = typeof details.specialist === "string" && details.specialist ? details.specialist : null
+  const work =
+    typeof details.issueRef === "string"
+      ? details.issueRef
+      : typeof details.beadId === "string"
+        ? details.beadId
+        : null
+  if (!specialist && !work) return null
+  const sameSpecialist = (pending: PendingDispatch): boolean =>
+    !specialist || pending.specialist.toLowerCase() === specialist.toLowerCase()
+  // An exact specialist + work match first. Failing that, a pending call is taken only when it is
+  // the single candidate for that specialist: an inline-contract dispatch states no work ref in its
+  // arguments, and choosing between two pending calls is exactly the timing heuristic this join
+  // refuses.
+  let index = work ? scan.pending.findIndex((pending) => sameSpecialist(pending) && pending.work === work) : -1
+  if (index < 0) {
+    const candidates = scan.pending
+      .map((pending, position) => ({ pending, position }))
+      .filter((entry) => sameSpecialist(entry.pending))
+    if (candidates.length === 1) index = candidates[0].position
+  }
+  const pending = index >= 0 ? scan.pending.splice(index, 1)[0] : null
+  const edge: Edge = {
+    id: activationId,
+    specialist: specialist ?? pending?.specialist ?? "specialist",
+    work: work ?? pending?.work ?? null,
+    dispatchedAt: pending?.at ?? at,
+    order: scan.order++,
+    stopped: false,
+    resumedAt: null,
+    settled: null,
+    ask: null,
+    result: null,
+  }
+  scan.edges.set(activationId, edge)
+  addRow(scan, edge, "dispatched", edge.dispatchedAt)
+  return edge
 }
 
 /** The pane's edges, carried across a dispatcher transcript change (§3.7). */
