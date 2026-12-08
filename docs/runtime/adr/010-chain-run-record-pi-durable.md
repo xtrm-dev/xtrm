@@ -1,6 +1,7 @@
 # ADR-010 — Chain run record: pi-durable substrate, per-step transcripts, declared remediation
 
-> Status: PROPOSED · Date: 2026-12-08 · Author: operator session `core-xt-pi-7vsx`
+> Status: ACCEPTED (operator, 2026-12-08) · Date: 2026-12-08 · Author: operator session `core-xt-pi-7vsx`
+> Implementation: tracked in XTRM-1286 (children XTRM-1287–XTRM-1292).
 > Conforms to: ADR-002 §4 (reducer discipline) and §5 (recovery) — the reducer stays pure, and resume becomes a storage property rather than a wall-clock heuristic.
 > Amends: ADR-002 §6 (where the minimal Substrate kernel's state lives) and ADR-006's Consequences (what the ActivationSupervisor is left to own once phases and tasks carry start, settlement, attempt and resumed).
 > Does not re-decide: ADR-001 (authoring/compilation), ADR-003 (native participant runtime, identity separation), ADR-004 (activation profiles), ADR-005 (Channels semantics, single scheduler per run), ADR-006 (supervision boundaries).
