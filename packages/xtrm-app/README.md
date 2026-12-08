@@ -290,7 +290,7 @@ Data sources (select with `VITE_XTRM_GITHUB|SUBSTRATE|STATUS_BOARD|JIRA|RESEARCH
 
 | surface | default | source |
 |---|---|---|
-| GitHub / repository Activity, repository list | live | In-process GitHub REST bridge (`server/github-api.ts`, XTRM-1276) reading `api.github.com` directly, with no Console v1 backend and no store of its own: no surface degrades when `console.service` is stopped and disabled. The tracked-repository registry is the operator file `~/.config/xtrm/github-repos.json` (`XTRM_GITHUB_REPOS` overrides the path), seeded from the checkouts `sb project links` reports plus each `git remote get-url origin`; an absent file is an empty list, not an error. The credential is the shared chain `GITHUB_TOKEN`, else `gh auth token`, read server-side per request — the browser never receives a token. Transient reads go through one bounded, memory-only cache (60 s open PR detail, 10 min closed). `XTRM_GITHUB_API_BASE_URL` points the bridge at a fake origin in tests. Activity is a MIXED feed (XTRM-757): Substrate journal entries (`/xtrm-api/substrate/journal-feed`), GitHub pull requests, issues, reviews and comments, and the local git log (`/xtrm-api/substrate/git-log`, resolved from the checkouts `sb project links` reports — the request names a repository, never a path). GitHub never supplies commits, so a commit row has exactly one producer. Accepted degradations (ADR-003): live events history is the ~300-event API window (3 pages, measured 2026-12-07 on `xtrm-dev/xtrm`: 2026-11-27..2026-12-07), and a push row's additions/deletions/changed_files/commit_count are null unless a compare call is made. Jira is absent from the filter row until it is connected, and the design mock lives at `docs/mocks/sidebar-weight-connection-activity.html` |
+| GitHub / repository Activity, repository list, sign-in | live | In-process GitHub REST bridge (`server/github-api.ts`, XTRM-1276) reading `api.github.com` directly, plus per-user GitHub App sign-in (`server/github-auth.ts`: device flow, token file, `/auth/*` and `/capabilities`), with no Console v1 backend and no store of its own: no surface degrades when `console.service` is stopped and disabled. The tracked-repository registry is the operator file `~/.config/xtrm/github-repos.json` (`XTRM_GITHUB_REPOS` overrides the path), seeded from the checkouts `sb project links` reports plus each `git remote get-url origin`; an absent file is an empty list, not an error. The credential is the shared chain `GITHUB_TOKEN`, else `gh auth token`, read server-side per request — the browser never receives a token. Transient reads go through one bounded, memory-only cache (60 s open PR detail, 10 min closed). `XTRM_GITHUB_API_BASE_URL` points the bridge at a fake origin in tests. Activity is a MIXED feed (XTRM-757): Substrate journal entries (`/xtrm-api/substrate/journal-feed`), GitHub pull requests, issues, reviews and comments, and the local git log (`/xtrm-api/substrate/git-log`, resolved from the checkouts `sb project links` reports — the request names a repository, never a path). GitHub never supplies commits, so a commit row has exactly one producer. Accepted degradations (ADR-003): live events history is the ~300-event API window (3 pages, measured 2026-12-07 on `xtrm-dev/xtrm`: 2026-11-27..2026-12-07), and a push row's additions/deletions/changed_files/commit_count are null unless a compare call is made. Jira is absent from the filter row until it is connected, and the design mock lives at `docs/mocks/sidebar-weight-connection-activity.html` |
 | Substrate Issues list, issue page, issue drawer, Jira-style editing | live | installed `sb` CLI envelope `substrate-cli/v1` through an allow-listed bridge; reads plus writes via `sb issue edit/state/note/create` (`XTRM_SUBSTRATE_WRITES=0` for read-only, `XTRM_SB_DB=<path>` for a dev database); never SQLite. `sb` is resolved first-match along `PATH`, so an older install in any ancestor `node_modules/.bin` wins over a newer global one: set `XTRM_SB_BIN=<absolute path>` to pin it, and read the resolved path and version from `/xtrm-api/substrate/capabilities` (`sb`, `sbVersion`) |
 | Project status board (workers, schedule, questions, answers, follow-ups, status, proposals) | fixture | read-only here.now document store through `server/status-board-api.ts`; the binding comes from `project-management.json` and the bearer is read server-side per request (`VITE_XTRM_STATUS_BOARD=live`) |
 | Project Jira reads and links | fixture | read-only Jira Cloud REST through `server/jira-api.ts`; the token is read per request from the binding's `jira_token_file`, and a key's durable link (`syncState`, `issueRef`) is joined from Substrate `external_bindings` via `sb external list` (`VITE_XTRM_JIRA=live`) |
@@ -303,30 +303,44 @@ UI references and MCP servers (shadcn, Spectrum UI, LiveKit docs): `docs/ui-comp
 Attributed GitHub actions need a per-user login, not the shared workspace
 credential. Console v2 signs in through the **xtrm-console GitHub App**
 (owner: the `xtrm-dev` org, installable on any account) using the OAuth device
-flow against the App's `client_id`: the app shows a code, the operator enters
-it at `github.com/login/device`, and the backend polls GitHub itself until the
-flow completes. The browser never receives or stores tokens. Until this lands,
-the GitHub **read** path is the in-process bridge in `server/github-api.ts`
-(XTRM-1276), which holds the shared credential server-side and reaches
-`api.github.com` on the browser's behalf.
+flow against the App's `client_id`. Both halves are in-process: the panel
+(`src/github/auth.tsx`) shows the code, and `server/github-auth.ts` polls GitHub
+itself until the flow settles and keeps the user token on the host. The browser
+never receives or stores a token. While a user is signed in, GitHub reads use
+that token; otherwise they use the shared `GITHUB_TOKEN` / `gh auth token`
+chain, read-only.
 
-1. **Install the app.** Open Settings → GitHub in Console v2 (or go to
-   `https://github.com/apps/xtrm-console/installations/new`) and install
-   xtrm-console on the accounts whose repositories you work in. Per-installation
-   repository access and fine-grained permissions (Pull requests, Issues,
-   Contents, Checks, Actions, Metadata read) keep the grant least-privilege;
-   user tokens expire (default 8 h) and the backend refreshes them.
-2. **Configure the backend (XTRM-404).** The Console backend holds the App's
-   `client_id`, authenticates the device flow, and keeps user tokens in the
-host OS keychain (or a file store where no keychain exists). See the backend
-   issue (XTRM-404) for the exact environment variables and secret handling —
-   never paste App secrets or user tokens into xtrm-app source, `.env` files
-   checked into git, or chat logs.
-3. **Sign in.** Top bar → Sign in with GitHub, or Settings → GitHub →
-   Sign in. Until the backend lands, the live adapter degrades to
-   `not_configured`; reads fall back to the shared `GITHUB_TOKEN` /
-   `gh auth token` credential (read-only) or fail closed with an inline
-   notice that links Settings.
+1. **Install the app.** Open Settings → Connections → GitHub in Console v2
+   (or go to `https://github.com/apps/xtrm-console/installations/new`) and
+   install xtrm-console on the accounts whose repositories you work in.
+   Per-installation repository access and fine-grained permissions (Pull
+   requests, Issues, Contents, Checks, Actions, Metadata read) keep the grant
+   least-privilege.
+2. **Give the server the App's public identifiers.** Set
+   `XTRM_GITHUB_APP_CLIENT_ID` (and optionally `XTRM_GITHUB_APP_SLUG`) in the
+   server environment, or write them to the operator file
+   `~/.config/xtrm/github-app.env` (`XTRM_GITHUB_APP_ENV_FILE` overrides the
+   path):
+
+   ```
+   XTRM_GITHUB_APP_CLIENT_ID=Iv23li...
+   XTRM_GITHUB_APP_SLUG=xtrm-console
+   ```
+
+   These are public identifiers, not secrets. Without them the panel answers
+   `not_configured` and offers no sign-in button; reads still work through the
+   shared credential.
+3. **Sign in.** Settings → Connections → GitHub → Sign in with GitHub, or the
+   top-bar account control. The panel shows a device code; enter it at
+   `github.com/login/device`. The backend polls GitHub and the panel settles on
+   `signed_in` without further clicks.
+
+The user token lives in `~/.xtrm/secrets/github-user-token.json` (0600 in a
+0700 directory) — the path Console v1 used, so an existing sign-in carries
+over. `XTRM_GITHUB_APP_CLIENT_SECRET`, or the file at
+`~/.secrets/XTRM_GITHUB_APP_CLIENT_SECRET.txt`, is read only to refresh an
+expiring token. Never paste the App secret or a user token into xtrm-app
+source, a checked-in `.env` file, or a chat log.
 
 Auth states surfaced inline (top bar, Settings → GitHub, Pull requests and
 repo views): `not_configured`, `signed_out` (read-only via shared token, or

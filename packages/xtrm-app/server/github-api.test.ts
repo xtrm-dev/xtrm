@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createGithubAuth } from "./github-auth.ts";
 import { aggregateChecks, branchOf, githubApi, mapEventRow, mapIssueRow, mapPrRow, repoParam, resolveCredential, svgPathParam } from "./github-api.ts";
 import { loadRegistry } from "./github-registry.ts";
 
@@ -61,21 +62,34 @@ function responder(reply: (url: URL) => { status: number; body: unknown } | unde
     const answer = reply(url) ?? { status: 404, body: { message: "Not Found" } };
     return {
       status: answer.status,
+      ok: answer.status >= 200 && answer.status < 300,
       json: async () => answer.body,
     } as unknown as Response;
   }) as unknown as typeof fetch;
   return { fetchImpl, calls, headers };
 }
 
-function plugin(overrides: { fetchImpl: typeof fetch; repos?: string[]; token?: string | null; now?: () => number }) {
+function plugin(overrides: { fetchImpl: typeof fetch; repos?: string[]; token?: string | null; now?: () => number; auth?: ReturnType<typeof createGithubAuth> }) {
   const dir = mkdtempSync(join(tmpdir(), "github-api-"));
   const registryPath = join(dir, "github-repos.json");
   writeFileSync(registryPath, JSON.stringify(overrides.repos ?? [REPO]));
+  // Hermetic sign-in state: no host env file, a per-test token file, so a machine that has really
+  // signed in cannot change what a read test sees.
+  const auth =
+    overrides.auth ??
+    createGithubAuth({
+      env: {},
+      envFile: null,
+      tokenFile: join(dir, "github-user-token.json"),
+      fetchImpl: overrides.fetchImpl,
+      hasSharedToken: async () => overrides.token !== null,
+    });
   return githubApi({
     apiBase: ORIGIN,
     registryPath,
     fetchImpl: overrides.fetchImpl,
     credential: () => Promise.resolve(overrides.token === null ? null : { token: overrides.token ?? TOKEN, source: "env" as const }),
+    auth,
     now: overrides.now,
   });
 }
@@ -189,15 +203,17 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     expect(calls).toEqual([]);
   });
 
-  it("reports auth/status as a shared read-only identity and never leaks the token", async () => {
+  it("reports auth/status honestly (no app configured, shared reads) and never leaks the token", async () => {
     const { fetchImpl } = responder(() => undefined);
     const middleware = mount(plugin({ fetchImpl }), hook);
     const signedOut = await send(middleware, "GET", "/api/github/auth/status");
-    expect(await json(signedOut)).toEqual({ state: "signed_out", auth_source: "shared" });
+    // No GitHub App client id in the test environment: sign-in is not configured, reads still work
+    // through the shared chain, and the payload names neither the token nor any secret.
+    expect(await json(signedOut)).toEqual({ state: "not_configured", auth_source: "shared", store: "file" });
     expect(signedOut.body).not.toContain(TOKEN);
 
     const noToken = await send(mount(plugin({ fetchImpl, token: null }), hook), "GET", "/api/github/auth/status");
-    expect(await json(noToken)).toEqual({ state: "not_configured", auth_source: "none" });
+    expect(await json(noToken)).toEqual({ state: "not_configured", auth_source: "none", store: "file" });
   });
 
   it("serves the PR list with `closed` excluding merged and keeps the row shape the client maps", async () => {
@@ -399,15 +415,23 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     const dir = mkdtempSync(join(tmpdir(), "github-api-"));
     const registryPath = join(dir, "github-repos.json");
     writeFileSync(registryPath, JSON.stringify([REPO]));
+    const readCredential = async () => {
+      reads += 1;
+      return credential;
+    };
     const middleware = mount(
       githubApi({
         apiBase: ORIGIN,
         registryPath,
         fetchImpl,
-        credential: () => {
-          reads += 1;
-          return Promise.resolve(credential);
-        },
+        credential: readCredential,
+        auth: createGithubAuth({
+          env: {},
+          envFile: null,
+          tokenFile: join(dir, "github-user-token.json"),
+          fetchImpl,
+          hasSharedToken: async () => credential !== null,
+        }),
       }),
       hook,
     );
@@ -423,15 +447,20 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     expect(reads).toBeGreaterThan(failedReads);
   });
 
-  it("answers 404 for an unknown path, a POST and a non-GET so the client fallbacks stay in force", async () => {
+  it("answers 404 for an unknown path or method so the client fallbacks stay in force", async () => {
     const { fetchImpl } = responder(() => ({ status: 200, body: [] }));
     const middleware = mount(plugin({ fetchImpl }), hook);
-    for (const path of ["/api/github/auth/installations", "/api/github/capabilities?repo=x/y", "/api/github/nope"]) {
-      const res = await send(middleware, "GET", path);
-      expect(res.status).toBe(404);
+    for (const [method, path] of [
+      ["GET", "/api/github/nope"],
+      ["POST", "/api/github/nope"],
+      ["POST", "/api/github/auth/nope"],
+      // A read route is not a mutation: the sign-in POSTs are the only non-GET paths.
+      ["POST", "/api/github/repos"],
+      ["PUT", "/api/github/auth/status"],
+    ] as const) {
+      const res = await send(middleware, method, path);
+      expect(res.status, `${method} ${path}`).toBe(404);
     }
-    const post = await send(middleware, "POST", "/api/github/auth/device/start");
-    expect(post.status).toBe(404);
     const elsewhere = await send(middleware, "GET", "/api/jira/issue");
     expect(elsewhere.next).toBe(true);
   });
@@ -466,6 +495,144 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     await send(middleware, "GET", `/api/github/repos`);
     await send(middleware, "GET", `/api/github/issues?repo=${REPO}`);
     expect(loadRegistry(registryPath).repos).toEqual([REPO]);
+  });
+});
+
+
+// The sign-in surface the Settings block and the top bar call (XTRM-404 shapes). Console v1 owned
+// this and retiring it left `POST /auth/device/start` answering 404, so the button did nothing.
+describe("per-user sign-in routes", () => {
+  const hook: Hook = "configureServer";
+  const USER_TOKEN = "ghu_signed_in_token";
+
+  /** A fake GitHub that can complete the device flow, and a gate so a test owns the poll timing. */
+  function signIn(overrides: { clientId?: string | null } = {}) {
+    const waiting: Array<() => void> = [];
+    const fake = responder((url) => {
+      if (url.pathname === "/login/device/code") {
+        return { status: 200, body: { device_code: "dev_secret_code", user_code: "WDJC-8F39", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 5 } };
+      }
+      if (url.pathname === "/login/oauth/access_token") return { status: 200, body: { access_token: USER_TOKEN, expires_in: 28800 } };
+      if (url.pathname === "/user") return { status: 200, body: { login: "Jaggerxtrm", name: "Jagger Gordon", avatar_url: null } };
+      if (url.pathname === "/user/installations") {
+        return {
+          status: 200,
+          body: {
+            installations: [
+              { id: 7, app_slug: "xtrm-console", account: { login: "xtrm-dev", avatar_url: null, html_url: null }, repository_selection: "all", permissions: { pull_requests: "read", issues: "read", contents: "read", checks: "read", actions: "read" }, html_url: "https://github.com/settings/installations/7" },
+            ],
+          },
+        };
+      }
+      if (url.pathname === `/repos/${REPO}/issues`) return { status: 200, body: [] };
+      return undefined;
+    });
+    const tokenFile = join(mkdtempSync(join(tmpdir(), "github-signin-")), "secrets", "github-user-token.json");
+    const auth = createGithubAuth({
+      env: {
+        ...(overrides.clientId === null ? {} : { XTRM_GITHUB_APP_CLIENT_ID: overrides.clientId ?? "Iv23liTESTCLIENT" }),
+        XTRM_GITHUB_OAUTH_BASE_URL: ORIGIN,
+        XTRM_GITHUB_API_BASE_URL: ORIGIN,
+      },
+      fetchImpl: fake.fetchImpl,
+      tokenFile,
+      sleep: () => new Promise<void>((resolve) => waiting.push(resolve)),
+      hasSharedToken: async () => true,
+    });
+    const middleware = mount(plugin({ fetchImpl: fake.fetchImpl, auth }), hook);
+    return {
+      middleware,
+      headers: fake.headers,
+      release: () => waiting.shift()?.() ?? false,
+      settle: async () => {
+        for (let i = 0; i < 100; i += 1) {
+          while (waiting.length > 0) {
+            waiting.shift()?.();
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+          const res = await send(middleware, "GET", "/api/github/auth/status");
+          const body = await json(res);
+          if (body.state !== "pending") return body;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        throw new Error("the device flow never settled");
+      },
+    };
+  }
+
+  it("serves status with the shared read path while signed out", async () => {
+    const { middleware } = signIn();
+    const res = await send(middleware, "GET", "/api/github/auth/status");
+    expect(res.status).toBe(200);
+    expect(await json(res)).toMatchObject({ state: "signed_out", auth_source: "shared", store: "file" });
+  });
+
+  it("starts a device flow and settles it, without ever returning the device code or token", async () => {
+    const h = signIn();
+    const started = await send(h.middleware, "POST", "/api/github/auth/device/start");
+    expect(started.status).toBe(202);
+    const pending = await json(started);
+    expect(pending).toMatchObject({ state: "pending", auth_source: "shared", device: { user_code: "WDJC-8F39", interval: 5 } });
+    expect(started.body).not.toContain("dev_secret_code");
+    expect(started.body).not.toContain(USER_TOKEN);
+
+    const settled = await h.settle();
+    expect(settled).toMatchObject({ state: "signed_in", auth_source: "user", user: { login: "Jaggerxtrm" } });
+    expect(JSON.stringify(settled)).not.toContain(USER_TOKEN);
+  });
+
+  it("takes reads over to the user token once signed in", async () => {
+    const h = signIn();
+    await send(h.middleware, "POST", "/api/github/auth/device/start");
+    await h.settle();
+    h.headers.length = 0;
+    const res = await send(h.middleware, "GET", `/api/github/issues?repo=${REPO}`);
+    expect(res.status).toBe(200);
+    expect(h.headers.at(-1)?.authorization).toBe(`Bearer ${USER_TOKEN}`);
+  });
+
+  it("answers a cancel and a sign-out with a signed_out status, then falls back to the shared token", async () => {
+    const h = signIn();
+    await send(h.middleware, "POST", "/api/github/auth/device/start");
+    const cancelled = await send(h.middleware, "POST", "/api/github/auth/device/cancel");
+    expect(cancelled.status).toBe(200);
+    expect(await json(cancelled)).toMatchObject({ state: "signed_out" });
+
+    await send(h.middleware, "POST", "/api/github/auth/device/start");
+    await h.settle();
+    const out = await send(h.middleware, "POST", "/api/github/auth/signout");
+    expect(out.status).toBe(200);
+    expect(await json(out)).toMatchObject({ state: "signed_out", auth_source: "shared" });
+
+    h.headers.length = 0;
+    await send(h.middleware, "GET", `/api/github/issues?repo=${REPO}`);
+    expect(h.headers.at(-1)?.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("serves installations and capabilities for a signed-in user", async () => {
+    const h = signIn();
+    await send(h.middleware, "POST", "/api/github/auth/device/start");
+    await h.settle();
+    const installs = await send(h.middleware, "GET", "/api/github/auth/installations");
+    expect(installs.status).toBe(200);
+    expect(await json(installs)).toMatchObject({ install_url: "https://github.com/apps/xtrm-console/installations/new", installations: [{ id: 7, account: { login: "xtrm-dev" } }] });
+
+    const caps = await send(h.middleware, "GET", `/api/github/capabilities?repo=${REPO}`);
+    expect(caps.status).toBe(200);
+    expect(await json(caps)).toMatchObject({ auth_source: "user", installed: true, can: { read_pulls: true } });
+  });
+
+  it("keeps the client's capabilities fallback while signed out", async () => {
+    const { middleware } = signIn();
+    const res = await send(middleware, "GET", `/api/github/capabilities?repo=${REPO}`);
+    expect(res.status).toBe(404);
+  });
+
+  it("answers 400 not_configured when the app client id is absent", async () => {
+    const { middleware } = signIn({ clientId: null });
+    const res = await send(middleware, "POST", "/api/github/auth/device/start");
+    expect(res.status).toBe(400);
+    expect(await json(res)).toMatchObject({ error: "not_configured" });
   });
 });
 

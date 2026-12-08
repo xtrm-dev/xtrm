@@ -7,7 +7,7 @@ import type {
   GithubInstallations,
 } from "../types.ts";
 
-// GitHub login adapter (XTRM-400 UI; backend XTRM-404, not merged yet).
+// GitHub login adapter (XTRM-400 UI; XTRM-404 shapes, served in-process by server/github-auth.ts).
 // Shapes are exactly the XTRM-404 SUCCESS contract. The browser never receives
 // or stores tokens: every method resolves to status/capability data only.
 // No direct api.github.com calls; no token literals anywhere in this module.
@@ -31,7 +31,8 @@ async function getStatus(path: string): Promise<Response> {
 
 // --- live -------------------------------------------------------------------
 
-/** Pre-XTRM-404 backend: no auth routes (404) means no per-user login exists. */
+/** A backend without the sign-in routes (404) means no per-user login exists there; the read path
+ * is unaffected. */
 const NOT_CONFIGURED: GithubAuthStatus = { state: "not_configured", auth_source: "none" };
 
 async function liveStatus(): Promise<GithubAuthStatus> {
@@ -105,7 +106,7 @@ export const liveGithubAuth: GithubAuthAdapter = {
     }
   },
   async capabilities(repo: string): Promise<GithubCapabilities> {
-    // 404 (pre-XTRM-404 backend): installation scoping is unknown, so assume
+    // 404 (no sign-in routes on this backend): installation scoping is unknown, so assume
     // installed and show no misleading Install CTA; the auth notice still applies.
     const fallback: GithubCapabilities = {
       auth_source: "none",
