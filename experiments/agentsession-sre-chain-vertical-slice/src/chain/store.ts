@@ -253,8 +253,12 @@ export async function saveChainProgress(p: Paths, projection: unknown): Promise<
  * Directory holding the Pi transcripts of one execution attempt. One
  * directory per execution id, so concurrently dispatched steps never write
  * into the same session directory. A retried step gets a NEW execution id and
- * therefore a NEW directory: its earlier attempt's transcript stays on disk
- * but is not resumed (`SessionManager.create` always creates a session).
+ * therefore a NEW directory.
+ *
+ * A resume attempt does not create its session here: it opens the session file
+ * recorded by the PREVIOUS attempt (`SessionManager.open`), so the earlier
+ * conversation continues. This directory is then only the parent for new
+ * branches of that session.
  */
 export function piSessionDir(p: Paths, executionId: string): string {
   const safe = executionId.replace(/[^a-zA-Z0-9._-]+/g, "_");

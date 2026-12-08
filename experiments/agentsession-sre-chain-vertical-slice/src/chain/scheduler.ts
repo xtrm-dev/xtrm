@@ -164,6 +164,12 @@ export interface SchedulerContext {
    * spawning a model.
    */
   dispatch?: (args: DispatchArgs) => Promise<DispatchResult>;
+  /**
+   * Reducer. Defaults to the pure `reduceChain`; a test supplies a wrapper so
+   * the loop's own failure branches can be exercised (the current reducer never
+   * emits an intent kind the scheduler cannot handle).
+   */
+  reduce?: typeof reduceChain;
 }
 
 /**
@@ -392,7 +398,7 @@ export async function runToCompletion(
       channel,
       now: nowIso(),
     };
-    const { newRunState, intents, logs } = reduceChain(input);
+    const { newRunState, intents, logs } = (ctx.reduce ?? reduceChain)(input);
     for (const l of logs) ctx.onFact(l);
     await saveRunState(ctx.paths, newRunState);
     await saveChainProgress(ctx.paths, projectChainProgress(newRunState));
@@ -494,9 +500,13 @@ export async function runToCompletion(
     // by running them concurrently with Promise.all.)
     const routed = routeIntents(intents);
     const dispatchIntents = routed.active;
-    const terminalIntents = [...routed.terminal, ...routed.declarative];
+    // Both terminal (`terminalize`) and declarative (`wait`/`escalate`) intents
+    // are journalled and never executed; only `active` intents reach an executor.
+    const journalledIntents = [...routed.terminal, ...routed.declarative];
     if (routed.unhandled.length > 0) {
-      // Fail loudly rather than silently dropping work the reducer decided.
+      // Fail loudly rather than silently dropping work the reducer decided, and
+      // do not discard the reduce that produced it: record the run as blocked
+      // with the same provenance the no-intent branch writes.
       for (const u of routed.unhandled) {
         ctx.onFact({
           ts: nowIso(),
@@ -507,10 +517,20 @@ export async function runToCompletion(
           detail: `scheduler has no executor for intent kind "${u.kind}" (step ${u.step_id}); refusing to drop it silently`,
         });
       }
+      if (newRunState.status !== "escalated") {
+        newRunState.status = "blocked";
+      }
+      await saveRunState(ctx.paths, newRunState);
+      await saveChainProgress(ctx.paths, projectChainProgress(newRunState));
+      await writeReportLogJsonSafe(
+        ctx,
+        newRunState,
+        newRunState.status === "escalated" ? "escalated" : "blocked",
+      );
       return;
     }
 
-    for (const t of terminalIntents) {
+    for (const t of journalledIntents) {
       await appendIntent(ctx.paths, t);
     }
 

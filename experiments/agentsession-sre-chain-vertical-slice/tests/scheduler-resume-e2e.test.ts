@@ -19,7 +19,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runToCompletion } from "../src/chain/scheduler.ts";
+import { routeIntents, runToCompletion } from "../src/chain/scheduler.ts";
+import { reduceChain } from "../src/chain/reducer.ts";
+import { idempotencyKey, participantId } from "../src/util/ids.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import { initRunDir, loadRunState, paths, saveRunState } from "../src/chain/store.ts";
@@ -239,5 +241,99 @@ describe("runToCompletion executes the resume arm instead of dropping it", () =>
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * Scheduler failure branches (delta review 6241263630, findings 3 and 4).
+ *
+ * The current reducer never emits an intent kind the scheduler cannot execute,
+ * so both branches are unreachable from real reducer output. They are still
+ * reachable code that must not lose state or misname what it journalled, so the
+ * loop takes an injectable reducer here.
+ */
+describe("scheduler failure branches keep the reduce that reached them", () => {
+  function chain(): ResolvedChain {
+    return chainWithModes(["fresh"]);
+  }
+
+  test("an unhandled intent kind blocks the run and SAVES the reduced state", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chain-unhandled-"));
+    try {
+      const c = chain();
+      const p = paths(dir, "run-unhandled");
+      await initRunDir(p);
+      await saveRunState(p, initialRunState(c, "run-unhandled"));
+
+      const facts: RuntimeFact[] = [];
+      // Wrap the real reducer: one reduce, then hand the scheduler an intent
+      // kind no executor claims.
+      let injected = false;
+      const reduce = ((input: Parameters<typeof reduceChain>[0]) => {
+        const out = reduceChain(input);
+        if (injected) return out;
+        injected = true;
+        return {
+          ...out,
+          intents: [
+            ...out.intents,
+            {
+              kind: "teleport" as any,
+              participant_id: participantId(c.chain_id, "sre-diagnostician"),
+              step_id: "diagnostician",
+              attempt: 1,
+              idempotency_key: idempotencyKey(c.chain_id, "diagnostician", 1, "teleport"),
+              reason: "future reducer arm",
+            },
+          ],
+        };
+      }) as typeof reduceChain;
+
+      await runToCompletion(
+        {
+          paths: p,
+          chain: c,
+          channelId: "ch-unhandled",
+          targetRepo: TARGET_REPO,
+          onFact: (f) => facts.push(f),
+          dispatch: async () => {
+            throw new Error("no intent should have been dispatched");
+          },
+          reduce,
+        },
+        "incident brief",
+      );
+
+      // the refusal is loud and names the kind and the step
+      expect(
+        facts.some((f) => /no executor for intent kind "teleport" \(step diagnostician\)/.test(f.detail ?? "")),
+      ).toBe(true);
+
+      // the run did not lose the reduce: it is persisted as blocked, not left
+      // at the previous state and not silently successful
+      const run = (await loadRunState(p))!;
+      expect(run.status).toBe("blocked");
+      expect(run.last_reduce_at).toBeDefined();
+
+      // one reduce only: the loop returned instead of iterating to the cap
+      expect(facts.some((f) => /scheduler hit max iterations/.test(f.detail ?? ""))).toBe(false);
+      const refusals = facts.filter((f) => /no executor for intent kind/.test(f.detail ?? ""));
+      expect(refusals.length).toBe(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("declarative intents are journalled under their own batch, not as terminal", async () => {
+    // The scheduler's variable now spans terminal + declarative; this pins the
+    // distinction the routing table makes (finding 4 named the old name).
+    const routed = routeIntents([
+      { kind: "terminalize", step_id: "coordinator-close", participant_id: "p", attempt: 1, idempotency_key: "k1", reason: "r" },
+      { kind: "wait", step_id: "diagnostician", participant_id: "p", attempt: 1, idempotency_key: "k2", reason: "r" },
+      { kind: "escalate", step_id: "reviewer", participant_id: "p", attempt: 1, idempotency_key: "k3", reason: "r" },
+    ] as any);
+    expect(routed.terminal.map((i) => i.kind)).toEqual(["terminalize"]);
+    expect(routed.declarative.map((i) => i.kind)).toEqual(["wait", "escalate"]);
+    expect(routed.active).toEqual([]);
   });
 });
