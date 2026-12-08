@@ -6,6 +6,7 @@
  * otherwise the original adapted role markdown remains the compatibility path.
  */
 
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
@@ -41,6 +42,8 @@ export interface DispatchArgs {
   fallbackModel?: string;
   targetRepo: string;
   assignmentPrompt: string;
+  /** Resume: reopen this persisted Pi session file instead of starting fresh. */
+  resumePiSessionFile?: string;
   perTurnTimeoutMs?: number;
   onFact: (fact: RuntimeFact) => void;
 }
@@ -48,6 +51,8 @@ export interface DispatchArgs {
 export interface DispatchResult {
   execution_id: string;
   pi_session_id?: string;
+  /** Persisted session file this activation wrote — the resume anchor. */
+  session_file?: string;
   agent_end_ok: boolean;
   agent_end_error?: string;
   final_state_message_count: number;
@@ -82,6 +87,21 @@ function makeAppendResourceLoader(appendPrompt: string): ResourceLoader {
 }
 
 /**
+ * Every activation gets a PERSISTED session file under the ChainRun's pi-agent
+ * directory, never an in-memory one: a `resume` attempt reopens the previous
+ * file (conversation context intact) while a `fresh` attempt creates a new one.
+ */
+function makeSessionManager(args: DispatchArgs): SessionManager {
+  const sessionDir = path.join(args.paths.piAgentDir, "sessions");
+  const resumeFile = args.resumePiSessionFile;
+  if (!resumeFile) return SessionManager.create(args.targetRepo, sessionDir);
+  if (!existsSync(resumeFile)) {
+    throw new Error(`resume requested but the recorded Pi session file is missing: ${resumeFile}`);
+  }
+  return SessionManager.open(resumeFile, sessionDir);
+}
+
+/**
  * Run one activation of one logical participant. Returns when the AgentSession's
  * agent_end event fires (which is NOT the same as step-satisfied — the reducer
  * checks evidence for that separately).
@@ -102,6 +122,8 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
       profile: specialistProfile,
       targetRepo: args.targetRepo,
       assignmentPrompt: args.assignmentPrompt,
+      // The Specialist path must honour the same resume arm as the role path.
+      ...(args.resumePiSessionFile ? { resumePiSessionFile: args.resumePiSessionFile } : {}),
       // Scheduler already emits the canonical step.start. Suppress the bridge's
       // provenance start duplicate while preserving failures/other facts.
       onFact: (fact) => {
@@ -112,6 +134,7 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
     return {
       execution_id: result.execution_id,
       pi_session_id: result.pi_session_id,
+      session_file: result.session_file,
       agent_end_ok: result.agent_end_ok,
       agent_end_error: result.agent_end_error,
       final_state_message_count: result.final_state_message_count,
@@ -122,7 +145,8 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
   const resourceLoader = makeAppendResourceLoader(rolePrompt);
 
   // Do NOT override agentDir — this makes pi use the operator's real ~/.pi/agent/auth.json
-  // and models.json. Per-run isolation happens via SessionManager.inMemory + SettingsManager.inMemory below.
+  // and models.json. Per-run isolation happens via the ChainRun's own session
+  // directory (paths.piAgentDir/sessions) and SettingsManager.inMemory below.
 
   const { provider, id } = parseModelString(args.model);
   const primary = getModel(provider, id);
@@ -159,7 +183,7 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
     // Disable pi's built-in bash/edit/write/read; keep our custom tools active.
     // Coordination is exclusively via chain_*/evidence_*/sre_exec.
     noTools: "builtin",
-    sessionManager: SessionManager.inMemory(args.targetRepo),
+    sessionManager: makeSessionManager(args),
     settingsManager,
   });
 
@@ -280,9 +304,17 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
     }
   })();
 
+  let sessionFile: string | undefined;
+  try {
+    sessionFile = session.sessionManager.getSessionFile();
+  } catch {
+    sessionFile = undefined;
+  }
+
   return {
     execution_id: args.identity.execution_id,
     pi_session_id: piSessionId,
+    session_file: sessionFile,
     agent_end_ok: agentEnded && !agentEndError,
     agent_end_error: agentEndError,
     final_state_message_count: messageCount,

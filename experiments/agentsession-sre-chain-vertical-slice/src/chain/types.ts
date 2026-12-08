@@ -3,7 +3,7 @@
  * Every persisted-state shape lives here so the reducer stays pure.
  */
 
-import type { RemediationLoop } from "../chain-contracts/chain-source.ts";
+import type { RemediationLoop, VerdictRoute } from "../chain-contracts/chain-source.ts";
 
 /** Stable role identity — used in system prompts, tool authority, kind allowlists. */
 export type ParticipantRole =
@@ -33,7 +33,7 @@ export interface ChainStep {
   model: string; // provider/model-id
   fallback_model?: string;
   /** Authored verdict edges, declared on the gate step itself. */
-  routes?: Array<{ gate: string; verdict: "pass" | "partial" | "fail" | "escalate"; target: string }>;
+  routes?: VerdictRoute[];
   /** Authored bounded remediation loop: cap, per-attempt modes, terminal arm. */
   remediation?: RemediationLoop;
   /** Authored satisfaction requirement: which evidence kind satisfies the step. */
@@ -103,6 +103,12 @@ export interface StepExecutionState {
     | "escalated";
   last_execution_id?: string;
   last_pi_session_id?: string;
+  /**
+   * Persisted Pi session file of the last attempt. A `resume` remediation arm
+   * reopens this file so the attempt continues the same conversation instead of
+   * starting a fresh one (ADR-010 §3: resume is storage-level truth).
+   */
+  last_pi_session_file?: string;
   last_error?: string;
   last_agent_end_at?: string; // ISO
   last_satisfied_at?: string;
@@ -133,6 +139,13 @@ export interface RunState {
   close_reason?: string;
   /** Gate steps whose authored `partial` route has already been followed. */
   partial_route_taken?: string[];
+  /**
+   * Gate steps that have followed an authored route and are holding their own
+   * routing until the named route target is satisfied. Maps gate step_id →
+   * route target step_id. A held gate is never a routing candidate: it must
+   * re-judge evidence produced by the target, never the evidence that routed.
+   */
+  pending_route_by_gate?: Record<string, string>;
   /** Terminal arm the authored remediation declaration names at exhaustion. */
   exhaustion_disposition?: "escalate" | "fail";
 }

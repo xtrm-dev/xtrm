@@ -1,11 +1,13 @@
 /**
  * Scheduler / effect executor per spec §10.
  *
- * Consumes SchedulerIntents produced by the pure reducer. Executes only
- * `dispatch` and `terminalize` in this vertical slice (`resume` is folded
- * into `dispatch` since Pi sessions are per-activation). Idempotency keys
- * are recorded in run_state.processed_intent_keys before dispatch to prevent
- * duplicate work on reducer re-runs.
+ * Consumes SchedulerIntents produced by the pure reducer and executes every
+ * ACTIVE kind: `dispatch` and `resume` run one activation, `terminalize` is
+ * recorded. `resume` is a first-class arm, never a report: it reopens the Pi
+ * session file the previous attempt persisted, so a declaration with the
+ * documented default policy [resume, fresh] is honoured instead of stalling.
+ * Idempotency keys are recorded in run_state.processed_intent_keys before
+ * dispatch to prevent duplicate work on reducer re-runs.
  */
 
 import type {
@@ -19,11 +21,17 @@ import type {
   StepExecutionState,
 } from "./types.ts";
 import type { Paths } from "./store.ts";
-import { appendIntent, loadBeadsMap, loadRunState, saveChainProgress, saveRunState } from "./store.ts";
+import {
+  appendIntent,
+  loadBeadsMap,
+  loadRunState,
+  readMessages,
+  saveChainProgress,
+  saveRunState,
+} from "./store.ts";
 import { reduceChain } from "./reducer.ts";
 import { projectEvidence } from "../evidence/index.ts";
-import { readMessages } from "../chain/store.ts";
-import { dispatchActivation } from "../agents/bridge.ts";
+import { dispatchActivation, type DispatchArgs, type DispatchResult } from "../agents/bridge.ts";
 import { runtimePost } from "../channels/index.ts";
 import { executionId, nowIso, participantId } from "../util/ids.ts";
 import { stepById } from "./topology.ts";
@@ -31,7 +39,6 @@ import { emitStepProvenanceReceipts } from "./provenance-receipts.ts";
 import { chainEpicIdOf, closeBead, noteBead } from "../adapters/beads.ts";
 import * as fsp from "node:fs/promises";
 import * as pathmod from "node:path";
-import { readMessages as _readMessagesUnused } from "./store.ts"; // types-only
 import { writeSreTriageBundle, terminalStateOf } from "./finalize.ts";
 
 /**
@@ -151,6 +158,69 @@ export interface SchedulerContext {
   targetRepo: string;
   onFact: (fact: RuntimeFact) => void;
   maxIterations?: number; // safety cap
+  /**
+   * Activation executor. Defaults to the real Pi AgentSession bridge; a test
+   * supplies a stub so the whole scheduler loop can be exercised without
+   * spawning a model.
+   */
+  dispatch?: (args: DispatchArgs) => Promise<DispatchResult>;
+}
+
+/**
+ * Which intents the executor runs. Every kind that means "do the work now" is
+ * active; nothing the reducer emits is silently dropped. A kind a future
+ * reducer adds must be handled here explicitly, otherwise this split function
+ * is where it goes missing — silently, as `resume` did.
+ */
+export const ACTIVE_INTENT_KINDS = ["dispatch", "resume"] as const;
+
+/**
+ * Declarative kinds: the reducer states a condition, the scheduler records it
+ * and keeps going. They are journalled, never executed.
+ */
+export const DECLARATIVE_INTENT_KINDS = ["wait", "escalate"] as const;
+
+export interface RoutedIntents {
+  active: SchedulerIntent[];
+  terminal: SchedulerIntent[];
+  declarative: SchedulerIntent[];
+  unhandled: SchedulerIntent[];
+}
+
+export function routeIntents(intents: SchedulerIntent[]): RoutedIntents {
+  const active: SchedulerIntent[] = [];
+  const terminal: SchedulerIntent[] = [];
+  const declarative: SchedulerIntent[] = [];
+  const unhandled: SchedulerIntent[] = [];
+  for (const i of intents) {
+    if (i.kind === "dispatch" || i.kind === "resume") active.push(i);
+    else if (i.kind === "terminalize") terminal.push(i);
+    else if (i.kind === "wait" || i.kind === "escalate") declarative.push(i);
+    else unhandled.push(i);
+  }
+  return { active, terminal, declarative, unhandled };
+}
+
+/**
+ * Precondition for a `resume` intent: the previous attempt must have persisted
+ * a Pi session file. Returns the reason to fail closed when it did not, so a
+ * declaration that asks to resume is never silently downgraded to a fresh
+ * session and never loops to maxIterations.
+ */
+export function resumePrecondition(
+  intent: SchedulerIntent,
+  persistedRun: RunState,
+): { ok: true; sessionFile: string } | { ok: false; reason: string } {
+  if (intent.kind !== "resume") return { ok: false, reason: "not a resume intent" };
+  const file = persistedRun.steps[intent.step_id]?.last_pi_session_file;
+  if (!file) {
+    return {
+      ok: false,
+      reason:
+        "resume intent has no recorded Pi session file — the declaration cannot be honoured; failing closed",
+    };
+  }
+  return { ok: true, sessionFile: file };
 }
 
 export function makeIdentity(chain: ResolvedChain, step: ChainStep, st: StepExecutionState): ParticipantIdentity {
@@ -381,12 +451,21 @@ export async function runToCompletion(
     }
     if (intents.length === 0) {
       // Nothing to dispatch — either everything is running (should never happen in synchronous scheduler) or blocked
+      // Name the real cause. A dead executor arm (e.g. a resume the declaration
+      // asked for but storage could not honour) leaves a failed step behind; a
+      // chain genuinely waiting on nothing leaves none.
+      const failedSteps = Object.entries(newRunState.steps)
+        .filter(([, st]) => st.status === "failed")
+        .map(([id, st]) => `${id}: ${st.last_error ?? "failed without a recorded reason"}`);
       ctx.onFact({
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         kind: "escalation",
         role: "runtime",
-        detail: "reducer produced no intents and chain not closed — blocked",
+        detail:
+          failedSteps.length > 0
+            ? `chain not closed and no intent can advance it — failed step(s): ${failedSteps.join("; ")}`
+            : "reducer produced no intents and chain not closed — blocked",
       });
       const term = terminalStateOf(newRunState.status);
       if (term) {
@@ -409,12 +488,27 @@ export async function runToCompletion(
       return;
     }
 
-    // Execute each dispatch intent sequentially in this vertical slice.
+    // Execute each actionable intent in this vertical slice.
     // (Parallel advisor dispatch would happen naturally because the reducer
     // produces both advisor dispatch intents in the same batch; we honor that
     // by running them concurrently with Promise.all.)
-    const dispatchIntents = intents.filter((i) => i.kind === "dispatch");
-    const terminalIntents = intents.filter((i) => i.kind === "terminalize");
+    const routed = routeIntents(intents);
+    const dispatchIntents = routed.active;
+    const terminalIntents = [...routed.terminal, ...routed.declarative];
+    if (routed.unhandled.length > 0) {
+      // Fail loudly rather than silently dropping work the reducer decided.
+      for (const u of routed.unhandled) {
+        ctx.onFact({
+          ts: nowIso(),
+          chain_id: ctx.chain.chain_id,
+          role: "runtime",
+          step_id: u.step_id,
+          kind: "escalation",
+          detail: `scheduler has no executor for intent kind "${u.kind}" (step ${u.step_id}); refusing to drop it silently`,
+        });
+      }
+      return;
+    }
 
     for (const t of terminalIntents) {
       await appendIntent(ctx.paths, t);
@@ -447,11 +541,32 @@ export async function runToCompletion(
             detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
           });
           const upstream = await upstreamEvidenceFor(ctx.paths, step);
+          const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, persistedRun) : null;
+          if (resumeCheck && !resumeCheck.ok) {
+            // The declaration asked to continue a session that storage does not
+            // have. Fail closed with the real reason instead of silently
+            // dispatching a fresh session or looping to maxIterations.
+            ctx.onFact({
+              ts: nowIso(),
+              chain_id: ctx.chain.chain_id,
+              role: step.role,
+              step_id: step.step_id,
+              participant_id: identity.participant_id,
+              kind: "step.failed",
+              detail: resumeCheck.reason,
+            });
+            const failedRun = (await loadRunState(ctx.paths))!;
+            failedRun.steps[step.step_id]!.status = "failed";
+            failedRun.steps[step.step_id]!.last_error = resumeCheck.reason;
+            await saveRunState(ctx.paths, failedRun);
+            return;
+          }
           try {
-            const res = await dispatchActivation({
+            const res = await (ctx.dispatch ?? dispatchActivation)({
               paths: ctx.paths,
               channelId: ctx.channelId,
               identity,
+              resumePiSessionFile: resumeCheck?.ok ? resumeCheck.sessionFile : undefined,
               model: step.model,
               fallbackModel: step.fallback_model,
               targetRepo: ctx.targetRepo,
@@ -484,6 +599,7 @@ export async function runToCompletion(
             const s = nowRun.steps[step.step_id]!;
             s.last_execution_id = res.execution_id;
             s.last_pi_session_id = res.pi_session_id;
+            s.last_pi_session_file = res.session_file;
             s.last_agent_end_at = nowIso();
             s.status = res.agent_end_ok ? "produced_result" : "failed";
             s.last_error = res.agent_end_error;

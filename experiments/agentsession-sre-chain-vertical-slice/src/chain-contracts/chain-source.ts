@@ -177,16 +177,6 @@ export const RemediationLoopSchema = z
 
 export type RemediationLoop = z.infer<typeof RemediationLoopSchema>;
 
-/** A remediation declaration resolved for one concrete loop attempt. */
-export interface ResolvedRemediationPolicy {
-  back_to: string;
-  max_iterations: number;
-  /** 1-based loop attempt this policy applies to. */
-  loop_index: number;
-  mode: RemediationMode;
-  on_exhausted: "escalate" | "fail";
-}
-
 /** Mode for the 1-based `loopIndex`, per the documented default policy. */
 export function remediationModeAt(
   modes: readonly RemediationMode[] | undefined,
@@ -195,20 +185,6 @@ export function remediationModeAt(
   const list = modes && modes.length > 0 ? modes : DEFAULT_REMEDIATION_MODES;
   const idx = Math.max(1, loopIndex) - 1;
   return list[Math.min(idx, list.length - 1)] ?? "fresh";
-}
-
-/** Resolve one remediation attempt against its authored declaration. */
-export function resolveRemediationPolicy(
-  remediation: RemediationLoop,
-  loopIndex: number,
-): ResolvedRemediationPolicy {
-  return {
-    back_to: remediation.back_to,
-    max_iterations: remediation.max_iterations,
-    loop_index: Math.max(1, loopIndex),
-    mode: remediationModeAt(remediation.modes, loopIndex),
-    on_exhausted: remediation.on_exhausted ?? DEFAULT_ON_EXHAUSTED,
-  };
 }
 
 /**
@@ -245,10 +221,13 @@ export function satisfactionKinds(step: {
  * `{verdict:"partial", target:<step>}` instead of, or in addition to, a
  * bounded remediation loop.
  *
- * Recorded precedence decision (binding for the qcy.3 compiler): when a
- * step declares both a remediation loop and fail-routes, the remediation
- * loop consumes its `max_iterations` budget FIRST; route evaluation
- * applies only after remediation budget exhaustion. This is an authored
+ * Recorded precedence decision (binding for the qcy.3 compiler, and covered by
+ * tests/chain-remediation.test.ts "precedence: a gate declaring BOTH a partial
+ * route and a remediation"): for the PARTIAL verdict an authored `partial`
+ * route is the FIRST arm and fires exactly once; subsequent PARTIAL verdicts
+ * consume the bounded remediation loop's `max_iterations` budget, and only
+ * budget exhaustion applies the authored terminal arm (`on_exhausted`). A FAIL
+ * verdict routes immediately through its `fail` route. This is an authored
  * declaration order, not scheduler state.
  */
 export const VerdictRouteSchema = z

@@ -109,7 +109,7 @@
           "back_to": "diagnostician",
           "max_iterations": 2,
           "modes": [
-            "fresh",
+            "resume",
             "fresh"
           ],
           "on_exhausted": "escalate"
@@ -144,8 +144,8 @@
     "migrated_from": "src/chain/topology.ts STEP_DEFS",
     "deviations": [
       "per-step model/fallback_model are runtime materialization bindings, not authored-form fields (ADR-001 \u00a72)",
-      "F3: the verdict vocabulary now authors `partial` (ADR-010 \u00a76), but this legacy topology routes PARTIAL through its declared bounded remediation loop (back_to diagnostician, max_iterations 2, modes [resume, fresh], on_exhausted escalate) rather than a `partial` route literal; the recorded remediation-before-routes precedence applies, and FAIL-vs-PARTIAL terminal disposition stays runtime semantics.",
-      "F5: the SRE chain declares modes [fresh, fresh] explicitly. This vertical slice has no persistent Pi session across attempts (src/chain/scheduler.ts routes only `dispatch`), so a `resume` intent would be dropped and the chain would stall after its first PARTIAL. Declaring `fresh` preserves today's dispatch-per-attempt semantics exactly; switching this chain to the ADR-010 \u00a76 default [resume, fresh] is a one-line data change once the scheduler routes resume intents."
+      "F3: the verdict vocabulary now authors `partial` (ADR-010 \u00a76), but this legacy topology routes PARTIAL through its declared bounded remediation loop (back_to diagnostician, max_iterations 2, modes [resume, fresh], on_exhausted escalate) rather than a `partial` route literal; the recorded precedence (an authored partial route fires first, then the remediation budget, then the authored terminal arm) is not exercised by this chain because it declares no partial route, and FAIL-vs-PARTIAL terminal disposition stays runtime semantics.",
+      "F5: the SRE chain states the ADR-010 \u00a76 default remediation policy [resume, fresh] explicitly. The scheduler routes `resume` as an active arm by reopening the persisted Pi session file recorded on the step (run_state `last_pi_session_file`), so attempt 1 continues the same session and attempt 2 dispatches a new execution of the same participant. A resume intent with no recorded session fails closed with that reason."
     ]
   }
 }

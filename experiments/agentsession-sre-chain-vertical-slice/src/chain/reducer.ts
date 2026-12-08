@@ -136,7 +136,41 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
   const gateStepId = chain.reviewer_step_id;
   const gateStep = chain.topology.find((s) => s.step_id === gateStepId);
   const gateState = newRunState.steps[gateStepId];
-  if (gateStep && gateState?.status === "satisfied") {
+
+  // A gate that followed an authored route HOLDS its routing until the route
+  // target is satisfied. Without the hold the gate would be re-armed in the same
+  // reduce as the target, both would dispatch concurrently, and the gate would
+  // re-judge the already-routed evidence (its own stale verdict).
+  const heldTarget = newRunState.pending_route_by_gate?.[gateStepId];
+  const heldTargetState = heldTarget ? newRunState.steps[heldTarget] : undefined;
+  if (heldTarget && newRunState.pending_route_by_gate && heldTargetState?.status === "satisfied") {
+    delete newRunState.pending_route_by_gate[gateStepId];
+    emit(logs, {
+      ts: now,
+      chain_id: chain.chain_id,
+      kind: "coordinator.action",
+      role: "runtime",
+      step_id: gateStepId,
+      detail: `route target ${heldTarget} satisfied — ${gateStepId} re-judges the new evidence`,
+    });
+  } else if (heldTarget && newRunState.pending_route_by_gate && heldTargetState?.status === "failed") {
+    // The route target died, so the gate can never re-judge. The chain can
+    // never advance either, so escalate now with the real cause rather than
+    // leaving the whole run silently blocked behind a hold.
+    delete newRunState.pending_route_by_gate[gateStepId];
+    newRunState.status = "escalated";
+    emit(logs, {
+      ts: now,
+      chain_id: chain.chain_id,
+      kind: "escalation",
+      role: "runtime",
+      step_id: gateStepId,
+      detail: `declared partial route target ${heldTarget} failed (${heldTargetState.last_error ?? "no reason recorded"}) — escalating`,
+    });
+  }
+  const gateHeld = Boolean(newRunState.pending_route_by_gate?.[gateStepId]);
+
+  if (gateStep && gateState?.status === "satisfied" && !gateHeld) {
     const lastVerdictEv = (evidence.by_step[gateStepId] ?? [])
       .filter((e) => e.kind === "reviewer.verdict")
       .at(-1);
@@ -159,7 +193,12 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
       const advanceClose = (): void => {
         if (closeState.status === "waiting") closeState.status = "ready";
       };
-      /** Move an authored route target to ready; the gate re-evaluates after it. */
+      /**
+       * Move an authored route target to ready and put the gate on hold until
+       * that target is satisfied. The hold is what makes the route edge a real
+       * readiness edge: the gate is not a routing candidate while it is held
+       * (see phase 5), so the two steps cannot dispatch concurrently.
+       */
       const reenter = (target: string): boolean => {
         const t = newRunState.steps[target];
         if (!t) return false;
@@ -167,6 +206,10 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
         t.attempts += 1;
         gateState.status = "waiting";
         gateState.attempts += 1;
+        newRunState.pending_route_by_gate = {
+          ...(newRunState.pending_route_by_gate ?? {}),
+          [gateStepId]: target,
+        };
         return true;
       };
 
@@ -183,7 +226,7 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
               kind: "coordinator.action",
               role: "runtime",
               step_id: partialRoute.target,
-              detail: `PARTIAL → declared partial route to ${partialRoute.target} (${gateStepId} re-evaluates after it)`,
+              detail: `PARTIAL → declared partial route to ${partialRoute.target} (${gateStepId} holds until ${partialRoute.target} is satisfied)`,
             });
           }
         } else if (gateStep.remediation) {
@@ -302,10 +345,15 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
     return { newRunState, intents, logs };
   }
 
-  // 5) Readiness derivation: any waiting step whose needs are satisfied becomes ready.
+  // 5) Readiness derivation: any waiting step whose needs are satisfied becomes
+  //    ready — except a gate holding an authored route whose target has not
+  //    produced satisfying evidence yet. Needs alone are not enough there.
   for (const step of chain.topology) {
     const st = newRunState.steps[step.step_id]!;
-    if (st.status === "waiting" && stepReady(step, newRunState)) {
+    if (st.status !== "waiting") continue;
+    const holdTarget = newRunState.pending_route_by_gate?.[step.step_id];
+    if (holdTarget && newRunState.steps[holdTarget]?.status !== "satisfied") continue;
+    if (stepReady(step, newRunState)) {
       st.status = "ready";
       emit(logs, {
         ts: now,
@@ -370,7 +418,7 @@ function mkIntent(chain: ResolvedChain, step: ChainStep, st: StepExecutionState)
 
 function factSatisfied(chainId: string, stepId: string, role: string, now: string): RuntimeFact {
   return {
-    ts: now || nowIso(),
+    ts: now,
     chain_id: chainId,
     kind: "step.satisfied",
     role: role as RuntimeFact["role"],

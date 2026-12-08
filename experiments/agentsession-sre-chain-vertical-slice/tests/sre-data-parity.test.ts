@@ -75,10 +75,10 @@ function mapRoutesAndRemediation(stepId: string): Pick<InlineTopology["steps"][n
       { gate: "reviewer", verdict: "pass", target: "coordinator-close" },
       { gate: "reviewer", verdict: "fail", target: "coordinator-close" },
     ],
-    // F5: modes [fresh, fresh] is this chain's stated policy (no persistent
-    // session across attempts in this slice). Normalization would default an
-    // absent list to [resume, fresh], so the mapping must state it too.
-    remediation: { back_to: "diagnostician", max_iterations: 2, modes: ["fresh", "fresh"], on_exhausted: "escalate" },
+    // F5: the chain states the ADR-010 §6 default policy [resume, fresh]. The
+    // scheduler routes `resume` (persisted Pi session file per step), so the
+    // default is executable rather than a data workaround.
+    remediation: { back_to: "diagnostician", max_iterations: 2, modes: ["resume", "fresh"], on_exhausted: "escalate" },
   };
 }
 

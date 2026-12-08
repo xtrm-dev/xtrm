@@ -7,19 +7,20 @@
  *   PASS      → coordinator-close
  *   FAIL      → coordinator-close
  *   PARTIAL   → declared remediation loop: back_to diagnostician,
- *               max_iterations 2, modes [fresh, fresh], on_exhausted escalate
+ *               max_iterations 2, modes [resume, fresh], on_exhausted escalate
+ *               (ADR-010 §6 default: attempt 1 resumes the same Pi session,
+ *               attempt 2 dispatches a new execution of the same participant)
  *
  * The chain declares no `partial` route: this chain routes PARTIAL through
  * bounded remediation, which is one of the two legal authorings (§6). A chain
  * that wants an unbounded handoff authors `{verdict:"partial", target:<step>}`
  * instead, and the reducer follows it.
  *
- * Why modes [fresh, fresh] rather than the ADR-010 §6 default [resume, fresh]:
- * this vertical slice has no persistent Pi session across attempts — the
- * scheduler routes `dispatch` only — so a resume intent would be dropped and
- * the chain would stall after its first PARTIAL. Declaring `fresh` states the
- * behaviour the chain already has. Switching to the documented default is a
- * data change, not a code change, once resume intents are routed.
+ * The chain states the ADR-010 §6 default policy explicitly. The scheduler
+ * routes `resume` as an active arm: a resume attempt reopens the persisted Pi
+ * session file of the previous attempt (run_state `last_pi_session_file`), so
+ * the declaration is honoured without a data workaround. A resume intent with
+ * no persisted session fails closed with that reason instead of stalling.
  *
  * Coordinator appears TWICE conceptually (entry gate + close gate) but as one
  * logical participant with one step_id — its "phase" is derived from run state.
@@ -79,7 +80,7 @@ const STEP_DEFS: StepDef[] = [
       { gate: "reviewer", verdict: "pass", target: "coordinator-close" },
       { gate: "reviewer", verdict: "fail", target: "coordinator-close" },
     ],
-    remediation: { back_to: "diagnostician", max_iterations: 2, modes: ["fresh", "fresh"], on_exhausted: "escalate" },
+    remediation: { back_to: "diagnostician", max_iterations: 2, modes: ["resume", "fresh"], on_exhausted: "escalate" },
     result_requirements: { evidence_required: true, evidence_kinds: ["reviewer.verdict"] },
   },
   {
