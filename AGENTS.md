@@ -194,7 +194,7 @@ This protocol applies when ending a Substrate-tracked implementation workflow. I
 <!-- BEGIN SUBSTRATE CODEX SETUP: Phase 11 cutover (replaces the bd codex block; hook mechanics in .codex/hooks.json stay bd-compat until an sb hook-protocol adapter lands — no new Substrate features in this phase) -->
 ## Substrate Issue Tracker
 
-Use Substrate (`sb`) for durable work tracking. Use the `using-substrate` skill at `packages/substrate/skills/using-substrate/SKILL.md` for workflow guidance, then use the `sb` CLI for issue operations. The `beads` skill at `.agents/skills/beads/SKILL.md` is read/import compatibility only.
+Use Substrate (`sb`) for durable work tracking. Use the `using-substrate` skill at `packages/substrate/skills/using-substrate/SKILL.md` for workflow guidance, then use the `sb` CLI for issue operations.
 
 ### Quick Reference
 

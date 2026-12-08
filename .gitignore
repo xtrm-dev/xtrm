@@ -50,6 +50,7 @@ __pycache__/
 .agents/
 .claude/
 .pi/
+.codegraph
 
 # Syncthing
 *.sync-conflict-*
