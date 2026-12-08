@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { resolveModel as getModel } from "./model-resolver.ts";
 import type { ParticipantIdentity, RuntimeFact } from "../chain/types.ts";
-import type { Paths } from "../chain/store.ts";
+import { piSessionDir, type Paths } from "../chain/store.ts";
 import { buildTools, DEFAULT_SRE_ALLOWLIST, DEFAULT_SRE_DENYLIST } from "../tools/index.ts";
 import { nowIso } from "../util/ids.ts";
 import {
@@ -146,7 +146,7 @@ export async function dispatchSpecialistActivation(
     // permission_required is compiled to host policy; it never re-enables Pi's
     // generic builtin bash/edit/write surface in this read-only SRE harness.
     noTools: "builtin",
-    sessionManager: SessionManager.inMemory(args.targetRepo),
+    sessionManager: SessionManager.create(args.targetRepo, piSessionDir(args.paths, args.identity.execution_id)),
     settingsManager,
   });
 
