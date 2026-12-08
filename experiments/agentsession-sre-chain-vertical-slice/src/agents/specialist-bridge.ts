@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { resolveModel as getModel } from "./model-resolver.ts";
 import type { ParticipantIdentity, RuntimeFact } from "../chain/types.ts";
-import type { Paths } from "../chain/store.ts";
+import { piSessionDir, type Paths } from "../chain/store.ts";
 import { buildTools, DEFAULT_SRE_ALLOWLIST, DEFAULT_SRE_DENYLIST } from "../tools/index.ts";
 import { nowIso } from "../util/ids.ts";
 import {
@@ -139,7 +139,10 @@ export async function dispatchSpecialistActivation(
     args.assignmentPrompt,
   ].filter(Boolean).join("\n\n");
 
-  const sessionDir = path.join(args.paths.piAgentDir, "sessions");
+  // Same per-execution directory layout as the role bridge: a fresh attempt
+  // creates a session in this attempt's directory, a resume attempt opens the
+  // file the previous attempt recorded.
+  const sessionDir = piSessionDir(args.paths, args.identity.execution_id);
   const resumeFile = args.resumePiSessionFile;
   if (resumeFile && !existsSync(resumeFile)) {
     throw new Error(`resume requested but the recorded Pi session file is missing: ${resumeFile}`);

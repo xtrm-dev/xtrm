@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { resolveModel as getModel } from "./model-resolver.ts";
 import type { ParticipantIdentity, RuntimeFact } from "../chain/types.ts";
-import type { Paths } from "../chain/store.ts";
+import { piSessionDir, type Paths } from "../chain/store.ts";
 import { buildTools, DEFAULT_SRE_ALLOWLIST, DEFAULT_SRE_DENYLIST } from "../tools/index.ts";
 import { nowIso } from "../util/ids.ts";
 import { loadBoundSpecialistProfile } from "../specialists/bindings.ts";
@@ -87,12 +87,20 @@ function makeAppendResourceLoader(appendPrompt: string): ResourceLoader {
 }
 
 /**
- * Every activation gets a PERSISTED session file under the ChainRun's pi-agent
- * directory, never an in-memory one: a `resume` attempt reopens the previous
- * file (conversation context intact) while a `fresh` attempt creates a new one.
+ * Every activation gets a PERSISTED session file, never an in-memory one.
+ *
+ * A fresh attempt creates a session in this attempt's own execution directory
+ * (`piSessionDir(paths, execution_id)`), so concurrently dispatched steps never
+ * share a directory. A resume attempt keeps that same directory for new
+ * branches but OPENS the session file recorded by the previous attempt, so the
+ * earlier conversation continues instead of a new one starting.
+ *
+ * Exported because it is the resume anchor: the scheduler records
+ * `getSessionFile()` of the session this returns, and the next `resume`
+ * activation reopens exactly that file.
  */
-function makeSessionManager(args: DispatchArgs): SessionManager {
-  const sessionDir = path.join(args.paths.piAgentDir, "sessions");
+export function makeSessionManager(args: DispatchArgs): SessionManager {
+  const sessionDir = piSessionDir(args.paths, args.identity.execution_id);
   const resumeFile = args.resumePiSessionFile;
   if (!resumeFile) return SessionManager.create(args.targetRepo, sessionDir);
   if (!existsSync(resumeFile)) {
@@ -145,8 +153,12 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
   const resourceLoader = makeAppendResourceLoader(rolePrompt);
 
   // Do NOT override agentDir — this makes pi use the operator's real ~/.pi/agent/auth.json
-  // and models.json. Per-run isolation happens via the ChainRun's own session
-  // directory (paths.piAgentDir/sessions) and SettingsManager.inMemory below.
+  // and models.json. Per-attempt isolation happens through the run directory
+  // below: one Pi transcript directory per execution id (ADR-010 §3), so the
+  // participant's turns reach disk. A fresh attempt gets a new execution id and
+  // therefore a NEW session directory (`SessionManager.create`). A resume
+  // attempt reopens the recorded session file from the PREVIOUS attempt's
+  // directory (`SessionManager.open`), keeping that attempt's conversation.
 
   const { provider, id } = parseModelString(args.model);
   const primary = getModel(provider, id);

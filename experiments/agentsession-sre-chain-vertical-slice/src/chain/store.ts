@@ -1,26 +1,46 @@
 /**
- * Chain-run persistence per spec §9.
- *   <state-dir>/<chain-run-id>/
- *     design-inputs.json
- *     chain/
- *       resolved-chain.json
- *       run-state.json
- *       beads-map.json
- *       scheduler-intents.jsonl
- *     channels/
- *       messages.jsonl
- *       cursors/<participant>.json
- *     evidence/
- *       index.jsonl
- *       <evidence-id>.json
- *     projections/chain-progress.json
- *     forensics/events.jsonl
- *     outputs/<participant>/
+ * Chain-run persistence.
+ *
+ * The run record is owned by the durable substrate (`src/chain/durable.ts`,
+ * ADR-010 §1). This module is the shape the rest of the chain code already
+ * speaks: it derives the run directory's paths and forwards every read and
+ * write to the substrate. It holds no state and no write machinery of its own.
+ *
+ * The directory still looks the same to readers that have not been re-pointed
+ * yet (slice 03 owns them): `chain/run-state.json`,
+ * `projections/chain-progress.json`, `evidence/index.jsonl` and
+ * `channels/messages.jsonl` are mirrors the substrate writes on each commit.
+ * Evidence bodies, channel cursors, forensics and outputs stay plain files.
+ *
+ *   <state-dir>/
+ *     chains.sqlite                 <- the durable substrate (authoritative)
+ *     <chain-run-id>/
+ *       design-inputs.json
+ *       chain/{resolved-chain.json, run-state.json, beads-map.json, scheduler-intents.jsonl}
+ *       channels/{messages.jsonl, cursors/<participant>.json}
+ *       evidence/{index.jsonl, <evidence-id>.json}
+ *       projections/chain-progress.json
+ *       forensics/events.jsonl
+ *       outputs/<participant>/
+ *       pi-agent/<execution-id>/    <- one Pi transcript directory per attempt
  */
 
 import * as path from "node:path";
-import * as fs from "node:fs";
-import { appendJsonl, ensureDir, readJsonSafe, readJsonl, writeJsonAtomic } from "../util/fs.ts";
+import { ensureDir, readJsonSafe } from "../util/fs.ts";
+import {
+  adoptLegacyMirrorsIfNeeded,
+  appendRecordAt,
+  loadCursorAt,
+  loadJsonAt,
+  loadRunStateAt,
+  readRecordsAt,
+  saveChainProgressAt,
+  saveCursorAt,
+  saveJsonAt,
+  saveRunStateAt,
+  writeSidecarJson,
+  type LegacyMirrors,
+} from "./durable.ts";
 import type {
   BeadsMap,
   DesignInputsFingerprint,
@@ -33,6 +53,9 @@ import type {
 } from "./types.ts";
 
 export interface Paths {
+  /** The state directory that owns the durable storage for this run. */
+  stateDir: string;
+  chainRunId: string;
   root: string;
   designInputs: string;
   chainDir: string;
@@ -57,6 +80,8 @@ export interface Paths {
 export function paths(stateDir: string, chainRunId: string): Paths {
   const root = path.join(stateDir, chainRunId);
   return {
+    stateDir,
+    chainRunId,
     root,
     designInputs: path.join(root, "design-inputs.json"),
     chainDir: path.join(root, "chain"),
@@ -92,40 +117,86 @@ export async function initRunDir(p: Paths): Promise<void> {
   await ensureDir(p.beadsDbDir);
 }
 
+// ---------------------------------------------------------------------------
+// Run record through the substrate
+// ---------------------------------------------------------------------------
+
 export async function saveResolvedChain(p: Paths, chain: ResolvedChain): Promise<void> {
-  await writeJsonAtomic(p.resolvedChain, chain);
+  await saveJsonAt(p.stateDir, p.chainRunId, "resolved_chain", chain, p.resolvedChain);
 }
 export async function loadResolvedChain(p: Paths): Promise<ResolvedChain | null> {
-  return readJsonSafe<ResolvedChain>(p.resolvedChain);
+  return loadJsonAt<ResolvedChain>(p.stateDir, p.chainRunId, "resolved_chain", p.resolvedChain);
 }
 
 export async function saveRunState(p: Paths, run: RunState): Promise<void> {
-  await writeJsonAtomic(p.runState, run);
+  await adoptLegacyRun(p);
+  await saveRunStateAt(p.stateDir, p.chainRunId, run, p.runState);
 }
 export async function loadRunState(p: Paths): Promise<RunState | null> {
-  return readJsonSafe<RunState>(p.runState);
+  // Adopt a pre-substrate run directory before answering, so the record this
+  // returns is the same record every later read and write sees. Adoption is
+  // idempotent and only copies a mirror the record does not already hold, so a
+  // current run pays one in-process snapshot and nothing else.
+  await adoptLegacyRun(p);
+  return loadRunStateAt(p.stateDir, p.chainRunId, p.runState);
 }
 
 export async function saveBeadsMap(p: Paths, m: BeadsMap): Promise<void> {
-  await writeJsonAtomic(p.beadsMap, m);
+  await saveJsonAt(p.stateDir, p.chainRunId, "beads_map", m, p.beadsMap);
 }
 export async function loadBeadsMap(p: Paths): Promise<BeadsMap | null> {
-  return readJsonSafe<BeadsMap>(p.beadsMap);
+  return loadJsonAt<BeadsMap>(p.stateDir, p.chainRunId, "beads_map", p.beadsMap);
 }
 
 export async function appendIntent(p: Paths, intent: SchedulerIntent): Promise<void> {
-  await appendJsonl(p.intentsJsonl, intent);
+  await appendRecordAt(p.stateDir, p.chainRunId, "intents", intent, p.intentsJsonl);
+}
+export async function readIntents(p: Paths): Promise<SchedulerIntent[]> {
+  return readRecordsAt<SchedulerIntent>(p.stateDir, p.chainRunId, "intents", p.intentsJsonl);
 }
 
 export async function saveDesignInputs(p: Paths, d: DesignInputsFingerprint): Promise<void> {
-  await writeJsonAtomic(p.designInputs, d);
+  await saveJsonAt(p.stateDir, p.chainRunId, "design_inputs", d, p.designInputs);
 }
 
+/**
+ * Every mirror a run directory wrote before the substrate existed. Reading one
+ * of these files directly is the compatibility path; writing them is a
+ * projection of the record.
+ */
+export function legacyMirrors(p: Paths): LegacyMirrors {
+  return {
+    runState: p.runState,
+    chainProgress: p.chainProgress,
+    resolvedChain: p.resolvedChain,
+    beadsMap: p.beadsMap,
+    designInputs: p.designInputs,
+    evidenceIndex: p.evidenceIndex,
+    messages: p.messagesJsonl,
+    intents: p.intentsJsonl,
+  };
+}
+
+/**
+ * Copy a pre-substrate run directory into the record, once. Explicit rather
+ * than implicit: the call sites are `loadRunState` and `saveRunState`, so a run
+ * is adopted when it is first read or first written, and never as a side
+ * effect of an unrelated read. Idempotent and lossless — a slot the record
+ * already holds is left alone (see `adoptLegacyMirrors`).
+ */
+export async function adoptLegacyRun(p: Paths): Promise<string[]> {
+  return adoptLegacyMirrorsIfNeeded(p.stateDir, p.chainRunId, legacyMirrors(p));
+}
+
+// ---------------------------------------------------------------------------
+// Channel record
+// ---------------------------------------------------------------------------
+
 export async function appendMessage(p: Paths, msg: MessageEnvelope): Promise<void> {
-  await appendJsonl(p.messagesJsonl, msg);
+  await appendRecordAt(p.stateDir, p.chainRunId, "messages", msg, p.messagesJsonl);
 }
 export async function readMessages(p: Paths): Promise<MessageEnvelope[]> {
-  return readJsonl<MessageEnvelope>(p.messagesJsonl);
+  return readRecordsAt<MessageEnvelope>(p.stateDir, p.chainRunId, "messages", p.messagesJsonl);
 }
 
 export function cursorPath(p: Paths, participantId: string): string {
@@ -133,35 +204,59 @@ export function cursorPath(p: Paths, participantId: string): string {
   return path.join(p.cursorsDir, `${safe}.json`);
 }
 export async function saveCursor(p: Paths, c: ParticipantCursor): Promise<void> {
-  await writeJsonAtomic(cursorPath(p, c.participant_id), c);
+  await saveCursorAt(
+    p.stateDir,
+    p.chainRunId,
+    c.participant_id,
+    c,
+    cursorPath(p, c.participant_id),
+  );
 }
 export async function loadCursor(p: Paths, participantId: string): Promise<ParticipantCursor> {
-  const existing = await readJsonSafe<ParticipantCursor>(cursorPath(p, participantId));
+  const existing = await loadCursorAt<ParticipantCursor>(
+    p.stateDir,
+    p.chainRunId,
+    participantId,
+    cursorPath(p, participantId),
+  );
   return existing ?? { participant_id: participantId, last_read_id: 0, last_acked_id: 0 };
 }
 
+// ---------------------------------------------------------------------------
+// Evidence index (the index is substrate; the bodies stay files)
+// ---------------------------------------------------------------------------
+
 export async function appendEvidenceIndex(p: Paths, ev: EvidenceEnvelope): Promise<void> {
-  await appendJsonl(p.evidenceIndex, ev);
+  await appendRecordAt(p.stateDir, p.chainRunId, "evidence_index", ev, p.evidenceIndex);
 }
 export async function writeEvidenceBody(p: Paths, evidenceId: string, body: unknown): Promise<string> {
   const rel = `${evidenceId}.json`;
-  await writeJsonAtomic(path.join(p.evidenceDir, rel), body);
+  await writeSidecarJson(path.join(p.evidenceDir, rel), body);
   return rel;
 }
 export async function readEvidenceIndex(p: Paths): Promise<EvidenceEnvelope[]> {
-  return readJsonl<EvidenceEnvelope>(p.evidenceIndex);
+  return readRecordsAt<EvidenceEnvelope>(p.stateDir, p.chainRunId, "evidence_index", p.evidenceIndex);
 }
 export async function readEvidenceBody<T = unknown>(p: Paths, bodyRef: string): Promise<T | null> {
   return readJsonSafe<T>(path.join(p.evidenceDir, bodyRef));
 }
 
+// ---------------------------------------------------------------------------
+// Projections and discovery
+// ---------------------------------------------------------------------------
+
 export async function saveChainProgress(p: Paths, projection: unknown): Promise<void> {
-  await writeJsonAtomic(p.chainProgress, projection);
+  await saveChainProgressAt(p.stateDir, p.chainRunId, projection, p.chainProgress);
 }
 
-export function listExistingRuns(stateDir: string): string[] {
-  if (!fs.existsSync(stateDir)) return [];
-  return fs
-    .readdirSync(stateDir)
-    .filter((n) => fs.existsSync(path.join(stateDir, n, "chain", "run-state.json")));
+/**
+ * Directory holding the Pi transcripts of one execution attempt. One
+ * directory per execution id, so concurrently dispatched steps never write
+ * into the same session directory. A retried step gets a NEW execution id and
+ * therefore a NEW directory: its earlier attempt's transcript stays on disk
+ * but is not resumed (`SessionManager.create` always creates a session).
+ */
+export function piSessionDir(p: Paths, executionId: string): string {
+  const safe = executionId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  return path.join(p.piAgentDir, safe);
 }
