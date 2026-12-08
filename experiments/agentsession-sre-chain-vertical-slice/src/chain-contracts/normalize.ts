@@ -6,7 +6,9 @@
  *   2. depends_on is deduplicated and sorted lexicographically.
  *   3. routes are sorted by (gate, verdict, target).
  *   4. Defaults are materialized once (class="step", evidence_required=true,
- *      policy={} when absent).
+ *      policy={} when absent, and a remediation declaration's
+ *      modes/on_exhausted). Materializing the remediation policy here is what
+ *      lets the reducer read a declared bound instead of importing one.
  *   5. Source-specific metadata (source_metadata, vars, overrides,
  *      composition) is dropped; only source_kind/source_id/origin travel
  *      into provenance.
@@ -21,6 +23,8 @@
 
 import { createHash } from "node:crypto";
 import {
+  DEFAULT_ON_EXHAUSTED,
+  DEFAULT_REMEDIATION_MODES,
   validateInlineTopology,
   type AdHocChainSource,
   type ChainSource,
@@ -37,6 +41,17 @@ export class NormalizationError extends Error {
   }
 }
 
+function normalizeRemediation(
+  remediation: NonNullable<InlineTopology["steps"][number]["remediation"]>,
+): NonNullable<ChainDefinition["topology"]["steps"][number]["remediation"]> {
+  return {
+    back_to: remediation.back_to,
+    max_iterations: remediation.max_iterations,
+    modes: [...(remediation.modes ?? DEFAULT_REMEDIATION_MODES)],
+    on_exhausted: remediation.on_exhausted ?? DEFAULT_ON_EXHAUSTED,
+  };
+}
+
 function normalizeTopology(t: InlineTopology): ChainDefinition["topology"] {
   const problems = validateInlineTopology(t);
   if (problems.length > 0) throw new NormalizationError(problems);
@@ -50,6 +65,7 @@ function normalizeTopology(t: InlineTopology): ChainDefinition["topology"] {
       routes: [...s.routes].sort(
         (a, b) => a.gate.localeCompare(b.gate) || a.verdict.localeCompare(b.verdict) || a.target.localeCompare(b.target),
       ),
+      ...(s.remediation ? { remediation: normalizeRemediation(s.remediation) } : {}),
     })),
   };
 }

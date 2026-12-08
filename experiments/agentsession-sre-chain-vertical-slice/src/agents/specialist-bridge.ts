@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
@@ -29,6 +30,8 @@ export interface SpecialistDispatchArgs {
   profile: SpecialistActivationProfile;
   targetRepo: string;
   assignmentPrompt: string;
+  /** Resume: reopen this persisted Pi session file instead of starting fresh. */
+  resumePiSessionFile?: string;
   incidentBrief?: string;
   preScriptOutput?: string;
   onFact: (fact: RuntimeFact) => void;
@@ -37,6 +40,8 @@ export interface SpecialistDispatchArgs {
 export interface SpecialistDispatchResult {
   execution_id: string;
   pi_session_id?: string;
+  /** Persisted session file this activation wrote — the resume anchor. */
+  session_file?: string;
   agent_end_ok: boolean;
   agent_end_error?: string;
   final_state_message_count: number;
@@ -134,6 +139,18 @@ export async function dispatchSpecialistActivation(
     args.assignmentPrompt,
   ].filter(Boolean).join("\n\n");
 
+  // Same per-execution directory layout as the role bridge: a fresh attempt
+  // creates a session in this attempt's directory, a resume attempt opens the
+  // file the previous attempt recorded.
+  const sessionDir = piSessionDir(args.paths, args.identity.execution_id);
+  const resumeFile = args.resumePiSessionFile;
+  if (resumeFile && !existsSync(resumeFile)) {
+    throw new Error(`resume requested but the recorded Pi session file is missing: ${resumeFile}`);
+  }
+  const sessionManager = resumeFile
+    ? SessionManager.open(resumeFile, sessionDir)
+    : SessionManager.create(args.targetRepo, sessionDir);
+
   const { session } = await createAgentSession({
     cwd: args.targetRepo,
     model: primary,
@@ -146,7 +163,7 @@ export async function dispatchSpecialistActivation(
     // permission_required is compiled to host policy; it never re-enables Pi's
     // generic builtin bash/edit/write surface in this read-only SRE harness.
     noTools: "builtin",
-    sessionManager: SessionManager.create(args.targetRepo, piSessionDir(args.paths, args.identity.execution_id)),
+    sessionManager,
     settingsManager,
   });
 
@@ -286,9 +303,17 @@ export async function dispatchSpecialistActivation(
     }
   })();
 
+  let sessionFile: string | undefined;
+  try {
+    sessionFile = session.sessionManager.getSessionFile();
+  } catch {
+    sessionFile = undefined;
+  }
+
   return {
     execution_id: args.identity.execution_id,
     pi_session_id: piSessionId,
+    session_file: sessionFile,
     agent_end_ok: agentEnded && !agentEndError,
     agent_end_error: agentEndError,
     final_state_message_count: messageCount,
