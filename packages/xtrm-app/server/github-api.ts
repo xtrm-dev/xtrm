@@ -21,6 +21,7 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { createGithubAuth, defaultAppEnvFile, type GithubAuthService } from "./github-auth.ts";
 import { defaultRegistryPath, loadRegistry, REPO_SLUG_RE, type GithubRegistry } from "./github-registry.ts";
 
 const PREFIX = "/api/github";
@@ -250,8 +251,9 @@ interface GhCombinedStatus {
 
 export interface GithubCredential {
   token: string;
-  /** `env` or `gh`; reported nowhere, kept so a failure can name the chain without the value. */
-  source: "env" | "gh";
+  /** `user` (per-user sign-in), or the shared chain (`env`, `gh`); reported nowhere, kept so a
+   * failure can name the chain without the value. */
+  source: "user" | "env" | "gh";
 }
 
 const ghAuthToken = (): Promise<string | null> =>
@@ -261,8 +263,8 @@ const ghAuthToken = (): Promise<string | null> =>
 
 /**
  * The shared credential chain Console v1 already used (`GITHUB_TOKEN`, else `gh auth token`).
- * A browser sign-in (device flow) is a separate issue; until it lands this is `auth_source:
- * "shared"` and every read is read-only.
+ * Reads prefer the per-user token from `server/github-auth.ts`; this chain is the zero-setup
+ * fallback, `auth_source: "shared"`, and every read through it is read-only.
  */
 export async function resolveCredential(env: NodeJS.ProcessEnv = process.env, runGh: () => Promise<string | null> = ghAuthToken): Promise<GithubCredential | null> {
   const fromEnv = env.GITHUB_TOKEN?.trim();
@@ -411,6 +413,8 @@ export interface GithubApiOptions {
   fetchImpl?: typeof fetch;
   /** Credential resolution seam; production uses the shared chain. */
   credential?: () => Promise<GithubCredential | null>;
+  /** Per-user sign-in seam; production builds one from the environment (`server/github-auth.ts`). */
+  auth?: GithubAuthService;
   now?: () => number;
 }
 
@@ -462,6 +466,16 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
   const doFetch = opts.fetchImpl ?? fetch;
   const now = opts.now ?? Date.now;
   const readCredential = opts.credential ?? (() => resolveCredential());
+  // Sign-in is served here, not by Console v1 (XTRM-1276). A signed-in user token also takes over
+  // reads, so attribution and the user's own rate limit apply; the shared chain stays the fallback.
+  let sharedTokenAvailable: () => Promise<boolean> = async () => false;
+  const auth = opts.auth ?? createGithubAuth({
+    fetchImpl: doFetch,
+    now,
+    // A supervised serve reads the App identifiers from the operator file (README, sign-in section).
+    envFile: defaultAppEnvFile(),
+    hasSharedToken: () => sharedTokenAvailable(),
+  });
 
   // One bounded, memory-only cache: PR details (the expensive fan-out) and resolved credentials.
   // Nothing here is written to disk and nothing survives the process.
@@ -485,6 +499,8 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
   };
   let credential: { value: GithubCredential; at: number } | null = null;
   const currentCredential = async (): Promise<GithubCredential | null> => {
+    const userToken = await auth.userToken();
+    if (userToken) return { token: userToken, source: "user" };
     if (credential && now() - credential.at < TOKEN_TTL_MS) return credential.value;
     const value = await readCredential();
     // A failed resolution is not cached: `gh auth token` can fail on a transient timeout, so holding
@@ -493,6 +509,9 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
     else credential = null;
     return value;
   };
+  // The auth service reports `auth_source: "shared"` only when reads can actually run; it asks this
+  // probe, which reuses the cached shared-chain resolution above instead of re-spawning `gh`.
+  sharedTokenAvailable = async () => (await currentCredential()) !== null;
 
   const registry = (): GithubRegistry => loadRegistry(registryPath);
   const initial = registry();
@@ -751,15 +770,44 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
     return { raw: Buffer.from(contents.content, "base64"), type: "image/svg+xml" };
   };
 
-  const handle = async (url: URL): Promise<Answer | { raw: Buffer; type: string }> => {
-    const path = url.pathname.slice(PREFIX.length);
-    if (path === "/auth/status") {
-      const found = await currentCredential();
-      return {
-        status: 200,
-        body: found ? { state: "signed_out", auth_source: "shared" } : { state: "not_configured", auth_source: "none" },
-      };
+  // --- per-user sign-in routes (XTRM-404 shapes) ------------------------------------------------
+  // The client poll cycle is status-only while pending: `startDevice` returns the pending status and
+  // the backend polls GitHub itself, so no token or device_code ever reaches the browser.
+  const signIn = async (url: URL, path: string, method: string): Promise<Answer> => {
+    const mutation = method === "POST";
+    if (path === "/auth/status" && !mutation) return { status: 200, body: await auth.status() };
+    if (path === "/auth/device/start" && mutation) {
+      const status = await auth.startDevice();
+      if (status.state === "not_configured") return { status: 400, body: { error: "not_configured", message: "XTRM_GITHUB_APP_CLIENT_ID is not set" } };
+      if (status.state === "error") return { status: 502, body: { error: status.error?.code ?? "error", message: status.error?.message ?? "the device flow could not start" } };
+      return { status: 202, body: status };
     }
+    if (path === "/auth/device/cancel" && mutation) return { status: 200, body: await auth.cancelDevice() };
+    if (path === "/auth/signout" && mutation) return { status: 200, body: await auth.signOut() };
+    if (path === "/auth/installations" && !mutation) return { status: 200, body: await auth.installations() };
+    if (path === "/capabilities" && !mutation) {
+      const repo = repoParam(url.searchParams.get("repo"));
+      if (!repo) throw new GithubStatus(400, "expected ?repo=owner/name");
+      const capabilities = await auth.capabilities(repo);
+      // Without a user token the client's documented 404 fallback (installed, full reads) stays in force.
+      if (!capabilities) throw new GithubStatus(404, "capabilities require a signed-in user");
+      return { status: 200, body: capabilities };
+    }
+    throw new GithubStatus(404, "unknown github path");
+  };
+
+  /** The only non-GET routes: sign-in mutations. Everything else is a read. */
+  const SIGN_IN_MUTATIONS = new Set(["/auth/device/start", "/auth/device/cancel", "/auth/signout"]);
+
+  const handle = async (url: URL, method: string): Promise<Answer | { raw: Buffer; type: string }> => {
+    const path = url.pathname.slice(PREFIX.length);
+    if (method !== "GET" && !SIGN_IN_MUTATIONS.has(path)) throw new GithubStatus(404, "unknown github path");
+
+    // --- per-user sign-in (XTRM-404 shapes; served here since Console v1 retired) -----------------
+    if (path.startsWith("/auth/") || path === "/capabilities") {
+      return signIn(url, path, method);
+    }
+
     // The registry is the only source that needs no credential: an unseeded file is an empty list.
     if (path === "/repos") {
       const { repos, error } = registry();
@@ -879,12 +927,11 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
   const serve = (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
     const url = new URL(req.url ?? "/", "http://local");
     if (!url.pathname.startsWith(`${PREFIX}/`) && url.pathname !== PREFIX) return next();
-    if (req.method !== "GET") {
-      // Browser sign-in (device flow) is its own issue; a POST is an unknown route until then.
+    if (req.method !== "GET" && req.method !== "POST") {
       json(res, 404, { error: "unknown github path" });
       return;
     }
-    handle(url)
+    handle(url, req.method ?? "GET")
       .then((answer) => {
         if ("raw" in answer) {
           res.statusCode = 200;
@@ -907,7 +954,13 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
 
   return {
     name: "xtrm-github",
-    configureServer: (server) => void server.middlewares.use(serve),
-    configurePreviewServer: (server) => void server.middlewares.use(serve),
+    configureServer: (server) => {
+      void server.middlewares.use(serve);
+      server.httpServer?.on("close", () => auth.dispose());
+    },
+    configurePreviewServer: (server) => {
+      void server.middlewares.use(serve);
+      server.httpServer?.on("close", () => auth.dispose());
+    },
   };
 }

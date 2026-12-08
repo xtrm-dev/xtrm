@@ -106,9 +106,14 @@ wrong row.
    `PushEvent` are only known after a compare call (`GET /repos/{o}/{r}/compare/{base}...{head}`),
    which this route does not make. They emit `null`, which the Activity row renders as absent meta,
    not as `+0 −0`.
-3. **No per-user identity yet.** Browser sign-in (device flow, token file store),
-   `/auth/installations` and `/capabilities` are deferred to their own issue. Until then the surface
-   is read-only through the shared token, and the client's 404 fallbacks cover the missing routes.
+3. **Per-user identity landed after this cutover, in the same plugin.** Console v1 owned the browser
+   sign-in (device flow, token store), `/auth/installations` and `/capabilities`; retiring it left
+   those routes answering 404, which is why the sign-in buttons did nothing at first. They are now
+   served in-process by `server/github-auth.ts` with the XTRM-404 shapes unchanged: the device flow,
+   one 0600 token file under `~/.xtrm/secrets/` (the path v1 used, so an existing sign-in carries
+   over), and a user-token-first read path that falls back to the shared credential. Without a
+   configured App client id the surface reports `not_configured` and offers no sign-in button rather
+   than a dead one.
 4. **`/repos/stats` costs one events read per tracked repository.** Console v1 answered it from a
    poller-maintained table. The in-process route fans out one 100-event read per repository; it is
    not cached (the sidebar's `staleTime` is 60 s), so a wide registry makes it proportional to

@@ -398,6 +398,28 @@ export function DevicePanel() {
   if (status.state === "expired")
     return <StartView title="Sign-in expired" body="Your GitHub sign-in expired. Start again to get a fresh device code." />;
   if (status.state === "not_configured")
-    return <StartView title="GitHub is not configured" body="The backend has no GitHub App configured yet. You can still start a sign-in; it will fail until the app is configured." />;
+    // Offering a start button here would repeat the original bug: the request answers
+    // `not_configured` and the panel would come back unchanged, looking like a dead button.
+    return (
+      <>
+        <div className="flex flex-col gap-1.5 px-5 pt-4 pb-3">
+          <div className="flex items-center gap-2 text-xs text-ink-faint">
+            <StatusDot tone="neutral" label="GitHub sign-in is not configured" />
+            <span>GitHub sign-in</span>
+          </div>
+          <h2 className="text-base leading-snug font-medium text-pretty text-ink">Sign-in is not configured</h2>
+          <p className="text-sm text-ink-muted">
+            This backend has no GitHub App client id, so it cannot start a device flow. Reads still work through the shared{" "}
+            <span className="font-mono text-xs">GITHUB_TOKEN</span> / <span className="font-mono text-xs">gh auth token</span> credential, read-only.
+          </p>
+        </div>
+        <InspectorSection title="What the operator sets">
+          <p className="text-sm text-ink-muted">
+            Set <span className="font-mono text-xs">XTRM_GITHUB_APP_CLIENT_ID</span> in the server environment, or put it in{" "}
+            <span className="font-mono text-xs">~/.config/xtrm/github-app.env</span>. The package README has the full setup.
+          </p>
+        </InspectorSection>
+      </>
+    );
   return <StartView title="Sign in with GitHub" body="Attribute pull requests and activity to yourself instead of the shared token." />;
 }

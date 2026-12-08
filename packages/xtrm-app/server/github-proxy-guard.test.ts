@@ -97,3 +97,21 @@ describe("v2 keeps no file-backed GitHub store", () => {
     expect(registry.includes("readFileSync(")).toBe(true);
   });
 });
+
+describe("per-user sign-in keeps one credential file and no data store", () => {
+  const source = readFileSync(join(APP_DIR, "server/github-auth.ts"), "utf8");
+
+  it("opens no sqlite database and no second store", () => {
+    for (const shape of ["node:sqlite", "DatabaseSync", ".sqlite", ".db", "appendFileSync", "createWriteStream"]) {
+      expect(source.includes(shape), `server/github-auth.ts uses ${shape}`).toBe(false);
+    }
+  });
+
+  it("writes exactly the token file, nowhere else", () => {
+    // A user token is the one thing this module persists (XTRM-404 CONSTRAINTS); repository, PR or
+    // issue data must never join it, which is what the "no file-backed store" rule above protects.
+    expect(source.match(/writeFile\(/g)?.length).toBe(1);
+    expect(source).toContain("await writeStore(tokenFile, record)");
+    expect(source).toContain("await writeFile(file, ");
+  });
+});
