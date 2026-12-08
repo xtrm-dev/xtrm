@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { resolveModel as getModel } from "./model-resolver.ts";
 import type { ParticipantIdentity, RuntimeFact } from "../chain/types.ts";
-import type { Paths } from "../chain/store.ts";
+import { piSessionDir, type Paths } from "../chain/store.ts";
 import { buildTools, DEFAULT_SRE_ALLOWLIST, DEFAULT_SRE_DENYLIST } from "../tools/index.ts";
 import { nowIso } from "../util/ids.ts";
 import { loadBoundSpecialistProfile } from "../specialists/bindings.ts";
@@ -122,7 +122,9 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
   const resourceLoader = makeAppendResourceLoader(rolePrompt);
 
   // Do NOT override agentDir — this makes pi use the operator's real ~/.pi/agent/auth.json
-  // and models.json. Per-run isolation happens via SessionManager.inMemory + SettingsManager.inMemory below.
+  // and models.json. Per-attempt isolation happens through the run directory
+  // below: one Pi transcript directory per execution id (ADR-010 §3), so the
+  // participant's turns reach disk and a resumed attempt reads them back.
 
   const { provider, id } = parseModelString(args.model);
   const primary = getModel(provider, id);
@@ -159,7 +161,7 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
     // Disable pi's built-in bash/edit/write/read; keep our custom tools active.
     // Coordination is exclusively via chain_*/evidence_*/sre_exec.
     noTools: "builtin",
-    sessionManager: SessionManager.inMemory(args.targetRepo),
+    sessionManager: SessionManager.create(args.targetRepo, piSessionDir(args.paths, args.identity.execution_id)),
     settingsManager,
   });
 
