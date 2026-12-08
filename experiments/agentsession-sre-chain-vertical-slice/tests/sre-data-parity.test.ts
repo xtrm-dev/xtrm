@@ -27,9 +27,14 @@
  *       PASS → route(pass → coordinator-close); FAIL → route(fail →
  *       coordinator-close, which escalates/closes-fail as coordinator);
  *       PARTIAL → bounded remediation loop back_to diagnostician cap 2.
- *       The legacy verdict vocabulary ("PARTIAL") is richer than
- *       VerdictRouteSchema's pass|fail|escalate; remediation is the authored
- *       equivalent declared in chain-source.ts's recorded precedence rule.
+ *       The verdict vocabulary authors `partial` (ADR-010 §6) but this chain
+ *       routes PARTIAL through its declared remediation loop rather than a
+ *       `partial` route literal: remediation is the authored equivalent, per
+ *       chain-source.ts's recorded remediation-before-routes precedence.
+ *   F4. Step satisfaction is DECLARED, not table-driven (ADR-010 §7): each
+ *       step carries result_requirements.evidence_kinds in both sides, and the
+ *       reducer reads them. The former SRE satisfyOn table in the reducer is
+ *       deleted, so this data is the only statement of what satisfies a step.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -70,7 +75,10 @@ function mapRoutesAndRemediation(stepId: string): Pick<InlineTopology["steps"][n
       { gate: "reviewer", verdict: "pass", target: "coordinator-close" },
       { gate: "reviewer", verdict: "fail", target: "coordinator-close" },
     ],
-    remediation: { back_to: "diagnostician", max_iterations: 2 },
+    // F5: modes [fresh, fresh] is this chain's stated policy (no persistent
+    // session across attempts in this slice). Normalization would default an
+    // absent list to [resume, fresh], so the mapping must state it too.
+    remediation: { back_to: "diagnostician", max_iterations: 2, modes: ["fresh", "fresh"], on_exhausted: "escalate" },
   };
 }
 
@@ -82,6 +90,9 @@ function hardcodedTopologyAsInline(): InlineTopology {
     specialist: { name: s.role }, // role IS the specialist identity
     depends_on: [...s.needs],
     ...mapRoutesAndRemediation(s.step_id),
+    // F4: declared satisfaction travels with the step, never through a
+    // reducer-side table.
+    ...(s.result_requirements ? { result_requirements: s.result_requirements } : {}),
   }));
   return InlineTopologySchema.parse({ entry_step: "coordinator-entry", policy: {}, steps });
 }
@@ -199,6 +210,15 @@ describe("structural parity: data-defined vs hard-coded topology", () => {
     const revMapped = mappedDef.topology.steps.find((s) => s.step_id === "reviewer");
     expect(revData?.routes).toEqual(revMapped?.routes);
     expect(revData?.remediation).toEqual(revMapped?.remediation);
+  });
+
+  test("identical declared satisfaction kinds on every step (F4)", () => {
+    const kindsOf = (d: ChainDefinition) =>
+      Object.fromEntries(d.topology.steps.map((s) => [s.step_id, s.result_requirements?.evidence_kinds]));
+    expect(kindsOf(dataDef)).toEqual(kindsOf(mappedDef));
+    for (const kinds of Object.values(kindsOf(dataDef))) {
+      expect(Array.isArray(kinds) && kinds.length > 0).toBe(true);
+    }
   });
 
   // EXACT-FINGERPRINT verdict

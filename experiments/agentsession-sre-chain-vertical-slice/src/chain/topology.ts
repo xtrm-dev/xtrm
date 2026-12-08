@@ -3,10 +3,23 @@
  *
  *   coordinator (entry) → [explorer + observability-analyst] → diagnostician → reviewer → coordinator (close)
  *
- * The reviewer verdict routes:
- *   PASS      → coordinator (close)
- *   PARTIAL   → diagnostician (bounded remediation, cap = 2 loops)
- *   FAIL      → coordinator (escalate/close_fail)
+ * The reviewer verdict routes (authored here, mirrored by data/sre-team.chain.json):
+ *   PASS      → coordinator-close
+ *   FAIL      → coordinator-close
+ *   PARTIAL   → declared remediation loop: back_to diagnostician,
+ *               max_iterations 2, modes [fresh, fresh], on_exhausted escalate
+ *
+ * The chain declares no `partial` route: this chain routes PARTIAL through
+ * bounded remediation, which is one of the two legal authorings (§6). A chain
+ * that wants an unbounded handoff authors `{verdict:"partial", target:<step>}`
+ * instead, and the reducer follows it.
+ *
+ * Why modes [fresh, fresh] rather than the ADR-010 §6 default [resume, fresh]:
+ * this vertical slice has no persistent Pi session across attempts — the
+ * scheduler routes `dispatch` only — so a resume intent would be dropped and
+ * the chain would stall after its first PARTIAL. Declaring `fresh` states the
+ * behaviour the chain already has. Switching to the documented default is a
+ * data change, not a code change, once resume intents are routed.
  *
  * Coordinator appears TWICE conceptually (entry gate + close gate) but as one
  * logical participant with one step_id — its "phase" is derived from run state.
@@ -18,23 +31,64 @@ import { nowIso, shortId } from "../util/ids.ts";
 const DEFAULT_MODEL = "commandcode/deepseek/deepseek-v4-flash";
 const DEFAULT_FALLBACK = "opencode-go/deepseek-v4-flash";
 
-const STEP_DEFS: Array<{
+type StepDef = {
   step_id: string;
   role: ParticipantRole;
   class: ChainStep["class"];
   needs: string[];
-}> = [
-  { step_id: "coordinator-entry", role: "chain-coordinator", class: "coordinator", needs: [] },
-  { step_id: "explorer", role: "explorer", class: "advisor", needs: ["coordinator-entry"] },
-  { step_id: "observability", role: "observability-analyst", class: "advisor", needs: ["coordinator-entry"] },
+  routes?: NonNullable<ChainStep["routes"]>;
+  remediation?: NonNullable<ChainStep["remediation"]>;
+  result_requirements: NonNullable<ChainStep["result_requirements"]>;
+};
+
+const STEP_DEFS: StepDef[] = [
+  {
+    step_id: "coordinator-entry",
+    role: "chain-coordinator",
+    class: "coordinator",
+    needs: [],
+    result_requirements: { evidence_required: true, evidence_kinds: ["coordinator.decision"] },
+  },
+  {
+    step_id: "explorer",
+    role: "explorer",
+    class: "advisor",
+    needs: ["coordinator-entry"],
+    result_requirements: { evidence_required: true, evidence_kinds: ["topology.map"] },
+  },
+  {
+    step_id: "observability",
+    role: "observability-analyst",
+    class: "advisor",
+    needs: ["coordinator-entry"],
+    result_requirements: { evidence_required: true, evidence_kinds: ["observability.snapshot"] },
+  },
   {
     step_id: "diagnostician",
     role: "sre-diagnostician",
     class: "step",
     needs: ["explorer", "observability"],
+    result_requirements: { evidence_required: true, evidence_kinds: ["diagnostician.report"] },
   },
-  { step_id: "reviewer", role: "reviewer", class: "gate", needs: ["diagnostician"] },
-  { step_id: "coordinator-close", role: "chain-coordinator", class: "coordinator", needs: ["reviewer"] },
+  {
+    step_id: "reviewer",
+    role: "reviewer",
+    class: "gate",
+    needs: ["diagnostician"],
+    routes: [
+      { gate: "reviewer", verdict: "pass", target: "coordinator-close" },
+      { gate: "reviewer", verdict: "fail", target: "coordinator-close" },
+    ],
+    remediation: { back_to: "diagnostician", max_iterations: 2, modes: ["fresh", "fresh"], on_exhausted: "escalate" },
+    result_requirements: { evidence_required: true, evidence_kinds: ["reviewer.verdict"] },
+  },
+  {
+    step_id: "coordinator-close",
+    role: "chain-coordinator",
+    class: "coordinator",
+    needs: ["reviewer"],
+    result_requirements: { evidence_required: true, evidence_kinds: ["coordinator.decision"] },
+  },
 ];
 
 export function buildFixedSreTopology(): ChainStep[] {

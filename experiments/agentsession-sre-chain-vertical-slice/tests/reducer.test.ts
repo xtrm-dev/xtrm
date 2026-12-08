@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { reduceChain, initialRunState, MAX_REMEDIATION_LOOPS } from "../src/chain/reducer.ts";
+import { reduceChain, initialRunState } from "../src/chain/reducer.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import type { AuthoritativeInputs, EvidenceEnvelope } from "../src/chain/types.ts";
 import { nowIso } from "../src/util/ids.ts";
@@ -101,8 +101,11 @@ describe("reducer", () => {
     expect(intents.some((i) => i.step_id === "diagnostician")).toBe(false);
   });
 
-  test("PARTIAL routes bounded remediation, caps at MAX_REMEDIATION_LOOPS", () => {
+  test("PARTIAL routes bounded remediation, caps at the DECLARED max_iterations", () => {
     const { chain, run } = seed();
+    // The bound is authored on the gate, never imported from the reducer.
+    const cap = chain.topology.find((s) => s.step_id === "reviewer")!.remediation!.max_iterations;
+    expect(cap).toBe(2);
     // simulate diagnostician + reviewer both produced result, reviewer verdict PARTIAL
     for (const s of ["coordinator-entry", "explorer", "observability", "diagnostician"]) {
       run.steps[s]!.status = "satisfied";
@@ -116,7 +119,7 @@ describe("reducer", () => {
       ev("reviewer", "reviewer.verdict", "PARTIAL: missing evidence"),
     ];
     let state = run;
-    for (let i = 0; i < MAX_REMEDIATION_LOOPS; i++) {
+    for (let i = 0; i < cap; i++) {
       const { newRunState } = reduceChain({
         chain, runState: state, evidence: project(evs), channel: noChan, now: nowIso(),
       });

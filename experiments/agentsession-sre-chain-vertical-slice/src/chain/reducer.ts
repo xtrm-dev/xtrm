@@ -10,21 +10,37 @@
  *   - agent_end != step satisfied — satisfaction requires validated evidence.
  *   - Advisor parallelism is reducer-driven (both advisors become ready together
  *     as soon as coordinator-entry is satisfied).
- *   - PARTIAL loop cap = 2; exhaustion → escalation, never invented PASS.
+ *   - Exhaustion → escalation, never an invented PASS.
+ *
+ * What the reducer READS from the chain definition (ADR-010 §6, §7):
+ *   - `result_requirements.evidence_kinds` decides which evidence satisfies a
+ *     step. There is no per-chain satisfaction table in this module: a chain
+ *     that wants step X satisfied by kind K declares it.
+ *   - the gate's `routes` decide where a verdict goes, including `partial`.
+ *   - the gate's `remediation` declares the bound, the per-attempt re-entry
+ *     mode (resume | fresh) and the terminal arm. The reducer never owns a cap.
+ *
+ * The reducer DECIDES; it never acts. A gate cannot control its own
+ * termination: the verdict is evidence, the routing is this module's decision.
  */
 
 import type {
   AuthoritativeInputs,
   ChainStep,
   ReduceOutput,
+  ResolvedChain,
   RunState,
   RuntimeFact,
   SchedulerIntent,
   StepExecutionState,
 } from "./types.ts";
+import {
+  DEFAULT_ON_EXHAUSTED,
+  DEFAULT_REMEDIATION_MODES,
+  remediationModeAt,
+  satisfactionKinds,
+} from "../chain-contracts/chain-source.ts";
 import { idempotencyKey, participantId, nowIso } from "../util/ids.ts";
-
-export const MAX_REMEDIATION_LOOPS = 2;
 
 /** Deep-clone via structuredClone (Bun + Node ≥17). */
 function clone<T>(v: T): T {
@@ -39,6 +55,32 @@ function emit(logs: RuntimeFact[], f: RuntimeFact): void {
   logs.push(f);
 }
 
+/** Verdict edges the gate authored for itself. */
+function routeFor(step: ChainStep, verdict: "pass" | "partial" | "fail" | "escalate") {
+  return step.routes?.find((r) => r.gate === step.step_id && r.verdict === verdict);
+}
+
+/** The gate that declares the remediation loop re-entering `stepId`, if any. */
+function remediationGateFor(chain: ResolvedChain, stepId: string): ChainStep | undefined {
+  return chain.topology.find((s) => s.remediation?.back_to === stepId);
+}
+
+/**
+ * Which evidence satisfies this step? Declared kinds win; a chain that
+ * declares nothing falls back to the class default and finally to "any
+ * evidence this step produced".
+ */
+function stepSatisfiedByEvidence(
+  step: ChainStep,
+  evidence: AuthoritativeInputs["evidence"],
+): boolean {
+  const produced = evidence.by_step[step.step_id] ?? [];
+  if (produced.length === 0) return false;
+  const kinds = satisfactionKinds(step);
+  if (kinds === null) return true;
+  return produced.some((e) => kinds.includes(e.kind));
+}
+
 export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
   const { chain, evidence, channel, now } = input;
   const newRunState: RunState = clone(input.runState);
@@ -51,7 +93,12 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
     return { newRunState, intents, logs };
   }
   if (channel.system_done_seen && newRunState.status !== "initialized") {
-    newRunState.status = newRunState.reviewer_verdict === "PASS" ? "closed_pass" : "closed_inconclusive";
+    newRunState.status =
+      newRunState.reviewer_verdict === "PASS"
+        ? "closed_pass"
+        : newRunState.exhaustion_disposition === "fail" || newRunState.reviewer_verdict === "FAIL"
+          ? "closed_fail"
+          : "closed_inconclusive";
     newRunState.last_reduce_at = now;
     emit(logs, {
       ts: now,
@@ -62,42 +109,35 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
     return { newRunState, intents, logs };
   }
 
-  // 1) Coordinator entry-gate: satisfy after it produces its coordinator.decision evidence.
+  // 1) Coordinator entry-gate: satisfy after it produced its satisfaction evidence.
   const entry = newRunState.steps[chain.entry_step_id]!;
-  if (entry.status === "produced_result") {
-    const hasDecision = (evidence.by_step[chain.entry_step_id] ?? []).some(
-      (e) => e.kind === "coordinator.decision",
-    );
-    if (hasDecision) {
-      entry.status = "satisfied";
-      entry.last_satisfied_at = now;
-      emit(logs, factSatisfied(chain.chain_id, chain.entry_step_id, "coordinator-entry"));
+  const entryStep = chain.topology.find((s) => s.step_id === chain.entry_step_id);
+  if (entry.status === "produced_result" && entryStep && stepSatisfiedByEvidence(entryStep, evidence)) {
+    entry.status = "satisfied";
+    entry.last_satisfied_at = now;
+    emit(logs, factSatisfied(chain.chain_id, chain.entry_step_id, entryStep.role, now));
+  }
+
+  // 2) Every other step: satisfied when its DECLARED evidence kind lands.
+  //    Entry and close have their own phases; the review gate is handled in 3.
+  for (const step of chain.topology) {
+    if (step.step_id === chain.entry_step_id) continue;
+    if (step.step_id === chain.close_step_id) continue;
+    const st = newRunState.steps[step.step_id];
+    if (!st || st.status !== "produced_result") continue;
+    if (stepSatisfiedByEvidence(step, evidence)) {
+      st.status = "satisfied";
+      st.last_satisfied_at = now;
+      emit(logs, factSatisfied(chain.chain_id, step.step_id, step.role, now));
     }
   }
 
-  // 2) Advisors + diagnostician + reviewer: mark satisfied when their evidence kind lands.
-  const satisfyOn: Array<{ step: string; kind: string }> = [
-    { step: "explorer", kind: "topology.map" },
-    { step: "observability", kind: "observability.snapshot" },
-    { step: "diagnostician", kind: "diagnostician.report" },
-    { step: "reviewer", kind: "reviewer.verdict" },
-  ];
-  for (const { step, kind } of satisfyOn) {
-    const st = newRunState.steps[step];
-    if (!st) continue;
-    if (st.status === "produced_result") {
-      const has = (evidence.by_step[step] ?? []).some((e) => e.kind === kind);
-      if (has) {
-        st.status = "satisfied";
-        st.last_satisfied_at = now;
-        emit(logs, factSatisfied(chain.chain_id, step, chain.topology.find((s) => s.step_id === step)!.role));
-      }
-    }
-  }
-
-  // 3) Reviewer verdict routing.
-  if (newRunState.steps.reviewer?.status === "satisfied") {
-    const lastVerdictEv = (evidence.by_step.reviewer ?? [])
+  // 3) Gate verdict routing, entirely from the authored declaration.
+  const gateStepId = chain.reviewer_step_id;
+  const gateStep = chain.topology.find((s) => s.step_id === gateStepId);
+  const gateState = newRunState.steps[gateStepId];
+  if (gateStep && gateState?.status === "satisfied") {
+    const lastVerdictEv = (evidence.by_step[gateStepId] ?? [])
       .filter((e) => e.kind === "reviewer.verdict")
       .at(-1);
     if (lastVerdictEv) {
@@ -110,42 +150,105 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
         ts: now,
         chain_id: chain.chain_id,
         kind: "reviewer.verdict",
-        role: "reviewer",
-        step_id: "reviewer",
+        role: gateStep.role,
+        step_id: gateStepId,
         detail: verdict,
       });
 
+      const closeState = newRunState.steps[chain.close_step_id]!;
+      const advanceClose = (): void => {
+        if (closeState.status === "waiting") closeState.status = "ready";
+      };
+      /** Move an authored route target to ready; the gate re-evaluates after it. */
+      const reenter = (target: string): boolean => {
+        const t = newRunState.steps[target];
+        if (!t) return false;
+        t.status = "ready";
+        t.attempts += 1;
+        gateState.status = "waiting";
+        gateState.attempts += 1;
+        return true;
+      };
+
       if (verdict === "PARTIAL") {
-        // Bounded remediation: re-open diagnostician if under cap.
-        const diag = newRunState.steps.diagnostician!;
-        if (diag.remediation_loops < MAX_REMEDIATION_LOOPS) {
-          diag.remediation_loops += 1;
-          diag.status = "ready";
-          diag.attempts += 1;
-          // Reviewer must re-run after new diagnostician evidence.
-          const rev = newRunState.steps.reviewer!;
-          rev.status = "waiting";
-          rev.attempts += 1;
-          emit(logs, {
-            ts: now,
-            chain_id: chain.chain_id,
-            kind: "coordinator.action",
-            role: "runtime",
-            detail: `PARTIAL → remediation loop ${diag.remediation_loops}/${MAX_REMEDIATION_LOOPS} (diagnostician re-open)`,
-          });
+        const partialRoute = routeFor(gateStep, "partial");
+        const taken = newRunState.partial_route_taken ?? [];
+        if (partialRoute && !taken.includes(gateStepId)) {
+          // Authored partial arm: hand off to the named step, once.
+          if (reenter(partialRoute.target)) {
+            newRunState.partial_route_taken = [...taken, gateStepId];
+            emit(logs, {
+              ts: now,
+              chain_id: chain.chain_id,
+              kind: "coordinator.action",
+              role: "runtime",
+              step_id: partialRoute.target,
+              detail: `PARTIAL → declared partial route to ${partialRoute.target} (${gateStepId} re-evaluates after it)`,
+            });
+          }
+        } else if (gateStep.remediation) {
+          // Authored bounded remediation: bound, per-attempt mode, terminal arm.
+          const backTo = gateStep.remediation.back_to;
+          const target = newRunState.steps[backTo];
+          const cap = gateStep.remediation.max_iterations;
+          if (!target) {
+            newRunState.status = "escalated";
+            emit(logs, {
+              ts: now,
+              chain_id: chain.chain_id,
+              kind: "escalation",
+              role: "runtime",
+              detail: `remediation back_to ${backTo} is not a step in this chain; escalating`,
+            });
+            advanceClose();
+          } else if (target.remediation_loops < cap) {
+            const mode = remediationModeAt(
+              gateStep.remediation.modes ?? DEFAULT_REMEDIATION_MODES,
+              target.remediation_loops + 1,
+            );
+            target.remediation_loops += 1;
+            target.status = "ready";
+            target.attempts += 1;
+            // The gate must re-run after the re-entered step produces new evidence.
+            gateState.status = "waiting";
+            gateState.attempts += 1;
+            emit(logs, {
+              ts: now,
+              chain_id: chain.chain_id,
+              kind: "coordinator.action",
+              role: "runtime",
+              step_id: backTo,
+              detail: `PARTIAL → remediation loop ${target.remediation_loops}/${cap} (${backTo} re-open, mode=${mode})`,
+            });
+          } else {
+            // Budget spent: the authored terminal arm decides, never a PASS.
+            const disposition = gateStep.remediation.on_exhausted ?? DEFAULT_ON_EXHAUSTED;
+            newRunState.status = "escalated";
+            newRunState.exhaustion_disposition = disposition;
+            emit(logs, {
+              ts: now,
+              chain_id: chain.chain_id,
+              kind: "escalation",
+              role: "runtime",
+              step_id: backTo,
+              detail:
+                disposition === "fail"
+                  ? `remediation exhausted (${cap} loops, ${backTo}); on_exhausted=fail → coordinator will close fail`
+                  : `remediation exhausted (${cap} loops, ${backTo}); coordinator will close inconclusive`,
+            });
+            advanceClose();
+          }
         } else {
-          // Exhaustion → escalate.
+          // No declaration at all: no invented extra loops.
           newRunState.status = "escalated";
           emit(logs, {
             ts: now,
             chain_id: chain.chain_id,
             kind: "escalation",
             role: "runtime",
-            detail: `remediation exhausted (${MAX_REMEDIATION_LOOPS} loops); coordinator will close inconclusive`,
+            detail: `PARTIAL with no declared partial route or remediation on ${gateStepId}; escalating`,
           });
-          // Advance coordinator-close to ready.
-          const close = newRunState.steps[chain.close_step_id]!;
-          if (close.status === "waiting") close.status = "ready";
+          advanceClose();
         }
       } else if (verdict === "FAIL") {
         newRunState.status = "escalated";
@@ -156,38 +259,47 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
           role: "runtime",
           detail: "reviewer FAIL → coordinator will close inconclusive/fail",
         });
-        const close = newRunState.steps[chain.close_step_id]!;
-        if (close.status === "waiting") close.status = "ready";
+        const failRoute = routeFor(gateStep, "fail");
+        if (failRoute && newRunState.steps[failRoute.target]) {
+          const t = newRunState.steps[failRoute.target]!;
+          if (t.status === "waiting") t.status = "ready";
+        } else {
+          advanceClose();
+        }
       } else {
-        // PASS → coordinator-close ready.
-        const close = newRunState.steps[chain.close_step_id]!;
-        if (close.status === "waiting") close.status = "ready";
+        // PASS → the authored pass route, or coordinator-close by default.
+        const passRoute = routeFor(gateStep, "pass");
+        const target = passRoute ? newRunState.steps[passRoute.target] : closeState;
+        if (target && target.status === "waiting") target.status = "ready";
       }
     }
   }
 
   // 4) Coordinator-close: satisfied after it produces coordinator.decision.
   const close = newRunState.steps[chain.close_step_id]!;
-  if (close.status === "produced_result") {
-    const closeEv = (evidence.by_step[chain.close_step_id] ?? []).some(
-      (e) => e.kind === "coordinator.decision",
-    );
-    if (closeEv) {
-      close.status = "satisfied";
-      close.last_satisfied_at = now;
-      const verdict = newRunState.reviewer_verdict;
-      newRunState.status =
-        verdict === "PASS" ? "closed_pass" : verdict === "FAIL" ? "closed_fail" : "closed_inconclusive";
-      newRunState.close_reason = `verdict=${verdict ?? "unknown"}`;
-      emit(logs, {
-        ts: now,
-        chain_id: chain.chain_id,
-        kind: "chain.close",
-        detail: `${newRunState.status} (${newRunState.close_reason})`,
-      });
-      newRunState.last_reduce_at = now;
-      return { newRunState, intents, logs };
-    }
+  const closeStep = chain.topology.find((s) => s.step_id === chain.close_step_id);
+  if (close.status === "produced_result" && closeStep && stepSatisfiedByEvidence(closeStep, evidence)) {
+    close.status = "satisfied";
+    close.last_satisfied_at = now;
+    const verdict = newRunState.reviewer_verdict;
+    newRunState.status =
+      verdict === "PASS"
+        ? "closed_pass"
+        : verdict === "FAIL" || newRunState.exhaustion_disposition === "fail"
+          ? "closed_fail"
+          : "closed_inconclusive";
+    newRunState.close_reason =
+      verdict === "PASS" || verdict === "FAIL"
+        ? `verdict=${verdict}`
+        : `verdict=${verdict ?? "unknown"}; exhaustion=${newRunState.exhaustion_disposition ?? "escalate"}`;
+    emit(logs, {
+      ts: now,
+      chain_id: chain.chain_id,
+      kind: "chain.close",
+      detail: `${newRunState.status} (${newRunState.close_reason})`,
+    });
+    newRunState.last_reduce_at = now;
+    return { newRunState, intents, logs };
   }
 
   // 5) Readiness derivation: any waiting step whose needs are satisfied becomes ready.
@@ -206,11 +318,13 @@ export function reduceChain(input: AuthoritativeInputs): ReduceOutput {
     }
   }
 
-  // 6) Dispatch intents for every ready step (idempotency-keyed).
+  // 6) Intents for every ready step (idempotency-keyed). A step whose declared
+  //    remediation arm says `resume` gets a resume intent; `fresh` gets a
+  //    dispatch (new execution_id, same participant_id).
   for (const step of chain.topology) {
     const st = newRunState.steps[step.step_id]!;
     if (st.status !== "ready") continue;
-    const intent = mkDispatchIntent(chain.chain_id, step, st);
+    const intent = mkIntent(chain, step, st);
     if (!processed.has(intent.idempotency_key)) {
       intents.push(intent);
     }
@@ -228,34 +342,45 @@ function anyRunning(run: RunState): boolean {
   return Object.values(run.steps).some((s) => s.status === "dispatched" || s.status === "running");
 }
 
-function mkDispatchIntent(
-  chainId: string,
-  step: ChainStep,
-  st: StepExecutionState,
-): SchedulerIntent {
+/**
+ * Re-entry mode for a remediation attempt, read from the declaring gate.
+ * A step that has never looped dispatches normally.
+ */
+function intentMode(chain: ResolvedChain, stepId: string, st: StepExecutionState): "resume" | "fresh" {
+  if (st.remediation_loops === 0) return "fresh";
+  const gate = remediationGateFor(chain, stepId);
+  if (!gate?.remediation) return "fresh";
+  return remediationModeAt(gate.remediation.modes ?? DEFAULT_REMEDIATION_MODES, st.remediation_loops);
+}
+
+function mkIntent(chain: ResolvedChain, step: ChainStep, st: StepExecutionState): SchedulerIntent {
+  const mode = intentMode(chain, step.step_id, st);
+  const remediating = st.remediation_loops > 0;
+  const kind: SchedulerIntent["kind"] = remediating && mode === "resume" ? "resume" : "dispatch";
   return {
-    kind: "dispatch",
+    kind,
     participant_id: st.participant_id,
     step_id: step.step_id,
     attempt: st.attempts,
-    idempotency_key: idempotencyKey(chainId, step.step_id, st.attempts, "dispatch"),
-    reason: st.remediation_loops > 0 ? `remediation loop ${st.remediation_loops}` : "ready",
+    idempotency_key: idempotencyKey(chain.chain_id, step.step_id, st.attempts, kind),
+    reason: remediating ? `remediation loop ${st.remediation_loops} (${mode})` : "ready",
+    ...(remediating ? { payload: { mode, verdict: "partial", loop: st.remediation_loops } } : {}),
   };
 }
 
-function factSatisfied(chainId: string, stepId: string, role: string): RuntimeFact {
+function factSatisfied(chainId: string, stepId: string, role: string, now: string): RuntimeFact {
   return {
-    ts: nowIso(),
+    ts: now || nowIso(),
     chain_id: chainId,
     kind: "step.satisfied",
-    role: role as any,
+    role: role as RuntimeFact["role"],
     step_id: stepId,
     detail: `${stepId} satisfied`,
   };
 }
 
 /** Initial RunState builder — creates one StepExecutionState per topology step. */
-export function initialRunState(chain: import("./types.ts").ResolvedChain, chainRunId: string): RunState {
+export function initialRunState(chain: ResolvedChain, chainRunId: string): RunState {
   const steps: Record<string, StepExecutionState> = {};
   for (const s of chain.topology) {
     steps[s.step_id] = {

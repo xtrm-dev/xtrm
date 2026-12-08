@@ -3,6 +3,8 @@
  * Every persisted-state shape lives here so the reducer stays pure.
  */
 
+import type { RemediationLoop } from "../chain-contracts/chain-source.ts";
+
 /** Stable role identity — used in system prompts, tool authority, kind allowlists. */
 export type ParticipantRole =
   | "chain-coordinator"
@@ -14,7 +16,15 @@ export type ParticipantRole =
 /** Runtime class — determines gate/advisor/step/coordinator semantics. */
 export type ParticipantClass = "coordinator" | "advisor" | "step" | "gate";
 
-/** Chain participant node (topology, frozen once resolved). */
+/**
+ * Chain participant node (topology, frozen once resolved).
+ *
+ * `routes`, `remediation` and `result_requirements` are the AUTHORED
+ * declarations that reach the runtime from the chain definition (ADR-010 §6,
+ * §7). They are authored intent, never scheduler state: the reducer reads
+ * them and never invents them. A chain that declares nothing keeps the
+ * documented fallback in the reducer.
+ */
 export interface ChainStep {
   step_id: string;
   role: ParticipantRole;
@@ -22,6 +32,16 @@ export interface ChainStep {
   needs: string[]; // step_ids that must produce evidence first
   model: string; // provider/model-id
   fallback_model?: string;
+  /** Authored verdict edges, declared on the gate step itself. */
+  routes?: Array<{ gate: string; verdict: "pass" | "partial" | "fail" | "escalate"; target: string }>;
+  /** Authored bounded remediation loop: cap, per-attempt modes, terminal arm. */
+  remediation?: RemediationLoop;
+  /** Authored satisfaction requirement: which evidence kind satisfies the step. */
+  result_requirements?: {
+    evidence_required: boolean;
+    evidence_kinds?: string[];
+    output_schema_ref?: string;
+  };
 }
 
 /** ResolvedChain — immutable topology approved before run. */
@@ -111,6 +131,10 @@ export interface RunState {
   processed_intent_keys: string[]; // idempotency cache
   reviewer_verdict?: "PASS" | "PARTIAL" | "FAIL";
   close_reason?: string;
+  /** Gate steps whose authored `partial` route has already been followed. */
+  partial_route_taken?: string[];
+  /** Terminal arm the authored remediation declaration names at exhaustion. */
+  exhaustion_disposition?: "escalate" | "fail";
 }
 
 /** Evidence descriptor (pointer-first). */

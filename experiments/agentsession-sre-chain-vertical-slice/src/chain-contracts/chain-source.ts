@@ -128,21 +128,122 @@ export const OperatorGateSchema = z
   .strict();
 
 /**
+ * How a remediation attempt re-enters the chain.
+ *
+ *   resume — re-enter the SAME session (the participant keeps the context it
+ *            built before the verdict).
+ *   fresh  — dispatch a NEW execution of the SAME participant (new
+ *            execution_id, same participant_id): an honest context reset.
+ *
+ * Resume never rewrites logical identity: the participant_id is stable across
+ * both modes; only the execution_id advances (ADR-003 §3, ADR-010 §6).
+ */
+export const RemediationModeSchema = z.enum(["resume", "fresh"]);
+export type RemediationMode = z.infer<typeof RemediationModeSchema>;
+
+/**
+ * Documented default policy (ADR-010 §6), applied when a declaration does not
+ * author its own mode list:
+ *
+ *   loop 1 → resume  (the fixer still has the diagnosis in context)
+ *   loop 2 → fresh   (a fresh context is the honest reset)
+ *   …repeats the last authored mode for any further loop the cap allows.
+ *
+ * Exhaustion is never an invented PASS: the default terminal arm escalates.
+ */
+export const DEFAULT_REMEDIATION_MODES: readonly RemediationMode[] = ["resume", "fresh"];
+export const DEFAULT_ON_EXHAUSTED = "escalate" as const;
+
+/**
  * Bounded remediation loop declaration. `max_iterations` makes the bound
- * explicit; unbounded loops are not expressible.
+ * explicit; unbounded loops are not expressible. The bound and the per-attempt
+ * modes belong to the chain definition, never to the reducer: an authored cap
+ * of 1 must be expressible without a code change.
  */
 export const RemediationLoopSchema = z
   .object({
     back_to: KebabCase,
     max_iterations: z.number().int().min(1).max(10),
+    /**
+     * Per-attempt re-entry mode: element i is the mode of loop i+1. When the
+     * list is shorter than the cap, its LAST element repeats. Absent means
+     * DEFAULT_REMEDIATION_MODES.
+     */
+    modes: z.array(RemediationModeSchema).min(1).optional(),
+    /** Terminal arm when the budget is spent. Absent means "escalate". */
+    on_exhausted: z.enum(["escalate", "fail"]).optional(),
   })
   .strict();
+
+export type RemediationLoop = z.infer<typeof RemediationLoopSchema>;
+
+/** A remediation declaration resolved for one concrete loop attempt. */
+export interface ResolvedRemediationPolicy {
+  back_to: string;
+  max_iterations: number;
+  /** 1-based loop attempt this policy applies to. */
+  loop_index: number;
+  mode: RemediationMode;
+  on_exhausted: "escalate" | "fail";
+}
+
+/** Mode for the 1-based `loopIndex`, per the documented default policy. */
+export function remediationModeAt(
+  modes: readonly RemediationMode[] | undefined,
+  loopIndex: number,
+): RemediationMode {
+  const list = modes && modes.length > 0 ? modes : DEFAULT_REMEDIATION_MODES;
+  const idx = Math.max(1, loopIndex) - 1;
+  return list[Math.min(idx, list.length - 1)] ?? "fresh";
+}
+
+/** Resolve one remediation attempt against its authored declaration. */
+export function resolveRemediationPolicy(
+  remediation: RemediationLoop,
+  loopIndex: number,
+): ResolvedRemediationPolicy {
+  return {
+    back_to: remediation.back_to,
+    max_iterations: remediation.max_iterations,
+    loop_index: Math.max(1, loopIndex),
+    mode: remediationModeAt(remediation.modes, loopIndex),
+    on_exhausted: remediation.on_exhausted ?? DEFAULT_ON_EXHAUSTED,
+  };
+}
+
+/**
+ * Step satisfaction, derived from the definition (ADR-010 §7).
+ *
+ * Returns the evidence kinds that satisfy the step, or `null` when any
+ * evidence produced by the step satisfies it. The authored declaration wins;
+ * the class default is only a fallback for chains that declare nothing (a
+ * coordinator satisfies on its decision, a gate on its verdict).
+ */
+export const DEFAULT_SATISFACTION_KINDS: Readonly<Record<string, readonly string[]>> = {
+  coordinator: ["coordinator.decision"],
+  gate: ["reviewer.verdict"],
+};
+
+export function satisfactionKinds(step: {
+  class?: string;
+  result_requirements?: { evidence_kinds?: readonly string[] };
+}): readonly string[] | null {
+  const declared = step.result_requirements?.evidence_kinds;
+  if (declared && declared.length > 0) return declared;
+  const byClass = step.class ? DEFAULT_SATISFACTION_KINDS[step.class] : undefined;
+  return byClass ?? null;
+}
 
 /**
  * Gate/verdict routing edges. Routes are declared ON the gate step itself
  * and reference that same step as `gate` (validated in
  * `validateInlineTopology`). Duplicate `(gate, verdict)` pairs are
  * rejected — a verdict has exactly one authored continuation.
+ *
+ * A `partial` verdict is a first-class route target: a chain that wants an
+ * unbounded-by-declaration handoff to another named step authors
+ * `{verdict:"partial", target:<step>}` instead of, or in addition to, a
+ * bounded remediation loop.
  *
  * Recorded precedence decision (binding for the qcy.3 compiler): when a
  * step declares both a remediation loop and fail-routes, the remediation
@@ -153,10 +254,12 @@ export const RemediationLoopSchema = z
 export const VerdictRouteSchema = z
   .object({
     gate: KebabCase,
-    verdict: z.enum(["pass", "fail", "escalate"]),
+    verdict: z.enum(["pass", "partial", "fail", "escalate"]),
     target: KebabCase,
   })
   .strict();
+
+export type VerdictRoute = z.infer<typeof VerdictRouteSchema>;
 
 /**
  * Authored position classes. "coordinator" is a structural class, not a role
