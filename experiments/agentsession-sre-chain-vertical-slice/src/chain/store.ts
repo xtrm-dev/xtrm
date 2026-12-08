@@ -26,11 +26,10 @@
  */
 
 import * as path from "node:path";
-import * as fs from "node:fs";
 import { ensureDir, readJsonSafe } from "../util/fs.ts";
 import {
+  adoptLegacyMirrorsIfNeeded,
   appendRecordAt,
-  loadChainProgressAt,
   loadCursorAt,
   loadJsonAt,
   loadRunStateAt,
@@ -40,6 +39,7 @@ import {
   saveJsonAt,
   saveRunStateAt,
   writeSidecarJson,
+  type LegacyMirrors,
 } from "./durable.ts";
 import type {
   BeadsMap,
@@ -129,9 +129,15 @@ export async function loadResolvedChain(p: Paths): Promise<ResolvedChain | null>
 }
 
 export async function saveRunState(p: Paths, run: RunState): Promise<void> {
+  await adoptLegacyRun(p);
   await saveRunStateAt(p.stateDir, p.chainRunId, run, p.runState);
 }
 export async function loadRunState(p: Paths): Promise<RunState | null> {
+  // Adopt a pre-substrate run directory before answering, so the record this
+  // returns is the same record every later read and write sees. Adoption is
+  // idempotent and only copies a mirror the record does not already hold, so a
+  // current run pays one in-process snapshot and nothing else.
+  await adoptLegacyRun(p);
   return loadRunStateAt(p.stateDir, p.chainRunId, p.runState);
 }
 
@@ -152,8 +158,34 @@ export async function readIntents(p: Paths): Promise<SchedulerIntent[]> {
 export async function saveDesignInputs(p: Paths, d: DesignInputsFingerprint): Promise<void> {
   await saveJsonAt(p.stateDir, p.chainRunId, "design_inputs", d, p.designInputs);
 }
-export async function loadDesignInputs(p: Paths): Promise<DesignInputsFingerprint | null> {
-  return loadJsonAt<DesignInputsFingerprint>(p.stateDir, p.chainRunId, "design_inputs", p.designInputs);
+
+/**
+ * Every mirror a run directory wrote before the substrate existed. Reading one
+ * of these files directly is the compatibility path; writing them is a
+ * projection of the record.
+ */
+export function legacyMirrors(p: Paths): LegacyMirrors {
+  return {
+    runState: p.runState,
+    chainProgress: p.chainProgress,
+    resolvedChain: p.resolvedChain,
+    beadsMap: p.beadsMap,
+    designInputs: p.designInputs,
+    evidenceIndex: p.evidenceIndex,
+    messages: p.messagesJsonl,
+    intents: p.intentsJsonl,
+  };
+}
+
+/**
+ * Copy a pre-substrate run directory into the record, once. Explicit rather
+ * than implicit: the call sites are `loadRunState` and `saveRunState`, so a run
+ * is adopted when it is first read or first written, and never as a side
+ * effect of an unrelated read. Idempotent and lossless — a slot the record
+ * already holds is left alone (see `adoptLegacyMirrors`).
+ */
+export async function adoptLegacyRun(p: Paths): Promise<string[]> {
+  return adoptLegacyMirrorsIfNeeded(p.stateDir, p.chainRunId, legacyMirrors(p));
 }
 
 // ---------------------------------------------------------------------------
@@ -216,25 +248,15 @@ export async function readEvidenceBody<T = unknown>(p: Paths, bodyRef: string): 
 export async function saveChainProgress(p: Paths, projection: unknown): Promise<void> {
   await saveChainProgressAt(p.stateDir, p.chainRunId, projection, p.chainProgress);
 }
-export async function loadChainProgress(p: Paths): Promise<unknown | null> {
-  return loadChainProgressAt(p.stateDir, p.chainRunId, p.chainProgress);
-}
 
 /**
  * Directory holding the Pi transcripts of one execution attempt. One
  * directory per execution id, so concurrently dispatched steps never write
- * into the same session directory and a resumed attempt continues its own
- * transcript instead of starting a new one.
+ * into the same session directory. A retried step gets a NEW execution id and
+ * therefore a NEW directory: its earlier attempt's transcript stays on disk
+ * but is not resumed (`SessionManager.create` always creates a session).
  */
 export function piSessionDir(p: Paths, executionId: string): string {
   const safe = executionId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   return path.join(p.piAgentDir, safe);
-}
-
-/** Runs that a previous process left a mirror for. Discovery stays file-based. */
-export function listExistingRuns(stateDir: string): string[] {
-  if (!fs.existsSync(stateDir)) return [];
-  return fs
-    .readdirSync(stateDir)
-    .filter((n) => fs.existsSync(path.join(stateDir, n, "chain", "run-state.json")));
 }

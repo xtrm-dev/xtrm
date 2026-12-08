@@ -124,7 +124,9 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
   // Do NOT override agentDir — this makes pi use the operator's real ~/.pi/agent/auth.json
   // and models.json. Per-attempt isolation happens through the run directory
   // below: one Pi transcript directory per execution id (ADR-010 §3), so the
-  // participant's turns reach disk and a resumed attempt reads them back.
+  // participant's turns reach disk. A retry gets a new execution id and starts
+  // a NEW session: the earlier attempt's transcript stays on disk for
+  // forensics but is not resumed (`SessionManager.create` always creates one).
 
   const { provider, id } = parseModelString(args.model);
   const primary = getModel(provider, id);

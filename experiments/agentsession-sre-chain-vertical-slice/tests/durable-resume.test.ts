@@ -26,7 +26,7 @@ import {
   saveChainProgress,
   saveRunState,
 } from "../src/chain/store.ts";
-import { closeChainStorage, hostToken, storagePath } from "../src/chain/durable.ts";
+import { closeChainStorage, hostToken, openChainStorage, storagePath } from "../src/chain/durable.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import { initialRunState, reduceChain } from "../src/chain/reducer.ts";
 import { projectEvidence } from "../src/evidence/index.ts";
@@ -230,7 +230,11 @@ describe("durable substrate — storage-level resume", () => {
 
   test("one storage per state directory, and it is a file, not a directory of state", async () => {
     expect(fs.existsSync(storagePath(stateDir))).toBe(true);
-    expect(hostToken()).toBe(hostToken());
+    // One Harness per state directory inside this process: the second open
+    // must return the identical handle, not a second writer over one file.
+    const first = await openChainStorage(stateDir);
+    const second = await openChainStorage(stateDir);
+    expect(second).toBe(first);
     expect(hostToken().length).toBeGreaterThan(4);
   });
 });

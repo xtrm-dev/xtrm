@@ -27,7 +27,6 @@
  * storage once per state directory and every write goes through that harness.
  */
 
-import * as crypto from "node:crypto";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 
@@ -59,7 +58,7 @@ const handles = new Map<string, Promise<Harness>>();
  * and written, so a stub keeps the slice independent of which pi-ai version
  * the durable package resolves for itself.
  */
-function noModels(): any {
+function noModels() {
   const refuse = (what: string) => () => {
     throw new Error(`durable substrate: no model surface in this slice (attempted ${what})`);
   };
@@ -130,11 +129,13 @@ export async function closeChainStorage(stateDir: string): Promise<void> {
 type Json = JsonObject[string];
 
 /**
- * The durable store accepts strict JSON only: `undefined` members and
- * non-finite numbers are rejected rather than dropped. The file store these
- * records came from accepted both by serializing them away. Normalizing on
- * write keeps the substrate and the mirror byte-equivalent to what callers
- * meant, and keeps a caller's own object from being aliased into the document.
+ * The durable document contract is strict JSON, so the value is normalized by
+ * a round trip through JSON: `undefined` members are dropped and non-finite
+ * numbers (`NaN`, `Infinity`) become `null`. That matches what the file store
+ * these records came from wrote, keeps the substrate and the mirror
+ * byte-equivalent, and keeps a caller's own object from being aliased into the
+ * document. A value that cannot be represented at all (`BigInt`, a cycle)
+ * throws here instead of reaching storage.
  */
 function jsonSafe<T>(value: T): Json {
   return JSON.parse(JSON.stringify(value)) as Json;
@@ -172,11 +173,14 @@ interface RunDoc extends JsonObject {
   inflight: Record<string, JsonObject>;
 }
 
-type InflightAttemptJson = JsonObject;
-
 export interface InflightAttempt {
   /** Identity of the process that opened the attempt. */
   host: string;
+  /**
+   * Process id of the opening process, recorded so a reader can test whether
+   * that process still exists. `host` alone proves only "not me".
+   */
+  pid: number;
   step_id: string;
   attempt: number;
   execution_id: string | null;
@@ -184,14 +188,36 @@ export interface InflightAttempt {
 }
 
 /**
- * Identity of this host process. A record written by any other value belongs
- * to a process that is gone: ADR-010 §1 allows exactly one process to hold a
- * run's storage, so a different host on read means the writer died.
+ * Identity of this host process. A different host token means the attempt was
+ * opened by another process; it does NOT mean that process is gone. Liveness
+ * is a separate question, answered by `isHolderGone`.
  */
 const HOST_TOKEN = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 export function hostToken(): string {
   return HOST_TOKEN;
+}
+
+/**
+ * Whether the process that opened an in-flight attempt is provably gone.
+ *
+ * A different host token is not evidence of death: two hosts can point at one
+ * state directory, and the original defect this substrate replaced was exactly
+ * both of them dispatching. Signal 0 tests existence without delivering a
+ * signal. `EPERM` means the process exists but belongs to another user, which
+ * is still alive; only `ESRCH` proves it is gone. An attempt recorded before
+ * the pid was stored cannot be proven gone, so it is left alone: an
+ * unprovable recovery is worse than a pending attempt, because settling a live
+ * holder's attempt duplicates the work (ADR-010 §3).
+ */
+function isHolderGone(attempt: InflightAttempt): boolean {
+  if (!Number.isInteger(attempt.pid) || attempt.pid <= 0) return false;
+  try {
+    process.kill(attempt.pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
 }
 
 const RUN_DOC: SessionDocFamilyToken<RunDoc, string> = defineDocFamily<RunDoc, string>({
@@ -258,6 +284,147 @@ async function snapshotRun(stateDir: string, chainRunId: string): Promise<Readon
 // Mirrors and sidecar files (never authoritative when the substrate has a value)
 // ---------------------------------------------------------------------------
 
+/**
+ * Whether a JSON document holds a value for a slot. `null` is the family's
+ * "never stored": the empty family document leaves every Json slot at `null`,
+ * so a document that exists proves nothing about the slot. An empty array or
+ * object is a stored empty value and is NOT treated as absent — but for the
+ * append lists, an empty bucket still cannot be distinguished from an empty
+ * legacy run, so `readRecordsAt` answers from the mirror in that case.
+ */
+function hasValue(value: Json | undefined): boolean {
+  return value !== undefined && value !== null;
+}
+
+/**
+ * The file paths a run directory used before this substrate existed. A read
+ * falls back to them only where the substrate holds no value; the first write
+ * for such a run adopts them, so the substrate becomes the single record
+ * without losing what the files held.
+ */
+export interface LegacyMirrors {
+  runState?: string;
+  chainProgress?: string;
+  resolvedChain?: string;
+  beadsMap?: string;
+  designInputs?: string;
+  evidenceIndex?: string;
+  messages?: string;
+  intents?: string;
+}
+
+const JSON_SLOT_MIRRORS: ReadonlyArray<[JsonDocSlot, keyof LegacyMirrors]> = [
+  ["resolved_chain", "resolvedChain"],
+  ["beads_map", "beadsMap"],
+  ["design_inputs", "designInputs"],
+];
+
+const LIST_MIRRORS: ReadonlyArray<[AppendList, keyof LegacyMirrors]> = [
+  ["evidence_index", "evidenceIndex"],
+  ["messages", "messages"],
+  ["intents", "intents"],
+];
+
+/**
+ * Adopt a pre-substrate run directory into the record, once.
+ *
+ * A run directory can predate the substrate: it holds `run-state.json`,
+ * `evidence/index.jsonl`, `channels/messages.jsonl` and the rest, and no
+ * document. Serving such a run from a freshly created empty document would
+ * drop every legacy record, which is silent data loss (the reducer would
+ * re-dispatch satisfied steps). Adoption copies every mirror into the record
+ * in one commit and is idempotent: a slot or list the substrate already holds
+ * is never overwritten, so running it twice, or after a newer write, changes
+ * nothing. After it commits, the substrate is the single record and the read
+ * fallback can never disagree with it.
+ *
+ * Returns the fields adopted (empty when the record was already complete).
+ */
+export async function adoptLegacyMirrors(
+  stateDir: string,
+  chainRunId: string,
+  mirrors: LegacyMirrors,
+): Promise<string[]> {
+  // Read every mirror BEFORE the commit, and skip the commit entirely when no
+  // mirror holds anything. A commit that adopts nothing still creates the
+  // document (`commitRunIf` commits either way), and a created empty document
+  // is exactly the shadow this adoption exists to prevent.
+  const legacyRunState = mirrors.runState ? await readJsonFile<RunState>(mirrors.runState) : null;
+  const legacyProgress = mirrors.chainProgress
+    ? await readJsonFile<Json>(mirrors.chainProgress)
+    : null;
+  const legacyJson = new Map<JsonDocSlot, Json>();
+  for (const [slot, key] of JSON_SLOT_MIRRORS) {
+    const target = mirrors[key];
+    if (!target) continue;
+    const value = await readJsonFile<Json>(target);
+    if (value) legacyJson.set(slot, value);
+  }
+  const legacyLists = new Map<AppendList, Json[]>();
+  for (const [list, key] of LIST_MIRRORS) {
+    const target = mirrors[key];
+    if (!target) continue;
+    const value = await readJsonlFile<Json>(target);
+    if (value.length > 0) legacyLists.set(list, value.map((record) => jsonSafe(record)));
+  }
+
+  const hasLegacy =
+    legacyRunState !== null ||
+    legacyProgress !== null ||
+    legacyJson.size > 0 ||
+    legacyLists.size > 0;
+  if (!hasLegacy) return [];
+
+  let adopted: string[] = [];
+  await commitRunIf(stateDir, chainRunId, (doc) => {
+    const taken: string[] = [];
+    if (legacyRunState && !hasValue(doc.run_state)) {
+      doc.run_state = jsonSafe(legacyRunState);
+      taken.push("run_state");
+    }
+    if (legacyProgress && !hasValue(doc.chain_progress)) {
+      doc.chain_progress = jsonSafe(legacyProgress);
+      taken.push("chain_progress");
+    }
+    for (const [slot] of JSON_SLOT_MIRRORS) {
+      const value = legacyJson.get(slot);
+      if (value === undefined || hasValue(doc[slot])) continue;
+      doc[slot] = value;
+      taken.push(slot);
+    }
+    for (const [list] of LIST_MIRRORS) {
+      const value = legacyLists.get(list);
+      if (!value || (doc[list] ?? []).length > 0) continue;
+      doc[list] = value;
+      taken.push(list);
+    }
+    if (taken.length === 0) return false;
+    adopted = taken;
+    return true;
+  });
+  return adopted;
+}
+
+/**
+ * Adopt only when the record is actually incomplete, so a steady-state write
+ * costs one in-process snapshot and no commit. `adoptLegacyMirrors` itself is
+ * the idempotent, guarded version.
+ */
+export async function adoptLegacyMirrorsIfNeeded(
+  stateDir: string,
+  chainRunId: string,
+  mirrors: LegacyMirrors,
+): Promise<string[]> {
+  const doc = await snapshotRun(stateDir, chainRunId);
+  const missing =
+    !doc ||
+    !hasValue(doc.run_state) ||
+    !hasValue(doc.chain_progress) ||
+    JSON_SLOT_MIRRORS.some(([slot]) => !hasValue(doc[slot])) ||
+    LIST_MIRRORS.some(([list]) => (doc[list] ?? []).length === 0);
+  return missing ? adoptLegacyMirrors(stateDir, chainRunId, mirrors) : [];
+}
+
 async function atomicWrite(target: string, data: string): Promise<void> {
   await fsp.mkdir(path.dirname(target), { recursive: true });
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -318,7 +485,7 @@ export async function saveRunStateAt(
   runState: RunState,
   mirrorPath?: string,
 ): Promise<void> {
-  await commitRun(stateDir, chainRunId, async (doc) => {
+  await commitRun(stateDir, chainRunId, (doc) => {
     const previous = doc.run_state ? (doc.run_state as unknown as RunState) : null;
     doc.run_state = jsonSafe(runState);
     // The in-flight set is derived from the transition being committed, in
@@ -327,8 +494,13 @@ export async function saveRunStateAt(
     // process killed after this commit leaves a durable record of the attempt
     // it had started (ADR-010 §3).
     doc.inflight = transitionInflight(previous, runState, doc.inflight ?? {});
-    if (mirrorPath) await writeJsonMirror(mirrorPath, runState);
   });
+  // The mirror is written AFTER the commit, never inside it: a mirror write
+  // inside a commit could leave the file ahead of the record if the commit
+  // failed, and a mirror write error would abort a valid state change. A
+  // mirror behind the record is the only safe direction, and the next commit
+  // for this slot rewrites it.
+  if (mirrorPath) await writeJsonMirror(mirrorPath, runState);
 }
 
 function transitionInflight(
@@ -343,6 +515,7 @@ function transitionInflight(
     if (step.status === "dispatched" && before !== "dispatched") {
       out[stepId] = jsonSafe({
         host: HOST_TOKEN,
+        pid: process.pid,
         step_id: stepId,
         attempt: step.attempts,
         execution_id: step.last_execution_id ?? null,
@@ -360,10 +533,10 @@ export async function loadRunStateAt(
   chainRunId: string,
   mirrorPath?: string,
 ): Promise<RunState | null> {
-  // Settle attempts another process left in flight before answering, so every
-  // caller sees the state a live host would have. The decision is read from
-  // the record: an attempt whose host token is not ours was interrupted, and
-  // the evidence index in the same record says whether it published anything.
+  // Settle attempts a dead process left in flight before answering. An attempt
+  // whose holder is still alive is NOT settled: reading is not evidence of
+  // death (see `isHolderGone`). When nothing is settled this performs no
+  // commit, so a read never creates a document.
   await recoverInterruptedAttempts(
     stateDir,
     chainRunId,
@@ -372,9 +545,11 @@ export async function loadRunStateAt(
   );
 
   const doc = await snapshotRun(stateDir, chainRunId);
-  if (doc?.run_state) return doc.run_state as unknown as RunState;
+  if (hasValue(doc?.run_state)) return doc!.run_state as unknown as RunState;
   // A run directory produced before this storage existed, or hand-written by a
-  // test, is still readable through its mirror.
+  // test, is still readable through its mirror. The mirror is read only where
+  // the substrate has no value for that slot, so the two can never disagree
+  // about which one is the record.
   if (mirrorPath) return readJsonFile<RunState>(mirrorPath);
   return null;
 }
@@ -385,10 +560,10 @@ export async function saveChainProgressAt(
   progress: unknown,
   mirrorPath?: string,
 ): Promise<void> {
-  await commitRun(stateDir, chainRunId, async (doc) => {
+  await commitRun(stateDir, chainRunId, (doc) => {
     doc.chain_progress = jsonSafe(progress);
-    if (mirrorPath) await writeJsonMirror(mirrorPath, progress);
   });
+  if (mirrorPath) await writeJsonMirror(mirrorPath, progress);
 }
 
 export async function loadChainProgressAt(
@@ -397,7 +572,7 @@ export async function loadChainProgressAt(
   mirrorPath?: string,
 ): Promise<ChainProgressValue | null> {
   const doc = await snapshotRun(stateDir, chainRunId);
-  if (doc?.chain_progress) return doc.chain_progress as unknown as ChainProgressValue;
+  if (hasValue(doc?.chain_progress)) return doc!.chain_progress as unknown as ChainProgressValue;
   if (mirrorPath) return readJsonFile<ChainProgressValue>(mirrorPath);
   return null;
 }
@@ -418,10 +593,10 @@ export async function saveJsonAt(
   value: ResolvedChain | BeadsMap | DesignInputsFingerprint,
   mirrorPath?: string,
 ): Promise<void> {
-  await commitRun(stateDir, chainRunId, async (doc) => {
+  await commitRun(stateDir, chainRunId, (doc) => {
     doc[slot] = jsonSafe(value);
-    if (mirrorPath) await writeJsonMirror(mirrorPath, value);
   });
+  if (mirrorPath) await writeJsonMirror(mirrorPath, value);
 }
 
 export async function loadJsonAt<T>(
@@ -432,7 +607,7 @@ export async function loadJsonAt<T>(
 ): Promise<T | null> {
   const doc = await snapshotRun(stateDir, chainRunId);
   const value = doc ? doc[slot] : undefined;
-  if (value) return value as unknown as T;
+  if (hasValue(value)) return value as unknown as T;
   if (mirrorPath) return readJsonFile<T>(mirrorPath);
   return null;
 }
@@ -450,11 +625,22 @@ export async function appendRecordAt(
   record: unknown,
   mirrorPath?: string,
 ): Promise<void> {
-  await commitRun(stateDir, chainRunId, async (doc) => {
+  // A first append for a list the substrate never recorded must carry the
+  // mirror's records with it, so the legacy list is read BEFORE the commit and
+  // written into the committed value. Otherwise this write would itself be the
+  // silent loss: it would replace the legacy list with a one-element list.
+  const legacy: Json[] = mirrorPath ? await readJsonlFile<Json>(mirrorPath) : [];
+  let committed: Json[] = [];
+  await commitRun(stateDir, chainRunId, (doc) => {
     const bucket = doc[list];
+    if (bucket.length === 0 && legacy.length > 0) bucket.push(...legacy);
     bucket.push(jsonSafe(record));
-    if (mirrorPath) await writeJsonlMirror(mirrorPath, bucket);
+    // Read the committed list while the transaction is live: the document is a
+    // transaction overlay, and a value read out of it after the commit settles
+    // is unusable.
+    committed = bucket.map((entry) => jsonSafe(entry));
   });
+  if (mirrorPath) await writeJsonlMirror(mirrorPath, committed);
 }
 
 export async function readRecordsAt<T>(
@@ -464,7 +650,13 @@ export async function readRecordsAt<T>(
   mirrorPath?: string,
 ): Promise<T[]> {
   const doc = await snapshotRun(stateDir, chainRunId);
-  if (doc) return (doc[list] ?? []) as unknown as T[];
+  // A non-empty list in the document is the record. An empty list is not: it
+  // says the substrate never stored one, which is exactly the state of a run
+  // directory created before the substrate existed. Answering `[]` there would
+  // silently drop every legacy record (and the reducer would re-dispatch work
+  // that had already happened), so the mirror is read as the only record.
+  const stored = doc ? (doc[list] as unknown as T[]) : undefined;
+  if (stored && stored.length > 0) return stored;
   if (mirrorPath) return readJsonlFile<T>(mirrorPath);
   return [];
 }
@@ -480,10 +672,10 @@ export async function saveCursorAt(
   cursor: unknown,
   mirrorPath?: string,
 ): Promise<void> {
-  await commitRun(stateDir, chainRunId, async (doc) => {
+  await commitRun(stateDir, chainRunId, (doc) => {
     doc.cursors = { ...doc.cursors, [participantId]: jsonSafe(cursor) };
-    if (mirrorPath) await writeJsonMirror(mirrorPath, cursor);
   });
+  if (mirrorPath) await writeJsonMirror(mirrorPath, cursor);
 }
 
 export async function loadCursorAt<T>(
@@ -494,7 +686,7 @@ export async function loadCursorAt<T>(
 ): Promise<T | null> {
   const doc = await snapshotRun(stateDir, chainRunId);
   const value = doc?.cursors?.[participantId];
-  if (value) return value as unknown as T;
+  if (hasValue(value)) return value as unknown as T;
   if (mirrorPath) return readJsonFile<T>(mirrorPath);
   return null;
 }
@@ -539,52 +731,8 @@ export async function appendSidecarJsonl(target: string, record: unknown): Promi
 }
 
 // ---------------------------------------------------------------------------
-// Content hashing for evidence body refs
-// ---------------------------------------------------------------------------
-
-export function sha256Text(text: string): string {
-  return crypto.createHash("sha256").update(text).digest("hex");
-}
-
-export type { JsonObject };
-
-// ---------------------------------------------------------------------------
 // In-flight attempts: recovery is read, not inferred
 // ---------------------------------------------------------------------------
-
-/**
- * Open an attempt in the same commit that moves the step to `dispatched`.
- * From this point a killed process leaves evidence that the attempt existed.
- */
-export async function beginAttemptAt(
-  stateDir: string,
-  chainRunId: string,
-  attempt: { step_id: string; attempt: number; execution_id?: string },
-  at: string,
-): Promise<void> {
-  await commitRun(stateDir, chainRunId, (doc) => {
-    doc.inflight = {
-      ...doc.inflight,
-      [attempt.step_id]: {
-        host: HOST_TOKEN,
-        step_id: attempt.step_id,
-        attempt: attempt.attempt,
-        execution_id: attempt.execution_id ?? null,
-        at,
-      },
-    };
-  });
-}
-
-/** Close an attempt in the commit that records its result. */
-export async function endAttemptAt(stateDir: string, chainRunId: string, stepId: string): Promise<void> {
-  await commitRun(stateDir, chainRunId, (doc) => {
-    if (!(stepId in doc.inflight)) return;
-    const next = { ...doc.inflight };
-    delete next[stepId];
-    doc.inflight = next;
-  });
-}
 
 export interface SettledInterruptedAttempt {
   step_id: string;
@@ -594,12 +742,17 @@ export interface SettledInterruptedAttempt {
 }
 
 /**
- * Settle attempts that a previous process left in flight. ADR-010 §3: an
+ * Settle attempts that a DEAD process left in flight. ADR-010 §3: an
  * interrupted model request counts as a failed attempt and is retried, so the
  * step becomes `ready` at the NEXT attempt number and the reducer re-dispatches
- * it. A step whose attempt is still ours — this process, still running — is
- * left alone. The whole decision and the resulting state change happen in one
- * commit, so a kill during recovery cannot half-apply it.
+ * it. A step whose attempt belongs to a process that is still running — ours or
+ * another host's — is left exactly as it is: settling a live holder's attempt
+ * would duplicate the dispatch that is already in progress, which is the
+ * original defect this substrate replaced. The decision and the resulting
+ * state change happen in one commit, so a kill during recovery cannot
+ * half-apply it; the filter is evaluated again inside that commit. When no
+ * attempt is provably dead the commit is skipped entirely, so a plain read of
+ * a current run never creates a document.
  *
  * Returns the attempts that were settled.
  */
@@ -613,11 +766,21 @@ export async function recoverInterruptedAttempts(
   ) => RunState | null,
   mirrorPath?: string,
 ): Promise<SettledInterruptedAttempt[]> {
+  const peek = await snapshotRun(stateDir, chainRunId);
+  if (!peek) return [];
+  const provablyDead = (inflight: Record<string, JsonObject> | undefined): InflightAttempt[] =>
+    Object.values(inflight ?? {})
+      .map((a) => a as unknown as InflightAttempt)
+      .filter((a) => a.host !== HOST_TOKEN && isHolderGone(a));
+  // No document, or a document with no dead attempt: nothing to settle, and
+  // nothing to commit either. Creating a document here is what used to shadow
+  // a pre-substrate run's mirrors.
+  if (provablyDead(peek.inflight).length === 0) return [];
+
   let settled: SettledInterruptedAttempt[] = [];
-  await commitRunIf(stateDir, chainRunId, async (doc) => {
-    const stale = Object.values(doc.inflight ?? {})
-      .filter((a) => (a as InflightAttemptJson).host !== HOST_TOKEN)
-      .map((a) => a as unknown as InflightAttempt);
+  let settledRunState: RunState | null = null;
+  await commitRunIf(stateDir, chainRunId, (doc) => {
+    const stale = provablyDead(doc.inflight);
     if (stale.length === 0) return false;
     settled = stale.map((a) => ({
       step_id: a.step_id,
@@ -630,7 +793,9 @@ export async function recoverInterruptedAttempts(
       const next = applyToRunState(runState, settled, doc.evidence_index ?? []);
       if (next) {
         doc.run_state = jsonSafe(next);
-        if (mirrorPath) await writeJsonMirror(mirrorPath, next);
+        // Snapshot while the transaction is live; `next` reads through the
+        // document overlay, which cannot be read once the commit settles.
+        settledRunState = jsonSafe(next) as unknown as RunState;
       }
     }
     const remaining = { ...doc.inflight };
@@ -638,6 +803,8 @@ export async function recoverInterruptedAttempts(
     doc.inflight = remaining;
     return true;
   });
+  // Post-commit, like every other mirror write (see `saveRunStateAt`).
+  if (settledRunState && mirrorPath) await writeJsonMirror(mirrorPath, settledRunState);
   return settled;
 }
 
