@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resumePrecondition } from "../src/chain/scheduler.ts";
@@ -85,7 +85,8 @@ describe("resume precondition: an unrecorded attempt names its upgrade boundary"
       if (!check.ok) {
         // The distinction an operator needs: not a defect.
         expect(check.reason).toContain("no recorded Pi session file");
-        expect(check.reason).toContain("for attempt 2");
+        // machine-actionable: the step, the attempt, and the directory it derived
+        expect(check.reason).toContain("for step diagnostician attempt 2");
         expect(check.reason).toContain(dir);
         expect(check.reason).toContain("before session files were recorded");
         expect(check.reason).toContain("XTRM-1291");
@@ -142,9 +143,48 @@ describe("resume precondition: an unrecorded attempt names its upgrade boundary"
     expect(check.ok).toBe(false);
     if (!check.ok) {
       expect(check.reason).toContain("no recorded Pi session file");
-      expect(check.reason).toContain("for attempt 2");
+      expect(check.reason).toContain("for step diagnostician attempt 2");
       expect(check.reason).not.toContain("no transcript exists in");
       expect(check.reason).not.toContain("undefined");
+    }
+  });
+});
+
+describe("resume precondition: one wording, three places", () => {
+  test("the operator note quotes the same wording the runtime emits", async () => {
+    const root = await mkdtemp(join(tmpdir(), "resume-precond-doc-"));
+    try {
+      const p = paths(root, "run-doc");
+      const dir = piSessionDir(p, EXEC_ID);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "2026-01-01T00-00-00-000Z_abc.jsonl"), "{}\n");
+
+      const check = resumePrecondition(intent(), runWithoutRecord("run-doc"), p);
+      expect(check.ok).toBe(false);
+      // Markdown reflows at its own width, so compare on flattened whitespace:
+      // the wording is what must match, not the line breaks around it.
+      const note = (await readFile(join(import.meta.dir, "..", "scripts", "crash-resume.md"), "utf8")).replace(
+        /\s+/g,
+        " ",
+      );
+
+      // The phrases that make the failure actionable: cause, ownership, action.
+      // Both the runtime string and the note must carry them, so a refactor that
+      // drops one fails here instead of degrading the operator's experience.
+      const phrases = [
+        "resume intent has no recorded Pi session file",
+        "but none was recorded for this attempt",
+        "before session files were recorded",
+        "resume it only from a recorded file",
+        "the declaration cannot be honoured; failing closed",
+      ];
+      if (check.ok) throw new Error("expected a fail-closed check");
+      for (const phrase of phrases) {
+        expect(check.reason).toContain(phrase);
+        expect(note).toContain(phrase);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

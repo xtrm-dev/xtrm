@@ -9,12 +9,17 @@ Run state written before XTRM-1291 (merged as `24df5e1a1`) has no such field, so
 the first `resume` on such a run fails closed with:
 
 ```
-resume intent has no recorded Pi session file for attempt N: the transcript in
-<state-dir>/<chain-run-id>/pi-agent/<execution-id>/ was never recorded, which is
-the state of a run created before session files were recorded (XTRM-1291, merged
-as 24df5e1a1); resume it only from a recorded file — the declaration cannot be
-honoured; failing closed
+resume intent has no recorded Pi session file for step <step_id> attempt <N>: a
+transcript exists in <state-dir>/<chain-run-id>/pi-agent/<execution-id>/ but none
+was recorded for this attempt, which is the state of a run created before session
+files were recorded (XTRM-1291, merged as 24df5e1a1); resume it only from a
+recorded file — the declaration cannot be honoured; failing closed
 ```
+
+The same string reaches three places, and it is written once (`describeUnrecordedAttempt`
+in `src/chain/scheduler.ts`) so they cannot drift: the `step.failed` fact detail,
+the step's `last_error` in run state, and the quotation above. A test asserts that
+this note still quotes the live wording.
 
 This is an upgrade boundary, not a chain defect. Recognise it by the wording
 `before session files were recorded` together with a transcript directory that

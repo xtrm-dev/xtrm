@@ -254,30 +254,37 @@ function describeUnrecordedAttempt(
   step: StepExecutionState | undefined,
   paths: Paths | undefined,
 ): string {
-  const attempt = step?.attempts ?? intent.attempt;
+  // The reason is machine-actionable as well as readable: step, attempt and the
+  // directory that was derived, so an operator can inspect it or resume by hand.
+  const where = ` for step ${intent.step_id} attempt ${step?.attempts ?? intent.attempt}`;
   const execId = step?.last_execution_id;
-  if (!paths || !execId) return ` for attempt ${attempt}`;
+  if (!paths || !execId) return where;
   const dir = piSessionDir(paths, execId);
   const transcripts = countTranscripts(dir);
   if (transcripts > 1) {
     return (
-      ` for attempt ${attempt}: ${transcripts} transcripts exist in ${dir} while none was recorded,` +
+      `${where}: ${transcripts} transcripts exist in ${dir} while none was recorded,` +
       " which is a defect — one attempt owns one session"
     );
   }
   if (transcripts === 1) {
+    // Ownership is not asserted: execution ids are not injective, so the
+    // directory can be shared with another participant (XTRM-1295).
     return (
-      ` for attempt ${attempt}: the transcript in ${dir} was never recorded,` +
+      `${where}: a transcript exists in ${dir} but none was recorded for this attempt,` +
       " which is the state of a run created before session files were recorded" +
       " (XTRM-1291, merged as 24df5e1a1); resume it only from a recorded file"
     );
   }
-  return ` for attempt ${attempt}: no transcript exists in ${dir}`;
+  return `${where}: no transcript exists in ${dir}`;
 }
 
 /** Session files are the only thing a transcript directory holds. */
 function countTranscripts(dir: string): number {
   try {
+    // `.jsonl` is pi's own session-file predicate (session-manager.js filters on
+    // the same suffix), so this counts exactly what a resume could open and
+    // ignores any sidecar a live attempt leaves next to its session.
     return readdirSync(dir).filter((name) => name.endsWith(".jsonl")).length;
   } catch {
     return 0;
