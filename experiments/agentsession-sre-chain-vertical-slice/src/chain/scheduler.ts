@@ -20,7 +20,7 @@ import type {
   SchedulerIntent,
   StepExecutionState,
 } from "./types.ts";
-import type { Paths } from "./store.ts";
+import { piSessionDir, type Paths } from "./store.ts";
 import {
   appendIntent,
   loadBeadsMap,
@@ -37,6 +37,7 @@ import { executionId, nowIso, participantId } from "../util/ids.ts";
 import { stepById } from "./topology.ts";
 import { emitStepProvenanceReceipts } from "./provenance-receipts.ts";
 import { chainEpicIdOf, closeBead, noteBead } from "../adapters/beads.ts";
+import { readdirSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as pathmod from "node:path";
 import { writeSreTriageBundle, terminalStateOf } from "./finalize.ts";
@@ -212,21 +213,75 @@ export function routeIntents(intents: SchedulerIntent[]): RoutedIntents {
  * a Pi session file. Returns the reason to fail closed when it did not, so a
  * declaration that asks to resume is never silently downgraded to a fresh
  * session and never loops to maxIterations.
+ *
+ * Resume resolves through the recorded file and nothing else (XTRM-1294). The
+ * record is the anchor: a directory scan could resurrect a conversation the
+ * attempt did not mean to continue, and the directory exists either way. What
+ * the failure DOES have to say is why, because a step can reach this branch for
+ * two very different reasons and only one of them is an operator concern:
+ *
+ *   - the attempt wrote transcripts but has no recorded file, which is what a
+ *     run created before the bridge began recording looks like (an upgrade
+ *     boundary, not a defect);
+ *   - the attempt wrote nothing at all, which is a real gap in the attempt.
  */
 export function resumePrecondition(
   intent: SchedulerIntent,
   persistedRun: RunState,
+  paths?: Paths,
 ): { ok: true; sessionFile: string } | { ok: false; reason: string } {
   if (intent.kind !== "resume") return { ok: false, reason: "not a resume intent" };
-  const file = persistedRun.steps[intent.step_id]?.last_pi_session_file;
-  if (!file) {
-    return {
-      ok: false,
-      reason:
-        "resume intent has no recorded Pi session file — the declaration cannot be honoured; failing closed",
-    };
+  const step = persistedRun.steps[intent.step_id];
+  const file = step?.last_pi_session_file;
+  if (file) return { ok: true, sessionFile: file };
+  return {
+    ok: false,
+    reason:
+      "resume intent has no recorded Pi session file" +
+      describeUnrecordedAttempt(intent, step, paths) +
+      " — the declaration cannot be honoured; failing closed",
+  };
+}
+
+/**
+ * The part of the resume failure that tells an operator which case they are in.
+ * Names the attempt, the attempt's own transcript directory, and what is in it.
+ * Silent when there is no directory to name, so the reason never asserts a
+ * location it did not check.
+ */
+function describeUnrecordedAttempt(
+  intent: SchedulerIntent,
+  step: StepExecutionState | undefined,
+  paths: Paths | undefined,
+): string {
+  const attempt = step?.attempts ?? intent.attempt;
+  const execId = step?.last_execution_id;
+  if (!paths || !execId) return ` for attempt ${attempt}`;
+  const dir = piSessionDir(paths, execId);
+  const transcripts = countTranscripts(dir);
+  if (transcripts > 1) {
+    return (
+      ` for attempt ${attempt}: ${transcripts} transcripts exist in ${dir} while none was recorded,` +
+      " which is a defect — one attempt owns one session"
+    );
   }
-  return { ok: true, sessionFile: file };
+  if (transcripts === 1) {
+    return (
+      ` for attempt ${attempt}: the transcript in ${dir} was never recorded,` +
+      " which is the state of a run created before session files were recorded" +
+      " (XTRM-1291, merged as 24df5e1a1); resume it only from a recorded file"
+    );
+  }
+  return ` for attempt ${attempt}: no transcript exists in ${dir}`;
+}
+
+/** Session files are the only thing a transcript directory holds. */
+function countTranscripts(dir: string): number {
+  try {
+    return readdirSync(dir).filter((name) => name.endsWith(".jsonl")).length;
+  } catch {
+    return 0;
+  }
 }
 
 export function makeIdentity(chain: ResolvedChain, step: ChainStep, st: StepExecutionState): ParticipantIdentity {
@@ -561,7 +616,8 @@ export async function runToCompletion(
             detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
           });
           const upstream = await upstreamEvidenceFor(ctx.paths, step);
-          const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, persistedRun) : null;
+          const resumeCheck =
+            intent.kind === "resume" ? resumePrecondition(intent, persistedRun, ctx.paths) : null;
           if (resumeCheck && !resumeCheck.ok) {
             // The declaration asked to continue a session that storage does not
             // have. Fail closed with the real reason instead of silently

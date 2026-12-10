@@ -1,5 +1,46 @@
 # Crash/resume verification — reconciled native-Epic topology
 
+## A run created before session files were recorded
+
+A `[resume, fresh]` remediation asks the scheduler to continue the previous
+attempt's Pi session. Resume resolves that session from the file recorded in
+run state (`StepExecutionState.last_pi_session_file`), and from nothing else.
+Run state written before XTRM-1291 (merged as `24df5e1a1`) has no such field, so
+the first `resume` on such a run fails closed with:
+
+```
+resume intent has no recorded Pi session file for attempt N: the transcript in
+<state-dir>/<chain-run-id>/pi-agent/<execution-id>/ was never recorded, which is
+the state of a run created before session files were recorded (XTRM-1291, merged
+as 24df5e1a1); resume it only from a recorded file — the declaration cannot be
+honoured; failing closed
+```
+
+This is an upgrade boundary, not a chain defect. Recognise it by the wording
+`before session files were recorded` together with a transcript directory that
+does contain a `.jsonl` file. The step is marked `failed` with the same reason
+in `last_error`.
+
+Handle it in one of two ways, in this order:
+
+1. **Let the chain continue fresh.** Re-dispatch the step; the `fresh` arm of the
+declaration is the intended fallback and produces a new execution id and a new
+session directory. Nothing is lost except the interrupted conversation.
+2. **Recover the conversation deliberately.** Record the transcript the attempt
+already wrote into run state as `steps.<step_id>.last_pi_session_file`, then
+re-run `--resume`. The next activation opens that file instead of creating a new
+session. Do this only when continuing that conversation is what you want; the
+runtime will not do it for you.
+
+Two different failures look similar and are not:
+
+- `no transcript exists in <dir>` — the attempt wrote nothing at all. This is a
+gap in the attempt, not an upgrade boundary; investigate the activation.
+- `<n> transcripts exist in <dir>` with `which is a defect` — one attempt must
+own one session. Do not pick between them; report the run.
+
+# Live verification — reconciled native-Epic topology
+
 Round-2 (§6.3) live-tested `--resume` on the pre-reconciliation Beads
 topology (fake `bd dep add step root` parent). This document describes
 the same test rerun against the reconciled topology (native Epic +
