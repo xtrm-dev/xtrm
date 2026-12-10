@@ -967,6 +967,10 @@ async function advanceChain(
     chainProgress: args.chainProgress ?? projectChainProgress(args.runState),
     ...(args.settleSteps ? { settleSteps: args.settleSteps } : {}),
     ...(args.settleRun ? { settleRun: args.settleRun } : {}),
+    // The mirrors are written here, once, rather than by each caller: they are
+    // part of what an advance means, and a caller that forgot them would leave
+    // `chain/run-state.json` frozen while the record moved on.
+    mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
   });
   for (const fact of args.facts ?? []) ctx.onFact(fact);
   return ids;

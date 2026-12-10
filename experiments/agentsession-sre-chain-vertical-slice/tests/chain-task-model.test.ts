@@ -449,3 +449,39 @@ describe("scheduler wiring (XTRM-1288)", () => {
     expect(Object.keys(doc!.document.steps).length).toBeGreaterThan(0);
   }, 60_000);
 });
+
+describe("mirrors stay in step with the record (XTRM-1288)", () => {
+  test("a scheduler advance rewrites chain/run-state.json and the progress mirror", async () => {
+    const runId = "run-mirrors";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("mirror-chain");
+    // A pre-refactor mirror must not survive an advance: seed a stale one.
+    await fsp.mkdir(path.dirname(p.runState), { recursive: true });
+    await fsp.writeFile(p.runState, JSON.stringify({ status: "initialized", steps: {} }) + "\n");
+
+    const run = initialRunState(chain, runId);
+    await saveRunState(p, run);
+    const { runToCompletion } = await import("../src/chain/scheduler.ts");
+    await runToCompletion(
+      {
+        paths: p,
+        chain,
+        channelId: `chain:${chain.chain_id}`,
+        targetRepo: stateDir,
+        onFact: () => {},
+        maxIterations: 2,
+      },
+      "mirror brief",
+    );
+
+    const record = (await loadRunState(p))!;
+    const runStateMirror = JSON.parse(await fsp.readFile(p.runState, "utf8"));
+    expect(runStateMirror.status).toBe(record.status);
+    expect(Object.keys(runStateMirror.steps).sort()).toEqual(Object.keys(record.steps).sort());
+
+    const progressMirror = JSON.parse(await fsp.readFile(p.chainProgress, "utf8"));
+    expect(progressMirror.chain_run_id).toBe(runId);
+    expect(progressMirror.status).toBe(record.status);
+  }, 60_000);
+});
