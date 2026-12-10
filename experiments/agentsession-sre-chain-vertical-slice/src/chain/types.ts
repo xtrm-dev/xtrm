@@ -150,6 +150,66 @@ export interface RunState {
   exhaustion_disposition?: "escalate" | "fail";
 }
 
+// ---------------------------------------------------------------------------
+// Chain run task model (ADR-010 §2)
+// ---------------------------------------------------------------------------
+
+/**
+ * One step's entry in the chain-run task's state document (`xtrm.chain.run`).
+ *
+ * This is the projection the reducer's `RunState` is folded into: it keeps the
+ * task identity an operator needs to walk the tree (task, conversation, the
+ * entry that last advanced the step) next to the scheduling counters the
+ * reducer already owns. It deliberately carries no evidence bodies and no
+ * transcript.
+ */
+export interface ChainStepDocument {
+  status: StepExecutionState["status"];
+  attempts: number;
+  remediation_loops: number;
+  last_execution_id: string | null;
+  /** Task owning this step's conversation; null until the step is dispatched. */
+  task_id: string | null;
+  /** The step's own conversation; null until the step is dispatched. */
+  conversation_id: string | null;
+  /** Last fact entry in the chain-run conversation caused by this step. */
+  last_entry_id: string | null;
+}
+
+/**
+ * The chain document (ADR-010 §2): `xtrm.chain.run`, committed atomically with
+ * the facts that caused each change. It is written twice per commit — onto the
+ * chain-run task (live surface, retired when the task is terminal) and onto the
+ * chain record (session scope, which outlives the task and answers the restart
+ * read).
+ */
+export interface ChainDocument {
+  status: ChainStatus;
+  entry_step: string | null;
+  steps: Record<string, ChainStepDocument>;
+  reviewer_verdict: RunState["reviewer_verdict"] | null;
+  close_reason: string | null;
+}
+
+/**
+ * Task identity of one chain run. Stored on the durable chain record so a
+ * restarted host adopts the same run task instead of creating a second one.
+ */
+export interface ChainRunTasks {
+  run_task_id: string | null;
+  run_conversation_id: string | null;
+  /** Step id + attempt → the child task dispatched for it. */
+  step_tasks: Record<string, { task_id: string; conversation_id: string; attempt: number }>;
+}
+
+/** One task-owned step conversation, as `scanConversations({ownerTaskId})` reports it. */
+export interface StepConversationOwner {
+  conversation_id: string;
+  task_id: string;
+  owner_task_id: string;
+  owner_conversation_id: string;
+}
+
 /** Evidence descriptor (pointer-first). */
 export interface EvidenceEnvelope {
   evidence_id: string;

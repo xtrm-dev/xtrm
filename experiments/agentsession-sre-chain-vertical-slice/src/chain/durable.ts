@@ -33,15 +33,197 @@ import * as path from "node:path";
 import {
   Harness,
   createRegistry,
+  defineDoc,
   defineDocFamily,
+  defineEntry,
+  defineExtension,
+  defineSignal,
+  defineTask,
   type JsonObject,
+  type ConversationId,
   type SessionDocFamilyToken,
+  type TaskDocToken,
+  type TaskId,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { obj, opt, str } from "@earendil-works/pi-schema";
 
-import type { BeadsMap, DesignInputsFingerprint, ResolvedChain, RunState, StepExecutionState } from "./types.ts";
+import type {
+  BeadsMap,
+  ChainDocument,
+  DesignInputsFingerprint,
+  ResolvedChain,
+  RunState,
+  RuntimeFact,
+  StepConversationOwner,
+  StepExecutionState,
+} from "./types.ts";
+
+// ---------------------------------------------------------------------------
+// Chain run task model (ADR-010 §2)
+// ---------------------------------------------------------------------------
+
+/**
+ * The two task kinds one chain run creates: the run task owns the run, and one
+ * child step task is dispatched per step attempt. The kinds are registered on
+ * the harness registry so a restarted host resolves its live tasks instead of
+ * reporting them `missing_task`.
+ */
+export const CHAIN_RUN_TASK = "xtrm.chain_run" as const;
+export const CHAIN_STEP_TASK = "xtrm.chain_step" as const;
+
+/**
+ * A step task is settled by the scheduler, never by itself: it sleeps on this
+ * signal, keyed by `step:<step_id>:<attempt>`, so settlement is committed in
+ * the same transaction as the fact that explains it.
+ */
+const StepSettled = defineSignal({
+  name: "xtrm.chain.step_settled",
+  version: 1,
+  schema: obj({ status: str(), error: opt(str()) }),
+});
+
+/** Settles the chain-run task; keyed `run`, carrying the terminal chain status. */
+const RunSettled = defineSignal({
+  name: "xtrm.chain.run_settled",
+  version: 1,
+  schema: obj({ status: str() }),
+});
+
+type ChainTaskState = { phase: "waiting" };
+type ChainTaskResult = { status: string; error?: string | null };
+
+type ChainTaskInput = JsonObject;
+
+function settleFromSignal(
+  signalValue: { kind: string; value?: unknown } | undefined,
+): { status: string; error?: string | null } | null {
+  if (!signalValue || signalValue.kind !== "value") return null;
+  const value = signalValue.value as { status: string; error?: string | null };
+  return { status: value.status, error: value.error ?? null };
+}
+
+/** A step's settlement as its chain document records it, or null while unsettled. */
+async function settleFromDocument(
+  runtime: { snapshot(token: typeof CHAIN_TASK_DOC, taskId: TaskId, context: Context): Promise<JsonObject | undefined> },
+  input: JsonObject,
+  context: Context,
+): Promise<ChainTaskResult | null> {
+  const runTaskId = input.run_task_id;
+  if (typeof runTaskId !== "string" || runTaskId.length === 0) return null;
+  const document = (await runtime.snapshot(CHAIN_TASK_DOC, taskIdOf(runTaskId), context)) as
+    | (JsonObject & { steps?: Record<string, { status?: string }> })
+    | undefined;
+  const status = document?.steps?.[String(input.step_id)]?.status;
+  if (typeof status !== "string") return null;
+  // `dispatched`/`running`/`waiting`/`ready` are genuinely unsettled: the
+  // attempt started and has not been reported.
+  if (!SETTLED_STEP_STATUSES.has(status)) return null;
+  return { status, error: null };
+}
+
+/** Step statuses that mean the attempt reported and the step is no longer live. */
+const SETTLED_STEP_STATUSES = new Set(["produced_result", "satisfied", "failed", "escalated"]);
+
+/**
+ * A step task owns exactly one conversation and one dial of work. It parks
+ * itself immediately, because the host — not the task — performs the
+ * dispatch; the host then settles it with `StepSettled`. This keeps the task
+ * record honest across a restart: a live step task is a step whose attempt
+ * started and has not been reported yet, which is exactly the state a resumed
+ * run must find.
+ */
+const ChainStepTask = defineTask<ChainTaskInput, ChainTaskState, ChainTaskResult, object>({
+  name: CHAIN_STEP_TASK,
+  version: 1,
+  initial: () => ({ phase: "waiting" }),
+  phases: {
+    waiting: async (task, runtime, context) => {
+      const input = task.input as JsonObject;
+      const key = `step:${String(input.step_id)}:${String(input.attempt)}`;
+      // The document is the truth (ADR-010 §2), so a step also settles from it.
+      // That covers the case the signal alone cannot: a host that died after
+      // committing the settlement but before the task consumed the signal.
+      const settled =
+        settleFromSignal(await runtime.readSignal(StepSettled, key, context)) ??
+        (await settleFromDocument(runtime, input, context));
+      if (settled) {
+        await runtime.commit(
+          () => ({ status: "terminal", outcome: { status: "completed", result: settled } }),
+          context,
+        );
+        return;
+      }
+      await runtime.commit(
+        () => ({ status: "sleeping", checkpoint: { phase: "waiting" }, signals: [StepSettled.key(key)] }),
+        context,
+      );
+    },
+  },
+  abort: async (_task, runtime, context) => {
+    await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+  },
+});
+
+/**
+ * The chain-run task owns the run conversation and every step task. It parks
+ * on `RunSettled` so its record stays live (and its task document readable)
+ * for exactly as long as the run is open, and ends when the chain does.
+ */
+const ChainRunTask = defineTask<ChainTaskInput, ChainTaskState, ChainTaskResult, object>({
+  name: CHAIN_RUN_TASK,
+  version: 1,
+  initial: () => ({ phase: "waiting" }),
+  phases: {
+    waiting: async (_task, runtime, context) => {
+      const settled = settleFromSignal(await runtime.readSignal(RunSettled, "run", context));
+      if (settled) {
+        await runtime.commit(
+          () => ({ status: "terminal", outcome: { status: "completed", result: settled } }),
+          context,
+        );
+        return;
+      }
+      await runtime.commit(
+        () => ({ status: "sleeping", checkpoint: { phase: "waiting" }, signals: [RunSettled.key("run")] }),
+        context,
+      );
+    },
+  },
+  abort: async (_task, runtime, context) => {
+    await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+  },
+});
+
+const chainExtension = defineExtension({ name: "xtrm.chain", tasks: [ChainRunTask, ChainStepTask] });
+
+function chainRegistry() {
+  const registry = createRegistry();
+  registry.install(chainExtension as never);
+  return registry;
+}
+
+/**
+ * One typed fact entry: reducer facts are standalone entries in the chain-run
+ * conversation (ADR-010 §2), not a parallel JSONL log. `data` carries the
+ * existing `RuntimeFact` unchanged, so no vocabulary moved in this slice.
+ */
+const ChainFactEntry = defineEntry<JsonObject>("xtrm.chain.fact");
+
+/**
+ * The live chain document, on the chain-run task (ADR-010 §2). A task document
+ * is retired when its task ends, so the same value is also written to the
+ * chain record below, which outlives the run task and answers the restart read.
+ */
+const CHAIN_TASK_DOC: TaskDocToken<JsonObject> = defineDoc<JsonObject>({
+  kind: "xtrm.chain.state",
+  version: 1,
+  scope: "task",
+  initial: () => ({}) as JsonObject,
+  checkpointWhen: () => true,
+});
 
 // ---------------------------------------------------------------------------
 // Storage handle: one Harness per host process per state directory
@@ -50,6 +232,8 @@ import type { BeadsMap, DesignInputsFingerprint, ResolvedChain, RunState, StepEx
 const STORAGE_FILENAME = "chains.sqlite";
 
 const handles = new Map<string, Promise<Harness>>();
+/** Harnesses this process has closed, so a second close is a no-op. */
+const closedHandles = new WeakSet<Harness>();
 
 /**
  * This substrate carries chain state only; no model turn runs through it in
@@ -106,7 +290,17 @@ export function openChainStorage(stateDir: string): Promise<Harness> {
   const opened = (async () => {
     await fsp.mkdir(path.dirname(file), { recursive: true });
     const storage = await openNodeSqliteStorage(file);
-    return Harness.open(storage, { models: noModels as any, registry: createRegistry() }, BACKGROUND_CONTEXT);
+    const harness = await Harness.open(
+      storage,
+      { models: noModels as any, registry: chainRegistry() },
+      BACKGROUND_CONTEXT,
+    );
+    // Scheduling is off after open: the substrate recovers task records but
+    // runs no phase until the host resumes it. The chain tasks are the tree the
+    // operator watches, so they must advance — and they only ever park on a
+    // signal or commit a settlement, so no model turn can run through them.
+    harness.resume();
+    return harness;
   })();
   handles.set(file, opened);
   return opened;
@@ -238,6 +432,9 @@ const RUN_DOC: SessionDocFamilyToken<RunDoc, string> = defineDocFamily<RunDoc, s
     intents: [],
     cursors: {},
     inflight: {},
+    chain_document: null,
+    run_task: null,
+    fact_entry_ids: [],
   }),
   // Chain docs stay small (a run state plus three append lists), so every
   // commit stores a complete base: a killed process resumes from one base
@@ -841,4 +1038,568 @@ function settleInterrupted(
     changed = true;
   }
   return changed ? next : null;
+}
+
+// ---------------------------------------------------------------------------
+// Chain run task model (ADR-010 §2): run task, step tasks, chain document
+// ---------------------------------------------------------------------------
+//
+// One chain run creates one chain-run task that owns the run conversation and
+// every step task; one child task per dispatched step owns exactly one
+// conversation of its own. Both task kinds are registered above, so a
+// restarted host adopts the tasks it finds instead of reporting them missing.
+//
+// The chain document is written twice per commit: onto the chain-run task (the
+// live surface an operator drills into from the task graph) and onto the chain
+// record (session scope, which outlives the run task and therefore answers the
+// post-close and post-restart read).
+
+/**
+ * pi-durable brands its ids at the type level only; the values are the decimal
+ * integers the storage stores. Stored task and conversation ids therefore come
+ * back as strings and are narrowed here, in one place, rather than at each use.
+ */
+function taskIdOf(value: string | number): TaskId {
+  return Number(value) as unknown as TaskId;
+}
+function conversationIdOf(value: string | number): ConversationId {
+  return Number(value) as unknown as ConversationId;
+}
+
+/** Task identity stored on the chain record. */
+export interface StoredRunTask {
+  run_task_id: string;
+  run_conversation_id: string;
+  step_tasks: Record<string, { task_id: string; conversation_id: string; attempt: number }>;
+}
+
+export interface ChainRunTaskRefs {
+  run_task_id: string;
+  run_conversation_id: string;
+  created: boolean;
+}
+
+export interface StepTaskRefs {
+  task_id: string;
+  conversation_id: string;
+  attempt: number;
+  created: boolean;
+  entry_id: string | null;
+}
+
+/** The empty chain document a fresh run starts from. */
+function emptyChainDocument(): ChainDocument {
+  return {
+    status: "initialized",
+    entry_step: null,
+    steps: {},
+    reviewer_verdict: null,
+    close_reason: null,
+  };
+}
+
+/** A stored value, narrowed to the document shape, or null when there is none. */
+function asChainDocument(value: unknown): ChainDocument | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value as Partial<ChainDocument>;
+  if (typeof v.status !== "string") return null;
+  return {
+    status: v.status,
+    entry_step: typeof v.entry_step === "string" ? v.entry_step : null,
+    steps: (v.steps && typeof v.steps === "object" ? v.steps : {}) as ChainDocument["steps"],
+    reviewer_verdict: v.reviewer_verdict ?? null,
+    close_reason: v.close_reason ?? null,
+  };
+}
+
+function storedRunTask(rec: Readonly<RunDoc> | RunDoc): StoredRunTask | null {
+  const raw = rec.run_task as unknown as Partial<StoredRunTask> | null;
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.run_task_id !== "string" || typeof raw.run_conversation_id !== "string") return null;
+  return {
+    run_task_id: raw.run_task_id,
+    run_conversation_id: raw.run_conversation_id,
+    step_tasks: (raw.step_tasks && typeof raw.step_tasks === "object" ? raw.step_tasks : {}) as StoredRunTask["step_tasks"],
+  };
+}
+
+/**
+ * Adopt the run task a previous process created, or create it. Idempotent, so
+ * a resumed host joins the same run task instead of starting a second tree.
+ */
+export async function ensureChainRunTask(
+  stateDir: string,
+  chainRunId: string,
+  input: JsonObject = {},
+): Promise<ChainRunTaskRefs> {
+  const harness = await openChainStorage(stateDir);
+  return harness.commit(async (tx: Tx) => {
+    const rec = (await tx.doc(RUN_DOC, chainRunId, chainRunId)) as unknown as RunDoc;
+    const existing = storedRunTask(rec);
+    if (existing) {
+      return {
+        run_task_id: existing.run_task_id,
+        run_conversation_id: existing.run_conversation_id,
+        created: false,
+      };
+    }
+    const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+    const task = await tx.createTask(
+      ChainRunTask,
+      { chain_run_id: chainRunId, ...input } as ChainTaskInput,
+      { ownership: { kind: "conversation" }, conversationId: conversation.id },
+    );
+    const taskDoc = (await tx.doc(CHAIN_TASK_DOC, taskIdOf(task as unknown as string | number))) as unknown as JsonObject;
+    taskDoc.chain_run_id = chainRunId;
+    Object.assign(taskDoc, jsonSafe(emptyChainDocument()));
+    rec.run_task = jsonSafe({
+      run_task_id: String(task),
+      run_conversation_id: String(conversation.id),
+      step_tasks: {},
+    });
+    rec.chain_document = jsonSafe(emptyChainDocument());
+    rec.seq = (typeof rec.seq === "number" ? rec.seq : 0) + 1;
+    return { run_task_id: String(task), run_conversation_id: String(conversation.id), created: true };
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The run task ids a finished or in-flight run stored, or null when none. */
+export async function loadRunTaskRefs(stateDir: string, chainRunId: string): Promise<StoredRunTask | null> {
+  const rec = await snapshotRun(stateDir, chainRunId);
+  return rec ? storedRunTask(rec as RunDoc) : null;
+}
+
+/**
+ * Dispatch one step as a child task of the run task, in one commit with the
+ * step's own conversation, the fact that says so, and the document advance.
+ * Returns the existing task when this attempt already has one (idempotent).
+ */
+export async function dispatchStepTask(
+  stateDir: string,
+  chainRunId: string,
+  args: {
+    stepId: string;
+    attempt: number;
+    executionId: string | null;
+    document?: ChainDocument;
+    fact?: RuntimeFact;
+  },
+): Promise<StepTaskRefs> {
+  const harness = await openChainStorage(stateDir);
+  return harness.commit(async (tx: Tx) => {
+    const rec = (await tx.doc(RUN_DOC, chainRunId, chainRunId)) as unknown as RunDoc;
+    const refs = storedRunTask(rec);
+    if (!refs) throw new Error(`dispatchStepTask: run task for ${chainRunId} was never created`);
+    const existing = refs.step_tasks[args.stepId];
+    if (existing && existing.attempt === args.attempt) {
+      return { ...existing, created: false, entry_id: null };
+    }
+
+    const runTaskId = taskIdOf(refs.run_task_id);
+    const runConversationId = conversationIdOf(refs.run_conversation_id);
+    // A step conversation is owned by the run task, which is what makes
+    // `scanConversations({ownerTaskId})` the ownership evidence.
+    const conversation = await tx.createConversation({ ownership: { kind: "task", taskId: runTaskId } });
+    const task = await tx.createTask(
+      ChainStepTask,
+      {
+        step_id: args.stepId,
+        attempt: args.attempt,
+        execution_id: args.executionId,
+        run_task_id: refs.run_task_id,
+      },
+      { ownership: { kind: "task", taskId: runTaskId } },
+    );
+    let entryId: string | null = null;
+    if (args.fact) {
+      const entry = await tx.appendEntry(
+        ChainFactEntry,
+        runConversationId,
+        { data: jsonSafe(args.fact) } as never,
+      );
+      entryId = String(entry.id);
+      rec.fact_entry_ids = [...((rec.fact_entry_ids as string[] | null | undefined) ?? []), entryId];
+    }
+
+    refs.step_tasks[args.stepId] = {
+      task_id: String(task),
+      conversation_id: String(conversation.id),
+      attempt: args.attempt,
+    };
+    rec.run_task = jsonSafe(refs);
+    if (args.document) {
+      // The document this commit writes is the one that names the step's own
+      // task and conversation, so the projection and the ids cannot disagree.
+      const stepDoc = args.document.steps[args.stepId];
+      const document: ChainDocument = {
+        ...args.document,
+        steps: {
+          ...args.document.steps,
+          ...(stepDoc
+            ? {
+                [args.stepId]: {
+                  ...stepDoc,
+                  task_id: String(task),
+                  conversation_id: String(conversation.id),
+                },
+              }
+            : {}),
+        },
+      };
+      const doc = (await tx.doc(CHAIN_TASK_DOC, runTaskId)) as unknown as JsonObject;
+      Object.assign(doc, jsonSafe(document));
+      rec.chain_document = jsonSafe(document);
+    }
+    rec.seq = (typeof rec.seq === "number" ? rec.seq : 0) + 1;
+    return {
+      task_id: String(task),
+      conversation_id: String(conversation.id),
+      attempt: args.attempt,
+      created: true,
+      entry_id: entryId,
+    };
+  }, BACKGROUND_CONTEXT);
+}
+
+export interface ChainStepSettlement {
+  stepId: string;
+  attempt: number;
+  status: string;
+  error?: string | null;
+}
+
+export interface ChainCommitArgs {
+  /** Facts appended as entries to the chain-run conversation, in order. */
+  facts?: RuntimeFact[];
+  /** The chain document as it stands after this commit. */
+  document?: ChainDocument;
+  /** The run-state projection, when the caller advanced it. */
+  runState?: RunState;
+  /** The chain projection, when the caller advanced it. */
+  chainProgress?: unknown;
+  /** Step tasks settled by this commit. */
+  settleSteps?: ChainStepSettlement[];
+  /** Settle the chain-run task itself with this terminal status. */
+  settleRun?: { status: string };
+  /** Mirror paths, written only after the commit lands. */
+  mirrors?: { runState?: string; chainProgress?: string };
+}
+
+/**
+ * One commit for one scheduling advance: facts become entries in the chain-run
+ * conversation, step tasks settle, the chain document and the run state move —
+ * together or not at all (ADR-010 §2 and §3).
+ *
+ * Write order inside the commit is load-bearing: a transaction may not read a
+ * table after writing one, so the signals (writes) come before the entry
+ * appends (reads then writes), and documents may be read and written at any
+ * point because they are not tables.
+ */
+/**
+ * Re-deliver settlement to any live step task whose chain document already
+ * records a settled status.
+ *
+ * The signal is the fast path, not the record: a host that committed the
+ * settlement and died before the task consumed the signal leaves the task
+ * sleeping and the document settled. Reconciliation makes the document win —
+ * without it, a restarted run would show a step task that never ends even
+ * though the step did. Re-delivering is idempotent (`duplicate`), so this runs
+ * on every advance.
+ */
+async function reconcileSettledStepTasks(stateDir: string, chainRunId: string): Promise<void> {
+  const harness = await openChainStorage(stateDir);
+  const snapshot = await snapshotRun(stateDir, chainRunId);
+  if (!snapshot) return;
+  const refs = storedRunTask(snapshot as unknown as RunDoc);
+  if (!refs) return;
+  const document = asChainDocument((snapshot as unknown as RunDoc).chain_document);
+  if (!document) return;
+  for (const [stepId, ref] of Object.entries(refs.step_tasks)) {
+    const status = document.steps[stepId]?.status;
+    if (!status || !SETTLED_STEP_STATUSES.has(status)) continue;
+    const task = await harness.getTask(taskIdOf(ref.task_id), BACKGROUND_CONTEXT);
+    if (!task || task.state.status === "terminal") continue;
+    // The signal schema takes an optional error; an explicit `undefined` key
+    // is rejected as invalid, so the property is only present when set.
+    await harness.signal(
+      taskIdOf(ref.task_id),
+      StepSettled,
+      `step:${stepId}:${ref.attempt}`,
+      { status },
+      BACKGROUND_CONTEXT,
+    );
+  }
+}
+
+/**
+ * Deliver the settlements this commit implies, each in its own transaction.
+ * When the run settles, every step task it still owns is settled too: a run
+ * task cannot end while a child is live, and an ended run has no live steps.
+ */
+async function deliverChainSignals(
+  harness: Harness,
+  stateDir: string,
+  chainRunId: string,
+  args: ChainCommitArgs,
+): Promise<void> {
+  const snapshot = await snapshotRun(stateDir, chainRunId);
+  if (!snapshot) return;
+  const refs = storedRunTask(snapshot as unknown as RunDoc);
+  if (!refs) return;
+
+  const signals: Array<{
+    taskId: string;
+    key: string;
+    value: { status: string; error?: string };
+    token: typeof StepSettled | typeof RunSettled;
+  }> = [];
+  if (args.settleRun) {
+    const closingDoc = args.document ?? asChainDocument((snapshot as unknown as RunDoc).chain_document);
+    for (const [stepId, ref] of Object.entries(refs.step_tasks)) {
+      const status = closingDoc?.steps[stepId]?.status;
+      signals.push({
+        taskId: ref.task_id,
+        key: `step:${stepId}:${ref.attempt}`,
+        value: { status: status && SETTLED_STEP_STATUSES.has(status) ? status : "failed" },
+        token: StepSettled,
+      });
+    }
+  }
+  for (const settlement of args.settleSteps ?? []) {
+    const target = refs.step_tasks[settlement.stepId];
+    if (!target) continue;
+    // The signal schema takes an optional error; an explicit `undefined` key
+    // is rejected as invalid, so the property is only present when set.
+    const value =
+      settlement.error === undefined || settlement.error === null
+        ? { status: settlement.status }
+        : { status: settlement.status, error: settlement.error };
+    signals.push({
+      taskId: target.task_id,
+      key: `step:${settlement.stepId}:${settlement.attempt}`,
+      value,
+      token: StepSettled,
+    });
+  }
+  if (args.settleRun) {
+    signals.push({
+      taskId: refs.run_task_id,
+      key: "run",
+      value: { status: args.settleRun.status },
+      token: RunSettled,
+    });
+  }
+
+  for (const signal of signals) {
+    await harness.commit(async (tx: Tx) => {
+      await tx.signal(taskIdOf(signal.taskId), signal.token, signal.key, signal.value);
+    }, BACKGROUND_CONTEXT);
+  }
+}
+
+export async function commitChain(
+  stateDir: string,
+  chainRunId: string,
+  args: ChainCommitArgs,
+): Promise<string[]> {
+  await reconcileSettledStepTasks(stateDir, chainRunId);
+  const harness = await openChainStorage(stateDir);
+  // Signals first, one commit each: `Tx.signal()` reads the task table, and a
+  // transaction may not read a table after it has written one. Splitting them
+  // keeps every signal legal, and a settlement that lands alone is idempotent.
+  await deliverChainSignals(harness, stateDir, chainRunId, args);
+  const entryIds = await harness.commit(async (tx: Tx) => {
+    const rec = (await tx.doc(RUN_DOC, chainRunId, chainRunId)) as unknown as RunDoc;
+    const refs = storedRunTask(rec);
+    const ids: string[] = [];
+
+    if (refs) {
+      const runConversationId = conversationIdOf(refs.run_conversation_id);
+      for (const fact of args.facts ?? []) {
+        const entry = await tx.appendEntry(
+          ChainFactEntry,
+          runConversationId,
+          { data: jsonSafe(fact) } as never,
+        );
+        ids.push(String(entry.id));
+      }
+      if (ids.length > 0)
+        rec.fact_entry_ids = [...((rec.fact_entry_ids as string[] | null | undefined) ?? []), ...ids];
+    }
+
+    if (args.document) {
+      if (refs) {
+        const doc = (await tx.doc(CHAIN_TASK_DOC, taskIdOf(refs.run_task_id))) as unknown as JsonObject;
+        Object.assign(doc, jsonSafe(args.document));
+      }
+      rec.chain_document = jsonSafe(args.document);
+    }
+    if (args.runState) {
+      rec.run_state = jsonSafe(args.runState);
+      rec.inflight = transitionInflight(
+        coerceRunState(rec.run_state),
+        args.runState,
+        (rec.inflight ?? {}) as Record<string, JsonObject>,
+      );
+    }
+    if (args.chainProgress !== undefined && args.chainProgress !== null) {
+      rec.chain_progress = jsonSafe(args.chainProgress);
+    }
+    rec.seq = (typeof rec.seq === "number" ? rec.seq : 0) + 1;
+    return ids;
+  }, BACKGROUND_CONTEXT);
+
+  if (args.mirrors?.runState && args.runState) await writeJsonMirror(args.mirrors.runState, args.runState);
+  if (args.mirrors?.chainProgress && args.chainProgress !== undefined)
+    await writeJsonMirror(args.mirrors.chainProgress, args.chainProgress);
+  return entryIds;
+}
+
+/** Narrow a stored projection back to a `RunState`, or null. */
+function coerceRunState(value: unknown): RunState | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Partial<RunState>;
+  if (typeof v.chain_run_id !== "string" || typeof v.chain_id !== "string") return null;
+  return v as RunState;
+}
+
+/**
+ * The chain document as stored. `live` marks a read from the chain-run task's
+ * own document; after the run task is terminal only the record copy exists,
+ * and that copy is what a restart read returns.
+ */
+export async function loadChainDocument(
+  stateDir: string,
+  chainRunId: string,
+): Promise<{ document: ChainDocument; live: boolean; run_task_id: string | null } | null> {
+  const harness = await openChainStorage(stateDir);
+  const rec = await snapshotRun(stateDir, chainRunId);
+  if (!rec) return null;
+  const refs = storedRunTask(rec as RunDoc);
+  if (refs) {
+    const live = asChainDocument(
+      await harness.snapshot(CHAIN_TASK_DOC, taskIdOf(refs.run_task_id), BACKGROUND_CONTEXT),
+    );
+    if (live) return { document: live, live: true, run_task_id: refs.run_task_id };
+  }
+  const stored = asChainDocument((rec as RunDoc).chain_document);
+  if (!stored) return null;
+  return { document: stored, live: false, run_task_id: refs?.run_task_id ?? null };
+}
+
+/** Read the chain-run task's own document, ignoring the record copy. */
+export async function loadChainTaskDocument(
+  stateDir: string,
+  chainRunId: string,
+): Promise<ChainDocument | null> {
+  const refs = await loadRunTaskRefs(stateDir, chainRunId);
+  if (!refs) return null;
+  const harness = await openChainStorage(stateDir);
+  return asChainDocument(
+    await harness.snapshot(CHAIN_TASK_DOC, taskIdOf(refs.run_task_id), BACKGROUND_CONTEXT),
+  );
+}
+
+/**
+ * Every conversation owned by the chain-run task, with its owning task ids.
+ * This is the ownership evidence ADR-010 §2 asks for: one conversation per
+ * dispatched step, normalised from the task graph rather than a log line.
+ */
+export async function listStepConversations(
+  stateDir: string,
+  chainRunId: string,
+): Promise<StepConversationOwner[]> {
+  const refs = await loadRunTaskRefs(stateDir, chainRunId);
+  if (!refs) return [];
+  const harness = await openChainStorage(stateDir);
+  const runTaskId = taskIdOf(refs.run_task_id);
+  return harness.commit(async (tx: Tx) => {
+    const page = await tx.scanConversations({ ownerTaskId: runTaskId }, 200);
+    const owners: StepConversationOwner[] = [];
+    for (const conversation of page.items) {
+      const owner = conversation.owner;
+      if (!owner) continue;
+      owners.push({
+        conversation_id: String(conversation.id),
+        task_id: String(owner.taskId),
+        owner_task_id: String(owner.taskId),
+        owner_conversation_id: String(owner.conversationId),
+      });
+    }
+    return owners;
+  }, BACKGROUND_CONTEXT);
+}
+
+export interface ChainTaskNode {
+  task_id: string;
+  kind: string;
+  owner_task_id: string | null;
+  conversation_id: string;
+  state: string;
+  outcome?: string;
+}
+
+/**
+ * Every task the run created, read from the durable task records (which keep
+ * settled tasks) and, while they are live, from the task graph. A step task
+ * that has settled leaves the graph but not this list.
+ */
+export async function listChainTasks(stateDir: string, chainRunId: string): Promise<ChainTaskNode[]> {
+  const refs = await loadRunTaskRefs(stateDir, chainRunId);
+  if (!refs) return [];
+  const harness = await openChainStorage(stateDir);
+  const runTaskId = taskIdOf(refs.run_task_id);
+  const nodes: ChainTaskNode[] = [];
+  const record = await harness.getTask(runTaskId, BACKGROUND_CONTEXT);
+  if (record) {
+    nodes.push({
+      task_id: String(record.id),
+      kind: record.kind,
+      owner_task_id: record.owner === undefined ? null : String(record.owner),
+      conversation_id: String(record.conversationId),
+      state: (record.state as { status: string }).status,
+      outcome: (record.state as { outcome?: { status?: string } }).outcome?.status,
+    });
+  }
+  for (const [stepId, stepTask] of Object.entries(refs.step_tasks)) {
+    const taskId = taskIdOf(stepTask.task_id);
+    const child = await harness.getTask(taskId, BACKGROUND_CONTEXT);
+    if (!child) continue;
+    nodes.push({
+      task_id: String(child.id),
+      kind: child.kind,
+      owner_task_id: child.owner === undefined ? null : String(child.owner),
+      conversation_id: String(child.conversationId),
+      state: (child.state as { status: string }).status,
+      outcome: (child.state as { outcome?: { status?: string } }).outcome?.status,
+    });
+    void stepId;
+  }
+  return nodes;
+}
+
+/** Every fact entry in the chain-run conversation, oldest first. */
+export async function readChainFacts(stateDir: string, chainRunId: string): Promise<RuntimeFact[]> {
+  const refs = await loadRunTaskRefs(stateDir, chainRunId);
+  if (!refs) return [];
+  const harness = await openChainStorage(stateDir);
+  const conversation = await harness.conversation(conversationIdOf(refs.run_conversation_id), BACKGROUND_CONTEXT);
+  if (!conversation) return [];
+  const facts: RuntimeFact[] = [];
+  let cursor: number | undefined;
+  for (;;) {
+    const page = await conversation.entries(
+      { order: "ascending" },
+      200,
+      cursor as never,
+      BACKGROUND_CONTEXT,
+    );
+    for (const entry of page.items) {
+      if (entry.kind !== ChainFactEntry.kind) continue;
+      facts.push(entry.data as unknown as RuntimeFact);
+    }
+    if (!page.next) break;
+    cursor = page.next as unknown as number;
+  }
+  return facts;
 }

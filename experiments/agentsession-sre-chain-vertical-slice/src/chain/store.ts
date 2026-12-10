@@ -39,17 +39,32 @@ import {
   saveJsonAt,
   saveRunStateAt,
   writeSidecarJson,
+  type ChainRunTaskRefs,
+  type ChainTaskNode,
   type LegacyMirrors,
+  type StoredRunTask,
+} from "./durable.ts";
+import {
+  ensureChainRunTask as ensureChainRunTaskAt,
+  listChainTasks as listChainTasksAt,
+  listStepConversations as listStepConversationsAt,
+  loadChainDocument as loadChainDocumentAt,
+  loadChainTaskDocument as loadChainTaskDocumentAt,
+  loadRunTaskRefs as loadRunTaskRefsAt,
+  readChainFacts as readChainFactsAt,
 } from "./durable.ts";
 import type {
   BeadsMap,
+  ChainDocument,
   DesignInputsFingerprint,
   EvidenceEnvelope,
   MessageEnvelope,
   ParticipantCursor,
   ResolvedChain,
   RunState,
+  RuntimeFact,
   SchedulerIntent,
+  StepConversationOwner,
 } from "./types.ts";
 
 export interface Paths {
@@ -263,4 +278,53 @@ export async function saveChainProgress(p: Paths, projection: unknown): Promise<
 export function piSessionDir(p: Paths, executionId: string): string {
   const safe = executionId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   return path.join(p.piAgentDir, safe);
+}
+
+// ---------------------------------------------------------------------------
+// Chain run task model (ADR-010 §2)
+// ---------------------------------------------------------------------------
+//
+// A chain run is one chain-run task with one child task per dispatched step,
+// each child owning exactly one conversation. The chain document lives on that
+// task while the run is open; the record keeps a copy so a restart or a
+// post-close read returns the same document.
+
+/** Create the run task for this chain, or adopt the one a previous process created. */
+export async function ensureChainRunTask(p: Paths, input: Record<string, unknown> = {}): Promise<ChainRunTaskRefs> {
+  return ensureChainRunTaskAt(p.stateDir, p.chainRunId, input as never);
+}
+
+/** The stored run task and step task ids, or null when none was created yet. */
+export async function loadRunTaskRefs(p: Paths): Promise<StoredRunTask | null> {
+  return loadRunTaskRefsAt(p.stateDir, p.chainRunId);
+}
+
+/**
+ * The chain document as stored: `live` marks a read from the run task's own
+ * document, which exists only while the run is open.
+ */
+export async function loadChainDocument(
+  p: Paths,
+): Promise<{ document: ChainDocument; live: boolean; run_task_id: string | null } | null> {
+  return loadChainDocumentAt(p.stateDir, p.chainRunId);
+}
+
+/** The run task's own document only, ignoring the record copy. */
+export async function loadChainTaskDocument(p: Paths): Promise<ChainDocument | null> {
+  return loadChainTaskDocumentAt(p.stateDir, p.chainRunId);
+}
+
+/** One conversation per dispatched step, read from the task ownership relation. */
+export async function listStepConversations(p: Paths): Promise<StepConversationOwner[]> {
+  return listStepConversationsAt(p.stateDir, p.chainRunId);
+}
+
+/** The run task and every step task it created, settled or live. */
+export async function listChainTasks(p: Paths): Promise<ChainTaskNode[]> {
+  return listChainTasksAt(p.stateDir, p.chainRunId);
+}
+
+/** A run's facts as entries of the chain-run conversation, oldest first. */
+export async function readChainFacts(p: Paths): Promise<RuntimeFact[]> {
+  return readChainFactsAt(p.stateDir, p.chainRunId);
 }

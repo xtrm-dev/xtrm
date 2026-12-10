@@ -1,0 +1,451 @@
+/**
+ * XTRM-1288 / ADR-010 §2: one chain-run task owns the run; one child task per
+ * dispatched step owns exactly one conversation; the chain document lives on
+ * the run task and reads back identically after a restart; facts are entries
+ * in the run conversation, not a parallel log.
+ *
+ * The evidence asserted here is API output — `scanConversations`, task
+ * records, conversation entries — never a line in a log file.
+ */
+
+import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawn } from "node:child_process";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+
+import {
+  closeChainStorage,
+  commitChain,
+  dispatchStepTask,
+  ensureChainRunTask,
+  listChainTasks,
+  listStepConversations,
+  loadChainDocument,
+  loadRunTaskRefs,
+  openChainStorage,
+  readChainFacts,
+} from "../src/chain/durable.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  ensureChainRunTask as ensureRunTaskViaStore,
+  initRunDir,
+  listChainTasks as listTasksViaStore,
+  listStepConversations as listConversationsViaStore,
+  loadChainDocument as loadDocumentViaStore,
+  loadRunState,
+  paths,
+  readChainFacts as readFactsViaStore,
+  saveRunState,
+} from "../src/chain/store.ts";
+import { initialRunState } from "../src/chain/reducer.ts";
+import { newResolvedChain } from "../src/chain/topology.ts";
+import type { ChainDocument, ChainStatus, RunState, RuntimeFact, StepExecutionState } from "../src/chain/types.ts";
+
+const CHILD = path.join(import.meta.dir, "fixtures", "chain-task-kill-child.ts");
+
+let stateDir: string;
+
+beforeAll(async () => {
+  stateDir = await fsp.mkdtemp(path.join(os.tmpdir(), "xtrm-task-model-"));
+});
+afterAll(async () => {
+  await closeChainStorage(stateDir);
+  await fsp.rm(stateDir, { recursive: true, force: true });
+});
+
+function makeChain(chainId: string) {
+  return newResolvedChain({
+    chain_id: chainId,
+    root_bead_id: "xtrm-task-model",
+    fingerprint: {
+      pi_package: { name: "pi-coding-agent", version: "0.84.2" },
+      beads_version: "1.2.2",
+      experiment_source_dir: "experiments/agentsession-sre-chain-vertical-slice",
+      experiment_source_dirty: false,
+      baseline_specialists: [],
+    },
+  });
+}
+
+function fact(kind: RuntimeFact["kind"], detail: string, stepId?: string): RuntimeFact {
+  return {
+    ts: new Date().toISOString(),
+    chain_id: "chain-task-model",
+    kind,
+    detail,
+    ...(stepId ? { step_id: stepId } : {}),
+  };
+}
+
+/** Two steps dispatched, as the reducer would report them. */
+function dispatchedRun(runId: string): RunState {
+  const chain = makeChain("chain-task-model");
+  const run = initialRunState(chain, runId);
+  run.steps.explorer!.status = "dispatched";
+  run.steps["observability"]!.status = "dispatched";
+  return run;
+}
+
+describe("chain run task model (ADR-010 §2)", () => {
+  test("one run task; one child task per dispatched step, each owning one conversation", async () => {
+    const runId = "run-ownership";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("chain-task-model");
+    await saveRunState(p, initialRunState(chain, runId));
+
+    // One chain-run task, adopted (not recreated) on a second call.
+    const first = await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+    const again = await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+    expect(first.created).toBe(true);
+    expect(again.created).toBe(false);
+    expect(again.run_task_id).toBe(first.run_task_id);
+
+    const run = dispatchedRun(runId);
+    for (const stepId of ["explorer", "observability"]) {
+      const step = run.steps[stepId]!;
+      await dispatchStepTask(stateDir, runId, {
+        stepId,
+        attempt: step.attempts,
+        executionId: `${chain.chain_id}::${stepId}::${step.attempts}`,
+        fact: fact("step.start", `exec attempt ${step.attempts}`, stepId),
+      });
+    }
+
+    // Ownership comes from the conversation records, not from a log line.
+    const conversations = await listStepConversations(stateDir, runId);
+    expect(conversations).toHaveLength(2);
+    for (const owned of conversations) {
+      expect(owned.owner_task_id).toBe(first.run_task_id);
+    }
+    // Each steo owns a DISTINCT conversation.
+    expect(new Set(conversations.map((c) => c.conversation_id)).size).toBe(2);
+
+    // The task graph shows each step task owned by the run task.
+    const tasks = await listChainTasks(stateDir, runId);
+    const runTask = tasks.find((t) => t.task_id === first.run_task_id);
+    expect(runTask?.kind).toBe("xtrm.chain_run");
+    expect(runTask?.owner_task_id).toBeNull();
+    const stepTasks = tasks.filter((t) => t.kind === "xtrm.chain_step");
+    expect(stepTasks).toHaveLength(2);
+    for (const stepTask of stepTasks) {
+      expect(stepTask.owner_task_id).toBe(first.run_task_id);
+    }
+
+    // The store surface forwards to the same substrate values.
+    const viaStore = await listConversationsViaStore(p);
+    expect(viaStore.map((c) => c.conversation_id).sort()).toEqual(
+      conversations.map((c) => c.conversation_id).sort(),
+    );
+    expect((await listTasksViaStore(p)).length).toBe(tasks.length);
+  });
+
+  test("a step dispatched twice for one attempt creates no second conversation", async () => {
+    const runId = "run-idempotent";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("chain-task-model");
+    await saveRunState(p, initialRunState(chain, runId));
+    await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+
+    const args = { stepId: "explorer", attempt: 1, executionId: "exec-1" };
+    const a = await dispatchStepTask(stateDir, runId, args);
+    const b = await dispatchStepTask(stateDir, runId, args);
+    expect(b.created).toBe(false);
+    expect(b.task_id).toBe(a.task_id);
+    expect(b.conversation_id).toBe(a.conversation_id);
+
+    const conversations = await listStepConversations(stateDir, runId);
+    expect(conversations).toHaveLength(1);
+  });
+
+  test("facts are entries of the chain-run conversation, listable with no log read", async () => {
+    const runId = "run-facts";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("chain-task-model");
+    await saveRunState(p, initialRunState(chain, runId));
+    await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+
+    const facts = [
+      fact("chain.ready", "chain created"),
+      fact("step.ready", "explorer ready", "explorer"),
+      fact("step.start", "explorer dispatched", "explorer"),
+    ];
+    const ids = await commitChain(stateDir, runId, { facts });
+    expect(ids).toHaveLength(3);
+
+    const read = await readChainFacts(stateDir, runId);
+    expect(read.map((f) => f.kind)).toEqual(["chain.ready", "step.ready", "step.start"]);
+    expect(read.map((f) => f.detail)).toEqual(facts.map((f) => f.detail));
+    // Same facts through the store surface.
+    expect((await readFactsViaStore(p)).length).toBe(3);
+
+    // The forensics log is not involved in this read path.
+    expect(fs.existsSync(p.forensicsEvents)).toBe(false);
+  });
+
+  test("the chain document is on the run task and survives a host restart identically", async () => {
+    const runId = "run-restart";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("chain-task-model");
+    const run = dispatchedRun(runId);
+    run.steps.explorer!.attempts = 2;
+    run.steps.explorer!.remediation_loops = 1;
+    run.steps["observability"]!.status = "satisfied";
+    run.reviewer_verdict = "PASS";
+    await saveRunState(p, run);
+    const refs = await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+    await dispatchStepTask(stateDir, runId, {
+      stepId: "explorer",
+      attempt: 1,
+      executionId: "exec-1",
+      fact: fact("step.start", "explorer dispatched", "explorer"),
+    });
+
+    const document: ChainDocument = {
+      status: "running",
+      entry_step: chain.entry_step_id,
+      steps: {
+        explorer: {
+          status: "dispatched",
+          attempts: 2,
+          remediation_loops: 1,
+          last_execution_id: "exec-1",
+          task_id: null,
+          conversation_id: null,
+          last_entry_id: null,
+        },
+        "observability": {
+          status: "satisfied",
+          attempts: 1,
+          remediation_loops: 0,
+          last_execution_id: "exec-0",
+          task_id: null,
+          conversation_id: null,
+          last_entry_id: null,
+        },
+      },
+      reviewer_verdict: "PASS",
+      close_reason: null,
+    };
+    await commitChain(stateDir, runId, { document, runState: run });
+
+    const before = await loadChainDocument(stateDir, runId);
+    expect(before?.live).toBe(true);
+    expect(before?.run_task_id).toBe(refs.run_task_id);
+    expect(before?.document).toEqual(document);
+
+    // A restart is a new host process over the same storage: close and reopen.
+    await closeChainStorage(stateDir);
+
+    const after = await loadChainDocument(stateDir, runId);
+    expect(after?.document).toEqual(document);
+    expect(after?.document.status).toBe("running");
+    expect(after?.document.steps.explorer?.attempts).toBe(2);
+    expect(after?.document.steps.explorer?.remediation_loops).toBe(1);
+    expect(after?.document.reviewer_verdict).toBe("PASS");
+
+    // The store surface reads the same document.
+    const viaStore = await loadDocumentViaStore(p);
+    expect(viaStore?.document).toEqual(document);
+
+    // Facts written before the restart are still entries of the run conversation.
+    expect((await readChainFacts(stateDir, runId)).length).toBe(1);
+  });
+
+  test("closing the run settles the run task, retires its document and keeps the record copy", async () => {
+    const runId = "run-close";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("chain-task-model");
+    const run = dispatchedRun(runId);
+    run.status = "closed_pass";
+    run.reviewer_verdict = "PASS";
+    run.close_reason = "verdict PASS";
+    await saveRunState(p, run);
+    const refs = await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+
+    const closedDocument: ChainDocument = {
+      status: "closed_pass",
+      entry_step: chain.entry_step_id,
+      steps: {},
+      reviewer_verdict: "PASS",
+      close_reason: "verdict PASS",
+    };
+    await commitChain(stateDir, runId, {
+      facts: [fact("chain.close", "terminal: closed_pass")],
+      document: closedDocument,
+      runState: run,
+      settleRun: { status: run.status },
+    });
+
+    // The task ends, so its own document is retired...
+    await closeChainStorage(stateDir);
+    const harness = await openChainStorage(stateDir);
+    harness.resume();
+    const settledRun = await harness.waitForTask(Number(refs.run_task_id) as any, BACKGROUND_CONTEXT);
+    expect((settledRun.state.outcome as { status: string }).status).toBe("completed");
+    const after = await loadChainDocument(stateDir, runId);
+    expect(after?.live).toBe(false);
+    expect(after?.document.status).toBe("closed_pass");
+    expect(after?.document.reviewer_verdict).toBe("PASS");
+    expect(after?.document.close_reason).toBe("verdict PASS");
+
+    // ...and the settled task is still a recorded part of the tree.
+    const tasks = await listChainTasks(stateDir, runId);
+    const runTask = tasks.find((t) => t.task_id === refs.run_task_id);
+    expect(runTask?.outcome).toBe("completed");
+
+    // The close fact is an entry of the run conversation, readable with no log.
+    const facts = await readChainFacts(stateDir, runId);
+    expect(facts.at(-1)?.kind).toBe("chain.close");
+  });
+
+  test("a step conversation is never shared between steps after a restart", async () => {
+    const runId = "run-shared";
+    await initRunDir(paths(stateDir, runId));
+    const chain = makeChain("chain-task-model");
+    await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+    const first = await dispatchStepTask(stateDir, runId, { stepId: "explorer", attempt: 1, executionId: "e1" });
+    await closeChainStorage(stateDir);
+    const second = await dispatchStepTask(stateDir, runId, {
+      stepId: "reviewer",
+      attempt: 1,
+      executionId: "e2",
+    });
+    expect(second.conversation_id).not.toBe(first.conversation_id);
+    const conversations = await listStepConversations(stateDir, runId);
+    expect(new Set(conversations.map((c) => c.conversation_id)).size).toBe(conversations.length);
+  });
+
+  test("kill -9 after a step settles: the chain document reads back identically in a new process", async () => {
+    const runId = "run-kill";
+    const runDir = path.join(stateDir, runId);
+    const before = await killChildAfterReady(runId);
+    // The child wrote the document, settled the step and was killed. A fresh
+    // process reads the committed document from storage.
+    expect(before.documentStatus).toBe("running");
+
+    await closeChainStorage(stateDir);
+    const after = await loadChainDocument(stateDir, runId);
+    expect(after?.document.status).toBe(before.documentStatus);
+    expect(after?.document.steps.explorer?.status).toBe(before.stepStatus!);
+    expect(after?.document.steps.explorer?.attempts).toBe(before.attempts);
+    expect(after?.document.steps.explorer?.remediation_loops).toBe(before.remediationLoops);
+    // The pre-kill values are the same values, not merely plausible ones.
+    expect(JSON.stringify(after?.document.steps)).toBe(JSON.stringify(before.steps));
+
+    // The step task belongs to the run task and ends with the outcome the
+    // document records. If the host died between committing the settlement and
+    // the task consuming it, the next advance reconciles the two.
+    const tasks = await listChainTasks(stateDir, runId);
+    const stepTask = tasks.find((t) => t.kind === "xtrm.chain_step");
+    expect(stepTask?.owner_task_id).toBe((await loadRunTaskRefs(stateDir, runId))!.run_task_id);
+    if (stepTask?.state === "terminal") {
+      expect(stepTask.outcome).toBe("completed");
+    } else {
+      await commitChain(stateDir, runId, { facts: [] });
+      const harness = await openChainStorage(stateDir);
+      const settled = await harness.waitForTask(Number(stepTask!.task_id) as any, BACKGROUND_CONTEXT);
+      const outcome = settled.state.outcome as { status: string; result?: { status: string } };
+      expect(outcome.status).toBe("completed");
+      expect(outcome.result?.status).toBe("produced_result");
+    }
+    expect(fs.existsSync(runDir)).toBe(true);
+
+    // Facts from before the kill are entries of the run conversation alone.
+    const facts = await readChainFacts(stateDir, runId);
+    expect(facts.some((f) => f.kind === "step.done")).toBe(true);
+  });
+});
+
+interface ChildOutcome {
+  documentStatus: ChainStatus;
+  stepStatus: StepExecutionState["status"];
+  attempts: number;
+  remediationLoops: number;
+  steps: unknown;
+}
+
+/**
+ * Run the kill fixture, wait for its READY line (it printed the document it
+ * committed), then SIGKILL it. A SIGKILL is the only proof that the document
+ * survived because it was committed rather than because it was in memory.
+ */
+async function killChildAfterReady(runId: string): Promise<ChildOutcome> {
+  // The child process owns the storage while it runs: release this process's
+  // handle first, or two writers would hold one SQLite file.
+  await closeChainStorage(stateDir);
+  const child = spawn(process.execPath, ["run", CHILD, stateDir, runId], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const ready = new Promise<ChildOutcome>((resolve, reject) => {
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (b) => {
+      out += String(b);
+      const line = out.split("\n").find((l) => l.startsWith("READY "));
+      if (!line) return;
+      try {
+        resolve(JSON.parse(line.slice("READY ".length)) as ChildOutcome);
+      } catch (e) {
+        reject(e);
+      }
+    });
+    child.stderr.on("data", (b) => {
+      err += String(b);
+    });
+    child.on("exit", (code) => {
+      if (!out.includes("READY ")) reject(new Error(`child exited ${code} before READY: ${err}`));
+    });
+  });
+  try {
+    return await ready;
+  } finally {
+    child.kill("SIGKILL");
+    await new Promise((r) => child.on("exit", r));
+  }
+}
+
+describe("scheduler wiring (XTRM-1288)", () => {
+  test("runToCompletion creates the run task before any step work and keeps one tree", async () => {
+    const runId = "run-scheduler";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("scheduler-chain");
+    const run = initialRunState(chain, runId);
+    run.steps["coordinator-entry"]!.status = "satisfied";
+    await saveRunState(p, run);
+
+    const facts: RuntimeFact[] = [];
+    // maxIterations 2: the reducer may close or block immediately; either way
+    // the run task must exist afterwards, and its facts must be entries.
+    const { runToCompletion } = await import("../src/chain/scheduler.ts");
+    await runToCompletion(
+      {
+        paths: p,
+        chain,
+        channelId: `chain:${chain.chain_id}`,
+        targetRepo: stateDir,
+        onFact: (f) => facts.push(f),
+        maxIterations: 2,
+      },
+      "test incident brief",
+    );
+
+    const refs = await loadRunTaskRefs(stateDir, runId);
+    expect(refs).not.toBeNull();
+    expect(refs!.run_task_id).toBeTruthy();
+    expect(refs!.run_conversation_id).toBeTruthy();
+
+    // The document exists on the run task and carries the entry step.
+    const doc = await loadChainDocument(stateDir, runId);
+    expect(doc).not.toBeNull();
+    expect(doc!.document.entry_step).toBe(chain.entry_step_id);
+    expect(Object.keys(doc!.document.steps).length).toBeGreaterThan(0);
+  }, 60_000);
+});

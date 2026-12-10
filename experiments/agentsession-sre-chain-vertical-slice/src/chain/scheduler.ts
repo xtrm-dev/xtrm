@@ -12,6 +12,7 @@
 
 import type {
   AuthoritativeInputs,
+  ChainDocument,
   ChainStep,
   ParticipantIdentity,
   ResolvedChain,
@@ -26,9 +27,14 @@ import {
   loadBeadsMap,
   loadRunState,
   readMessages,
-  saveChainProgress,
-  saveRunState,
 } from "./store.ts";
+import {
+  commitChain,
+  dispatchStepTask,
+  ensureChainRunTask,
+  loadRunTaskRefs,
+  type ChainStepSettlement,
+} from "./durable.ts";
 import { reduceChain } from "./reducer.ts";
 import { projectEvidence } from "../evidence/index.ts";
 import { dispatchActivation, type DispatchArgs, type DispatchResult } from "../agents/bridge.ts";
@@ -382,11 +388,59 @@ async function projectionChannel(paths: Paths, channelId: string) {
   } as const;
 }
 
+/**
+ * The chain document (ADR-010 §2) is a projection of the run state plus the
+ * task identity each step owns. It is derived on every advance rather than
+ * stored twice: the document is the projection, and `RunState` remains the
+ * reducer's input.
+ */
+export function projectChainDocument(
+  chain: ResolvedChain,
+  run: RunState,
+  taskIds: Record<string, { task_id: string; conversation_id: string }> = {},
+  lastEntryIds: Record<string, string> = {},
+): ChainDocument {
+  const steps: ChainDocument["steps"] = {};
+  for (const [stepId, step] of Object.entries(run.steps)) {
+    const refs = taskIds[stepId];
+    steps[stepId] = {
+      status: step.status,
+      attempts: step.attempts,
+      remediation_loops: step.remediation_loops,
+      last_execution_id: step.last_execution_id ?? null,
+      task_id: refs?.task_id ?? null,
+      conversation_id: refs?.conversation_id ?? null,
+      last_entry_id: lastEntryIds[stepId] ?? null,
+    };
+  }
+  return {
+    status: run.status,
+    entry_step: chain.entry_step_id,
+    steps,
+    reviewer_verdict: run.reviewer_verdict ?? null,
+    close_reason: run.close_reason ?? null,
+  };
+}
+
 export async function runToCompletion(
   ctx: SchedulerContext,
   incidentBrief: string,
 ): Promise<void> {
   const maxIters = ctx.maxIterations ?? 40;
+  // One chain-run task owns the run and every step task (ADR-010 §2). Created
+  // once and adopted by any later process, so the whole run is one tree in the
+  // task graph rather than a set of unrelated AgentSessions.
+  await ensureChainRunTask(ctx.paths.stateDir, ctx.paths.chainRunId, {
+    chain_id: ctx.chain.chain_id,
+  });
+  // Step task identity carried across iterations and across processes: a
+  // resumed host adopts the step tasks it finds instead of creating new ones.
+  const storedTasks = await loadRunTaskRefs(ctx.paths.stateDir, ctx.paths.chainRunId);
+  const currentStepTasks: Record<string, { task_id: string; conversation_id: string }> = {};
+  const lastEntryIds: Record<string, string> = {};
+  for (const [stepId, ref] of Object.entries(storedTasks?.step_tasks ?? {})) {
+    currentStepTasks[stepId] = { task_id: ref.task_id, conversation_id: ref.conversation_id };
+  }
   for (let iter = 0; iter < maxIters; iter++) {
     const run = (await loadRunState(ctx.paths))!;
     const evidence = await projectEvidence(ctx.paths);
@@ -400,8 +454,21 @@ export async function runToCompletion(
     };
     const { newRunState, intents, logs } = (ctx.reduce ?? reduceChain)(input);
     for (const l of logs) ctx.onFact(l);
-    await saveRunState(ctx.paths, newRunState);
-    await saveChainProgress(ctx.paths, projectChainProgress(newRunState));
+    const chainProgress = projectChainProgress(newRunState);
+    // Facts become entries in the chain-run conversation in the same commit
+    // that advances the document and the run state (ADR-010 §2): a fact and
+    // the state it explains cannot disagree after a kill.
+    const factEntryIds = await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+      facts: logs,
+      document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+      runState: newRunState,
+      chainProgress,
+      mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+    });
+    logs.forEach((l, i) => {
+      const entryId = factEntryIds[i];
+      if (entryId && l.step_id) lastEntryIds[l.step_id] = entryId;
+    });
 
     // Reconcile beads for any newly-satisfied steps (spec §11: bounded Bead evidence/note).
     await reconcileBeads(ctx, run, newRunState, evidence);
@@ -413,6 +480,10 @@ export async function runToCompletion(
     await emitStepProvenanceReceipts(ctx, run, newRunState);
 
     if (newRunState.status.startsWith("closed_")) {
+      // Both close facts are durable entries: an operator reading the run
+      // conversation sees the Epic close and the terminal status, not one of
+      // the two.
+      const closeFacts: RuntimeFact[] = [];
       const beadsMap = await loadBeadsMap(ctx.paths);
       if (beadsMap) {
         const epicId = chainEpicIdOf(beadsMap);
@@ -424,20 +495,34 @@ export async function runToCompletion(
           // Surface — never silently swallow chain-authority disagreement.
           process.stderr.write(`[scheduler] closing ChainRun Epic ${epicId} failed: ${e?.message ?? e}\n`);
         });
-        ctx.onFact({
+        const epicFact: RuntimeFact = {
           ts: nowIso(),
           chain_id: ctx.chain.chain_id,
           role: "runtime",
           kind: "chain.close",
           detail: `ChainRun Epic ${epicId} closed`,
-        });
+        };
+        closeFacts.push(epicFact);
+        ctx.onFact(epicFact);
       }
-      ctx.onFact({
+      const closeFact: RuntimeFact = {
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         kind: "chain.close",
         role: "runtime",
         detail: `terminal: ${newRunState.status}`,
+      };
+      closeFacts.push(closeFact);
+      ctx.onFact(closeFact);
+      // The run task ends with the run: its document is retired in this same
+      // commit, so the record copy written here is what a restart reads.
+      await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+        facts: closeFacts,
+        document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+        runState: newRunState,
+        chainProgress: projectChainProgress(newRunState),
+        settleRun: { status: newRunState.status },
+        mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
       });
       await writeReportLogJsonSafe(ctx, newRunState, "closed");
       const term = terminalStateOf(newRunState.status);
@@ -463,7 +548,7 @@ export async function runToCompletion(
       const failedSteps = Object.entries(newRunState.steps)
         .filter(([, st]) => st.status === "failed")
         .map(([id, st]) => `${id}: ${st.last_error ?? "failed without a recorded reason"}`);
-      ctx.onFact({
+      const blockedFact: RuntimeFact = {
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         kind: "escalation",
@@ -472,7 +557,8 @@ export async function runToCompletion(
           failedSteps.length > 0
             ? `chain not closed and no intent can advance it — failed step(s): ${failedSteps.join("; ")}`
             : "reducer produced no intents and chain not closed — blocked",
-      });
+      };
+      ctx.onFact(blockedFact);
       const term = terminalStateOf(newRunState.status);
       if (term) {
         await writeSreTriageBundle({
@@ -489,7 +575,16 @@ export async function runToCompletion(
       if (newRunState.status !== "escalated") {
         newRunState.status = "blocked";
       }
-      await saveRunState(ctx.paths, newRunState);
+      // A blocked run keeps its task open: the operator can resume it in the
+      // same tree. Only an escalated run is terminal, and then the task ends.
+      await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+        facts: [blockedFact],
+        document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+        runState: newRunState,
+        chainProgress: projectChainProgress(newRunState),
+        ...(newRunState.status === "escalated" ? { settleRun: { status: newRunState.status } } : {}),
+        mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+      });
       await writeReportLogJsonSafe(ctx, newRunState, newRunState.status === "escalated" ? "escalated" : "blocked");
       return;
     }
@@ -520,8 +615,12 @@ export async function runToCompletion(
       if (newRunState.status !== "escalated") {
         newRunState.status = "blocked";
       }
-      await saveRunState(ctx.paths, newRunState);
-      await saveChainProgress(ctx.paths, projectChainProgress(newRunState));
+      await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+        document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+        runState: newRunState,
+        chainProgress: projectChainProgress(newRunState),
+        mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+      });
       await writeReportLogJsonSafe(
         ctx,
         newRunState,
@@ -543,30 +642,70 @@ export async function runToCompletion(
       for (const stepId of dispatchIntents.map((i) => i.step_id)) {
         persistedRun.steps[stepId]!.status = "dispatched";
       }
-      await saveRunState(ctx.paths, persistedRun);
+      const dispatchFacts: RuntimeFact[] = dispatchIntents.map((intent) => {
+        const step = stepById(ctx.chain, intent.step_id);
+        const st = persistedRun.steps[intent.step_id]!;
+        const identity = makeIdentity(ctx.chain, step, st);
+        return {
+          ts: nowIso(),
+          chain_id: ctx.chain.chain_id,
+          role: step.role,
+          step_id: step.step_id,
+          participant_id: identity.participant_id,
+          kind: "step.start" as const,
+          detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
+        };
+      });
+      // The keys, the `dispatched` status and the fact that says so land in one
+      // commit: an interrupted run never re-dispatches a step whose intent was
+      // already recorded (ADR-010 §3).
+      await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+        // `step.start` is appended by `dispatchStepTask`, in the commit that
+        // creates the step task it describes.
+        document: projectChainDocument(ctx.chain, persistedRun, currentStepTasks, lastEntryIds),
+        runState: persistedRun,
+        chainProgress: projectChainProgress(persistedRun),
+        mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+      });
+      for (const d of dispatchFacts) ctx.onFact(d);
       for (const i of dispatchIntents) await appendIntent(ctx.paths, i);
+
+      // One child task per dispatched step, each owning exactly one
+      // conversation (ADR-010 §2). Created before the activation runs, so the
+      // task graph shows the step while it is actually working.
+      for (const [index, intent] of dispatchIntents.entries()) {
+        const st = persistedRun.steps[intent.step_id]!;
+        const identity = makeIdentity(ctx.chain, stepById(ctx.chain, intent.step_id), st);
+        const refs = await dispatchStepTask(ctx.paths.stateDir, ctx.paths.chainRunId, {
+          stepId: intent.step_id,
+          attempt: identity.attempt,
+          executionId: identity.execution_id,
+          fact: dispatchFacts[index],
+          document: projectChainDocument(ctx.chain, persistedRun, currentStepTasks, lastEntryIds),
+        });
+        currentStepTasks[intent.step_id] = {
+          task_id: refs.task_id,
+          conversation_id: refs.conversation_id,
+        };
+        if (refs.entry_id) lastEntryIds[intent.step_id] = refs.entry_id;
+      }
 
       await Promise.all(
         dispatchIntents.map(async (intent) => {
           const step = stepById(ctx.chain, intent.step_id);
           const st = persistedRun.steps[intent.step_id]!;
           const identity = makeIdentity(ctx.chain, step, st);
-          ctx.onFact({
-            ts: nowIso(),
-            chain_id: ctx.chain.chain_id,
-            role: step.role,
-            step_id: step.step_id,
-            participant_id: identity.participant_id,
-            kind: "step.start",
-            detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
-          });
           const upstream = await upstreamEvidenceFor(ctx.paths, step);
           const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, persistedRun) : null;
           if (resumeCheck && !resumeCheck.ok) {
             // The declaration asked to continue a session that storage does not
             // have. Fail closed with the real reason instead of silently
             // dispatching a fresh session or looping to maxIterations.
-            ctx.onFact({
+            // One fact, two consumers: `onFact` is the live observer (the CLI
+            // logger), the same object is the durable write in `commitChain`
+            // below. Emitting two separate literals would print twice and
+            // store once.
+            const failedFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
               role: step.role,
@@ -574,11 +713,21 @@ export async function runToCompletion(
               participant_id: identity.participant_id,
               kind: "step.failed",
               detail: resumeCheck.reason,
-            });
+            };
+            ctx.onFact(failedFact);
             const failedRun = (await loadRunState(ctx.paths))!;
             failedRun.steps[step.step_id]!.status = "failed";
             failedRun.steps[step.step_id]!.last_error = resumeCheck.reason;
-            await saveRunState(ctx.paths, failedRun);
+            await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+              facts: [failedFact],
+              settleSteps: [
+                { stepId: step.step_id, attempt: identity.attempt, status: "failed", error: resumeCheck.reason },
+              ],
+              document: projectChainDocument(ctx.chain, failedRun, currentStepTasks, lastEntryIds),
+              runState: failedRun,
+              chainProgress: projectChainProgress(failedRun),
+              mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+            });
             return;
           }
           try {
@@ -599,7 +748,7 @@ export async function runToCompletion(
               }),
               onFact: ctx.onFact,
             });
-            ctx.onFact({
+            const doneFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
               role: step.role,
@@ -613,8 +762,10 @@ export async function runToCompletion(
                 execution_id: res.execution_id,
                 pi_session_id: res.pi_session_id,
               },
-            });
-            // Mark step as produced_result (evidence check happens in reducer).
+            };
+            ctx.onFact(doneFact);
+            // Mark step as produced_result (evidence check happens in reducer),
+            // settle its child task and record both in one commit.
             const nowRun = (await loadRunState(ctx.paths))!;
             const s = nowRun.steps[step.step_id]!;
             s.last_execution_id = res.execution_id;
@@ -623,20 +774,52 @@ export async function runToCompletion(
             s.last_agent_end_at = nowIso();
             s.status = res.agent_end_ok ? "produced_result" : "failed";
             s.last_error = res.agent_end_error;
-            await saveRunState(ctx.paths, nowRun);
+            const settlement: ChainStepSettlement = {
+              stepId: step.step_id,
+              attempt: identity.attempt,
+              status: s.status,
+              error: res.agent_end_error ?? null,
+            };
+            const ids = await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+              facts: [doneFact],
+              settleSteps: [settlement],
+              document: projectChainDocument(ctx.chain, nowRun, currentStepTasks, lastEntryIds),
+              runState: nowRun,
+              chainProgress: projectChainProgress(nowRun),
+              mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+            });
+            const entryId = ids[0];
+            if (entryId) lastEntryIds[step.step_id] = entryId;
           } catch (e: any) {
             const nowRun = (await loadRunState(ctx.paths))!;
             nowRun.steps[step.step_id]!.status = "failed";
             nowRun.steps[step.step_id]!.last_error = String(e?.message ?? e);
-            await saveRunState(ctx.paths, nowRun);
-            ctx.onFact({
+            const failedFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
               role: step.role,
               step_id: step.step_id,
               kind: "step.failed",
               detail: `dispatch threw: ${String(e?.message ?? e)}`,
+            };
+            const ids = await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+              facts: [failedFact],
+              settleSteps: [
+                {
+                  stepId: step.step_id,
+                  attempt: identity.attempt,
+                  status: "failed",
+                  error: String(e?.message ?? e),
+                },
+              ],
+              document: projectChainDocument(ctx.chain, nowRun, currentStepTasks, lastEntryIds),
+              runState: nowRun,
+              chainProgress: projectChainProgress(nowRun),
+              mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
             });
+            const entryId = ids[0];
+            if (entryId) lastEntryIds[step.step_id] = entryId;
+            ctx.onFact(failedFact);
           }
         }),
       );
