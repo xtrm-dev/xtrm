@@ -453,7 +453,6 @@ export async function runToCompletion(
       now: nowIso(),
     };
     const { newRunState, intents, logs } = (ctx.reduce ?? reduceChain)(input);
-    for (const l of logs) ctx.onFact(l);
     const chainProgress = projectChainProgress(newRunState);
     // Facts become entries in the chain-run conversation in the same commit
     // that advances the document and the run state (ADR-010 §2): a fact and
@@ -465,13 +464,19 @@ export async function runToCompletion(
       chainProgress,
       mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
     });
+    // Emit only after the commit: the durable entries exist before the live
+    // observer is told about them.
+    for (const l of logs) ctx.onFact(l);
     logs.forEach((l, i) => {
       const entryId = factEntryIds[i];
       if (entryId && l.step_id) lastEntryIds[l.step_id] = entryId;
     });
 
     // Reconcile beads for any newly-satisfied steps (spec §11: bounded Bead evidence/note).
-    await reconcileBeads(ctx, run, newRunState, evidence);
+    await reconcileBeads(ctx, run, newRunState, evidence, {
+      stepTasks: currentStepTasks,
+      lastEntryIds,
+    });
 
     // Opt-in provenance receipts (slice 3, residual F1): when the run's
     // inputs carry a provenance config, each newly-satisfied step emits a
@@ -517,7 +522,6 @@ export async function runToCompletion(
                 detail: `ChainRun Epic ${epicId} close FAILED: ${epicFailure}`,
               };
         closeFacts.push(epicFact);
-        ctx.onFact(epicFact);
       }
       const closeFact: RuntimeFact = {
         ts: nowIso(),
@@ -527,7 +531,6 @@ export async function runToCompletion(
         detail: `terminal: ${newRunState.status}`,
       };
       closeFacts.push(closeFact);
-      ctx.onFact(closeFact);
       // The run task ends with the run: its document is retired in this same
       // commit, so the record copy written here is what a restart reads.
       await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
@@ -538,6 +541,9 @@ export async function runToCompletion(
         settleRun: { status: newRunState.status },
         mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
       });
+      // Emit only after the commit: a live observer must not report a terminal
+      // state the store refused to record.
+      for (const f of closeFacts) ctx.onFact(f);
       await writeReportLogJsonSafe(ctx, newRunState, "closed");
       const term = terminalStateOf(newRunState.status);
       if (term) {
@@ -572,7 +578,6 @@ export async function runToCompletion(
             ? `chain not closed and no intent can advance it — failed step(s): ${failedSteps.join("; ")}`
             : "reducer produced no intents and chain not closed — blocked",
       };
-      ctx.onFact(blockedFact);
       const term = terminalStateOf(newRunState.status);
       if (term) {
         await writeSreTriageBundle({
@@ -599,6 +604,7 @@ export async function runToCompletion(
         ...(newRunState.status === "escalated" ? { settleRun: { status: newRunState.status } } : {}),
         mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
       });
+      ctx.onFact(blockedFact);
       await writeReportLogJsonSafe(ctx, newRunState, newRunState.status === "escalated" ? "escalated" : "blocked");
       return;
     }
@@ -616,25 +622,25 @@ export async function runToCompletion(
       // Fail loudly rather than silently dropping work the reducer decided, and
       // do not discard the reduce that produced it: record the run as blocked
       // with the same provenance the no-intent branch writes.
-      for (const u of routed.unhandled) {
-        ctx.onFact({
-          ts: nowIso(),
-          chain_id: ctx.chain.chain_id,
-          role: "runtime",
-          step_id: u.step_id,
-          kind: "escalation",
-          detail: `scheduler has no executor for intent kind "${u.kind}" (step ${u.step_id}); refusing to drop it silently`,
-        });
-      }
+      const unhandledFacts: RuntimeFact[] = routed.unhandled.map((u) => ({
+        ts: nowIso(),
+        chain_id: ctx.chain.chain_id,
+        role: "runtime",
+        step_id: u.step_id,
+        kind: "escalation" as const,
+        detail: `scheduler has no executor for intent kind "${u.kind}" (step ${u.step_id}); refusing to drop it silently`,
+      }));
       if (newRunState.status !== "escalated") {
         newRunState.status = "blocked";
       }
       await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+        facts: unhandledFacts,
         document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
         runState: newRunState,
         chainProgress: projectChainProgress(newRunState),
         mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
       });
+      for (const f of unhandledFacts) ctx.onFact(f);
       await writeReportLogJsonSafe(
         ctx,
         newRunState,
@@ -728,7 +734,6 @@ export async function runToCompletion(
               kind: "step.failed",
               detail: resumeCheck.reason,
             };
-            ctx.onFact(failedFact);
             const failedRun = (await loadRunState(ctx.paths))!;
             failedRun.steps[step.step_id]!.status = "failed";
             failedRun.steps[step.step_id]!.last_error = resumeCheck.reason;
@@ -742,6 +747,7 @@ export async function runToCompletion(
               chainProgress: projectChainProgress(failedRun),
               mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
             });
+            ctx.onFact(failedFact);
             return;
           }
           try {
@@ -777,7 +783,6 @@ export async function runToCompletion(
                 pi_session_id: res.pi_session_id,
               },
             };
-            ctx.onFact(doneFact);
             // Mark step as produced_result (evidence check happens in reducer),
             // settle its child task and record both in one commit.
             const nowRun = (await loadRunState(ctx.paths))!;
@@ -804,6 +809,7 @@ export async function runToCompletion(
             });
             const entryId = ids[0];
             if (entryId) lastEntryIds[step.step_id] = entryId;
+            ctx.onFact(doneFact);
           } catch (e: any) {
             const nowRun = (await loadRunState(ctx.paths))!;
             nowRun.steps[step.step_id]!.status = "failed";
@@ -855,9 +861,16 @@ async function reconcileBeads(
   prevRun: RunState,
   nextRun: RunState,
   evidence: import("./types.ts").EvidenceProjection,
+  docCtx?: {
+    stepTasks: Record<string, { task_id: string; conversation_id: string }>;
+    lastEntryIds: Record<string, string>;
+  },
 ): Promise<void> {
   const beadsMap = await loadBeadsMap(ctx.paths);
   if (!beadsMap) return;
+  // Bead bookkeeping outcomes are durable entries too: a bead close that fails
+  // for good must not survive only as a stderr line.
+  const facts: RuntimeFact[] = [];
   for (const [stepId, next] of Object.entries(nextRun.steps)) {
     const prev = prevRun.steps[stepId];
     if (next.status !== "satisfied" || prev?.status === "satisfied") continue;
@@ -870,10 +883,30 @@ async function reconcileBeads(
       "evidence:",
       ...stepEvidence.map((e) => `  ${e.evidence_id} kind=${e.kind}: ${e.summary}`),
     ].join("\n");
+
+    // The two calls are not atomic, so they are reported separately: a landed
+    // note with a failed close must not read as if neither happened. The step
+    // stays `satisfied` either way — this is bookkeeping, and a failure here is
+    // an escalation for the operator, never a failed step.
+    let noteOk = false;
+    let noteError: string | null = null;
     try {
       await noteBead(ctx.paths.beadsDbDir, beadId, note);
-      await closeBead(ctx.paths.beadsDbDir, beadId, `step ${stepId} satisfied by chain runtime`);
-      ctx.onFact({
+      noteOk = true;
+    } catch (e: any) {
+      noteError = String(e?.message ?? e);
+    }
+    let closeError: string | null = null;
+    if (noteOk) {
+      try {
+        await closeBead(ctx.paths.beadsDbDir, beadId, `step ${stepId} satisfied by chain runtime`);
+      } catch (e: any) {
+        closeError = String(e?.message ?? e);
+      }
+    }
+
+    if (noteOk && closeError === null) {
+      facts.push({
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         role: "runtime",
@@ -881,17 +914,30 @@ async function reconcileBeads(
         kind: "step.satisfied",
         detail: `bead ${beadId} noted + closed (${stepEvidence.length} evidence)`,
       });
-    } catch (e: any) {
-      ctx.onFact({
+    } else {
+      const what =
+        noteError !== null
+          ? `bead ${beadId} note FAILED: ${noteError}`
+          : `bead ${beadId} noted, close FAILED: ${closeError}`;
+      facts.push({
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         role: "runtime",
         step_id: stepId,
-        kind: "step.failed",
-        detail: `bead ${beadId} note/close failed: ${e?.message ?? e}`,
+        kind: "escalation",
+        detail: `${what} — step ${stepId} stays satisfied; bead bookkeeping is not a step outcome`,
       });
     }
   }
+  if (facts.length === 0) return;
+  for (const f of facts) ctx.onFact(f);
+  await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+    facts,
+    document: projectChainDocument(ctx.chain, nextRun, docCtx?.stepTasks, docCtx?.lastEntryIds),
+    runState: nextRun,
+    chainProgress: projectChainProgress(nextRun),
+    mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+  });
 }
 
 function projectChainProgress(run: RunState) {

@@ -76,6 +76,14 @@ export async function emitStepProvenanceReceipts(
     if (next.status !== "satisfied" || prev?.status === "satisfied") continue;
     if (next.last_provenance_receipt_id) continue; // already emitted this session
 
+    // These two facts stay observer-only by decision, not by omission: a
+    // provenance receipt is already durable in its own store and addressable by
+    // id (`sb provenance receipt <id>`), and its id is written onto the step as
+    // `last_provenance_receipt_id`, which the chain document carries. Copying
+    // the outcome into the run conversation would duplicate a record that is
+    // authoritative elsewhere. Bead bookkeeping is different — a bead id alone
+    // does not tell a reader whether the note and close landed — which is why
+    // that outcome is committed as an entry.
     try {
       const receipt = await emitOne(ctx, provenance, stepId, next, evidence.by_step[stepId] ?? []);
       next.last_provenance_receipt_id = receipt.receipt_id;
