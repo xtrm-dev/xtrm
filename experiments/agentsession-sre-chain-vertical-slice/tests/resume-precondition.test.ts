@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { resumePrecondition } from "../src/chain/scheduler.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
-import { piSessionDir, paths } from "../src/chain/store.ts";
+import { loadRunState, piSessionDir, paths, saveRunState } from "../src/chain/store.ts";
 import type { SchedulerIntent } from "../src/chain/types.ts";
 import { idempotencyKey, participantId } from "../src/util/ids.ts";
 
@@ -183,6 +183,34 @@ describe("resume precondition: one wording, three places", () => {
         expect(check.reason).toContain(phrase);
         expect(note).toContain(phrase);
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("resume precondition: why the operator note offers no hand-edit path", () => {
+  test("editing the run-state mirror of a committed run is invisible to the next read", async () => {
+    const root = await mkdtemp(join(tmpdir(), "resume-precond-mirror-"));
+    try {
+      const p = paths(root, "run-mirror");
+      const c = chain();
+      await saveRunState(p, initialRunState(c, "run-mirror"));
+
+      // The procedure the note no longer recommends: write the field into the
+      // mirror by hand.
+      const mirror = JSON.parse(await readFile(p.runState, "utf8"));
+      mirror.steps.diagnostician.last_pi_session_file = "/tmp/hand-recorded.jsonl";
+      await writeFile(p.runState, JSON.stringify(mirror, null, 2) + "\n");
+
+      // The record does not move, so the resume still fails closed. This is the
+      // property that made the hand edit misleading: pin it, so restoring that
+      // instruction to crash-resume.md requires deleting this test first.
+      const loaded = await loadRunState(p);
+      expect(loaded?.steps["diagnostician"]?.last_pi_session_file).toBeUndefined();
+      const check = resumePrecondition(intent(), loaded!, p);
+      expect(check.ok).toBe(false);
+      if (!check.ok) expect(check.reason).toContain("no recorded Pi session file");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

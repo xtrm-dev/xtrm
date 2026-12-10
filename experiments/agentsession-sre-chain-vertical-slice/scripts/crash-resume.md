@@ -26,16 +26,18 @@ This is an upgrade boundary, not a chain defect. Recognise it by the wording
 does contain a `.jsonl` file. The step is marked `failed` with the same reason
 in `last_error`.
 
-Handle it in one of two ways, in this order:
+Handle it the supported way: let the `fresh` arm take the step. Re-dispatch the
+step; it gets a new execution id and a new session directory. Nothing is lost
+except the interrupted conversation.
 
-1. **Let the chain continue fresh.** Re-dispatch the step; the `fresh` arm of the
-declaration is the intended fallback and produces a new execution id and a new
-session directory. Nothing is lost except the interrupted conversation.
-2. **Recover the conversation deliberately.** Record the transcript the attempt
-already wrote into run state as `steps.<step_id>.last_pi_session_file`, then
-re-run `--resume`. The next activation opens that file instead of creating a new
-session. Do this only when continuing that conversation is what you want; the
-runtime will not do it for you.
+There is no supported way to hand-recover the old conversation, and this note must
+not pretend there is. Run state lives in the substrate record; `chain/run-state.json`
+is a MIRROR of it. Editing the mirror of a run that already has a committed record
+is invisible: the next read answers from the record and the next commit overwrites
+the edit, so a resume still fails closed with the same message
+(`tests/resume-precondition.test.ts` pins this). Recording a transcript by hand
+needs a writer that commits, which the experiment CLI does not have yet; XTRM-1296
+tracks it. Until then, do not edit the mirror and expect a resume.
 
 Two different failures look similar and are not:
 
