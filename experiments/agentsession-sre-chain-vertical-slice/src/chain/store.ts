@@ -49,6 +49,7 @@ import {
   listChainTasks as listChainTasksAt,
   listStepConversations as listStepConversationsAt,
   loadChainDocument as loadChainDocumentAt,
+  loadMirrorError as loadMirrorErrorAt,
   loadChainTaskDocument as loadChainTaskDocumentAt,
   loadRunTaskRefs as loadRunTaskRefsAt,
   readChainFacts as readChainFactsAt,
@@ -303,6 +304,10 @@ export async function loadRunTaskRefs(p: Paths): Promise<StoredRunTask | null> {
  * The chain document as stored: `live` marks a read from the run task's own
  * document, which exists only while the run is open.
  */
+export async function loadMirrorError(p: Paths): Promise<string | null> {
+  return loadMirrorErrorAt(p.stateDir, p.chainRunId);
+}
+
 export async function loadChainDocument(
   p: Paths,
 ): Promise<{ document: ChainDocument; live: boolean; run_task_id: string | null } | null> {

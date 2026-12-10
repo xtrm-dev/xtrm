@@ -38,6 +38,7 @@ import {
   paths,
   readChainFacts as readFactsViaStore,
   saveRunState,
+  loadMirrorError,
 } from "../src/chain/store.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
@@ -483,5 +484,40 @@ describe("mirrors stay in step with the record (XTRM-1288)", () => {
     const progressMirror = JSON.parse(await fsp.readFile(p.chainProgress, "utf8"));
     expect(progressMirror.chain_run_id).toBe(runId);
     expect(progressMirror.status).toBe(record.status);
+  }, 60_000);
+});
+
+describe("a mirror failure never fails the advance (XTRM-1288)", () => {
+  test("a mirror that cannot be written is recorded, not thrown", async () => {
+    const runId = "run-mirror-failure";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("mirror-failure-chain");
+    await saveRunState(p, initialRunState(chain, runId));
+
+    // Make one mirror unwritable in a way the writer cannot route around: the
+    // target path is a directory, so the rename after the temp write fails.
+    await fsp.rm(p.runState, { force: true });
+    await fsp.mkdir(p.runState, { recursive: true });
+
+    const { runToCompletion } = await import("../src/chain/scheduler.ts");
+    // Must resolve, not reject: the commit landed, so the advance succeeded and
+    // the mirror failure is derived-state noise, recorded rather than thrown.
+    await runToCompletion(
+      {
+        paths: p,
+        chain,
+        channelId: `chain:${chain.chain_id}`,
+        targetRepo: stateDir,
+        onFact: () => {},
+        maxIterations: 1,
+      },
+      "mirror failure brief",
+    );
+
+    // The record carries the failure, so a later reader knows which mirror is stale.
+    const recorded = await loadMirrorError(p);
+    expect(recorded).toBeTruthy();
+    expect(recorded).toContain(p.runState);
   }, 60_000);
 });

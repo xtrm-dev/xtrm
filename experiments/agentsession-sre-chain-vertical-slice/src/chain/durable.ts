@@ -365,6 +365,12 @@ interface RunDoc extends JsonObject {
    * from an empty evidence directory (ADR-010 §3).
    */
   inflight: Record<string, JsonObject>;
+  /**
+   * The last mirror write failure, or null when both mirrors are current. A
+   * mirror is derived, so its failure never fails the commit that produced it;
+   * this field is how a later reader learns which derived file is stale.
+   */
+  mirror_error: string | null;
 }
 
 export interface InflightAttempt {
@@ -433,6 +439,7 @@ const RUN_DOC: SessionDocFamilyToken<RunDoc, string> = defineDocFamily<RunDoc, s
     cursors: {},
     inflight: {},
     chain_document: null,
+    mirror_error: null,
     run_task: null,
     fact_entry_ids: [],
   }),
@@ -1449,10 +1456,68 @@ export async function commitChain(
     return ids;
   }, BACKGROUND_CONTEXT);
 
-  if (args.mirrors?.runState && args.runState) await writeJsonMirror(args.mirrors.runState, args.runState);
-  if (args.mirrors?.chainProgress && args.chainProgress !== undefined)
-    await writeJsonMirror(args.mirrors.chainProgress, args.chainProgress);
+  // The commit has landed, so a mirror failure must not fail the advance: the
+  // record accepted it, and reporting an error here would claim a failure for a
+  // success — the inverse of the misreport this file has been fixing. The
+  // failure is reported to the operator and recorded durably instead, in a
+  // best-effort follow-up commit, so a later reader knows which mirror is stale.
+  // The next advance that writes the mirrors clears it.
+  await writeMirrorsBestEffort(stateDir, chainRunId, args);
   return entryIds;
+}
+
+/** Write the derived mirrors, recording rather than throwing a failure. */
+async function writeMirrorsBestEffort(
+  stateDir: string,
+  chainRunId: string,
+  args: { mirrors?: { runState?: string; chainProgress?: string }; runState?: RunState; chainProgress?: unknown },
+): Promise<void> {
+  const failures: string[] = [];
+  if (args.mirrors?.runState && args.runState) {
+    try {
+      await writeJsonMirror(args.mirrors.runState, args.runState);
+    } catch (e: any) {
+      failures.push(`${args.mirrors.runState}: ${String(e?.message ?? e)}`);
+    }
+  }
+  if (args.mirrors?.chainProgress && args.chainProgress !== undefined) {
+    try {
+      await writeJsonMirror(args.mirrors.chainProgress, args.chainProgress);
+    } catch (e: any) {
+      failures.push(`${args.mirrors.chainProgress}: ${String(e?.message ?? e)}`);
+    }
+  }
+
+  const message = failures.length > 0 ? failures.join("; ") : null;
+  for (const failure of failures) {
+    process.stderr.write(`[durable] mirror write failed for ${chainRunId}: ${failure}\n`);
+  }
+  const snapshot = await snapshotRun(stateDir, chainRunId);
+  const previous = (snapshot as unknown as RunDoc | undefined)?.mirror_error ?? null;
+  if (message === null && previous === null) return;
+
+  // Only reached when the state changed: a new failure, or a recovery from one.
+  try {
+    const harness = await openChainStorage(stateDir);
+    await harness.commit(async (tx: Tx) => {
+      const doc = (await tx.doc(RUN_DOC, chainRunId, chainRunId)) as unknown as RunDoc;
+      doc.mirror_error = message;
+      doc.seq = (typeof doc.seq === "number" ? doc.seq : 0) + 1;
+    }, BACKGROUND_CONTEXT);
+  } catch (e: any) {
+    // Recording the failure is itself best-effort; the stderr line above is the
+    // last resort and the record stays as it was.
+    process.stderr.write(
+      `[durable] could not record mirror failure for ${chainRunId}: ${String(e?.message ?? e)}\n`,
+    );
+  }
+}
+
+/** The last recorded mirror failure for a run, or null when both mirrors are current. */
+export async function loadMirrorError(stateDir: string, chainRunId: string): Promise<string | null> {
+  const snapshot = await snapshotRun(stateDir, chainRunId);
+  const value = (snapshot as unknown as RunDoc | undefined)?.mirror_error;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 /** Narrow a stored projection back to a `RunState`, or null. */
