@@ -487,21 +487,35 @@ export async function runToCompletion(
       const beadsMap = await loadBeadsMap(ctx.paths);
       if (beadsMap) {
         const epicId = chainEpicIdOf(beadsMap);
+        let epicFailure: string | null = null;
         await closeBead(
           ctx.paths.beadsDbDir,
           epicId,
           `chain closed: ${newRunState.status} (verdict=${newRunState.reviewer_verdict ?? "-"})`,
         ).catch((e: any) => {
           // Surface — never silently swallow chain-authority disagreement.
-          process.stderr.write(`[scheduler] closing ChainRun Epic ${epicId} failed: ${e?.message ?? e}\n`);
+          epicFailure = String(e?.message ?? e);
+          process.stderr.write(`[scheduler] closing ChainRun Epic ${epicId} failed: ${epicFailure}\n`);
         });
-        const epicFact: RuntimeFact = {
-          ts: nowIso(),
-          chain_id: ctx.chain.chain_id,
-          role: "runtime",
-          kind: "chain.close",
-          detail: `ChainRun Epic ${epicId} closed`,
-        };
+        // The durable entry must never claim a close that did not happen: a
+        // failed Epic close becomes an escalation fact, so a reader of the run
+        // conversation sees the failure instead of a stderr line.
+        const epicFact: RuntimeFact =
+          epicFailure === null
+            ? {
+                ts: nowIso(),
+                chain_id: ctx.chain.chain_id,
+                role: "runtime",
+                kind: "chain.close",
+                detail: `ChainRun Epic ${epicId} closed`,
+              }
+            : {
+                ts: nowIso(),
+                chain_id: ctx.chain.chain_id,
+                role: "runtime",
+                kind: "escalation",
+                detail: `ChainRun Epic ${epicId} close FAILED: ${epicFailure}`,
+              };
         closeFacts.push(epicFact);
         ctx.onFact(epicFact);
       }
