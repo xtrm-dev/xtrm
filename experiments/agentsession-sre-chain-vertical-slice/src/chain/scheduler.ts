@@ -846,13 +846,30 @@ export async function runToCompletion(
     }
   }
 
-  ctx.onFact({
+  // The cap is the one stop with no other trace: without this entry the run
+  // conversation just ends, and a reader cannot tell that from a finished run.
+  // The status stays what the last reduce left it — this is not a terminal
+  // outcome — so the fact says explicitly that the run was abandoned mid-flight.
+  const bailFact: RuntimeFact = {
     ts: nowIso(),
     chain_id: ctx.chain.chain_id,
     kind: "escalation",
     role: "runtime",
-    detail: `scheduler hit max iterations (${maxIters}) — bailing`,
+    detail: `scheduler hit max iterations (${maxIters}) — bailing; the run is not closed and its status is left as last reduced`,
+  };
+  const strandedRun = await loadRunState(ctx.paths);
+  await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+    facts: [bailFact],
+    ...(strandedRun
+      ? {
+          document: projectChainDocument(ctx.chain, strandedRun, currentStepTasks, lastEntryIds),
+          runState: strandedRun,
+          chainProgress: projectChainProgress(strandedRun),
+          mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+        }
+      : {}),
   });
+  ctx.onFact(bailFact);
 }
 
 /** Note evidence + close beads for steps newly transitioned to satisfied (spec §11). */
@@ -930,7 +947,6 @@ async function reconcileBeads(
     }
   }
   if (facts.length === 0) return;
-  for (const f of facts) ctx.onFact(f);
   await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
     facts,
     document: projectChainDocument(ctx.chain, nextRun, docCtx?.stepTasks, docCtx?.lastEntryIds),
@@ -938,6 +954,8 @@ async function reconcileBeads(
     chainProgress: projectChainProgress(nextRun),
     mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
   });
+  // Emit only after the commit, for the same reason as every other site here.
+  for (const f of facts) ctx.onFact(f);
 }
 
 function projectChainProgress(run: RunState) {
