@@ -4,6 +4,7 @@
 // shell to. Callable entry points (TS import or shell JSON):
 //   node integrations/setup.ts check --json    full health report, exit 0/1
 //   node integrations/setup.ts plan --json     declarative install plan
+//   node integrations/setup.ts shim --json     stable PATH shim (home/binDir/force)
 // Pure functions take explicit roots so tests drive them with temp dirs;
 // defaults resolve relative to this file inside the @jaggerxtrm/substrate package.
 //
@@ -36,6 +37,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { homedir } from "node:os";
 import { packageRoot } from "../src/package-root.ts";
 import { armPipeDrain } from "./write-and-exit.ts";
+import { SB_SHIM_MARKER, entryPackageRoot, isSbShimFile, looksLikeSubstrate, resolveSbEntry, sbBinaryIdentity, sbShimPath, writeSbShim } from "./sb-shim.ts";
 
 export interface Check {
   name: string;
@@ -305,7 +307,10 @@ export interface PlannedCommand {
 // in order, aborting on the first nonzero exit. `sb` is provisioned on PATH
 // in two steps: deterministic `npm ci` for source deps (global link alone
 // leaves uuid et al. missing), then a global link of the checkout, then a
-// literal `sb --version`. The final Pi step proves load, not just
+// literal `sb --version`. A stable shim is written between the global link and
+// the PATH check (XTRM-1297): the global link lives in a transient fnm
+// multishell directory, so PATH `sb` disappears in cron/systemd/non-login
+// shells and falls through to /usr/bin/sb (GNU lrzsz). The final Pi step proves load, not just
 // registration: a model-free SDK probe (DefaultResourceLoader +
 // in-memory session) asserts the 8 substrate tools register with zero
 // relevant extension errors — no provider auth, quota, or network, and no
@@ -317,6 +322,7 @@ export function planCommands(dir: string): PlannedCommand[] {
   return [
     { label: "install sb dependencies (deterministic)", cmd: "npm", args: ["--prefix", dir, "ci", "--ignore-scripts", "--no-audit", "--no-fund"] },
     { label: "link sb onto PATH", cmd: "npm", args: ["install", "--global", dir, "--ignore-scripts", "--no-audit", "--no-fund"] },
+    { label: "install the stable sb shim", cmd: "node", args: [join(dir, "integrations", "setup.ts"), "shim", "--dir", dir, "--json"] },
     { label: "verify sb on PATH", cmd: "sb", args: ["--version"] },
     { label: "install Pi package", cmd: "pi", args: ["install", dir, "--approve"] },
     { label: "add Claude marketplace", cmd: "claude", args: ["plugin", "marketplace", "add", dir, "--scope", "user"] },
@@ -432,7 +438,7 @@ function declaredSbBin(pkgRoot: string): string | null {
   return typeof named === "string" ? join(pkgRoot, named) : null;
 }
 
-export function checkSbEnrolled(pkgRoot: string = PKG_ROOT): Check {
+export function checkSbEnrolled(pkgRoot: string = PKG_ROOT, home: string = homedir()): Check {
   if (!existsSync(join(pkgRoot, "node_modules"))) {
     return { name: "sb-enrolled", ok: false, detail: "node_modules missing: run the `npm ci` plan step first" };
   }
@@ -445,11 +451,68 @@ export function checkSbEnrolled(pkgRoot: string = PKG_ROOT): Check {
   if (expected === null) {
     return { name: "sb-enrolled", ok: false, detail: "package.json declares no bin.sb target" };
   }
+  // A stable shim is a correct PATH `sb` when it resolves an entry that lives
+  // in THIS checkout. The shim is what keeps `sb` reachable in cron jobs and
+  // non-login shells after the fnm multishell directory is collected.
+  if (isSbShimFile(found)) {
+    const resolved = resolveSbEntry({ home });
+    if (resolved === null) {
+      return {
+        name: "sb-enrolled",
+        ok: false,
+        detail: `PATH \`sb\` is the substrate shim (${found}) but it resolves no @jaggerxtrm/substrate entry: set SB_SUBSTRATE_ENTRY or SB_NODE, or reinstall`,
+      };
+    }
+    if (!samePath(entryPackageRoot(resolved.entry), pkgRoot)) {
+      return {
+        name: "sb-enrolled",
+        ok: false,
+        detail: `the substrate shim at ${found} resolves ${resolved.entry}, not this checkout (want ${pkgRoot})`,
+      };
+    }
+    const r = runCapture(found, ["--version"]);
+    return {
+      name: "sb-enrolled",
+      ok: r.ok,
+      detail: r.ok ? `PATH \`sb\` is the substrate shim (${found}); ${r.out || "sb --version exits 0"}` : `the substrate shim at ${found} failed: ${r.out}`,
+    };
+  }
   if (!samePath(found, expected)) {
-    return { name: "sb-enrolled", ok: false, detail: `PATH \`sb\` resolves elsewhere, not to this checkout (want ${expected})` };
+    // Fail closed when PATH `sb` is a different program. /usr/bin/sb is GNU
+    // lrzsz and accepts the argv while doing something else, so a shadowed
+    // install must name the offender and its identity, not only the mismatch.
+    const identity = sbBinaryIdentity(found);
+    if (looksLikeSubstrate(identity)) {
+      return { name: "sb-enrolled", ok: false, detail: `PATH \`sb\` resolves elsewhere, not to this checkout (want ${expected}; got ${found})` };
+    }
+    return {
+      name: "sb-enrolled",
+      ok: false,
+      detail: `PATH \`sb\` is ${found}, which is not the Substrate CLI (${identity.kind}${identity.version ? `: ${identity.version}` : ""}); expected the stable shim for ${expected}`,
+    };
   }
   const r = runCapture("sb", ["--version"]);
   return { name: "sb-enrolled", ok: r.ok, detail: r.ok ? r.out || "sb --version exits 0" : `sb --version failed: ${r.out}` };
+}
+
+// The shim itself, not just whatever PATH resolves: enrollment must leave a
+// stable entry behind so a later shell without the multishell still finds sb.
+export function checkSbShim(pkgRoot: string = PKG_ROOT, home: string = homedir()): Check {
+  const path = sbShimPath(home);
+  if (!existsSync(path)) {
+    return { name: "sb-shim", ok: false, detail: `no stable sb shim at ${path}: run the shim plan step first` };
+  }
+  if (!isSbShimFile(path)) {
+    return { name: "sb-shim", ok: false, detail: `${path} exists but is not the substrate shim (no "${SB_SHIM_MARKER}" marker)` };
+  }
+  const resolved = resolveSbEntry({ home });
+  if (resolved === null) {
+    return { name: "sb-shim", ok: false, detail: `the shim at ${path} resolves no @jaggerxtrm/substrate entry: set SB_SUBSTRATE_ENTRY or SB_NODE, or reinstall` };
+  }
+  if (!samePath(entryPackageRoot(resolved.entry), pkgRoot)) {
+    return { name: "sb-shim", ok: false, detail: `the shim at ${path} resolves ${resolved.entry}, not this checkout (want ${pkgRoot})` };
+  }
+  return { name: "sb-shim", ok: true, detail: `shim ${path} -> ${resolved.entry}` };
 }
 
 export function checkPiEnrolled(pkgRoot: string = PKG_ROOT, home: string = homedir()): Check {
@@ -575,7 +638,8 @@ export function checkBeadsAbsent(home: string = homedir()): Check {
 
 export function checkEnrollment(pkgRoot: string = PKG_ROOT, home: string = homedir()): Check[] {
   return [
-    checkSbEnrolled(pkgRoot),
+    checkSbEnrolled(pkgRoot, home),
+    checkSbShim(pkgRoot, home),
     checkPiEnrolled(pkgRoot, home),
     checkClaudeMarketplaceEnrolled(pkgRoot, home),
     checkClaudePluginEnrolled(pkgRoot, home),
@@ -616,6 +680,38 @@ if (invokedAsMain) {
 // XTRM-335: main body as a function so usage-error paths halt with `return`
 // after setting exitCode (drain) instead of process.exit() (truncate).
 function setupMain(verb: string, json: boolean, dirRaw: string | undefined): void {
+  // `shim` writes (or verifies) the stable PATH entry point and needs neither
+  // the checkout nor a resolved package: home/binDir come from the caller, the
+  // same convention the gh shim uses. Refused without --force when the target
+  // file was not written by this shim.
+  if (verb === "shim") {
+    const homeFlag = process.argv.indexOf("--home");
+    const binFlag = process.argv.indexOf("--bin-dir");
+    const homeRaw = homeFlag >= 0 ? process.argv[homeFlag + 1] : undefined;
+    const binRaw = binFlag >= 0 ? process.argv[binFlag + 1] : undefined;
+    for (const [flag, value] of [["--home", homeRaw], ["--bin-dir", binRaw]] as const) {
+      if (process.argv.includes(flag) && (value === undefined || value.startsWith("--"))) {
+        process.stderr.write(`shim: ${flag} requires a path value\n`);
+        process.exitCode = 2;
+        return;
+      }
+    }
+    const force = process.argv.includes("--force");
+    let result: ReturnType<typeof writeSbShim>;
+    try {
+      result = writeSbShim({ home: homeRaw, binDir: binRaw, force });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (json) process.stdout.write(JSON.stringify({ action: "shim", status: "refused", reason: message }) + "\n");
+      else process.stderr.write(`shim: ${message}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    if (json) process.stdout.write(JSON.stringify({ action: "shim", ...result }, null, 2) + "\n");
+    else process.stdout.write(`${result.status} ${result.path}${result.reason ? ` \u2014 ${result.reason}` : ""}\n`);
+    process.exitCode = result.status === "refused" ? 1 : 0;
+    return;
+  }
   const dirOpt = dirRaw;
   const resolved = resolveSubstrateDir(dirOpt);
   // --dir/XTRM_SUBSTRATE_DIR is authoritative when present; otherwise fall
