@@ -12,6 +12,47 @@ The machine command engine and the human terminal projection are deliberately
 separate. `cli/sb.ts` owns the stable command/JSON contract;
 `cli/sb-ux.ts` owns TTY/plain presentation.
 
+## Stable `sb` shim (XTRM-1297)
+
+The CLI is normally reached through node's global bin directory, which on a
+developer host is an fnm multishell directory
+(`/run/user/<uid>/fnm_multishells/<id>/bin/sb`). Those directories are
+transient, so `sb` drops out of PATH in cron jobs, systemd units, non-login
+shells, and any shell whose multishell was collected. `sb` then falls through
+to `/usr/bin/sb`, GNU lrzsz's ZMODEM `send batch` command, which accepts the
+argv and silently does something else.
+
+Enrollment writes a stable POSIX `sh` shim so `sb` works without the
+multishell and without node on PATH:
+
+```bash
+node integrations/setup.ts shim --json
+node integrations/setup.ts shim --bin-dir /custom/bin --home /home/me --force --json
+```
+
+The shim defaults to `<home>/.local/bin/sb`; `--bin-dir` overrides the
+directory (the same caller-supplied convention the gh shim uses). The shim
+carries the `xtrm-sb-shim v1` marker. Writing is idempotent — an identical file
+is reported `unchanged` — and the writer refuses a file it did not write unless
+the caller passes `--force`. `shim --help` prints usage and writes nothing; an
+unknown argument or a missing flag value exits 2 and writes nothing.
+
+The shim resolves the entry point from the node installation itself:
+`<prefix>/lib/node_modules/@jaggerxtrm/substrate/dist/cli/sb-ux.js`, where
+`<prefix>` is the owning node binary's installation. It falls back to the
+source entry `cli/sb-ux.ts` for a checkout install, then to any other fnm node
+version that owns the entry, then to `npm root -g`. It execs the entry on the
+own node and exits 1 with an explicit message when nothing resolves. Overrides:
+`SB_SUBSTRATE_ENTRY` names the entry directly; `SB_NODE` names the node binary.
+
+Enrollment fails closed when PATH `sb` is not the Substrate CLI. A shadowing
+binary is refused by path and identity (file type and `--version`), so a host
+that would silently run lrzsz is reported as such. Two enrollment checks apply:
+`sb-enrolled` accepts either the manifest-declared bin or the stable shim
+resolving an entry in this checkout, and `sb-shim` requires the stable shim at
+`<home>/.local/bin/sb` (or the caller's `--bin-dir`) to exist and resolve this
+checkout. A correctly enrolled host passes with the shim first on PATH.
+
 ## Active board
 
 Human `sb issue list` is an **active board** by default: terminal history is not

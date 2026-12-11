@@ -103,9 +103,10 @@ describe("local install source (xtrm-6qu.13)", () => {
   it("planCommands are deterministic, native, and non-interactive", () => {
     const cmds = planCommands(PKG_ROOT);
     const byLabel = Object.fromEntries(cmds.map((c) => [c.label, c]));
-    assert.deepEqual(cmds.map((c) => c.cmd), ["npm", "npm", "sb", "pi", "claude", "claude", "claude", "claude", "node"]);
+    assert.deepEqual(cmds.map((c) => c.cmd), ["npm", "npm", "node", "sb", "pi", "claude", "claude", "claude", "claude", "node"]);
     assert.deepEqual(byLabel["install sb dependencies (deterministic)"].args, ["--prefix", PKG_ROOT, "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
     assert.deepEqual(byLabel["link sb onto PATH"].args, ["install", "--global", PKG_ROOT, "--ignore-scripts", "--no-audit", "--no-fund"]);
+    assert.deepEqual(byLabel["install the stable sb shim"].args, [join(PKG_ROOT, "integrations", "setup.ts"), "shim", "--dir", PKG_ROOT, "--json"]);
     assert.deepEqual(byLabel["verify sb on PATH"].args, ["--version"]);
     assert.deepEqual(byLabel["install Pi package"].args, ["install", PKG_ROOT, "--approve"]);
     assert.deepEqual(byLabel["add Claude marketplace"].args, ["plugin", "marketplace", "add", PKG_ROOT, "--scope", "user"]);
@@ -223,7 +224,7 @@ describe("local install source (xtrm-6qu.13)", () => {
       process.env["PATH"] = `${foreignBin}:${savedPath}`;
       const foreign = checkSbEnrolled(PKG_ROOT);
       assert.equal(foreign.ok, false, "sb resolving elsewhere must not enroll");
-      assert.match(foreign.detail ?? "", /elsewhere/);
+      assert.match(foreign.detail ?? "", /not the Substrate CLI/, "a shadowing non-substrate binary is named as such");
       process.env["PATH"] = `${emptyBin}:/nonexistent-path-xyz`;
       assert.equal(checkSbEnrolled(PKG_ROOT).ok, false, "absent sb must not enroll");
     } finally {
