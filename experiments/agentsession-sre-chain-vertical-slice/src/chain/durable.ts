@@ -1190,6 +1190,14 @@ export async function dispatchStepTask(
     executionId: string | null;
     document?: ChainDocument;
     fact?: RuntimeFact;
+    /**
+     * The run state this dispatch produces. Written in the SAME commit as the
+     * child task, its conversation and its `step.start` entry, so "dispatched"
+     * never exists without the task it dispatched (ADR-010 §3).
+     */
+    runState?: RunState;
+    /** Idempotency key of the intent this dispatch consumes, in the same commit. */
+    idempotencyKey?: string;
   },
 ): Promise<StepTaskRefs> {
   const harness = await openChainStorage(stateDir);
@@ -1204,9 +1212,11 @@ export async function dispatchStepTask(
 
     const runTaskId = taskIdOf(refs.run_task_id);
     const runConversationId = conversationIdOf(refs.run_conversation_id);
-    // A step conversation is owned by the run task, which is what makes
-    // `scanConversations({ownerTaskId})` the ownership evidence.
-    const conversation = await tx.createConversation({ ownership: { kind: "task", taskId: runTaskId } });
+    // The step task is a child of the run task (it lives in the run
+    // conversation, which pi-durable requires), and it OWNS the per-step
+    // conversation its work runs in. Ownership is what the contract's evidence
+    // reads: `scanConversations({ownerTaskId: stepTaskId})` returns exactly one
+    // conversation per dispatched step, and context isolation lives there.
     const task = await tx.createTask(
       ChainStepTask,
       {
@@ -1217,6 +1227,7 @@ export async function dispatchStepTask(
       },
       { ownership: { kind: "task", taskId: runTaskId } },
     );
+    const conversation = await tx.createConversation({ ownership: { kind: "task", taskId: task } });
     let entryId: string | null = null;
     if (args.fact) {
       const entry = await tx.appendEntry(
@@ -1234,14 +1245,47 @@ export async function dispatchStepTask(
       attempt: args.attempt,
     };
     rec.run_task = jsonSafe(refs);
-    if (args.document) {
+    if (args.runState) {
+      const state: RunState = args.idempotencyKey
+        ? {
+            ...args.runState,
+            processed_intent_keys: Array.from(
+              new Set([...(args.runState.processed_intent_keys ?? []), args.idempotencyKey]),
+            ),
+          }
+        : args.runState;
+      const previous = coerceRunState(rec.run_state);
+      rec.run_state = jsonSafe(state);
+      rec.inflight = transitionInflight(previous, state, (rec.inflight ?? {}) as Record<string, JsonObject>);
+      rec.chain_progress = jsonSafe(projectProgressFor(state));
+    }
+    {
       // The document this commit writes is the one that names the step's own
       // task and conversation, so the projection and the ids cannot disagree.
-      const stepDoc = args.document.steps[args.stepId];
+      // The base is the caller's projection when given, else the stored
+      // document: dispatching a step must never leave the stored ids behind,
+      // because that is the second source of truth a reader would then trust.
+      const stored = asChainDocument(rec.chain_document) ?? emptyChainDocument();
+      const base = args.document ?? stored;
+      // The projection supplies status; the stored document is the record of
+      // which task and conversation each step was given. Merging the two keeps
+      // a later dispatch (or a projection built before any dispatch) from
+      // erasing ids an earlier commit already recorded.
+      const carried: ChainDocument["steps"] = {};
+      for (const [id, stepDoc] of Object.entries(base.steps)) {
+        const previousStep = stored.steps[id];
+        carried[id] = {
+          ...stepDoc,
+          task_id: stepDoc.task_id ?? previousStep?.task_id ?? null,
+          conversation_id: stepDoc.conversation_id ?? previousStep?.conversation_id ?? null,
+          last_entry_id: stepDoc.last_entry_id ?? previousStep?.last_entry_id ?? null,
+        };
+      }
+      const stepDoc = carried[args.stepId];
       const document: ChainDocument = {
-        ...args.document,
+        ...base,
         steps: {
-          ...args.document.steps,
+          ...carried,
           ...(stepDoc
             ? {
                 [args.stepId]: {
@@ -1398,6 +1442,11 @@ async function deliverChainSignals(
   }
 
   for (const signal of signals) {
+    // A closed run's tasks are terminal, and signalling a terminal task throws
+    // `Task N is terminal`. Resuming a closed run must not crash: nothing is
+    // left to settle, which is what skipping says.
+    const task = await harness.getTask(taskIdOf(signal.taskId), BACKGROUND_CONTEXT);
+    if (task?.state.status === "terminal") continue;
     await harness.commit(async (tx: Tx) => {
       await tx.signal(taskIdOf(signal.taskId), signal.token, signal.key, signal.value);
     }, BACKGROUND_CONTEXT);
@@ -1411,13 +1460,14 @@ export async function commitChain(
 ): Promise<string[]> {
   await reconcileSettledStepTasks(stateDir, chainRunId);
   const harness = await openChainStorage(stateDir);
-  // Signals first, one commit each: `Tx.signal()` reads the task table, and a
-  // transaction may not read a table after it has written one. Splitting them
-  // keeps every signal legal, and a settlement that lands alone is idempotent.
-  await deliverChainSignals(harness, stateDir, chainRunId, args);
   const entryIds = await harness.commit(async (tx: Tx) => {
     const rec = (await tx.doc(RUN_DOC, chainRunId, chainRunId)) as unknown as RunDoc;
     const refs = storedRunTask(rec);
+    // Table reads come before the first table write in a transaction, so the
+    // run task's status is read here rather than next to the document write.
+    const runTaskTerminal = refs
+      ? (await tx.task(taskIdOf(refs.run_task_id)))?.state.status === "terminal"
+      : false;
     const ids: string[] = [];
 
     if (refs) {
@@ -1436,15 +1486,25 @@ export async function commitChain(
 
     if (args.document) {
       if (refs) {
-        const doc = (await tx.doc(CHAIN_TASK_DOC, taskIdOf(refs.run_task_id))) as unknown as JsonObject;
-        Object.assign(doc, jsonSafe(args.document));
+        // A terminal task's document is retired, so advancing a closed run must
+        // not try to write it: the record copy below is the durable projection
+        // and stays readable for exactly that case.
+        if (!runTaskTerminal) {
+          const doc = (await tx.doc(CHAIN_TASK_DOC, taskIdOf(refs.run_task_id))) as unknown as JsonObject;
+          Object.assign(doc, jsonSafe(args.document));
+        }
       }
       rec.chain_document = jsonSafe(args.document);
     }
     if (args.runState) {
+      // `previous` is the state this commit REPLACES, read before the overwrite.
+      // Reading it after assignment compares the new state with itself, which
+      // registers no transition and records no in-flight attempt — crash-resume
+      // then has nothing to settle (ADR-010 §3).
+      const previous = coerceRunState(rec.run_state);
       rec.run_state = jsonSafe(args.runState);
       rec.inflight = transitionInflight(
-        coerceRunState(rec.run_state),
+        previous,
         args.runState,
         (rec.inflight ?? {}) as Record<string, JsonObject>,
       );
@@ -1455,6 +1515,12 @@ export async function commitChain(
     rec.seq = (typeof rec.seq === "number" ? rec.seq : 0) + 1;
     return ids;
   }, BACKGROUND_CONTEXT);
+
+  // Settlements land AFTER the record, never before it: a settlement that fails
+  // here is repaired by `reconcileSettledStepTasks` on the next advance, while
+  // a settlement written before a commit that then fails would leave the step
+  // task settled against a record that never advanced.
+  await deliverChainSignals(harness, stateDir, chainRunId, args);
 
   // The commit has landed, so a mirror failure must not fail the advance: the
   // record accepted it, and reporting an error here would claim a failure for a
@@ -1511,6 +1577,43 @@ async function writeMirrorsBestEffort(
       `[durable] could not record mirror failure for ${chainRunId}: ${String(e?.message ?? e)}\n`,
     );
   }
+}
+
+/** The record's commit counter: one increment per committed advance. */
+export async function loadRecordSeq(stateDir: string, chainRunId: string): Promise<number | null> {
+  const snapshot = await snapshotRun(stateDir, chainRunId);
+  const seq = (snapshot as unknown as RunDoc | undefined)?.seq;
+  return typeof seq === "number" ? seq : null;
+}
+
+/** Attempts this record says are in flight, keyed by step id, as stored. */
+export async function loadInflight(
+  stateDir: string,
+  chainRunId: string,
+): Promise<Record<string, JsonObject> | null> {
+  const snapshot = await snapshotRun(stateDir, chainRunId);
+  const value = (snapshot as unknown as RunDoc | undefined)?.inflight;
+  return value && typeof value === "object" ? (value as Record<string, JsonObject>) : null;
+}
+
+/** The progress projection for a run state (mirror of `projectChainProgress`). */
+function projectProgressFor(run: RunState) {
+  const steps: Record<string, Json> = {};
+  for (const [stepId, step] of Object.entries(run.steps)) {
+    steps[stepId] = jsonSafe({
+      status: step.status,
+      attempts: step.attempts,
+      remediation_loops: step.remediation_loops,
+      last_execution_id: step.last_execution_id ?? null,
+    });
+  }
+  return jsonSafe({
+    chain_run_id: run.chain_run_id,
+    status: run.status,
+    reviewer_verdict: run.reviewer_verdict ?? null,
+    last_reduce_at: run.last_reduce_at,
+    steps,
+  });
 }
 
 /** The last recorded mirror failure for a run, or null when both mirrors are current. */
@@ -1577,19 +1680,26 @@ export async function listStepConversations(
   const refs = await loadRunTaskRefs(stateDir, chainRunId);
   if (!refs) return [];
   const harness = await openChainStorage(stateDir);
-  const runTaskId = taskIdOf(refs.run_task_id);
+  // Each step task owns its own conversation, so the evidence is a scan per
+  // step task. Scanning by the run task would return only the run conversation
+  // (its children's conversations are owned by the children) and would pass for
+  // a run in which every step shared one conversation.
+  const stepTasks = Object.entries(refs.step_tasks ?? {});
   return harness.commit(async (tx: Tx) => {
-    const page = await tx.scanConversations({ ownerTaskId: runTaskId }, 200);
     const owners: StepConversationOwner[] = [];
-    for (const conversation of page.items) {
-      const owner = conversation.owner;
-      if (!owner) continue;
-      owners.push({
-        conversation_id: String(conversation.id),
-        task_id: String(owner.taskId),
-        owner_task_id: String(owner.taskId),
-        owner_conversation_id: String(owner.conversationId),
-      });
+    for (const [stepId, stepTask] of stepTasks) {
+      const page = await tx.scanConversations({ ownerTaskId: taskIdOf(stepTask.task_id) }, 50);
+      for (const conversation of page.items) {
+        const owner = conversation.owner;
+        if (!owner) continue;
+        owners.push({
+          step_id: stepId,
+          conversation_id: String(conversation.id),
+          task_id: String(owner.taskId),
+          owner_task_id: String(owner.taskId),
+          owner_conversation_id: String(owner.conversationId),
+        });
+      }
     }
     return owners;
   }, BACKGROUND_CONTEXT);

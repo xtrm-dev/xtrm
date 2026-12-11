@@ -644,19 +644,29 @@ export async function runToCompletion(
     }
 
     if (dispatchIntents.length > 0) {
-      // Persist idempotency keys BEFORE running so a crash mid-run doesn't rerun them.
-      const persistedRun = { ...newRunState };
-      persistedRun.processed_intent_keys = Array.from(
-        new Set([...(persistedRun.processed_intent_keys ?? []), ...dispatchIntents.map((i) => i.idempotency_key)]),
-      );
-      for (const stepId of dispatchIntents.map((i) => i.step_id)) {
-        persistedRun.steps[stepId]!.status = "dispatched";
-      }
-      const dispatchFacts: RuntimeFact[] = dispatchIntents.map((intent) => {
+      // One commit per dispatched step: the child task, its own conversation,
+      // the `step.start` entry, the `dispatched` status and the idempotency key
+      // that consumes the intent all land together (ADR-010 §3). Splitting them
+      // leaves a window in which a step is recorded as dispatched with no task
+      // to dispatch to and no way to re-dispatch it, because its key is already
+      // processed.
+      const dispatchStates: Record<string, RunState> = {};
+      const dispatchFacts: RuntimeFact[] = [];
+      for (const intent of dispatchIntents) {
         const step = stepById(ctx.chain, intent.step_id);
-        const st = persistedRun.steps[intent.step_id]!;
+        const state: RunState = {
+          ...newRunState,
+          processed_intent_keys: Array.from(
+            new Set([...(newRunState.processed_intent_keys ?? []), intent.idempotency_key]),
+          ),
+          steps: {
+            ...newRunState.steps,
+            [intent.step_id]: { ...newRunState.steps[intent.step_id]!, status: "dispatched" },
+          },
+        };
+        const st = state.steps[intent.step_id]!;
         const identity = makeIdentity(ctx.chain, step, st);
-        return {
+        const dispatchFact: RuntimeFact = {
           ts: nowIso(),
           chain_id: ctx.chain.chain_id,
           role: step.role,
@@ -665,51 +675,35 @@ export async function runToCompletion(
           kind: "step.start" as const,
           detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
         };
-      });
-      // The keys, the `dispatched` status and the fact that says so land in one
-      // commit: an interrupted run never re-dispatches a step whose intent was
-      // already recorded (ADR-010 §3).
-      await advanceChain(ctx, {
-        // `step.start` is appended by `dispatchStepTask`, in the commit that
-        // creates the step task it describes.
-        document: projectChainDocument(ctx.chain, persistedRun, currentStepTasks, lastEntryIds),
-        runState: persistedRun,
-        chainProgress: projectChainProgress(persistedRun),
-          });
-      for (const i of dispatchIntents) await appendIntent(ctx.paths, i);
-
-      // One child task per dispatched step, each owning exactly one
-      // conversation (ADR-010 §2). Created before the activation runs, so the
-      // task graph shows the step while it is actually working.
-      for (const [index, intent] of dispatchIntents.entries()) {
-        const st = persistedRun.steps[intent.step_id]!;
-        const identity = makeIdentity(ctx.chain, stepById(ctx.chain, intent.step_id), st);
         const refs = await dispatchStepTask(ctx.paths.stateDir, ctx.paths.chainRunId, {
           stepId: intent.step_id,
           attempt: identity.attempt,
           executionId: identity.execution_id,
-          fact: dispatchFacts[index],
-          document: projectChainDocument(ctx.chain, persistedRun, currentStepTasks, lastEntryIds),
+          fact: dispatchFact,
+          document: projectChainDocument(ctx.chain, state, currentStepTasks, lastEntryIds),
+          runState: state,
+          idempotencyKey: intent.idempotency_key,
         });
         currentStepTasks[intent.step_id] = {
           task_id: refs.task_id,
           conversation_id: refs.conversation_id,
         };
-        // `dispatchStepTask` wrote this fact as the entry that accompanies the
-        // task it created, so the observer is told here — after that write, not
-        // after the batch commit that precedes task creation.
-        const dispatchedFact = dispatchFacts[index];
-        if (dispatchedFact) ctx.onFact(dispatchedFact);
         if (refs.entry_id) lastEntryIds[intent.step_id] = refs.entry_id;
+        dispatchStates[intent.step_id] = state;
+        dispatchFacts.push(dispatchFact);
+        // Emitted after the commit that stored it, like every other fact here.
+        ctx.onFact(dispatchFact);
       }
+      for (const i of dispatchIntents) await appendIntent(ctx.paths, i);
 
       await Promise.all(
         dispatchIntents.map(async (intent) => {
           const step = stepById(ctx.chain, intent.step_id);
-          const st = persistedRun.steps[intent.step_id]!;
+          const dispatchState = dispatchStates[intent.step_id] ?? newRunState;
+          const st = dispatchState.steps[intent.step_id]!;
           const identity = makeIdentity(ctx.chain, step, st);
           const upstream = await upstreamEvidenceFor(ctx.paths, step);
-          const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, persistedRun) : null;
+          const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, dispatchState) : null;
           if (resumeCheck && !resumeCheck.ok) {
             // The declaration asked to continue a session that storage does not
             // have. Fail closed with the real reason instead of silently

@@ -148,15 +148,18 @@ for (const stepId of ["explorer", "observability"]) {
   });
 }
 
-header("B. Tx.scanConversations({ ownerTaskId: <chain-run task> }) — one per dispatched step");
-const ownedB = await scanOwned(refsB.run_task_id);
+header("B. one conversation per dispatched step, each owned by ITS step task");
+// The ownership the contract asks for is the child's: `scanConversations` with
+// the step task as owner returns exactly the conversation that step works in.
+const ownedB = await listStepConversations(pB);
 console.log(JSON.stringify(ownedB, null, 2));
-const conversations = (ownedB as unknown as { items: Array<{ id: number }> }).items;
 console.log(
   JSON.stringify({
     dispatched_steps: ["explorer", "observability"],
-    conversations: conversations.length,
-    distinct: new Set(conversations.map((c) => String(c.id))).size,
+    conversations: ownedB.length,
+    distinct: new Set(ownedB.map((c) => c.conversation_id)).size,
+    owned_by_step_tasks: ownedB.every((c) => c.owner_task_id === c.task_id),
+    none_is_the_run_task: ownedB.every((c) => c.conversation_id !== refsB.run_conversation_id),
   }),
 );
 

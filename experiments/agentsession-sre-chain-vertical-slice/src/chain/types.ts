@@ -204,7 +204,9 @@ export interface ChainRunTasks {
 
 /** One task-owned step conversation, as `scanConversations({ownerTaskId})` reports it. */
 export interface StepConversationOwner {
+  step_id: string;
   conversation_id: string;
+  /** The step task that owns this conversation, from the conversation record. */
   task_id: string;
   owner_task_id: string;
   owner_conversation_id: string;

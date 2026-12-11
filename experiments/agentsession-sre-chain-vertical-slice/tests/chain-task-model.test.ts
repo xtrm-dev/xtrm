@@ -39,8 +39,11 @@ import {
   readChainFacts as readFactsViaStore,
   saveRunState,
   loadMirrorError,
+  readInflight,
+  readRecordSeq,
 } from "../src/chain/store.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
+import { projectChainDocument } from "../src/chain/scheduler.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import type { ChainDocument, ChainStatus, RunState, RuntimeFact, StepExecutionState } from "../src/chain/types.ts";
 
@@ -111,6 +114,10 @@ describe("chain run task model (ADR-010 §2)", () => {
         stepId,
         attempt: step.attempts,
         executionId: `${chain.chain_id}::${stepId}::${step.attempts}`,
+        // Production always dispatches with the projection it is about to
+        // store (scheduler.dispatchStepTask); passing it here keeps the test on
+        // the same path instead of a weaker one.
+        document: projectChainDocument(chain, run),
         fact: fact("step.start", `exec attempt ${step.attempts}`, stepId),
       });
     }
@@ -118,11 +125,23 @@ describe("chain run task model (ADR-010 §2)", () => {
     // Ownership comes from the conversation records, not from a log line.
     const conversations = await listStepConversations(stateDir, runId);
     expect(conversations).toHaveLength(2);
+    // Each conversation is owned by ITS STEP TASK, not by the run task. The
+    // weaker assertion (owner is the run task) passes for the defect this test
+    // exists to catch: children that never own their conversations.
+    const refsNow = await loadRunTaskRefs(stateDir, runId);
     for (const owned of conversations) {
-      expect(owned.owner_task_id).toBe(first.run_task_id);
+      const stepTaskId = refsNow?.step_tasks[owned.step_id]?.task_id;
+      expect(stepTaskId).toBeTruthy();
+      expect(owned.owner_task_id).toBe(stepTaskId!);
+      expect(owned.owner_task_id).not.toBe(first.run_task_id);
+      // The document names the conversation its step task owns.
+      const doc = await loadChainDocument(stateDir, runId);
+      expect(doc?.document.steps[owned.step_id]?.conversation_id).toBe(owned.conversation_id);
+      expect(doc?.document.steps[owned.step_id]?.task_id).toBe(stepTaskId!);
     }
-    // Each steo owns a DISTINCT conversation.
+    // Each step owns a DISTINCT conversation, and none is the run conversation.
     expect(new Set(conversations.map((c) => c.conversation_id)).size).toBe(2);
+    expect(conversations.map((c) => c.conversation_id)).not.toContain(first.run_conversation_id);
 
     // The task graph shows each step task owned by the run task.
     const tasks = await listChainTasks(stateDir, runId);
@@ -321,6 +340,13 @@ describe("chain run task model (ADR-010 §2)", () => {
     expect(second.conversation_id).not.toBe(first.conversation_id);
     const conversations = await listStepConversations(stateDir, runId);
     expect(new Set(conversations.map((c) => c.conversation_id)).size).toBe(conversations.length);
+    // And each is owned by its own step task: two steps sharing one
+    // conversation would leave both tasks without a conversation of their own.
+    expect(new Set(conversations.map((c) => c.owner_task_id)).size).toBe(conversations.length);
+    for (const owned of conversations) {
+      const stepTaskId = (await loadRunTaskRefs(stateDir, runId))?.step_tasks[owned.step_id]?.task_id;
+      expect(owned.owner_task_id).toBe(stepTaskId!);
+    }
   });
 
   test("kill -9 after a step settles: the chain document reads back identically in a new process", async () => {
@@ -519,5 +545,118 @@ describe("a mirror failure never fails the advance (XTRM-1288)", () => {
     const recorded = await loadMirrorError(p);
     expect(recorded).toBeTruthy();
     expect(recorded).toContain(p.runState);
+  }, 60_000);
+});
+
+describe("crash-resume records the attempt that was in flight (XTRM-1288)", () => {
+  test("commitChain writes an inflight attempt for a step that enters dispatched", async () => {
+    const runId = "run-inflight";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("inflight-chain");
+    const run = initialRunState(chain, runId);
+    await saveRunState(p, run);
+
+    const stepId = "explorer";
+    const dispatched: RunState = {
+      ...run,
+      steps: {
+        ...run.steps,
+        [stepId]: { ...run.steps[stepId]!, status: "dispatched", attempts: 1, last_execution_id: "exec-1" },
+      },
+    };
+    await commitChain(p.stateDir, runId, { runState: dispatched });
+
+    // The attempt must be recorded in the same commit that dispatches it: the
+    // value read here is what a restarted host uses to settle the step.
+    const doc = (await readInflight(p)) as Record<string, Record<string, unknown>> | null;
+    expect(doc?.[stepId]).toBeTruthy();
+    expect(doc?.[stepId]?.attempt).toBe(1);
+    expect(doc?.[stepId]?.execution_id).toBe("exec-1");
+  }, 60_000);
+});
+
+describe("dispatch is atomic with the record it advances (XTRM-1288)", () => {
+  test("one commit per dispatched step: the task, its entry, the status and the key", async () => {
+    const runId = "run-atomic";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("atomic-chain");
+    const run = initialRunState(chain, runId);
+    await saveRunState(p, run);
+    await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+    const before = await readRecordSeq(p);
+
+    const steps = ["explorer", "observability"];
+    let current = run;
+    for (const stepId of steps) {
+      const state: RunState = {
+        ...current,
+        processed_intent_keys: [...current.processed_intent_keys, `dispatch:${stepId}:1`],
+        steps: { ...current.steps, [stepId]: { ...current.steps[stepId]!, status: "dispatched" } },
+      };
+      current = state;
+      await dispatchStepTask(stateDir, runId, {
+        stepId,
+        attempt: 1,
+        executionId: `e-${stepId}`,
+        fact: fact("step.start", "exec e attempt 1", stepId),
+        runState: state,
+        idempotencyKey: `dispatch:${stepId}:1`,
+      });
+    }
+
+    const after = await readRecordSeq(p);
+    // One commit per step. A separate pre-commit of the `dispatched` status
+    // would make this 2N and reopen the window where a step is dispatched with
+    // no task to dispatch to.
+    expect((after ?? 0) - (before ?? 0)).toBe(steps.length);
+
+    // The invariant that window would break: every dispatched step has its task
+    // and its key in the same record.
+    const record = (await loadRunState(p))!;
+    const refs = await loadRunTaskRefs(stateDir, runId);
+    for (const stepId of steps) {
+      expect(record.steps[stepId]?.status).toBe("dispatched");
+      expect(record.processed_intent_keys).toContain(`dispatch:${stepId}:1`);
+      expect(refs?.step_tasks[stepId]?.task_id).toBeTruthy();
+    }
+  }, 60_000);
+
+  test("advancing a closed run does not throw on its terminal tasks", async () => {
+    const runId = "run-closed-advance";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("closed-chain");
+    const run = initialRunState(chain, runId);
+    await saveRunState(p, run);
+    await ensureChainRunTask(stateDir, runId, { chain_id: chain.chain_id });
+    await dispatchStepTask(stateDir, runId, { stepId: "explorer", attempt: 1, executionId: "e1" });
+
+    const closed: RunState = {
+      ...run,
+      status: "closed_pass",
+      reviewer_verdict: "PASS",
+      close_reason: "all criteria met",
+      steps: {
+        ...run.steps,
+        explorer: { ...run.steps.explorer!, status: "satisfied", attempts: 1 },
+      },
+    };
+    await commitChain(p.stateDir, runId, {
+      runState: closed,
+      document: projectChainDocument(chain, closed),
+      settleRun: { status: "completed" },
+    });
+
+    // A second advance after the run task is terminal must be a no-op on the
+    // task and must not throw `Task N is terminal`.
+    await expect(
+      commitChain(p.stateDir, runId, {
+        runState: closed,
+        document: projectChainDocument(chain, closed),
+        settleRun: { status: "completed" },
+      }),
+    ).resolves.toBeDefined();
   }, 60_000);
 });

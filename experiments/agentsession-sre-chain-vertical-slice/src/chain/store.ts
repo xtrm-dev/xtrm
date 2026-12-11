@@ -50,6 +50,9 @@ import {
   listStepConversations as listStepConversationsAt,
   loadChainDocument as loadChainDocumentAt,
   loadMirrorError as loadMirrorErrorAt,
+  loadInflight as loadInflightAt,
+  loadRecordSeq as loadRecordSeqAt,
+  commitChain as commitChainAt,
   loadChainTaskDocument as loadChainTaskDocumentAt,
   loadRunTaskRefs as loadRunTaskRefsAt,
   readChainFacts as readChainFactsAt,
@@ -304,6 +307,21 @@ export async function loadRunTaskRefs(p: Paths): Promise<StoredRunTask | null> {
  * The chain document as stored: `live` marks a read from the run task's own
  * document, which exists only while the run is open.
  */
+export async function commitChain(
+  p: Paths,
+  args: Parameters<typeof commitChainAt>[2],
+) {
+  return commitChainAt(p.stateDir, p.chainRunId, args);
+}
+
+export async function readRecordSeq(p: Paths): Promise<number | null> {
+  return loadRecordSeqAt(p.stateDir, p.chainRunId);
+}
+
+export async function readInflight(p: Paths): Promise<Record<string, unknown> | null> {
+  return loadInflightAt(p.stateDir, p.chainRunId);
+}
+
 export async function loadMirrorError(p: Paths): Promise<string | null> {
   return loadMirrorErrorAt(p.stateDir, p.chainRunId);
 }
