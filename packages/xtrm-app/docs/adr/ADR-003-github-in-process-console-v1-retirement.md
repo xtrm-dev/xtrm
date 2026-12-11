@@ -46,8 +46,11 @@ Console v2 serves `/api/github` itself, from `api.github.com`:
   `/issues/:owner/:repo/:number`, `/releases`, `/repo/:owner/:name/markdown`, `…/raw-svg`,
   `…/reports`, `…/reports/:file`, and `/auth/status`.
 - `server/github-registry.ts` — the tracked-repository list as an operator config file
-  (`~/.config/xtrm/github-repos.json`, `XTRM_GITHUB_REPOS` overrides the path), seeded from
-  `sb project links` plus each checkout's `git remote get-url origin`.
+  (`~/.config/xtrm/github-repos.json`, `XTRM_GITHUB_REPOS` overrides the path). The seed tool builds
+  it from `sb project links` plus each checkout's `git remote get-url origin`, which covers the
+  repositories that are checked out; it does not cover every repository the old mirror tracked. §5
+  records the reconciliation: at cutover the seed was unioned with console v1's tracked set, because
+  links alone covered 23 of 77.
 - `vite.config.ts` — no `proxy` key in `server` or `preview`; `XTRM_CONSOLE_URL` is read nowhere in
   `packages/xtrm-app`.
 
@@ -130,3 +133,15 @@ wrong row.
   tables are untouched. Deleting or migrating them is a separate operator action after the cutover.
 - Seeding the registry is an operator step. An absent file yields an empty `/repos` and a start-up
   line naming the path; it is not an error, because a host may legitimately track no repository.
+
+## 5. Cutover record
+
+Executed on the host that serves Console v2, 2026-12-07.
+
+- **Console v2 was 32 commits behind.** The pinned clone was updated to `eeb5956b` (this change), rebuilt, and restarted before anything else was touched.
+- **The registry was seeded from two sources, not one.** `sb project links` named 23 repositories; console v1's `github_repos` reported **77 tracked**. Seeding from links alone would have dropped 54 repositories from the sidebar, and owner case differed (`Jaggerxtrm/` in the store, lowercase in the links). The registry is the union, case-normalised and deduplicated: 77 repositories, none of v1's tracked set missing. Links are a seed, not a registry.
+- **The launcher no longer derives `XTRM_CONSOLE_URL`.** It read `HOST` from `~/.config/xtrm/console.env` — the tailnet address, not localhost — and exported the proxy target. Both the read and the export are gone; the script now names the registry instead.
+- **The new path was proven before the old one was removed.** With `console.service` still running, the in-process surface answered `/api/github/{auth/status,repos,repos/stats,prs}` with 200 and an unknown path with 404, returning all 77 registry repositories.
+- **Then** `console.service` was stopped and disabled: `is-active` inactive, `is-enabled` disabled, port 3030 closed. The four checks and the tailnet route answered 200 with it gone.
+- **The store stopped growing.** Across a four-minute window immediately after the stop, `xtrm_forensic_events` held at 72,256 rows, `github_events` at 48,805, and the file size and mtime were frozen. Three days later the store is 237 MB with `xtrm_forensic_events` at **0 rows**, its WAL empty and its mtime still 2026-12-07 23:42 — no write since. The row deletion itself was not performed by this change and is not attributed here.
+- **Disposition: kept.** The store is not deleted. It is a read-only archive until its remaining mirror tables are judged worthless, which is a separate operator action.
