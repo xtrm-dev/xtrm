@@ -45,7 +45,14 @@ import {
 import { initialRunState } from "../src/chain/reducer.ts";
 import { projectChainDocument } from "../src/chain/scheduler.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
-import type { ChainDocument, ChainStatus, RunState, RuntimeFact, StepExecutionState } from "../src/chain/types.ts";
+import type {
+  ChainDocument,
+  ChainStatus,
+  RunState,
+  RuntimeFact,
+  SchedulerIntent,
+  StepExecutionState,
+} from "../src/chain/types.ts";
 
 const CHILD = path.join(import.meta.dir, "fixtures", "chain-task-kill-child.ts");
 
@@ -658,5 +665,77 @@ describe("dispatch is atomic with the record it advances (XTRM-1288)", () => {
         settleRun: { status: "completed" },
       }),
     ).resolves.toBeDefined();
+  }, 60_000);
+});
+
+describe("a multi-intent dispatch batch keeps every step in the record (XTRM-1288)", () => {
+  test("both steps keep their dispatched status and their idempotency key", async () => {
+    const runId = "run-batch";
+    const p = paths(stateDir, runId);
+    await initRunDir(p);
+    const chain = makeChain("batch-chain");
+    const run = initialRunState(chain, runId);
+    await saveRunState(p, run);
+
+    const steps = ["explorer", "observability"] as const;
+    const batchRun: RunState = {
+      ...run,
+      steps: {
+        ...run.steps,
+        ...Object.fromEntries(
+          steps.map((id) => [id, { ...run.steps[id]!, status: "ready" as const }]),
+        ),
+      },
+    };
+    const intents: SchedulerIntent[] = steps.map((id) => ({
+      kind: "dispatch" as const,
+      participant_id: `${chain.chain_id}::${id}`,
+      step_id: id,
+      attempt: 1,
+      idempotency_key: `dispatch:${id}:1`,
+      reason: "test batch",
+    }));
+
+    const { runToCompletion } = await import("../src/chain/scheduler.ts");
+    let reduceCalls = 0;
+    let dispatchCalls = 0;
+    await runToCompletion(
+      {
+        paths: p,
+        chain,
+        channelId: `chain:${chain.chain_id}`,
+        targetRepo: stateDir,
+        onFact: () => {},
+        maxIterations: 1,
+        // One batch of two dispatches, then no further intents: this is the
+        // shape the real reducer produces when two advisors are ready at once.
+        reduce: () => {
+          reduceCalls += 1;
+          if (reduceCalls > 1) return { newRunState: batchRun, intents: [], logs: [] };
+          return { newRunState: batchRun, intents, logs: [] };
+        },
+        dispatch: async (args) => {
+          dispatchCalls += 1;
+          return {
+            execution_id: args.identity.execution_id,
+            agent_end_ok: true,
+            final_state_message_count: 1,
+          } as never;
+        },
+      },
+      "batch brief",
+    );
+
+    expect(dispatchCalls).toBe(2);
+    const record = (await loadRunState(p))!;
+    // The defect: each commit rebuilt the state from the reduced one, so only
+    // the LAST key survived and the earlier step's `dispatched` mark was lost.
+    for (const id of steps) {
+      expect(record.processed_intent_keys).toContain(`dispatch:${id}:1`);
+    }
+    const refs = await loadRunTaskRefs(stateDir, runId);
+    for (const id of steps) {
+      expect(refs?.step_tasks[id]?.task_id).toBeTruthy();
+    }
   }, 60_000);
 });

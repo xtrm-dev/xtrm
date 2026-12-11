@@ -652,18 +652,24 @@ export async function runToCompletion(
       // processed.
       const dispatchStates: Record<string, RunState> = {};
       const dispatchFacts: RuntimeFact[] = [];
+      // One accumulated state, not one per intent: rebuilding from the reduced
+      // state would make each commit overwrite the previous one, so a batch of
+      // two dispatches would keep only the last key and lose the earlier
+      // step's `dispatched` mark before its activation starts.
+      let current = newRunState;
       for (const intent of dispatchIntents) {
         const step = stepById(ctx.chain, intent.step_id);
         const state: RunState = {
-          ...newRunState,
+          ...current,
           processed_intent_keys: Array.from(
-            new Set([...(newRunState.processed_intent_keys ?? []), intent.idempotency_key]),
+            new Set([...(current.processed_intent_keys ?? []), intent.idempotency_key]),
           ),
           steps: {
-            ...newRunState.steps,
-            [intent.step_id]: { ...newRunState.steps[intent.step_id]!, status: "dispatched" },
+            ...current.steps,
+            [intent.step_id]: { ...current.steps[intent.step_id]!, status: "dispatched" },
           },
         };
+        current = state;
         const st = state.steps[intent.step_id]!;
         const identity = makeIdentity(ctx.chain, step, st);
         const dispatchFact: RuntimeFact = {
