@@ -46,8 +46,11 @@ Console v2 serves `/api/github` itself, from `api.github.com`:
   `/issues/:owner/:repo/:number`, `/releases`, `/repo/:owner/:name/markdown`, `…/raw-svg`,
   `…/reports`, `…/reports/:file`, and `/auth/status`.
 - `server/github-registry.ts` — the tracked-repository list as an operator config file
-  (`~/.config/xtrm/github-repos.json`, `XTRM_GITHUB_REPOS` overrides the path), seeded from
-  `sb project links` plus each checkout's `git remote get-url origin`.
+  (`~/.config/xtrm/github-repos.json`, `XTRM_GITHUB_REPOS` overrides the path). The seed tool builds
+  it from `sb project links` plus each checkout's `git remote get-url origin`, which covers the
+  repositories that are checked out; it does not cover every repository the old mirror tracked. §5
+  records the reconciliation: at cutover the seed was unioned with console v1's tracked set, because
+  links alone covered 23 of 77.
 - `vite.config.ts` — no `proxy` key in `server` or `preview`; `XTRM_CONSOLE_URL` is read nowhere in
   `packages/xtrm-app`.
 
