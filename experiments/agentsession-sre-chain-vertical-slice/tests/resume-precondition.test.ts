@@ -59,14 +59,32 @@ function runWithoutRecord(runId: string) {
 }
 
 describe("resume precondition: the recorded file is the only anchor", () => {
-  test("a recorded session file wins over anything on disk", () => {
-    const c = chain();
-    const run = initialRunState(c, "run-anchor");
-    const recorded = "/state/run-anchor/pi-agent/other/recorded.jsonl";
-    run.steps["diagnostician"]!.last_pi_session_file = recorded;
-    const check = resumePrecondition(intent(), run);
-    expect(check.ok).toBe(true);
-    if (check.ok) expect(check.sessionFile).toBe(recorded);
+  test("a recorded session file wins over a competing transcript on disk", async () => {
+    const root = await mkdtemp(join(tmpdir(), "resume-precond-anchor-"));
+    try {
+      const p = paths(root, "run-anchor");
+      const c = chain();
+      const run = initialRunState(c, "run-anchor");
+      const step = run.steps["diagnostician"]!;
+      step.attempts = 2;
+      step.last_execution_id = EXEC_ID;
+      const recorded = join(p.root, "pi-agent", "other", "recorded.jsonl");
+      step.last_pi_session_file = recorded;
+
+      // A resumable transcript already sits in the attempt's own directory, so
+      // a directory scan placed BEFORE the recorded-file check would return it
+      // (or fail closed on the ambiguity). The anchor must still win.
+      const dir = piSessionDir(p, EXEC_ID);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "2026-01-01T00-00-00-000Z_abc.jsonl"), "{}\n");
+
+      const check = resumePrecondition(intent(), run, p);
+
+      expect(check.ok).toBe(true);
+      if (check.ok) expect(check.sessionFile).toBe(recorded);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -138,6 +156,31 @@ describe("resume precondition: an unrecorded attempt names its upgrade boundary"
     }
   });
 
+  test("an unreadable transcript directory is its own case, not an empty one", async () => {
+    const root = await mkdtemp(join(tmpdir(), "resume-precond-unreadable-"));
+    try {
+      const p = paths(root, "run-unreadable");
+      const dir = piSessionDir(p, EXEC_ID);
+      // A regular file where the directory belongs makes readdirSync throw
+      // ENOTDIR deterministically, unlike a permission error under root.
+      await mkdir(p.piAgentDir, { recursive: true });
+      await writeFile(dir, "not a directory\n");
+
+      const check = resumePrecondition(intent(), runWithoutRecord("run-unreadable"), p);
+
+      expect(check.ok).toBe(false);
+      if (!check.ok) {
+        expect(check.reason).toContain("could not read " + dir);
+        expect(check.reason).toContain("ENOTDIR");
+        // The attempt-gap diagnosis would be a lie: nothing was observed.
+        expect(check.reason).not.toContain("no transcript exists");
+        expect(check.reason).toContain("the declaration cannot be honoured; failing closed");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("without a state directory the reason still fails closed, and claims no location", () => {
     const check = resumePrecondition(intent(), runWithoutRecord("run-nopaths"));
     expect(check.ok).toBe(false);
@@ -151,37 +194,59 @@ describe("resume precondition: an unrecorded attempt names its upgrade boundary"
 });
 
 describe("resume precondition: one wording, three places", () => {
-  test("the operator note quotes the same wording the runtime emits", async () => {
+  test("the operator note quotes every runtime sentence exactly", async () => {
     const root = await mkdtemp(join(tmpdir(), "resume-precond-doc-"));
     try {
       const p = paths(root, "run-doc");
       const dir = piSessionDir(p, EXEC_ID);
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "2026-01-01T00-00-00-000Z_abc.jsonl"), "{}\n");
-
-      const check = resumePrecondition(intent(), runWithoutRecord("run-doc"), p);
-      expect(check.ok).toBe(false);
-      // Markdown reflows at its own width, so compare on flattened whitespace:
-      // the wording is what must match, not the line breaks around it.
       const note = (await readFile(join(import.meta.dir, "..", "scripts", "crash-resume.md"), "utf8")).replace(
         /\s+/g,
         " ",
       );
 
-      // The phrases that make the failure actionable: cause, ownership, action.
-      // Both the runtime string and the note must carry them, so a refactor that
-      // drops one fails here instead of degrading the operator's experience.
-      const phrases = [
-        "resume intent has no recorded Pi session file",
-        "but none was recorded for this attempt",
-        "before session files were recorded",
-        "resume it only from a recorded file",
-        "the declaration cannot be honoured; failing closed",
-      ];
-      if (check.ok) throw new Error("expected a fail-closed check");
-      for (const phrase of phrases) {
-        expect(check.reason).toContain(phrase);
-        expect(note).toContain(phrase);
+      // Markdown reflows at its own width, so compare on flattened whitespace:
+      // the wording is what must match, not the line breaks around it. Each
+      // live reason is re-quoted the way the note writes it (placeholders for
+      // the step/attempt/directory/code that vary), so the WHOLE sentence is
+      // pinned in both places. Drifting a single phrase in either the code or
+      // the note fails here.
+      const quote = (reason: string, code?: string): string => {
+        let quoted = reason
+          .replace("for step diagnostician attempt 2", "for step <step_id> attempt <N>")
+          .replaceAll(dir, "<state-dir>/<chain-run-id>/pi-agent/<execution-id>/")
+          // The defect branch counts the transcripts; the note writes it as <n>.
+          .replace(/\b\d+(?= transcripts exist in)/, "<n>");
+        if (code) quoted = quoted.replaceAll(`(${code})`, "(<code>)");
+        return quoted;
+      };
+      const reasonOf = (check: ReturnType<typeof resumePrecondition>): string => {
+        if (check.ok) throw new Error("expected a fail-closed check");
+        return check.reason;
+      };
+      const pinned: Array<{ case: string; quoted: string }> = [];
+
+      // 1. upgrade boundary: one transcript, no recorded file
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "2026-01-01T00-00-00-000Z_abc.jsonl"), "{}\n");
+      pinned.push({ case: "pre-upgrade", quoted: quote(reasonOf(resumePrecondition(intent(), runWithoutRecord("run-doc"), p))) });
+
+      // 2. defect: two transcripts for one attempt
+      await writeFile(join(dir, "b.jsonl"), "{}\n");
+      pinned.push({ case: "defect", quoted: quote(reasonOf(resumePrecondition(intent(), runWithoutRecord("run-doc"), p))) });
+
+      // 3. gap: nothing on disk
+      await rm(dir, { recursive: true, force: true });
+      pinned.push({ case: "gap", quoted: quote(reasonOf(resumePrecondition(intent(), runWithoutRecord("run-doc"), p))) });
+
+      // 4. unreadable: something that is not a readable directory
+      await writeFile(dir, "not a directory\n");
+      pinned.push({
+        case: "unreadable",
+        quoted: quote(reasonOf(resumePrecondition(intent(), runWithoutRecord("run-doc"), p)), "ENOTDIR"),
+      });
+
+      for (const { case: name, quoted } of pinned) {
+        expect({ case: name, quoted: note.includes(quoted) }).toEqual({ case: name, quoted: true });
       }
     } finally {
       await rm(root, { recursive: true, force: true });

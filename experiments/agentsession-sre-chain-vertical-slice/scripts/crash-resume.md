@@ -39,12 +39,38 @@ the edit, so a resume still fails closed with the same message
 needs a writer that commits, which the experiment CLI does not have yet; XTRM-1296
 tracks it. Until then, do not edit the mirror and expect a resume.
 
-Two different failures look similar and are not:
+Three other failures look similar and are not. Each fails closed with the
+sentence below, reproduced exactly (the step, attempt and directory vary):
 
-- `no transcript exists in <dir>` — the attempt wrote nothing at all. This is a
-gap in the attempt, not an upgrade boundary; investigate the activation.
-- `<n> transcripts exist in <dir>` with `which is a defect` — one attempt must
-own one session. Do not pick between them; report the run.
+- The attempt wrote nothing at all — a gap in the attempt, not an upgrade
+  boundary; investigate the activation:
+
+  ```
+  resume intent has no recorded Pi session file for step <step_id> attempt <N>:
+  no transcript exists in <state-dir>/<chain-run-id>/pi-agent/<execution-id>/ —
+  the declaration cannot be honoured; failing closed
+  ```
+
+- More than one transcript exists in the attempt's directory — a defect, because
+  one attempt must own one session. Do not pick between them; report the run:
+
+  ```
+  resume intent has no recorded Pi session file for step <step_id> attempt <N>:
+  <n> transcripts exist in <state-dir>/<chain-run-id>/pi-agent/<execution-id>/
+  while none was recorded, which is a defect — one attempt owns one session —
+  the declaration cannot be honoured; failing closed
+  ```
+
+- The directory exists but cannot be read (for example `EACCES` or `ENOTDIR`).
+  This is neither a gap nor an upgrade boundary: the transcript state is
+  unknown, and the next action is to repair the path, not the activation:
+
+  ```
+  resume intent has no recorded Pi session file for step <step_id> attempt <N>:
+  could not read <state-dir>/<chain-run-id>/pi-agent/<execution-id>/ (<code>),
+  so the transcript state is unknown — the declaration cannot be honoured;
+  failing closed
+  ```
 
 # Live verification — reconciled native-Epic topology
 

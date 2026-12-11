@@ -218,12 +218,14 @@ export function routeIntents(intents: SchedulerIntent[]): RoutedIntents {
  * record is the anchor: a directory scan could resurrect a conversation the
  * attempt did not mean to continue, and the directory exists either way. What
  * the failure DOES have to say is why, because a step can reach this branch for
- * two very different reasons and only one of them is an operator concern:
+ * three very different reasons and only one of them is an operator concern:
  *
  *   - the attempt wrote transcripts but has no recorded file, which is what a
  *     run created before the bridge began recording looks like (an upgrade
  *     boundary, not a defect);
- *   - the attempt wrote nothing at all, which is a real gap in the attempt.
+ *   - the attempt wrote nothing at all, which is a real gap in the attempt;
+ *   - the directory could not be read, which is neither: the transcript state
+ *     is unknown and the path is what needs repairing.
  */
 export function resumePrecondition(
   intent: SchedulerIntent,
@@ -260,7 +262,14 @@ function describeUnrecordedAttempt(
   const execId = step?.last_execution_id;
   if (!paths || !execId) return where;
   const dir = piSessionDir(paths, execId);
-  const transcripts = countTranscripts(dir);
+  const scan = scanTranscriptDir(dir);
+  if (scan.kind === "unreadable") {
+    // An unreadable directory is not an empty one. Reporting it as a gap would
+    // tell the operator the attempt wrote nothing while a transcript may be
+    // sitting there; name the read failure and let it stay its own case.
+    return `${where}: could not read ${dir} (${scan.code}), so the transcript state is unknown`;
+  }
+  const transcripts = scan.transcripts;
   if (transcripts > 1) {
     return (
       `${where}: ${transcripts} transcripts exist in ${dir} while none was recorded,` +
@@ -279,15 +288,30 @@ function describeUnrecordedAttempt(
   return `${where}: no transcript exists in ${dir}`;
 }
 
-/** Session files are the only thing a transcript directory holds. */
-function countTranscripts(dir: string): number {
+/**
+ * What a transcript directory scan found: a `.jsonl` count, or the error code
+ * that stopped the read. The directory may hold sidecars; only `.jsonl` files
+ * can be opened as a session.
+ */
+type TranscriptScan = { kind: "counted"; transcripts: number } | { kind: "unreadable"; code: string };
+
+/**
+ * Count the session files an attempt left in its directory, or report that the
+ * directory could not be read. Only ENOENT means "the attempt wrote nothing";
+ * EACCES, ENOTDIR and the rest are their own case, because folding them into an
+ * empty directory would report the attempt-gap diagnosis for a broken path.
+ */
+function scanTranscriptDir(dir: string): TranscriptScan {
   try {
     // `.jsonl` is pi's own session-file predicate (session-manager.js filters on
     // the same suffix), so this counts exactly what a resume could open and
     // ignores any sidecar a live attempt leaves next to its session.
-    return readdirSync(dir).filter((name) => name.endsWith(".jsonl")).length;
-  } catch {
-    return 0;
+    return { kind: "counted", transcripts: readdirSync(dir).filter((name) => name.endsWith(".jsonl")).length };
+  } catch (err) {
+    const raw = typeof err === "object" && err !== null && "code" in err ? (err as { code: unknown }).code : undefined;
+    const code = typeof raw === "string" ? raw : "unknown error";
+    if (code === "ENOENT") return { kind: "counted", transcripts: 0 };
+    return { kind: "unreadable", code };
   }
 }
 
