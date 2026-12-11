@@ -34,7 +34,8 @@ The shim defaults to `<home>/.local/bin/sb`; `--bin-dir` overrides the
 directory (the same caller-supplied convention the gh shim uses). The shim
 carries the `xtrm-sb-shim v1` marker. Writing is idempotent — an identical file
 is reported `unchanged` — and the writer refuses a file it did not write unless
-the caller passes `--force`.
+the caller passes `--force`. `shim --help` prints usage and writes nothing; an
+unknown argument or a missing flag value exits 2 and writes nothing.
 
 The shim resolves the entry point from the node installation itself:
 `<prefix>/lib/node_modules/@jaggerxtrm/substrate/dist/cli/sb-ux.js`, where

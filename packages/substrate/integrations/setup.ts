@@ -685,18 +685,54 @@ function setupMain(verb: string, json: boolean, dirRaw: string | undefined): voi
   // same convention the gh shim uses. Refused without --force when the target
   // file was not written by this shim.
   if (verb === "shim") {
-    const homeFlag = process.argv.indexOf("--home");
-    const binFlag = process.argv.indexOf("--bin-dir");
-    const homeRaw = homeFlag >= 0 ? process.argv[homeFlag + 1] : undefined;
-    const binRaw = binFlag >= 0 ? process.argv[binFlag + 1] : undefined;
-    for (const [flag, value] of [["--home", homeRaw], ["--bin-dir", binRaw]] as const) {
-      if (process.argv.includes(flag) && (value === undefined || value.startsWith("--"))) {
-        process.stderr.write(`shim: ${flag} requires a path value\n`);
-        process.exitCode = 2;
+    // Strict argument handling: this verb writes onto PATH, so --help must
+    // never write and an unrecognised argument must not silently fall back to
+    // the default location (a mistyped --binDir wrote to $HOME on 2026-12-11).
+    const usage = [
+      "usage: node integrations/setup.ts shim [--home <dir>] [--bin-dir <dir>] [--force] [--json]",
+      "",
+      "Write the stable `sb` shim and verify its location.",
+      "  --home <dir>     home whose .local/bin receives the shim (default: $HOME)",
+      "  --bin-dir <dir>  explicit bin directory instead of <home>/.local/bin",
+      "  --force          replace an existing file that was not written by this shim",
+      "  --json           machine-readable result",
+      "An unknown argument or a missing flag value exits 2 and writes nothing.",
+    ].join("\n");
+    const args = process.argv.slice(3);
+    const valueFlags = new Set(["--home", "--bin-dir", "--dir"]);
+    let homeRaw: string | undefined;
+    let binRaw: string | undefined;
+    let force = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i] as string;
+      if (arg === "--help" || arg === "-h") {
+        process.stdout.write(`${usage}\n`);
+        process.exitCode = 0;
         return;
       }
+      if (arg === "--json") continue;
+      if (arg === "--force") {
+        force = true;
+        continue;
+      }
+      if (valueFlags.has(arg)) {
+        const value = args[i + 1];
+        if (value === undefined || value.startsWith("--")) {
+          process.stderr.write(`shim: ${arg} requires a path value\n${usage}\n`);
+          process.exitCode = 2;
+          return;
+        }
+        i += 1;
+        // --dir names the checkout the plan already validated; the shim does
+        // not need it, it only has to accept the plan's argv.
+        if (arg === "--home") homeRaw = value;
+        else if (arg === "--bin-dir") binRaw = value;
+        continue;
+      }
+      process.stderr.write(`shim: unknown argument ${arg}\n${usage}\n`);
+      process.exitCode = 2;
+      return;
     }
-    const force = process.argv.includes("--force");
     let result: ReturnType<typeof writeSbShim>;
     try {
       result = writeSbShim({ home: homeRaw, binDir: binRaw, force });

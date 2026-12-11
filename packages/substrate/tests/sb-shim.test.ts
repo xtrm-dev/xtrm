@@ -257,4 +257,31 @@ describe("setup.ts shim action (XTRM-1297)", () => {
     assert.equal(second.status, 0, second.stderr);
     assert.equal((JSON.parse(second.stdout) as { status: string }).status, "unchanged");
   });
+
+  it("--help prints usage and writes nothing", () => {
+    const home = tempDir("sb-shim-help-");
+    const r = spawnSync("node", [SETUP_TS, "shim", "--help"], { encoding: "utf8", env: { ...process.env, HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /usage: node integrations\/setup\.ts shim/);
+    assert.ok(!existsSync(sbShimPath(home)), "--help must not write the shim");
+  });
+
+  it("an unknown flag exits 2 and writes nothing instead of using the default path", () => {
+    const home = tempDir("sb-shim-unknown-");
+    const r = spawnSync("node", [SETUP_TS, "shim", "--binDir", join(home, "wrong"), "--json"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home },
+    });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /unknown argument --binDir/);
+    assert.ok(!existsSync(sbShimPath(home)), "a mistyped flag must not write to the default path");
+  });
+
+  it("a missing flag value exits 2 and writes nothing", () => {
+    const home = tempDir("sb-shim-novalue-");
+    const r = spawnSync("node", [SETUP_TS, "shim", "--home"], { encoding: "utf8", env: { ...process.env, HOME: home } });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /--home requires a path value/);
+    assert.ok(!existsSync(sbShimPath(home)), "a missing value must not write the shim");
+  });
 });
