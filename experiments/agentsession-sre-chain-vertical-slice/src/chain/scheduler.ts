@@ -12,6 +12,7 @@
 
 import type {
   AuthoritativeInputs,
+  ChainDocument,
   ChainStep,
   ParticipantIdentity,
   ResolvedChain,
@@ -26,9 +27,14 @@ import {
   loadBeadsMap,
   loadRunState,
   readMessages,
-  saveChainProgress,
-  saveRunState,
 } from "./store.ts";
+import {
+  commitChain,
+  dispatchStepTask,
+  ensureChainRunTask,
+  loadRunTaskRefs,
+  type ChainStepSettlement,
+} from "./durable.ts";
 import { reduceChain } from "./reducer.ts";
 import { projectEvidence } from "../evidence/index.ts";
 import { dispatchActivation, type DispatchArgs, type DispatchResult } from "../agents/bridge.ts";
@@ -382,11 +388,59 @@ async function projectionChannel(paths: Paths, channelId: string) {
   } as const;
 }
 
+/**
+ * The chain document (ADR-010 §2) is a projection of the run state plus the
+ * task identity each step owns. It is derived on every advance rather than
+ * stored twice: the document is the projection, and `RunState` remains the
+ * reducer's input.
+ */
+export function projectChainDocument(
+  chain: ResolvedChain,
+  run: RunState,
+  taskIds: Record<string, { task_id: string; conversation_id: string }> = {},
+  lastEntryIds: Record<string, string> = {},
+): ChainDocument {
+  const steps: ChainDocument["steps"] = {};
+  for (const [stepId, step] of Object.entries(run.steps)) {
+    const refs = taskIds[stepId];
+    steps[stepId] = {
+      status: step.status,
+      attempts: step.attempts,
+      remediation_loops: step.remediation_loops,
+      last_execution_id: step.last_execution_id ?? null,
+      task_id: refs?.task_id ?? null,
+      conversation_id: refs?.conversation_id ?? null,
+      last_entry_id: lastEntryIds[stepId] ?? null,
+    };
+  }
+  return {
+    status: run.status,
+    entry_step: chain.entry_step_id,
+    steps,
+    reviewer_verdict: run.reviewer_verdict ?? null,
+    close_reason: run.close_reason ?? null,
+  };
+}
+
 export async function runToCompletion(
   ctx: SchedulerContext,
   incidentBrief: string,
 ): Promise<void> {
   const maxIters = ctx.maxIterations ?? 40;
+  // One chain-run task owns the run and every step task (ADR-010 §2). Created
+  // once and adopted by any later process, so the whole run is one tree in the
+  // task graph rather than a set of unrelated AgentSessions.
+  await ensureChainRunTask(ctx.paths.stateDir, ctx.paths.chainRunId, {
+    chain_id: ctx.chain.chain_id,
+  });
+  // Step task identity carried across iterations and across processes: a
+  // resumed host adopts the step tasks it finds instead of creating new ones.
+  const storedTasks = await loadRunTaskRefs(ctx.paths.stateDir, ctx.paths.chainRunId);
+  const currentStepTasks: Record<string, { task_id: string; conversation_id: string }> = {};
+  const lastEntryIds: Record<string, string> = {};
+  for (const [stepId, ref] of Object.entries(storedTasks?.step_tasks ?? {})) {
+    currentStepTasks[stepId] = { task_id: ref.task_id, conversation_id: ref.conversation_id };
+  }
   for (let iter = 0; iter < maxIters; iter++) {
     const run = (await loadRunState(ctx.paths))!;
     const evidence = await projectEvidence(ctx.paths);
@@ -399,12 +453,26 @@ export async function runToCompletion(
       now: nowIso(),
     };
     const { newRunState, intents, logs } = (ctx.reduce ?? reduceChain)(input);
-    for (const l of logs) ctx.onFact(l);
-    await saveRunState(ctx.paths, newRunState);
-    await saveChainProgress(ctx.paths, projectChainProgress(newRunState));
+    const chainProgress = projectChainProgress(newRunState);
+    // Facts become entries in the chain-run conversation in the same commit
+    // that advances the document and the run state (ADR-010 §2): a fact and
+    // the state it explains cannot disagree after a kill.
+    const factEntryIds = await advanceChain(ctx, {
+      facts: logs,
+      document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+      runState: newRunState,
+      chainProgress,
+    });
+    logs.forEach((l, i) => {
+      const entryId = factEntryIds[i];
+      if (entryId && l.step_id) lastEntryIds[l.step_id] = entryId;
+    });
 
     // Reconcile beads for any newly-satisfied steps (spec §11: bounded Bead evidence/note).
-    await reconcileBeads(ctx, run, newRunState, evidence);
+    await reconcileBeads(ctx, run, newRunState, evidence, {
+      stepTasks: currentStepTasks,
+      lastEntryIds,
+    });
 
     // Opt-in provenance receipts (slice 3, residual F1): when the run's
     // inputs carry a provenance config, each newly-satisfied step emits a
@@ -413,33 +481,64 @@ export async function runToCompletion(
     await emitStepProvenanceReceipts(ctx, run, newRunState);
 
     if (newRunState.status.startsWith("closed_")) {
+      // Both close facts are durable entries: an operator reading the run
+      // conversation sees the Epic close and the terminal status, not one of
+      // the two.
+      const closeFacts: RuntimeFact[] = [];
       const beadsMap = await loadBeadsMap(ctx.paths);
       if (beadsMap) {
         const epicId = chainEpicIdOf(beadsMap);
+        let epicFailure: string | null = null;
         await closeBead(
           ctx.paths.beadsDbDir,
           epicId,
           `chain closed: ${newRunState.status} (verdict=${newRunState.reviewer_verdict ?? "-"})`,
         ).catch((e: any) => {
           // Surface — never silently swallow chain-authority disagreement.
-          process.stderr.write(`[scheduler] closing ChainRun Epic ${epicId} failed: ${e?.message ?? e}\n`);
+          epicFailure = String(e?.message ?? e);
+          process.stderr.write(`[scheduler] closing ChainRun Epic ${epicId} failed: ${epicFailure}\n`);
         });
-        ctx.onFact({
-          ts: nowIso(),
-          chain_id: ctx.chain.chain_id,
-          role: "runtime",
-          kind: "chain.close",
-          detail: `ChainRun Epic ${epicId} closed`,
-        });
+        // The durable entry must never claim a close that did not happen: a
+        // failed Epic close becomes an escalation fact, so a reader of the run
+        // conversation sees the failure instead of a stderr line.
+        const epicFact: RuntimeFact =
+          epicFailure === null
+            ? {
+                ts: nowIso(),
+                chain_id: ctx.chain.chain_id,
+                role: "runtime",
+                kind: "chain.close",
+                detail: `ChainRun Epic ${epicId} closed`,
+              }
+            : {
+                ts: nowIso(),
+                chain_id: ctx.chain.chain_id,
+                role: "runtime",
+                kind: "escalation",
+                detail: `ChainRun Epic ${epicId} close FAILED: ${epicFailure}`,
+              };
+        closeFacts.push(epicFact);
       }
-      ctx.onFact({
+      const closeFact: RuntimeFact = {
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         kind: "chain.close",
         role: "runtime",
         detail: `terminal: ${newRunState.status}`,
-      });
-      await writeReportLogJsonSafe(ctx, newRunState, "closed");
+      };
+      closeFacts.push(closeFact);
+      // The run task ends with the run: its document is retired in this same
+      // commit, so the record copy written here is what a restart reads.
+      await advanceChain(ctx, {
+        facts: closeFacts,
+        document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+        runState: newRunState,
+        chainProgress: projectChainProgress(newRunState),
+        settleRun: { status: newRunState.status },
+          });
+      // Emit only after the commit: a live observer must not report a terminal
+      // state the store refused to record.
+        await writeReportLogJsonSafe(ctx, newRunState, "closed");
       const term = terminalStateOf(newRunState.status);
       if (term) {
         await writeSreTriageBundle({
@@ -463,7 +562,7 @@ export async function runToCompletion(
       const failedSteps = Object.entries(newRunState.steps)
         .filter(([, st]) => st.status === "failed")
         .map(([id, st]) => `${id}: ${st.last_error ?? "failed without a recorded reason"}`);
-      ctx.onFact({
+      const blockedFact: RuntimeFact = {
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         kind: "escalation",
@@ -472,7 +571,7 @@ export async function runToCompletion(
           failedSteps.length > 0
             ? `chain not closed and no intent can advance it — failed step(s): ${failedSteps.join("; ")}`
             : "reducer produced no intents and chain not closed — blocked",
-      });
+      };
       const term = terminalStateOf(newRunState.status);
       if (term) {
         await writeSreTriageBundle({
@@ -489,7 +588,15 @@ export async function runToCompletion(
       if (newRunState.status !== "escalated") {
         newRunState.status = "blocked";
       }
-      await saveRunState(ctx.paths, newRunState);
+      // A blocked run keeps its task open: the operator can resume it in the
+      // same tree. Only an escalated run is terminal, and then the task ends.
+      await advanceChain(ctx, {
+        facts: [blockedFact],
+        document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+        runState: newRunState,
+        chainProgress: projectChainProgress(newRunState),
+        ...(newRunState.status === "escalated" ? { settleRun: { status: newRunState.status } } : {}),
+          });
       await writeReportLogJsonSafe(ctx, newRunState, newRunState.status === "escalated" ? "escalated" : "blocked");
       return;
     }
@@ -507,21 +614,23 @@ export async function runToCompletion(
       // Fail loudly rather than silently dropping work the reducer decided, and
       // do not discard the reduce that produced it: record the run as blocked
       // with the same provenance the no-intent branch writes.
-      for (const u of routed.unhandled) {
-        ctx.onFact({
-          ts: nowIso(),
-          chain_id: ctx.chain.chain_id,
-          role: "runtime",
-          step_id: u.step_id,
-          kind: "escalation",
-          detail: `scheduler has no executor for intent kind "${u.kind}" (step ${u.step_id}); refusing to drop it silently`,
-        });
-      }
+      const unhandledFacts: RuntimeFact[] = routed.unhandled.map((u) => ({
+        ts: nowIso(),
+        chain_id: ctx.chain.chain_id,
+        role: "runtime",
+        step_id: u.step_id,
+        kind: "escalation" as const,
+        detail: `scheduler has no executor for intent kind "${u.kind}" (step ${u.step_id}); refusing to drop it silently`,
+      }));
       if (newRunState.status !== "escalated") {
         newRunState.status = "blocked";
       }
-      await saveRunState(ctx.paths, newRunState);
-      await saveChainProgress(ctx.paths, projectChainProgress(newRunState));
+      await advanceChain(ctx, {
+        facts: unhandledFacts,
+        document: projectChainDocument(ctx.chain, newRunState, currentStepTasks, lastEntryIds),
+        runState: newRunState,
+        chainProgress: projectChainProgress(newRunState),
+          });
       await writeReportLogJsonSafe(
         ctx,
         newRunState,
@@ -535,38 +644,81 @@ export async function runToCompletion(
     }
 
     if (dispatchIntents.length > 0) {
-      // Persist idempotency keys BEFORE running so a crash mid-run doesn't rerun them.
-      const persistedRun = { ...newRunState };
-      persistedRun.processed_intent_keys = Array.from(
-        new Set([...(persistedRun.processed_intent_keys ?? []), ...dispatchIntents.map((i) => i.idempotency_key)]),
-      );
-      for (const stepId of dispatchIntents.map((i) => i.step_id)) {
-        persistedRun.steps[stepId]!.status = "dispatched";
+      // One commit per dispatched step: the child task, its own conversation,
+      // the `step.start` entry, the `dispatched` status and the idempotency key
+      // that consumes the intent all land together (ADR-010 §3). Splitting them
+      // leaves a window in which a step is recorded as dispatched with no task
+      // to dispatch to and no way to re-dispatch it, because its key is already
+      // processed.
+      const dispatchStates: Record<string, RunState> = {};
+      const dispatchFacts: RuntimeFact[] = [];
+      // One accumulated state, not one per intent: rebuilding from the reduced
+      // state would make each commit overwrite the previous one, so a batch of
+      // two dispatches would keep only the last key and lose the earlier
+      // step's `dispatched` mark before its activation starts.
+      let current = newRunState;
+      for (const intent of dispatchIntents) {
+        const step = stepById(ctx.chain, intent.step_id);
+        const state: RunState = {
+          ...current,
+          processed_intent_keys: Array.from(
+            new Set([...(current.processed_intent_keys ?? []), intent.idempotency_key]),
+          ),
+          steps: {
+            ...current.steps,
+            [intent.step_id]: { ...current.steps[intent.step_id]!, status: "dispatched" },
+          },
+        };
+        current = state;
+        const st = state.steps[intent.step_id]!;
+        const identity = makeIdentity(ctx.chain, step, st);
+        const dispatchFact: RuntimeFact = {
+          ts: nowIso(),
+          chain_id: ctx.chain.chain_id,
+          role: step.role,
+          step_id: step.step_id,
+          participant_id: identity.participant_id,
+          kind: "step.start" as const,
+          detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
+        };
+        const refs = await dispatchStepTask(ctx.paths.stateDir, ctx.paths.chainRunId, {
+          stepId: intent.step_id,
+          attempt: identity.attempt,
+          executionId: identity.execution_id,
+          fact: dispatchFact,
+          document: projectChainDocument(ctx.chain, state, currentStepTasks, lastEntryIds),
+          runState: state,
+          idempotencyKey: intent.idempotency_key,
+        });
+        currentStepTasks[intent.step_id] = {
+          task_id: refs.task_id,
+          conversation_id: refs.conversation_id,
+        };
+        if (refs.entry_id) lastEntryIds[intent.step_id] = refs.entry_id;
+        dispatchStates[intent.step_id] = state;
+        dispatchFacts.push(dispatchFact);
+        // Emitted after the commit that stored it, like every other fact here.
+        ctx.onFact(dispatchFact);
       }
-      await saveRunState(ctx.paths, persistedRun);
       for (const i of dispatchIntents) await appendIntent(ctx.paths, i);
 
       await Promise.all(
         dispatchIntents.map(async (intent) => {
           const step = stepById(ctx.chain, intent.step_id);
-          const st = persistedRun.steps[intent.step_id]!;
+          const dispatchState = dispatchStates[intent.step_id] ?? newRunState;
+          const st = dispatchState.steps[intent.step_id]!;
           const identity = makeIdentity(ctx.chain, step, st);
-          ctx.onFact({
-            ts: nowIso(),
-            chain_id: ctx.chain.chain_id,
-            role: step.role,
-            step_id: step.step_id,
-            participant_id: identity.participant_id,
-            kind: "step.start",
-            detail: `exec=${identity.execution_id} attempt=${identity.attempt}`,
-          });
           const upstream = await upstreamEvidenceFor(ctx.paths, step);
-          const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, persistedRun) : null;
+          const resumeCheck = intent.kind === "resume" ? resumePrecondition(intent, dispatchState) : null;
           if (resumeCheck && !resumeCheck.ok) {
             // The declaration asked to continue a session that storage does not
             // have. Fail closed with the real reason instead of silently
             // dispatching a fresh session or looping to maxIterations.
-            ctx.onFact({
+            // One fact, two consumers: `onFact` is the live observer (the CLI
+            // logger), the same object is the durable write in `commitChain`
+            // below. Emitting two separate literals would print twice and
+            // store once.
+            const failedFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
               role: step.role,
@@ -574,11 +726,19 @@ export async function runToCompletion(
               participant_id: identity.participant_id,
               kind: "step.failed",
               detail: resumeCheck.reason,
-            });
+            };
             const failedRun = (await loadRunState(ctx.paths))!;
             failedRun.steps[step.step_id]!.status = "failed";
             failedRun.steps[step.step_id]!.last_error = resumeCheck.reason;
-            await saveRunState(ctx.paths, failedRun);
+            await advanceChain(ctx, {
+              facts: [failedFact],
+              settleSteps: [
+                { stepId: step.step_id, attempt: identity.attempt, status: "failed", error: resumeCheck.reason },
+              ],
+              document: projectChainDocument(ctx.chain, failedRun, currentStepTasks, lastEntryIds),
+              runState: failedRun,
+              chainProgress: projectChainProgress(failedRun),
+                      });
             return;
           }
           try {
@@ -599,7 +759,7 @@ export async function runToCompletion(
               }),
               onFact: ctx.onFact,
             });
-            ctx.onFact({
+            const doneFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
               role: step.role,
@@ -613,8 +773,9 @@ export async function runToCompletion(
                 execution_id: res.execution_id,
                 pi_session_id: res.pi_session_id,
               },
-            });
-            // Mark step as produced_result (evidence check happens in reducer).
+            };
+            // Mark step as produced_result (evidence check happens in reducer),
+            // settle its child task and record both in one commit.
             const nowRun = (await loadRunState(ctx.paths))!;
             const s = nowRun.steps[step.step_id]!;
             s.last_execution_id = res.execution_id;
@@ -623,33 +784,74 @@ export async function runToCompletion(
             s.last_agent_end_at = nowIso();
             s.status = res.agent_end_ok ? "produced_result" : "failed";
             s.last_error = res.agent_end_error;
-            await saveRunState(ctx.paths, nowRun);
+            const settlement: ChainStepSettlement = {
+              stepId: step.step_id,
+              attempt: identity.attempt,
+              status: s.status,
+              error: res.agent_end_error ?? null,
+            };
+            const ids = await advanceChain(ctx, {
+              facts: [doneFact],
+              settleSteps: [settlement],
+              document: projectChainDocument(ctx.chain, nowRun, currentStepTasks, lastEntryIds),
+              runState: nowRun,
+              chainProgress: projectChainProgress(nowRun),
+                      });
+            const entryId = ids[0];
+            if (entryId) lastEntryIds[step.step_id] = entryId;
           } catch (e: any) {
             const nowRun = (await loadRunState(ctx.paths))!;
             nowRun.steps[step.step_id]!.status = "failed";
             nowRun.steps[step.step_id]!.last_error = String(e?.message ?? e);
-            await saveRunState(ctx.paths, nowRun);
-            ctx.onFact({
+            const failedFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
               role: step.role,
               step_id: step.step_id,
               kind: "step.failed",
               detail: `dispatch threw: ${String(e?.message ?? e)}`,
-            });
+            };
+            const ids = await advanceChain(ctx, {
+              facts: [failedFact],
+              settleSteps: [
+                {
+                  stepId: step.step_id,
+                  attempt: identity.attempt,
+                  status: "failed",
+                  error: String(e?.message ?? e),
+                },
+              ],
+              document: projectChainDocument(ctx.chain, nowRun, currentStepTasks, lastEntryIds),
+              runState: nowRun,
+              chainProgress: projectChainProgress(nowRun),
+                      });
+            const entryId = ids[0];
+            if (entryId) lastEntryIds[step.step_id] = entryId;
           }
         }),
       );
     }
   }
 
-  ctx.onFact({
+  // The cap is the one stop with no other trace: without this entry the run
+  // conversation just ends, and a reader cannot tell that from a finished run.
+  // The status stays what the last reduce left it — this is not a terminal
+  // outcome — so the fact says explicitly that the run was abandoned mid-flight.
+  const bailFact: RuntimeFact = {
     ts: nowIso(),
     chain_id: ctx.chain.chain_id,
     kind: "escalation",
     role: "runtime",
-    detail: `scheduler hit max iterations (${maxIters}) — bailing`,
-  });
+    detail: `scheduler hit max iterations (${maxIters}) — bailing; the run is not closed and its status is left as last reduced`,
+  };
+  const strandedRun = (await loadRunState(ctx.paths)) ?? null;
+  if (strandedRun) {
+    await advanceChain(ctx, {
+      facts: [bailFact],
+      document: projectChainDocument(ctx.chain, strandedRun, currentStepTasks, lastEntryIds),
+      runState: strandedRun,
+    });
+  }
 }
 
 /** Note evidence + close beads for steps newly transitioned to satisfied (spec §11). */
@@ -658,9 +860,16 @@ async function reconcileBeads(
   prevRun: RunState,
   nextRun: RunState,
   evidence: import("./types.ts").EvidenceProjection,
+  docCtx?: {
+    stepTasks: Record<string, { task_id: string; conversation_id: string }>;
+    lastEntryIds: Record<string, string>;
+  },
 ): Promise<void> {
   const beadsMap = await loadBeadsMap(ctx.paths);
   if (!beadsMap) return;
+  // Bead bookkeeping outcomes are durable entries too: a bead close that fails
+  // for good must not survive only as a stderr line.
+  const facts: RuntimeFact[] = [];
   for (const [stepId, next] of Object.entries(nextRun.steps)) {
     const prev = prevRun.steps[stepId];
     if (next.status !== "satisfied" || prev?.status === "satisfied") continue;
@@ -673,10 +882,30 @@ async function reconcileBeads(
       "evidence:",
       ...stepEvidence.map((e) => `  ${e.evidence_id} kind=${e.kind}: ${e.summary}`),
     ].join("\n");
+
+    // The two calls are not atomic, so they are reported separately: a landed
+    // note with a failed close must not read as if neither happened. The step
+    // stays `satisfied` either way — this is bookkeeping, and a failure here is
+    // an escalation for the operator, never a failed step.
+    let noteOk = false;
+    let noteError: string | null = null;
     try {
       await noteBead(ctx.paths.beadsDbDir, beadId, note);
-      await closeBead(ctx.paths.beadsDbDir, beadId, `step ${stepId} satisfied by chain runtime`);
-      ctx.onFact({
+      noteOk = true;
+    } catch (e: any) {
+      noteError = String(e?.message ?? e);
+    }
+    let closeError: string | null = null;
+    if (noteOk) {
+      try {
+        await closeBead(ctx.paths.beadsDbDir, beadId, `step ${stepId} satisfied by chain runtime`);
+      } catch (e: any) {
+        closeError = String(e?.message ?? e);
+      }
+    }
+
+    if (noteOk && closeError === null) {
+      facts.push({
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         role: "runtime",
@@ -684,17 +913,67 @@ async function reconcileBeads(
         kind: "step.satisfied",
         detail: `bead ${beadId} noted + closed (${stepEvidence.length} evidence)`,
       });
-    } catch (e: any) {
-      ctx.onFact({
+    } else {
+      const what =
+        noteError !== null
+          ? `bead ${beadId} note FAILED: ${noteError}`
+          : `bead ${beadId} noted, close FAILED: ${closeError}`;
+      facts.push({
         ts: nowIso(),
         chain_id: ctx.chain.chain_id,
         role: "runtime",
         step_id: stepId,
-        kind: "step.failed",
-        detail: `bead ${beadId} note/close failed: ${e?.message ?? e}`,
+        kind: "escalation",
+        detail: `${what} — step ${stepId} stays satisfied; bead bookkeeping is not a step outcome`,
       });
     }
   }
+  if (facts.length === 0) return;
+  await advanceChain(ctx, {
+    facts,
+    document: projectChainDocument(ctx.chain, nextRun, docCtx?.stepTasks, docCtx?.lastEntryIds),
+    runState: nextRun,
+    chainProgress: projectChainProgress(nextRun),
+  });
+}
+
+/**
+ * The only way this file advances a run: one commit, then the facts that
+ * commit persisted are emitted, in that order.
+ *
+ * Observer and store are reached by the same call on purpose. Every defect this
+ * file has had was one fact object whose fate was decided by two independent
+ * call sites — a success claimed after a failed close, a step labelled failed
+ * for a bead failure, a fact emitted for a commit that never landed. A single
+ * path makes that class unrepresentable rather than fixed site by site.
+ *
+ * Returns the entry id per fact, in the order the facts were given.
+ */
+async function advanceChain(
+  ctx: SchedulerContext,
+  args: {
+    facts?: RuntimeFact[];
+    document?: ReturnType<typeof projectChainDocument>;
+    runState: RunState;
+    chainProgress?: unknown;
+    settleSteps?: ChainStepSettlement[];
+    settleRun?: { status: string };
+  },
+): Promise<string[]> {
+  const ids = await commitChain(ctx.paths.stateDir, ctx.paths.chainRunId, {
+    facts: args.facts,
+    document: args.document,
+    runState: args.runState,
+    chainProgress: args.chainProgress ?? projectChainProgress(args.runState),
+    ...(args.settleSteps ? { settleSteps: args.settleSteps } : {}),
+    ...(args.settleRun ? { settleRun: args.settleRun } : {}),
+    // The mirrors are written here, once, rather than by each caller: they are
+    // part of what an advance means, and a caller that forgot them would leave
+    // `chain/run-state.json` frozen while the record moved on.
+    mirrors: { runState: ctx.paths.runState, chainProgress: ctx.paths.chainProgress },
+  });
+  for (const fact of args.facts ?? []) ctx.onFact(fact);
+  return ids;
 }
 
 function projectChainProgress(run: RunState) {
