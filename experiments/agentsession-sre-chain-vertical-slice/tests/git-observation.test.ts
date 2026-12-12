@@ -202,8 +202,12 @@ describe("the observation is argv-only, read-only and bounded", () => {
       expect(call.timeoutSeconds).toBeGreaterThan(0);
       expect(call.timeoutSeconds).toBeLessThanOrEqual(GIT_OBSERVE_TIMEOUT_S);
     }
-    // The first call gets the whole budget; the rest get what is left of it.
-    expect(calls[0]!.timeoutSeconds).toBe(GIT_OBSERVE_TIMEOUT_S);
+    // The first call gets essentially the whole budget; the rest get what is left
+    // of it. This value is a computed remaining-seconds figure, so it is compared
+    // as a range, never for equality: a single millisecond of clock ticks between
+    // the deadline and the call makes it 9.999, and an exact assertion flakes.
+    expect(calls[0]!.timeoutSeconds).toBeGreaterThan(GIT_OBSERVE_TIMEOUT_S * 0.99);
+    expect(calls[0]!.timeoutSeconds).toBeLessThanOrEqual(GIT_OBSERVE_TIMEOUT_S);
     // Every call is an argv array whose program is git, never a shell string.
     expect(calls.every((c) => Array.isArray(c.argv) && c.argv[0] === "git")).toBe(true);
   });
