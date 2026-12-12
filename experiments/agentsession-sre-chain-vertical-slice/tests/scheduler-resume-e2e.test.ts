@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routeIntents, runToCompletion } from "../src/chain/scheduler.ts";
 import { reduceChain } from "../src/chain/reducer.ts";
-import { idempotencyKey, participantId } from "../src/util/ids.ts";
+import { executionId, idempotencyKey, participantId } from "../src/util/ids.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import { initRunDir, loadRunState, paths, piSessionDir, saveRunState } from "../src/chain/store.ts";
@@ -170,7 +170,7 @@ describe("runToCompletion executes the resume arm instead of dropping it", () =>
       expect(run.steps["diagnostician"]!.remediation_loops).toBe(2);
       expect(run.steps["diagnostician"]!.participant_id).toBe(`${CHAIN_ID}::sre-diagnostician`);
       expect(run.steps["diagnostician"]!.last_execution_id).toBe(
-        `exec-${`${CHAIN_ID}::sre-diagnostician`.replace(/[^a-z0-9]+/gi, "-")}-3`,
+        executionId(participantId(CHAIN_ID, "sre-diagnostician"), 3),
       );
       // the persisted session pointer advanced with each attempt
       expect(run.steps["diagnostician"]!.last_pi_session_file).toBe(
