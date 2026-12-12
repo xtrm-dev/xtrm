@@ -87,6 +87,38 @@ export interface BeadsMap {
   root_bead_id?: string;
 }
 
+/**
+ * Diffstat of the target repository as `git diff --stat` reported it at one
+ * step boundary. Naming the files is the point: a reviewer step can cite what
+ * it reviewed instead of asserting that something changed.
+ */
+export interface GitDiffstat {
+  /** Repo-relative paths git reported, in git's order. Rename arrows are kept. */
+  files: string[];
+  insertions: number;
+  deletions: number;
+}
+
+/**
+ * Read-only git observation of the target repository at one step boundary
+ * (ADR-010 §5).
+ *
+ * Evidence, never authority: an observation may move progress and evidence, it
+ * never decides a transition. The close arbiter stays real governance (checks
+ * green plus a declared PASS). The reducer never reads this shape; it is
+ * recorded by the host, persisted next to the step it describes, and handed to
+ * the next step and to the terminal report.
+ */
+export interface GitObservation {
+  head_sha: string;
+  branch: string;
+  /** `git status --porcelain=v2` reported at least one entry. */
+  dirty: boolean;
+  diffstat: GitDiffstat;
+  /** When the host took the observation. Provenance, never a scheduling input. */
+  observed_at: string;
+}
+
 /** Per-step execution attempt bookkeeping. */
 export interface StepExecutionState {
   step_id: string;
@@ -115,6 +147,12 @@ export interface StepExecutionState {
   remediation_loops: number; // for reviewer PARTIAL → diagnostician
   /** Receipt id emitted by the provenance emitter (opt-in, slice 3). */
   last_provenance_receipt_id?: string;
+  /**
+   * Read-only observation taken when this step last settled (ADR-010 §5).
+   * Absent when the step has not settled, or when the target tree was not
+   * observable (not a git checkout, git unavailable, a call failed).
+   */
+  last_git_observation?: GitObservation;
 }
 
 /** Chain-level status. */
