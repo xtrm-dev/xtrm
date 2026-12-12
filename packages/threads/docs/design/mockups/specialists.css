@@ -154,9 +154,8 @@ svg { display: block; }
 .sprow .body { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
 .sprow .l1 { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .sprow .l2 { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); }
-.sprow .rolelbl { flex: none; color: var(--x-ink-muted); }
 .sprow .nm2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); }
-.sprow .actid { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.62rem; color: var(--x-ink-faint); }
+.sprow .actid { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 600; color: var(--x-ink); }
 .sprow .repo { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sprow .rc { padding-top: 3px; }
 

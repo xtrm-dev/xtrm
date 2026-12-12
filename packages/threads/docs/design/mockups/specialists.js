@@ -101,8 +101,9 @@ const pane = ({ id, name, role, rt, repo, status, dot, specialists, open = false
   </div>`
 }
 
-// One child row, in the pane row's anatomy (operator 2026-12-12): role label, name, activation id on
-// the first line; the model and the worktree's last segment on the second; the same dot slot and offset.
+// One child row, in the pane row's anatomy (operator 2026-12-12): name and activation id on the first
+// line; the model and the worktree's last segment on the second; the same dot slot and offset. No role
+// word, and the id is set at the role's own size and weight.
 const DOT_WORD = { working: "Working", attention: "Needs you", quiet: "Quiet", waiting: "Waiting", error: "Failed", idle: "Idle", unknown: "Unknown" }
 const dotSlot = (st) => st === "waiting" || st === "idle"
   ? `<span class="dotslot" aria-hidden></span>`
@@ -112,7 +113,7 @@ const specialRow = ({ id, sp, st, verb, work, metrics, model = "claude-sonnet-5-
   const label = `${sp}${work ? `, ${work}` : ""}, ${DOT_WORD[st] ?? st}, specialists ${verb}${metrics ? ` ${metrics}` : ""}, act:${id}`
   return `<div class="sprow ${last ? "last" : ""} ${sel ? "sel" : ""}" role="treeitem" aria-level="4" aria-label="${label}" title="${sp} · ${work} · ${verb} ${metrics} · act:${id} · click to read the transcript">
   <span class="body">
-    <span class="l1"><span class="rolelbl">Specialist</span><span class="nm2">${sp}</span><span class="actid">act:${id.slice(0, 8)}</span></span>
+    <span class="l1"><span class="nm2">${sp}</span><span class="actid">act:${id.slice(0, 8)}</span></span>
     <span class="l2"><span>${model}</span><span class="repo">${i("folder", 12)}${repo}</span></span>
   </span>
   ${dotSlot(st)}

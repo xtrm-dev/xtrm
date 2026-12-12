@@ -229,10 +229,11 @@ function PaneRowBody({
 }
 
 /**
- * A specialist activation in the pane row's own anatomy (§5.3, operator 2026-12-12): the role label, the
- * specialist and its activation id on the first line, the model and the repository on the second, and the
- * dot in the pane's dot column at the pane's offset. Same sizes and weights as a pane, so a nest reads as
- * one list rather than two densities.
+ * A specialist activation in the pane row's own anatomy (§5.3, operator 2026-12-12): the specialist and its
+ * activation id on the first line, the model and the repository on the second, and the dot in the pane's dot
+ * column at the pane's offset. No role word: the row is a specialist's, and saying so on every row of the
+ * nest is repetition the operator struck out. The id takes the role's own size, weight and ink instead of a
+ * quieter token of its own.
  */
 function SpecialistRowBody({ node }: { node: SpecialistNode }) {
   const { activation } = node
@@ -242,16 +243,14 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
     <>
       <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)" }}>
         <span className="flex min-w-0 items-center gap-1">
-          <span data-testid="specialist-role">
-            <RoleLabel role="specialist" />
-          </span>
           <span data-testid="specialist-name" className="min-w-0 truncate text-sm text-read">{activation.specialist}</span>
           {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
-              two activations of one specialist never read alike, and the id is the runtime's own. */}
+              two activations of one specialist never read alike, and the id is the runtime's own. It
+              wears the role's size, weight and ink (text-xs, semibold, ink), not a dimmer token. */}
           <span
             data-testid="specialist-id"
             title={activation.id}
-            className="shrink-0 font-mono text-2xs text-ink-faint"
+            className="shrink-0 font-mono text-xs font-semibold text-ink"
           >
             {shortActivationId(activation.id)}
           </span>

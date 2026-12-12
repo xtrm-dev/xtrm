@@ -205,7 +205,7 @@ async function elbow(page, selector) {
     const before = getComputedStyle(row, "::before")
     const after = getComputedStyle(row, "::after")
     const box = row.getBoundingClientRect()
-    const name = row.querySelector('[data-testid="specialist-role"]') ?? row.querySelector("span")
+    const name = row.querySelector('[data-testid="specialist-name"]') ?? row.querySelector("span")
     const dot = row.querySelector('[data-testid="sidebar-dot"], [data-testid="sidebar-dot-slot"]')
     return {
       left: parseFloat(before.left),
@@ -379,10 +379,20 @@ for (const [width, height] of [
       const role = row.querySelector('[data-testid="specialist-role"]')
       const name = row.querySelector('[data-testid="specialist-name"]')
       const id = row.querySelector('[data-testid="specialist-id"]')
+      // The pane row's own role label: the size, weight and ink the activation id is measured against.
+      const paneRole = document.querySelector('[data-key="p:%31"] [data-testid="pane-row-line2"] span')
+      const paneRoleStyle = getComputedStyle(paneRole)
       const line2 = row.querySelector('[data-testid="specialist-row-line2"]')
       return {
         role: role?.textContent?.trim() ?? "",
-        roleLeft: box(role).left,
+        roleLeft: role ? box(role).left : null,
+        rowText: row.textContent?.replace(/\s+/g, " ").trim() ?? "",
+        roleSize: paneRoleStyle.fontSize,
+        roleWeight: paneRoleStyle.fontWeight,
+        roleColor: paneRoleStyle.color,
+        idSize: getComputedStyle(id).fontSize,
+        idWeight: getComputedStyle(id).fontWeight,
+        idColor: getComputedStyle(id).color,
         name: name?.textContent?.trim() ?? "",
         nameLeft: box(name).left,
         id: id?.textContent?.trim() ?? "",
@@ -395,11 +405,17 @@ for (const [width, height] of [
         nameBottom: box(name).bottom,
       }
     })
-    check(`${tag} the row opens with the role word`, lines.role === "Specialist", lines.role)
-    check(`${tag} the name follows the role word`, lines.roleLeft <= lines.nameLeft, `${lines.roleLeft} -> ${lines.nameLeft}`)
+    // The row no longer names the role (operator, 2026-12-12): the nest is the specialist's, and the word
+    // on every row of it was repetition.
+    check(`${tag} the row carries no role word`, !/Specialist/.test(lines.rowText), lines.rowText.slice(0, 60))
+    check(`${tag} the specialist's name opens the row`, lines.rowText.startsWith(lines.name), `${lines.rowText.slice(0, 30)} / ${lines.name}`)
     check(`${tag} the name is the pane row's text size`, lines.nameSize === "13px", lines.nameSize)
     check(`${tag} the activation id follows the name`, lines.idLeft >= lines.nameLeft && /^act:[0-9a-f]{8}$/.test(lines.id), lines.id)
     check(`${tag} the activation id is set in mono`, /mono|Menlo|Consolas/i.test(lines.idFont), lines.idFont)
+    // The id wears the role's own size, weight and ink, not a dimmer token of its own (operator, 2026-12-12).
+    check(`${tag} the activation id is the role's size`, lines.idSize === lines.roleSize, `${lines.idSize} vs ${lines.roleSize}`)
+    check(`${tag} the activation id is the role's weight`, lines.idWeight === lines.roleWeight, `${lines.idWeight} vs ${lines.roleWeight}`)
+    check(`${tag} the activation id is the role's ink`, lines.idColor === lines.roleColor, `${lines.idColor} vs ${lines.roleColor}`)
     check(`${tag} the whole id is in the tooltip`, lines.idTitle === children[0].id, lines.idTitle ?? "null")
     check(
       `${tag} the second line carries the model and the repository`,

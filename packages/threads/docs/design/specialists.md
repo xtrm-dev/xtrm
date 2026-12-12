@@ -411,15 +411,17 @@ same sidebar, not as a smaller, quieter row. It therefore takes the pane row's a
 carries its own facts:
 
 ```
-Specialist  pr-reviewer  act:9a61d0c4                       ●
+pr-reviewer  act:9a61d0c4                                   ●
 sonnet-4.5  📁 xtrm-xt-pi-7vsx
 ```
 
-- **Line 1**: the role label `Specialist` (`RoleLabel`, ink), the specialist at `text-sm` (the pane's
-  own weight, `font-medium` while selected), then the **activation id** — `act:` plus eight hex
-  characters in `font-mono text-2xs text-ink-faint`, `shrink-0`, the whole id in its tooltip. The id
-  is what tells two activations of one specialist apart (operator, 2026-12-12); the work ref moved to
-  the tooltip and the accessible label.
+- **Line 1**: the specialist at `text-sm` (the pane's own weight, `font-medium` while selected), then
+  the **activation id** — `act:` plus eight hex characters, `shrink-0`, the whole id in its tooltip.
+  The id is what tells two activations of one specialist apart (operator 2026-12-12); the work ref
+  moved to the tooltip and the accessible label. It wears the **role's own size, weight and ink**
+  (`text-xs font-semibold text-ink`, in mono) rather than a quieter token of its own, and the row
+  carries **no role word** — the nest is the specialist's, and repeating `Specialist` on every row of
+  it was noise (operator, 2026-12-12).
 - **Line 2**: the model (`activation.model`, `text-xs text-ink-muted`) and 📁 plus the worktree's last
   segment, truncating. No metrics on the row: the dot's note (`Quiet 42s`) and the tooltip carry
   elapsed, turns and spend (§4.4).
@@ -507,10 +509,11 @@ items act through the runtime's control channel (§9.1), never through a guess:
 - A blocked row read from transcripts alone carries no ask id, so it offers Stop and not Reply
   (§9.1, the `%31` case).
 
-`npm run test:specialists` asserts the row and the menu at 1440 and 390 in both themes (196 checks):
-the two-line anatomy, the role/name/id order, the model and the repository on line 2, the dot in the
-pane's column, and — on the mocked host — that the menu opens, copies the whole id, offers Reply with
-an ask, offers Stop last, and that Stop posts `stop` with the viewer's reason for that activation.
+`npm run test:specialists` asserts the row and the menu at 1440 and 390 in both themes (208 checks):
+the two-line anatomy, no role word, the name then the id, the id at the role's size, weight and ink, the
+model and the repository on line 2, the dot in the pane's column, and — on the mocked host — that the
+menu opens, copies the whole id, offers Reply with an ask, offers Stop last, and that Stop posts `stop`
+with the viewer's reason for that activation.
 
 ## 6. Cost on the 10 s poll
 
