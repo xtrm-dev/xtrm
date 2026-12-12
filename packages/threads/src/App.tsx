@@ -18,7 +18,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
-import { graphSearch, hasGraph, urlWrite } from "@/lib/graph-url"
+import { chainRunOf, chainStepOf, graphSearch, hasChains, hasGraph, urlWrite, type UrlView } from "@/lib/graph-url"
 import { reconnectDelay, STREAM_FALLBACK_MS, subscribeHost, supportsHostStream, viewerTransport } from "@/lib/host-stream"
 import { DetailIdentity } from "@/lib/details"
 import { placeHost } from "@/lib/host-glyph"
@@ -111,9 +111,23 @@ const NewThreadDraft = lazy(() => import("@/components/NewThreadDraft").then((mo
 // The close dialog (XTRM-1172) and Base UI's dialog are their own chunk, fetched when Close thread… is chosen.
 // The agent graph (XTRM-1181) is its own chunk, fetched when the graph first opens.
 const AgentGraphView = lazy(() => import("@/components/AgentGraphView").then((module) => ({ default: module.AgentGraphView })))
+// The chain-run read path (XTRM-1289) is its own chunk too: a run list and one run's facts are not
+// on the path to reading a thread.
+const ChainView = lazy(() => import("@/components/ChainView").then((module) => ({ default: module.ChainView })))
 
 function urlGraph(): boolean {
   return hasGraph(window.location.search)
+}
+
+/** The chain run the address names, or null. The view is requested by `view=chains`. */
+function urlChainRequest(): { requested: boolean; run: string | null; step: string | null } {
+  const requested = hasChains(window.location.search)
+  return {
+    requested,
+    run: chainRunOf(window.location.search),
+    // A step is only an address inside a run: a step with no run would open nothing.
+    step: requested ? chainStepOf(window.location.search) : null,
+  }
 }
 
 const CloseThreadDialog = lazy(() => import("@/components/CloseThreadDialog").then((module) => ({ default: module.CloseThreadDialog })))
@@ -127,6 +141,11 @@ export default function App() {
   const [parentPanes, setParentPanes] = useState<Record<string, ParentPane>>({})
   // The agent graph (XTRM-1181): open over the main pane; the scope underneath is kept for Esc.
   const [graphOpen, setGraphOpen] = useState(urlGraph)
+  // The chain-run view (XTRM-1289): its own full-page surface, with the run it has open (or null for
+  // the list). Both ride on the address, so reload and Back keep them, exactly as the graph does.
+  const initialChain = urlChainRequest()
+  const [chainView, setChainView] = useState<{ requested: boolean; run: string | null; step: string | null }>(initialChain)
+  const chainOpen = chainView.requested
   const [scope, setScope] = useState<Scope | null>(null)
   const [targetPaneId, setTargetPaneId] = useState<string | null>(null)
   // The agent a Reply click aimed the composer at (XTRM-1045); the composer shows its bar.
@@ -217,10 +236,11 @@ export default function App() {
   useEffect(() => {
     // urlWrite alone decides (src/lib/graph-url.ts), from the scope as it is: no branch on the scope here, so a
     // close with no scope clears ?view=graph.
-    const next = urlWrite(scope, graphOpen, window.location.search, window.location.pathname)
+    const view: UrlView = chainOpen ? "chains" : graphOpen ? "graph" : null
+    const next = urlWrite(scope, view, window.location.search, window.location.pathname, chainView.run, chainView.step)
     if (next !== null) window.history[urlMode.current === "push" ? "pushState" : "replaceState"](null, "", next)
     urlMode.current = "replace"
-  }, [scope, graphOpen])
+  }, [scope, graphOpen, chainOpen, chainView.run, chainView.step])
 
   function applyTrack(next: ScopeTrack) {
     track.current = next
@@ -292,6 +312,7 @@ export default function App() {
       const resolved = scopeFromUrl(window.location.search, track.current.scope, sessionsRef.current)
       const graph = urlGraph()
       setGraphOpen(graph)
+      setChainView(urlChainRequest())
       urlMode.current = "replace"
       // A history step within the same scope (the presence sheet's own entry) keeps the
       // composer target; only a scope change resets it.
@@ -750,6 +771,22 @@ export default function App() {
     setGraphOpen(false)
   }, [])
 
+  // Ctrl+Alt+C opens the chain runs, the graph's own gesture (XTRM-1289): the two full-page views
+  // share one shape, so one gesture opens each.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "KeyC" || !event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return
+      event.preventDefault()
+      urlMode.current = "push"
+      setChainView((current) => (current.requested ? { requested: false, run: null, step: null } : { requested: true, run: null, step: null }))
+      setGraphOpen(false)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
   // Ctrl+Alt+G on Linux and Windows, Control+Option+G on macOS, on the physical key as Ctrl+Alt+N is.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -952,7 +989,29 @@ export default function App() {
         />
       }
     >
-      {graphOpen ? (
+      {chainOpen ? (
+        <Suspense fallback={<div data-testid="chain-loading" className="flex-1" />}>
+          <ChainView
+            initialRun={chainView.run}
+            initialStep={chainView.step}
+            // Opening a run or a step is a history step, like opening the graph (design note §4.1).
+            onSelect={(_stateDir, chainRunId) => {
+              urlMode.current = "push"
+              setChainView((current) => ({ requested: true, run: chainRunId, step: current.run === chainRunId ? current.step : null }))
+            }}
+            onStep={(stepId) => {
+              urlMode.current = "push"
+              setChainView((current) => ({ ...current, step: stepId }))
+            }}
+            onClose={() => {
+              urlMode.current = "push"
+              setChainView({ requested: false, run: null, step: null })
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {graphOpen && !chainOpen ? (
         <Suspense fallback={<div data-testid="graph-loading" className="flex-1" />}>
           <AgentGraphView
             sessions={liveSessions}
@@ -974,7 +1033,7 @@ export default function App() {
         </Suspense>
       ) : null}
 
-      {graphOpen ? null : <ViewerHeader
+      {chainOpen || graphOpen ? null : <ViewerHeader
         trail={trail}
         role={label?.role ?? null}
         onScopeSelect={select}
@@ -1042,7 +1101,7 @@ export default function App() {
         </div>
       ) : null}
 
-      {graphOpen ? null : draft ? (
+      {chainOpen || graphOpen ? null : draft ? (
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
           <NewThreadDraft
             draft={draft}

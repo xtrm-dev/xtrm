@@ -281,6 +281,77 @@ export interface SessionsPayload {
   error?: string
 }
 
+// ---------------------------------------------------------------------------
+// Chain runs (XTRM-1289, ADR-010 §4)
+// ---------------------------------------------------------------------------
+
+/**
+ * One chain fact as the runtime wrote it: a line, verbatim. It is what XTRM knows and Pi does
+ * not (a step ready/dispatched/settled, a verdict, a close), read from the durable store.
+ * Nothing here is capped; a view that needs a shorter form truncates when it renders.
+ */
+export interface ChainFactLine {
+  id: string
+  /** Epoch ms of the fact's own `ts`; 0 when the runtime wrote none. */
+  at: number
+  kind: string
+  /** The role or participant the runtime named, or "runtime". */
+  actor: string
+  stepId: string | null
+  text: string
+}
+
+/** One step of a run, as the record's run state holds it. */
+export interface ChainStepRow {
+  stepId: string
+  role: string
+  status: string
+  attempts: number
+  remediationLoops: number
+  /** The step has a recorded Pi session file to drill into. */
+  hasTranscript: boolean
+}
+
+/** One run, from the durable store. `stateDir` + `chainRunId` is the address a read takes. */
+export interface ChainRunSummary {
+  stateDir: string
+  chainRunId: string
+  chainId: string
+  status: string
+  startedAt: string | null
+  reviewerVerdict: string | null
+  closeReason: string | null
+  steps: ChainStepRow[]
+  capturedAt: number
+}
+
+/** The run list the chain view opens on. */
+export interface ChainRunsPayload {
+  runs: ChainRunSummary[]
+  capturedAt: number
+  /** A run this read could not open; the list still answers with the rest. */
+  error?: string
+}
+
+/** One run with its chain facts, oldest first. */
+export interface ChainRunPayload extends ChainRunSummary {
+  facts: ChainFactLine[]
+}
+
+/**
+ * One step's drill-down: the attempt's own Pi transcript, normalized by the same parser and
+ * normalizer every thread uses. `note` says why it is empty when it is.
+ */
+export interface ChainStepPayload {
+  stateDir: string
+  chainRunId: string
+  step: string
+  events: ViewerEvent[]
+  sessionFile: string | null
+  note?: string
+  capturedAt: number
+}
+
 export interface SendPayload {
   paneId: string
   text: string

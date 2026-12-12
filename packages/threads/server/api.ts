@@ -16,6 +16,7 @@ import type {
   ViewerSession,
 } from "../src/shared/types.ts"
 import { streamSessionKey, type StreamThread, type ThreadsHost } from "../src/shared/host-stream.ts"
+import { chainRun, chainStepTranscript, listChainRuns } from "./chain.ts"
 import { normalizeClaudeEvent, parseClaudeFile } from "./claude.ts"
 import { discoverAsync, LOCAL_HOST_ID, type Discovery } from "./discover.ts"
 import { applyIntercomResults, intercomPairKey } from "./intercom.ts"
@@ -779,6 +780,38 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       dispatcher: { name: agent.name, provider: agent.provider, sessionId: agent.sessionId, sessionFile: agent.sessionFile },
       events: detail.file ? activationEvents(detail.file, detail.activation) : [],
       capturedAt: Date.now(),
+    }
+    await sendJson(req, res, 200, payload)
+    return true
+  }
+
+  // Chain runs (XTRM-1289, ADR-010 §4). A run is not a pane, so it has its own read path: the
+  // durable store is the record, and the step drill-down is the attempt's own Pi transcript.
+  if (url.pathname === "/api/chain/runs" && method === "GET") {
+    await sendJson(req, res, 200, await listChainRuns())
+    return true
+  }
+
+  if (url.pathname === "/api/chain/run" && method === "GET") {
+    const run = url.searchParams.get("run") ?? ""
+    const stateDir = url.searchParams.get("stateDir") ?? ""
+    const payload = run ? await chainRun(stateDir, run) : null
+    if (!payload) {
+      await sendJson(req, res, 404, { error: "no such chain run" })
+      return true
+    }
+    await sendJson(req, res, 200, payload)
+    return true
+  }
+
+  if (url.pathname === "/api/chain/step" && method === "GET") {
+    const run = url.searchParams.get("run") ?? ""
+    const stateDir = url.searchParams.get("stateDir") ?? ""
+    const step = url.searchParams.get("step") ?? ""
+    const payload = run && step ? await chainStepTranscript(stateDir, run, step) : null
+    if (!payload) {
+      await sendJson(req, res, 404, { error: "no such chain step" })
+      return true
     }
     await sendJson(req, res, 200, payload)
     return true
