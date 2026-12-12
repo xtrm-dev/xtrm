@@ -66,6 +66,10 @@ writeFileSync(join(clb.worktree, "keep-star.png"), "not listed\n")
 git(clb.worktree, "add", "keep-star.png")
 git(clb.worktree, "commit", "-q", "-m", "a committed file the discard must keep")
 git(clb.worktree, "push", "-q", "-u", "origin", "xt/clb")
+// A path git hides behind an index flag, as the launcher leaves on `.specialists` links: `xt worktree release`
+// refuses such a tree, and a discard cannot clear it because the path never appears in git status. keep-star.png
+// is tracked and clean, so hiding it adds no change row and changes no content.
+git(clb.worktree, "update-index", "--skip-worktree", "--", "keep-star.png")
 
 // Removed in the finally below, whatever fails in between (#534 review). With HOME under the gate's scratch
 // (close-gate.sh), the shell trap removes this directory too.
@@ -297,6 +301,17 @@ const disabled = async (locator) => locator.isDisabled()
   check("clb: the tree is clean; the committed file and the literal-named file's neighbour are kept", git(clb.worktree, "status", "--porcelain") === "" && existsSync(join(clb.worktree, "keep-star.png")) && existsSync(join(clb.worktree, "src", "x.ts")) && !existsSync(join(clb.worktree, "scratch*.png")))
   const discardLine = auditLines().filter((l) => l.paneId === clb.paneId).at(-1)
   check("clb: the discard argv names exactly the listed files", discardLine && discardLine.argv.join(" ").includes("restore --staged --worktree -- README.md src/x.ts") && discardLine.argv.join(" ").includes("clean -f -- scratch*.png") && !discardLine.argv.includes("-d"), JSON.stringify(discardLine?.argv))
+  // The bug this gate covers: the discard made the tree clean, and Close thread still refuses it, because git
+  // hides a path behind an index flag the Changes list never shows. The dialog names the path and clears the flag.
+  check("clb: Close thread is off after the discard, with the hidden-path reason", (await disabled(p.locator("[data-close-confirm]"))) && /clear the paths git hides first/.test(await p.locator("[data-close-reason]").innerText()))
+  const hiddenRows = await p.locator("[data-close-hidden] [data-hidden]").evaluateAll((rows) => rows.map((r) => `${r.getAttribute("data-hidden-flag")}:${r.getAttribute("data-hidden")}`))
+  check("clb: Hidden by git lists the flagged path with its flag", hiddenRows.length === 1 && hiddenRows[0] === "skip-worktree:keep-star.png", JSON.stringify(hiddenRows))
+  await shot(view, "F11-hidden")
+  await p.locator("[data-close-unhide]").click()
+  check("clb: clearing the flag answers with the count", await notice(p, /cleared 1 hidden path/))
+  const unhideLine = auditLines().filter((l) => l.paneId === clb.paneId).at(-1)
+  check("clb: the unhide argv clears skip-worktree on exactly that path", unhideLine?.outcome.reason_code === "unhide" && unhideLine.argv.join(" ").includes("update-index --no-skip-worktree -- keep-star.png"), JSON.stringify(unhideLine))
+  check("clb: the hidden section is gone and git no longer hides the path", (await until(async () => (await p.locator("[data-close-hidden]").count()) === 0)) && !git(clb.worktree, "ls-files", "-v", "--", "keep-star.png").startsWith("S"))
   await p.locator("[data-close-confirm]").waitFor()
   check("clb: Close thread is on (clean, pushed)", await until(async () => !(await disabled(p.locator("[data-close-confirm]")))))
   const clbEnd = await closeThread(view, clb, "clb")
@@ -425,7 +440,7 @@ for (const [width, height, theme] of [
 
 const actionLines = auditLines().filter((l) => l.route === "/api/worktree-action")
 const retries = actionLines.filter((l) => l.argv[0] === "xt" && l.argv[3] === "--worktree").length
-check("audit: one line per action that ran (commit-push, close, discard, close, refused, stopped, and each Retry close)", actionLines.length === 6 + retries && retries >= 1, JSON.stringify(actionLines.map((l) => l.outcome.reason_code)))
+check("audit: one line per action that ran (commit-push, close, discard, unhide, close, refused, stopped, and each Retry close)", actionLines.length === 7 + retries && retries >= 1, JSON.stringify(actionLines.map((l) => l.outcome.reason_code)))
 console.log(`info natural closes stopped: ${naturalStopped} of ${naturalCloses}`)
 } finally {
   if (gateTranscript.file && existsSync(gateTranscript.file)) {
