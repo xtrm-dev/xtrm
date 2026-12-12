@@ -47,6 +47,8 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 
@@ -60,6 +62,21 @@ import type {
   StepConversationOwner,
   StepExecutionState,
 } from "./types.ts";
+
+/**
+ * The substrate execution environment a chain host runs read-only observations
+ * through (ADR-010 §5).
+ *
+ * It is created and re-exported here because this module is the only place in
+ * the chain code that names `pi-durable` (ADR-010 §1): a module that needs to
+ * observe git asks this file for an environment instead of importing the
+ * package itself, so an upstream API change stays a one-file change.
+ */
+export type { ExecutionEnv };
+
+export function createChainExecutionEnv(cwd: string): ExecutionEnv {
+  return new NodeExecutionEnv({ cwd });
+}
 
 // ---------------------------------------------------------------------------
 // Chain run task model (ADR-010 §2)

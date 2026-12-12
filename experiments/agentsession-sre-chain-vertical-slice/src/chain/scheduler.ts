@@ -14,6 +14,7 @@ import type {
   AuthoritativeInputs,
   ChainDocument,
   ChainStep,
+  GitObservation,
   ParticipantIdentity,
   ResolvedChain,
   RunState,
@@ -30,12 +31,15 @@ import {
 } from "./store.ts";
 import {
   commitChain,
+  createChainExecutionEnv,
   dispatchStepTask,
   ensureChainRunTask,
   loadRunTaskRefs,
   type ChainStepSettlement,
+  type ExecutionEnv,
 } from "./durable.ts";
 import { reduceChain } from "./reducer.ts";
+import { describeGitObservation, observeGit } from "./git-observe.ts";
 import { projectEvidence } from "../evidence/index.ts";
 import { dispatchActivation, type DispatchArgs, type DispatchResult } from "../agents/bridge.ts";
 import { runtimePost } from "../channels/index.ts";
@@ -90,14 +94,18 @@ async function writeReportLogJsonSafe(
       }
     } catch { /* no evidence yet */ }
 
-    // Load target repo HEAD (best-effort)
-    let targetSha: string | null = null;
-    try {
-      const { execSync } = await import("node:child_process");
-      targetSha = execSync(`git -C ${JSON.stringify(ctx.targetRepo)} rev-parse HEAD`, {
-        stdio: ["ignore", "pipe", "ignore"],
-      }).toString().trim() || null;
-    } catch { /* not a git repo or unavailable */ }
+    // The target repo's head is read from the observations the settled steps
+    // already committed (ADR-010 §5). The report is a rendering of state, not a
+    // second git call: a terminal read that shells out again could disagree with
+    // the evidence the run closed on.
+    const observations = ctx.chain.topology
+      .filter((s) => runState.steps[s.step_id]?.last_git_observation)
+      .map((s) => ({ step_id: s.step_id, ...runState.steps[s.step_id]!.last_git_observation! }));
+    const latest = observations.reduce<GitObservation | null>(
+      (acc, o) => (acc === null || o.observed_at >= acc.observed_at ? o : acc),
+      null,
+    );
+    const targetSha: string | null = latest?.head_sha ?? null;
 
     // Compose per-step summary from runState + resolved-chain topology
     const steps = ctx.chain.topology.map((s) => {
@@ -116,6 +124,9 @@ async function writeReportLogJsonSafe(
         status: st.status ?? "unknown",
         last_error: st.last_error ?? null,
         last_agent_end_at: st.last_agent_end_at ?? null,
+        // One observation per settled step; null when the step never settled or
+        // the tree was not observable at that boundary (ADR-010 §5).
+        git_observation: st.last_git_observation ?? null,
       };
     });
 
@@ -135,6 +146,7 @@ async function writeReportLogJsonSafe(
       steps,
       evidence_index: evidenceIds,
       evidence_summaries: evidenceBySummary,
+      git_observations: observations,
       notes: "Deterministic evidence bundle emitted by scheduler at terminalization. See sre-triage SKILL 'Persistent per-run knowledge' section for how the coordinator copies this into <target>/.xtrm/skills/infra/service-knowledge/services/sre-triage-runs/runs/<UTC>-<chain_run_id>/report-log.json alongside its hand-written report.md.",
     };
 
@@ -343,12 +355,23 @@ function assignmentPrompt(args: {
   identity: ParticipantIdentity;
   incidentBrief: string;
   upstreamEvidence: Array<{ role: string; evidence_id: string; kind: string; summary: string }>;
+  /**
+   * Read-only observations earlier settled steps recorded (ADR-010 §5). Handed
+   * over as evidence so a reviewer can cite the tree it reviewed and a fixer can
+   * see what the previous attempt actually changed. Never a transition input.
+   */
+  gitObservations?: Array<{ step_id: string; observation: GitObservation }>;
 }): string {
   const upstream = args.upstreamEvidence.length
     ? args.upstreamEvidence
         .map((e) => `- from ${e.role}: evidence_id=${e.evidence_id} kind=${e.kind} summary=${JSON.stringify(e.summary)}`)
         .join("\n")
     : "(none — you are the entry participant)";
+  const observations = (args.gitObservations ?? []).length
+    ? (args.gitObservations ?? [])
+        .map((o) => `- from ${o.step_id}: ${describeGitObservation(o.observation)}`)
+        .join("\n")
+    : "(none recorded yet)";
   return [
     "## Assignment",
     `chain_id: ${args.chain.chain_id}`,
@@ -364,6 +387,9 @@ function assignmentPrompt(args: {
     "",
     "## Upstream evidence pointers (dereference via evidence_get when needed)",
     upstream,
+    "",
+    "## Upstream git observations (read-only; evidence, never a transition authority)",
+    observations,
     "",
     "## What you MUST do (exit criteria) — HARD REQUIREMENTS",
     ...(function () {
@@ -461,6 +487,46 @@ async function upstreamEvidenceFor(paths: Paths, step: ChainStep) {
     }));
 }
 
+/**
+ * Every observation a step may cite: the settled steps that recorded one, in
+ * topology order, excluding the step itself.
+ */
+function upstreamGitObservations(
+  chain: ResolvedChain,
+  state: RunState,
+  stepId: string,
+): Array<{ step_id: string; observation: GitObservation }> {
+  const out: Array<{ step_id: string; observation: GitObservation }> = [];
+  for (const s of chain.topology) {
+    if (s.step_id === stepId) continue;
+    const observation = state.steps[s.step_id]?.last_git_observation;
+    if (observation) out.push({ step_id: s.step_id, observation });
+  }
+  return out;
+}
+
+/**
+ * Take one observation for a step that just settled (ADR-010 §5) and attach it
+ * to that step's state, which the caller commits in the same transaction as the
+ * settlement. An observation of this attempt therefore never belongs to another
+ * one, and a restarted host reads the observation that goes with the settlement.
+ *
+ * Returns null when the tree is not observable. That is a recorded absence, not
+ * a failure: settlement never depends on git.
+ */
+async function recordStepObservation(
+  env: ExecutionEnv,
+  repo: string,
+  stepId: string,
+  runState: RunState,
+): Promise<GitObservation | null> {
+  const observation = await observeGit(env, { repo });
+  if (!observation) return null;
+  const st = runState.steps[stepId];
+  if (st) st.last_git_observation = observation;
+  return observation;
+}
+
 async function projectionChannel(paths: Paths, channelId: string) {
   const msgs = await readMessages(paths);
   const inChan = msgs.filter((m) => m.channel_id === channelId);
@@ -519,6 +585,9 @@ export async function runToCompletion(
   await ensureChainRunTask(ctx.paths.stateDir, ctx.paths.chainRunId, {
     chain_id: ctx.chain.chain_id,
   });
+  // One substrate execution environment for the whole run: every observation is
+  // an argv-array git call through it, never a shell (ADR-010 §5).
+  const gitEnv = createChainExecutionEnv(ctx.targetRepo);
   // Step task identity carried across iterations and across processes: a
   // resumed host adopts the step tasks it finds instead of creating new ones.
   const storedTasks = await loadRunTaskRefs(ctx.paths.stateDir, ctx.paths.chainRunId);
@@ -820,6 +889,19 @@ export async function runToCompletion(
             const failedRun = (await loadRunState(ctx.paths))!;
             failedRun.steps[step.step_id]!.status = "failed";
             failedRun.steps[step.step_id]!.last_error = resumeCheck.reason;
+            // A failed settlement is a settlement: it records the same boundary
+            // observation, so the run's report shows the tree the failure left
+            // behind instead of a gap that looks like a missing step.
+            const failedObservation = await recordStepObservation(
+              gitEnv,
+              ctx.targetRepo,
+              step.step_id,
+              failedRun,
+            );
+            if (failedObservation) {
+              failedFact.detail += ` · git ${describeGitObservation(failedObservation)}`;
+              failedFact.meta = { ...failedFact.meta, git_observation: failedObservation };
+            }
             await advanceChain(ctx, {
               facts: [failedFact],
               settleSteps: [
@@ -846,6 +928,7 @@ export async function runToCompletion(
                 identity,
                 incidentBrief,
                 upstreamEvidence: upstream,
+                gitObservations: upstreamGitObservations(ctx.chain, dispatchState, step.step_id),
               }),
               onFact: ctx.onFact,
             });
@@ -874,6 +957,18 @@ export async function runToCompletion(
             s.last_agent_end_at = nowIso();
             s.status = res.agent_end_ok ? "produced_result" : "failed";
             s.last_error = res.agent_end_error;
+            // Observe the tree the settled attempt left behind, in the same
+            // commit that records the settlement (ADR-010 §5).
+            const observation = await recordStepObservation(
+              gitEnv,
+              ctx.targetRepo,
+              step.step_id,
+              nowRun,
+            );
+            if (observation) {
+              doneFact.detail += ` · git ${describeGitObservation(observation)}`;
+              doneFact.meta = { ...doneFact.meta, git_observation: observation };
+            }
             const settlement: ChainStepSettlement = {
               stepId: step.step_id,
               attempt: identity.attempt,
@@ -893,6 +988,12 @@ export async function runToCompletion(
             const nowRun = (await loadRunState(ctx.paths))!;
             nowRun.steps[step.step_id]!.status = "failed";
             nowRun.steps[step.step_id]!.last_error = String(e?.message ?? e);
+            const dispatchFailure = await recordStepObservation(
+              gitEnv,
+              ctx.targetRepo,
+              step.step_id,
+              nowRun,
+            );
             const failedFact: RuntimeFact = {
               ts: nowIso(),
               chain_id: ctx.chain.chain_id,
@@ -901,6 +1002,10 @@ export async function runToCompletion(
               kind: "step.failed",
               detail: `dispatch threw: ${String(e?.message ?? e)}`,
             };
+            if (dispatchFailure) {
+              failedFact.detail += ` · git ${describeGitObservation(dispatchFailure)}`;
+              failedFact.meta = { ...failedFact.meta, git_observation: dispatchFailure };
+            }
             const ids = await advanceChain(ctx, {
               facts: [failedFact],
               settleSteps: [
