@@ -1,195 +1,230 @@
-import { useState, type ReactNode } from "react"
+import { useState } from "react"
+import { ArrowRightIcon } from "lucide-react"
 
+import { AgentMark } from "@/components/AgentMark"
+import { LineFold } from "@/components/LineFold"
 import { StatusDot } from "@/components/StatusDot"
-import { DISCLOSURE } from "@/components/sidebar/geometry"
-import { clock } from "@/lib/format"
+import { Message, MessageContent } from "@/components/ui/message"
+import { fullDate, stamp } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
-import type { AgentStatus } from "@/shared/types"
 import {
-  groupTokens,
   specialistEventBody,
-  specialistEventDetail,
-  specialistEventExpandable,
+  specialistEventOpens,
   specialistEventStatus,
-  specialistEventTokens,
   specialistEventWord,
+  specialistParties,
+  shortActivationId,
   type SpecialistEventRow as Row,
-  type SpecialistEventToken,
+  type SpecialistParties,
 } from "@/shared/specialist-events"
 
 /**
- * One specialist lifecycle line (docs/design/specialist-events.md §4). A line, not a card: the
- * sidebar's 14px disclosure slot holding the app's 6px StatusDot, the app's text-xs/text-2xs
- * tokens, one weight (500 on the leading name), the runtime's verb, and the row's own time. It
- * sits in the thread at its own timestamp and never nests inside a turn (§5).
+ * One specialist lifecycle event as an agent message (docs/design/specialist-events.md §4): the
+ * agent turn's skeleton (24 px `AgentMark`, 12 px gap, `Message`/`MessageContent`) with the intercom
+ * card's two-party header. A bubble appears only where the event records prose (`asked`,
+ * `escalated`, `failed`); every other verb is a header and a meta row. The row sits in the thread at
+ * its own timestamp and never nests inside a turn (§5).
  *
- * Two controls, one purpose each: a row's words open the activation read-only (§5) as a real
- * button, so the row is reachable from the keyboard, and the body chevron sits at the end where
- * §4.1's anatomy puts it. A folded group has nothing to activate: its words and chevron are one
- * toggle. The dot is decorative and lives inside the slot.
+ * Two controls to one destination: the header's words open the activation read-only (§5) as a real
+ * button, and so does the meta row, where the chevron lives (§4.1). Neither wraps the bubble, so the
+ * fold toggle inside it is never a button inside a button. The 6 px dot is the row's only state mark.
  */
 
-const TOKEN_CLASS: Record<SpecialistEventToken["role"], string> = {
-  lead: "flex-none font-medium text-ink",
-  name: "flex-none text-ink",
-  work: "flex-none text-2xs text-ink-muted",
-  verb: "flex-none text-ink-muted",
-  arrow: "flex-none text-2xs text-ink-muted",
-  to: "flex-none text-2xs text-ink-muted",
-}
+/** The lifecycle row is the specialist's message: the chip names the specialist wherever the arrow puts it. */
+const SPECIALIST_ROLE = "Specialist"
 
-const CONTROL =
-  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
+const OPEN_CONTROL =
+  "rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
 
-/** The words of a row: the tokens, then the detail or the space that keeps the time right. */
-function Words({ tokens, detail }: { tokens: SpecialistEventToken[]; detail?: string }) {
+/**
+ * The specialist's name in the app's chip, so the role word before it is the label and the name is the
+ * subject it labels (operator, 2026-12-12). Same 16 px chip as `RoleChip`, in the ink tone: the name
+ * must stay the brightest token on the line.
+ */
+function NameChip({ name }: { name: string }) {
   return (
-    <>
-      {tokens.map((token, index) => (
-        <span key={`${token.role}-${index}`} className={cn(TOKEN_CLASS[token.role], token.role === "lead" && "truncate")}>
-          {token.text}
-        </span>
-      ))}
-      {detail ? (
-        <span className="min-w-0 flex-1 truncate text-2xs text-ink-muted">{detail}</span>
-      ) : (
-        <span className="flex-1" />
-      )}
-    </>
+    <span
+      data-specialist-name=""
+      title={`Specialist: ${name}`}
+      className="inline-flex h-4 min-w-0 shrink items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold tracking-normal text-ink normal-case"
+    >
+      <span className="truncate">{name}</span>
+    </span>
   )
 }
 
-function Chevron({ open }: { open: boolean }) {
-  return <Icon name="chevronDown" size="micro" className={open ? "rotate-180 transition-transform" : "transition-transform"} />
+/**
+ * The header line (§4.1; reading order per the operator, 2026-12-12): the role word, the specialist's
+ * name in the chip, the state dot, its `act:` id — then the arrow and the dispatcher. The id sits on
+ * the party it identifies, never at the far end of the line.
+ */
+function Header({ row, parties }: { row: Row; parties: SpecialistParties }) {
+  return (
+    <span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+      <span data-specialist-role="" className="shrink-0 text-ink-muted">
+        {SPECIALIST_ROLE}
+      </span>
+      <NameChip name={parties.lead} />
+      <StatusDot status={specialistEventStatus(row.verb)} label={specialistEventWord(row)} pulse={row.live === true} />
+      <span className="shrink-0 font-mono text-2xs text-ink-faint" title={row.activationId}>
+        {shortActivationId(row.activationId)}
+      </span>
+      {parties.to ? (
+        <>
+          <ArrowRightIcon className="size-3 shrink-0 self-center text-ink-muted" aria-hidden />
+          <span className="min-w-0 truncate text-ink-muted">{parties.to}</span>
+        </>
+      ) : null}
+    </span>
+  )
 }
 
-function Line({
-  status,
-  pulse,
-  label,
-  tokens,
-  detail,
-  at,
-  onActivate,
-  toggle,
-  trailing,
-  mark = true,
-}: {
-  status: AgentStatus
-  pulse?: boolean
-  label: string
-  tokens: SpecialistEventToken[]
-  detail?: string
-  at: number
-  /** The row's words open its activation, read-only: a control, not a bare div. */
-  onActivate?: () => void
-  /** A folded group's words and chevron toggle its rows in place. */
-  toggle?: { open: boolean; onToggle: () => void; controls: string; label: string }
-  trailing?: ReactNode
-  /** The row marker: a group's own line is not a row (its children are). */
-  mark?: boolean
-}) {
+/** The bubble: the event's own words, at the radius and size the app's messages render (§4.1). */
+function Body({ row }: { row: Row }) {
+  const text = specialistEventBody(row)
+  if (!text) return null
   return (
     <div
-      className="group/ev flex min-h-6 items-center gap-1.5 rounded-md pr-1.5 pl-2.5 text-xs leading-4"
-      data-specialist-row={mark ? "" : undefined}
-    >
-      <span className={cn("flex flex-none items-center justify-center", DISCLOSURE)} data-specialist-slot="">
-        <StatusDot status={status} label={label} pulse={pulse} decorative />
-      </span>
-      {toggle ? (
-        <button
-          type="button"
-          aria-expanded={toggle.open}
-          aria-controls={toggle.controls}
-          aria-label={toggle.open ? `Hide ${toggle.label}` : `Show ${toggle.label}`}
-          onClick={toggle.onToggle}
-          className={cn(CONTROL, "justify-start")}
-        >
-          <Words tokens={tokens} detail={detail} />
-          <Chevron open={toggle.open} />
-        </button>
-      ) : onActivate ? (
-        <button type="button" onClick={onActivate} title="Open the activation" className={CONTROL}>
-          <Words tokens={tokens} detail={detail} />
-        </button>
-      ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <Words tokens={tokens} detail={detail} />
-        </span>
+      data-specialist-bubble=""
+      className={cn(
+        "w-fit max-w-[80%] min-w-0 rounded-lg border border-transparent px-3 py-2.5 text-[0.875rem] leading-relaxed wrap-break-word whitespace-pre-wrap",
+        row.verb === "failed" ? "bg-danger/10 text-danger" : "bg-inset/70 text-ink",
       )}
-      <span className="flex-none pl-2 text-2xs text-ink-muted tabular-nums">{clock(at)}</span>
-      {trailing}
+    >
+      <LineFold revision={row.id}>{text}</LineFold>
     </div>
   )
 }
 
-export function SpecialistEventLine({ row, onOpen }: { row: Row; onOpen?: (row: Row) => void }) {
-  const [open, setOpen] = useState(false)
-  const body = specialistEventBody(row)
-  const expandable = specialistEventExpandable(row)
+/** `stamp · verb · work` under the bubble, left-aligned with it (§4.1); the chevron closes the row. */
+function Meta({ row, opens, onActivate }: { row: Row; opens: boolean; onActivate?: () => void }) {
+  const content = (
+    <>
+      <span className="shrink-0" title={fullDate(row.at)}>
+        {stamp(row.at)}
+      </span>
+      <span className="shrink-0 text-border-strong">·</span>
+      <span className="shrink-0">{specialistEventWord(row)}</span>
+      {row.work ? <span className="shrink-0 font-mono text-[11px]">{row.work}</span> : null}
+      {opens ? <Icon name="chevronRight" size="micro" className="shrink-0 text-ink-faint" /> : null}
+    </>
+  )
+  const className =
+    "xtrm-meta flex min-w-0 items-center gap-1.5 text-left text-xs tabular whitespace-nowrap text-ink-muted"
+  if (!onActivate) return <div data-specialist-meta="" className={className}>{content}</div>
   return (
-    <div data-specialist-verb={row.verb} data-specialist-live={row.live ? "" : undefined}>
-      <Line
-        status={specialistEventStatus(row.verb)}
-        pulse={row.live === true}
-        label={specialistEventWord(row)}
-        tokens={specialistEventTokens(row)}
-        detail={specialistEventDetail(row)}
-        at={row.at}
-        onActivate={onOpen ? () => onOpen(row) : undefined}
-        trailing={
-          expandable ? (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label={open ? `Hide ${row.verb} detail` : `Show ${row.verb} detail`}
-              onClick={() => setOpen((value) => !value)}
-              className="grid size-3 flex-none cursor-pointer place-items-center rounded-sm text-ink-faint transition-colors hover:text-ink"
-            >
-              <Chevron open={open} />
-            </button>
-          ) : null
-        }
-      />
-      {open && body ? (
-        <div className="mt-0.5 mb-1 ml-5 border-l-2 border-border pl-2.5 text-xs leading-4 whitespace-pre-wrap text-ink-muted">
-          {body}
-        </div>
-      ) : null}
+    <button
+      type="button"
+      data-specialist-meta=""
+      aria-label={`${specialistEventWord(row)} ${row.specialist} ${shortActivationId(row.activationId)}`}
+      onClick={onActivate}
+      title="Open the activation"
+      className={cn(OPEN_CONTROL, className)}
+    >
+      {content}
+    </button>
+  )
+}
+
+/**
+ * One lifecycle event. Standalone it is the agent message; inside a fold (`compact`) it drops the
+ * tile and the header — the group already carries both — and indents under the group's content, so
+ * an opened fold reads as that activation's events, not as five more rows saying the same thing.
+ */
+export function SpecialistEventLine({
+  row,
+  onOpen,
+  compact = false,
+}: {
+  row: Row
+  onOpen?: (row: Row) => void
+  compact?: boolean
+}) {
+  const parties = specialistParties(row)
+  const activate = onOpen ? () => onOpen(row) : undefined
+  const column = (
+    <MessageContent className={cn("items-start gap-1.5", compact && "pl-9")}>
+      {compact ? null : activate ? (
+        <button
+          type="button"
+          aria-label={`Open ${row.specialist} ${shortActivationId(row.activationId)}`}
+          onClick={activate}
+          title="Open the activation"
+          className={cn(OPEN_CONTROL, "min-w-0 max-w-full text-left")}
+        >
+          <Header row={row} parties={parties} />
+        </button>
+      ) : (
+        <Header row={row} parties={parties} />
+      )}
+      <Body row={row} />
+      <Meta row={row} opens={specialistEventOpens(row)} onActivate={activate} />
+    </MessageContent>
+  )
+  return (
+    <div
+      data-specialist-verb={row.verb}
+      data-specialist-compact={compact ? "" : undefined}
+      data-specialist-live={row.live ? "" : undefined}
+    >
+      {compact ? (
+        column
+      ) : (
+        <Message align="start" className="gap-3" data-specialist-row="">
+          <AgentMark name={row.specialist} />
+          {column}
+        </Message>
+      )}
     </div>
   )
 }
 
 /**
- * Consecutive standalone rows of one activation (§5): `pr-reviewer XTRM-1190 → corefix 2 events`,
- * opened in place. The fold's grammar is the shared one, specialist-first without a verb
- * (`groupTokens`); it has nothing to activate, so its one control is the toggle. The dispatcher's
- * in-turn tool call is never folded here; it lives inside its turn.
+ * Consecutive standalone rows of one activation (§5): the same agent message with `N events` in the
+ * verb's place, opened in place. The dispatcher's in-turn tool call is never folded here; it lives
+ * inside its turn.
  */
 export function SpecialistEventGroup({ rows, onOpen }: { rows: Row[]; onOpen?: (row: Row) => void }) {
   const [open, setOpen] = useState(false)
   if (rows.length === 0) return null
   const first = rows[0]
   const last = rows[rows.length - 1]
+  const parties = specialistParties(first)
   const label = `${rows.length} events`
+  const controls = `${first.id}-rows`
   return (
     <div data-specialist-group="">
-      <Line
-        status={specialistEventStatus(last.verb)}
-        pulse={last.live === true}
-        label={`${first.specialist}: ${label}`}
-        tokens={groupTokens(first)}
-        detail={label}
-        at={last.at}
-        mark={false}
-        toggle={{ open, onToggle: () => setOpen((value) => !value), controls: `${first.id}-rows`, label }}
-      />
+      <Message align="start" className="gap-3">
+        <AgentMark name={first.specialist} />
+        <MessageContent className="items-start gap-1.5">
+          <Header row={last} parties={parties} />
+          <button
+            type="button"
+            data-specialist-meta=""
+            aria-expanded={open}
+            aria-controls={controls}
+            aria-label={open ? `Hide ${first.specialist} ${label}` : `Show ${first.specialist} ${label}`}
+            onClick={() => setOpen((value) => !value)}
+            className={cn(
+              OPEN_CONTROL,
+              "xtrm-meta flex min-w-0 items-center gap-1.5 text-left text-xs tabular whitespace-nowrap text-ink-muted",
+            )}
+          >
+            <span className="shrink-0" title={fullDate(last.at)}>
+              {stamp(last.at)}
+            </span>
+            <span className="shrink-0 text-border-strong">·</span>
+            <span className="shrink-0">{label}</span>
+            {first.work ? <span className="shrink-0 font-mono text-[11px]">{first.work}</span> : null}
+            <Icon name={open ? "chevronDown" : "chevronRight"} size="micro" className="shrink-0 text-ink-faint" />
+          </button>
+        </MessageContent>
+      </Message>
       {open ? (
-        <div id={`${first.id}-rows`} className="flex flex-col">
+        <div id={controls} className="mt-2 flex flex-col gap-2">
           {rows.map((row) => (
-            <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} />
+            <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} compact />
           ))}
         </div>
       ) : null}

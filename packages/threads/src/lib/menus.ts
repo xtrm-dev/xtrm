@@ -9,6 +9,7 @@
 // separator; it opens the close dialog.
 import type { IconName } from "@/shell/icon"
 import type { AgentStatus } from "../shared/types.ts"
+import { activationBlocked, activationLive, type ActivationPhase } from "../shared/specialists.ts"
 import type { LaunchPlacement } from "../shared/launch.ts"
 import type { MoveRequest } from "../shared/move.ts"
 
@@ -29,6 +30,13 @@ export type MenuAction =
   | { kind: "move"; request: MoveRequest; to: string }
   /** Close thread… (§5.4): opens the close dialog for this pane. */
   | { kind: "close"; paneId: string }
+  /** Activation controls (§5.8): the runtime's own channel, never a guess. */
+  | { kind: "activation-open"; paneId: string; activationId: string; rowKey: string }
+  | { kind: "activation-stop"; paneId: string; activationId: string; specialist: string }
+  | { kind: "activation-retry"; paneId: string; activationId: string }
+
+/** The three actions a specialist row's menu can carry into the runtime (§5.6). */
+export type ActivationMenuAction = Extract<MenuAction, { kind: "activation-open" | "activation-stop" | "activation-retry" }>
 
 export interface MenuItem {
   type: "item"
@@ -82,6 +90,17 @@ export type MenuTarget =
       branch: string | null
       /** The agent's state: Close thread… is off while it works (§5.2). */
       status?: AgentStatus
+    }
+  | {
+      /** A specialist activation, a row of its own (§5.3, §5.8). */
+      kind: "specialist"
+      paneId: string
+      rowKey: string
+      activationId: string
+      specialist: string
+      phase: ActivationPhase
+      /** The ask the runtime waits on, needed to offer Reply; null when there is none. */
+      askMessageId: string | null
     }
 
 const sep = { type: "separator" } as const
@@ -171,6 +190,44 @@ export function menuFor(target: MenuTarget): MenuEntry[] {
       const entries: MenuEntry[] = [create("add-pane", "Add pane to this window", "split", { kind: "pane", session: target.session, window: target.windowIndex })]
       if (target.windowId) entries.push(moveWindowTo(target.windowId, target.session, target.places ?? []))
       return [...entries, sep, { ...copy("copy-target", "Copy target", ref), icon: "copy" }]
+    }
+    case "specialist": {
+      // The operator's row menu (2026-12-12): open, copy the id, then the controls the state allows,
+      // and Stop last as the danger item (§5.2). Reply and Resume need text, so they open the
+      // activation, where the runtime's own inputs already live; nothing is asked in a menu.
+      const open = (id: string, label: string, icon: IconName): MenuItem => ({
+        type: "item",
+        id,
+        label,
+        icon,
+        action: { kind: "activation-open", paneId: target.paneId, activationId: target.activationId, rowKey: target.rowKey },
+      })
+      const entries: MenuEntry[] = [open("open-activation", "Open activation", "open"), { ...copy("copy-activation", "Copy activation id", target.activationId), icon: "copy" }]
+      const control: MenuEntry[] = []
+      if (activationBlocked(target.phase) && target.askMessageId) control.push(open("reply-activation", "Reply to the ask…", "reply"))
+      if (target.phase === "settled" || target.phase === "stopped" || target.phase === "waiting") control.push(open("resume-activation", "Resume…", "reply"))
+      if (target.phase === "failed") {
+        control.push({
+          type: "item",
+          id: "retry-activation",
+          label: "Retry activation",
+          icon: "retry",
+          action: { kind: "activation-retry", paneId: target.paneId, activationId: target.activationId },
+        })
+      }
+      const stoppable = activationLive(target.phase) || activationBlocked(target.phase)
+      if (control.length) entries.push(sep, ...control)
+      if (stoppable) {
+        entries.push(sep, {
+          type: "item",
+          id: "stop-activation",
+          label: "Stop activation…",
+          icon: "stop",
+          danger: true,
+          action: { kind: "activation-stop", paneId: target.paneId, activationId: target.activationId, specialist: target.specialist },
+        })
+      }
+      return entries
     }
     case "pane": {
       // The worktree is the pane's path; the cwd stands in only when @agent_worktree is unset (lead, 2026-11-28).

@@ -403,34 +403,47 @@ Measured from the row box (`T5`):
   own text column, never a fixed inset.
 - `--row-indent: (level − 1) × 8 px` (`INDENT_REM = 0.5`, `src/components/sidebar/geometry.ts`).
 
-### 5.3 Child row content (R1, R2, R5)
+### 5.3 Child row content (R1, R2, R5) — revised 2026-12-12
 
-One line, 24 px, `gap 6px`, text 12/16:
+The operator's ruling (2026-12-12): a specialist activation reads like an interactive `xt` session in the
+same sidebar, not as a smaller, quieter row. It therefore takes the pane row's anatomy — two lines,
+`ROW_TWO_LINE` (48 px, `rounded-lg`, `py-1.5`), the same `text-sm` name and the same dot column — and
+carries its own facts:
 
 ```
-[specialist name, truncating]            [work ref]   [dot slot 14px]
+pr-reviewer  act:9a61d0c4                                   ●
+sonnet-4.5  📁 xtrm-xt-pi-7vsx
 ```
 
-- The name truncates; the work ref sits **immediately after it** (operator, 2026-11-29: "the issue key
-  should go just next of the specialist name"), `flex: none`, 6 px gap, so two rows of the same
-  specialist stay apart by the ref that follows the name instead of a column at the far right.
-- The dot is `SidebarDot` — the same component as an agent row — with `status` from §4.3 and the
-  quiet note carrying `no output for Ns` so the label reads `Quiet 42s` like any other row.
-- No marker, no verb, no metrics, no id on the row (§4.4). The tooltip carries
-  `specialist · work · verb metrics · act:<id>`; the accessible label carries the same wording
-  plus the dot's word; both are the runtime's strings, never invented.
-- Selection: `bg-selected`, same as a pane row; a selected child replaces the main pane with the
-  read-only transcript (`T4`).
+- **Line 1**: the specialist at `text-sm` (the pane's own weight, `font-medium` while selected), then
+  the **activation id** — `act:` plus eight hex characters, `shrink-0`, the whole id in its tooltip.
+  The id is what tells two activations of one specialist apart (operator 2026-12-12); the work ref
+  moved to the tooltip and the accessible label. It wears the **role's own size, weight and ink**
+  (`text-xs font-semibold text-ink`, in mono) rather than a quieter token of its own, and the row
+  carries **no role word** — the nest is the specialist's, and repeating `Specialist` on every row of
+  it was noise (operator, 2026-12-12).
+- **Line 2**: the model (`activation.model`, `text-xs text-ink-muted`) and 📁 plus the worktree's last
+  segment, truncating. No metrics on the row: the dot's note (`Quiet 42s`) and the tooltip carry
+  elapsed, turns and spend (§4.4).
+- **The dot** is `SidebarDot` fed by `activationStatus`, in the pane's dot column at the pane's own
+  offset (`mt-[0.1875rem]`), so a child's dot and its dispatcher's sit on one vertical line.
+- **Not carried**: the host glyph (an activation has no host of its own — it runs in its dispatcher's)
+  and the count circle (it has no children). Neither has a meaning here.
+- **The height is held at two lines** (`min-h-12`): the host may not report a model yet (a starting
+  activation), and an empty second line would collapse the row to 32 px and make the list jump.
+- **Selection** is `bg-selected`, the same as a pane row, and opens the read-only activation (§5.6).
+- The mockup (`docs/design/mockups/specialists.{html,css,js}`) draws this row: `T2`, `T5`, `M1`.
+- The elbow (`.sp-row::before`) is unchanged; its corner starts at the first line's height.
 
 ### 5.4 Many activations, `T3`
 
 Nine children under one dispatcher, opened by hand, in the plugin's own order (`orderedOf`, `register.tsx`):
 blocked first, then live, then the rest. Every state that can reach a row is visible at once:
-`attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), `error` (failed). Nine
-rows fit at 1440×820 without scrolling; the pane keeps its 48 px height and its count.
+`attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), `error` (failed).
 
-Long lists do not get a new container: the tree scrolls, the chevron folds the block, and the
-count circle on the row above is the number of children. The mockup shows the density rather than a special case.
+At the pane row's density the block is 432 px rather than 216 px. Nine children plus two panes still
+fit a 1440×820 pane; a longer list scrolls the tree, the chevron folds the block, and the count circle
+on the dispatcher is the number of children. No new container, no special case.
 
 ### 5.5 Keyboard and screen reader
 
@@ -472,6 +485,35 @@ box that could never send. Resume and Stop still work there, because they name t
 390 px: the sidebar is the screen. The nest, the elbow, the 24 px rows and the dot are unchanged;
 the name truncates and the work ref keeps its column. Selecting a child replaces the tree with the
 transcript and a back control. The dot's animations already respect `prefers-reduced-motion`.
+
+### 5.8 The activation's row menu (operator, 2026-12-12)
+
+A child row opens the same Base UI menu as a pane row (right-click, long press, `Shift+F10`), and its
+items act through the runtime's control channel (§9.1), never through a guess:
+
+| Item | Offered when | Effect |
+|---|---|---|
+| Open activation | always | the read-only activation in the main pane |
+| Copy activation id | always | the whole `act:` id |
+| Reply to the ask… | blocked, with an ask id | opens the activation, where the reply box lives |
+| Resume… | `settled`, `stopped`, `waiting` | opens the activation, where the prompt lives |
+| Retry activation | `failed` | `retry` on the host |
+| Stop activation… | live or blocked | `stop` with the reason `stopped from the viewer`, after a confirmation; the danger item, last |
+
+- Reply and Resume need text, so they open the activation instead of asking in a 264 px menu; the menu
+  never hosts an input.
+- Every action posts to `/api/activation/action` and re-reads discovery; a timeout is reported as an
+  unknown outcome (it may still apply), never as a refusal.
+- No menu where the row is not local (`localActions` false) or the transport has no writes — the same
+  rule every other row menu follows.
+- A blocked row read from transcripts alone carries no ask id, so it offers Stop and not Reply
+  (§9.1, the `%31` case).
+
+`npm run test:specialists` asserts the row and the menu at 1440 and 390 in both themes (208 checks):
+the two-line anatomy, no role word, the name then the id, the id at the role's size, weight and ink, the
+model and the repository on line 2, the dot in the pane's column, and — on the mocked host — that the
+menu opens, copies the whole id, offers Reply with an ask, offers Stop last, and that Stop posts `stop`
+with the viewer's reason for that activation.
 
 ## 6. Cost on the 10 s poll
 

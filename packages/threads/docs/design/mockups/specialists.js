@@ -101,17 +101,21 @@ const pane = ({ id, name, role, rt, repo, status, dot, specialists, open = false
   </div>`
 }
 
-// One child row: the viewer's own agent dot (same slot, colours, animations), no runtime wording.
+// One child row, in the pane row's anatomy (operator 2026-12-12): name and activation id on the first
+// line; the model and the worktree's last segment on the second; the same dot slot and offset. No role
+// word, and the id is set at the role's own size and weight.
 const DOT_WORD = { working: "Working", attention: "Needs you", quiet: "Quiet", waiting: "Waiting", error: "Failed", idle: "Idle", unknown: "Unknown" }
 const dotSlot = (st) => st === "waiting" || st === "idle"
   ? `<span class="dotslot" aria-hidden></span>`
   : `<span class="dotslot" aria-hidden><i class="dot ${st}"></i></span>`
 
-const specialRow = ({ id, sp, st, verb, work, metrics, last, sel }) => {
+const specialRow = ({ id, sp, st, verb, work, metrics, model = "claude-sonnet-5-5", repo = "xtrm-xt-pi-7vsx", last, sel }) => {
   const label = `${sp}${work ? `, ${work}` : ""}, ${DOT_WORD[st] ?? st}, specialists ${verb}${metrics ? ` ${metrics}` : ""}, act:${id}`
   return `<div class="sprow ${last ? "last" : ""} ${sel ? "sel" : ""}" role="treeitem" aria-level="4" aria-label="${label}" title="${sp} · ${work} · ${verb} ${metrics} · act:${id} · click to read the transcript">
-  <span class="nm2">${sp}</span>
-  <span class="work">${work}</span>
+  <span class="body">
+    <span class="l1"><span class="nm2">${sp}</span><span class="actid">act:${id.slice(0, 8)}</span></span>
+    <span class="l2"><span>${model}</span><span class="repo">${i("folder", 12)}${repo}</span></span>
+  </span>
   ${dotSlot(st)}
 </div>`
 }
@@ -227,7 +231,7 @@ const FRAMES = [
     d: () => `<div class="frame desktop">${sidebar({ expanded: [] })}${mainThread("corefix")}</div>`,
   },
   {
-    id: "T2", t: "Opened by hand: the children under their dispatcher", why: "The operator clicked corefix's chevron: one running, one blocked, one failed — a settled activation keeps no row. Each child is drawn like an agent row — name, then the work ref immediately after it, and the viewer's own status dot in the right cluster — one indent step below the pane's text column, each under its own rounded elbow on that column. The count stays on the row above while the nest is open.",
+    id: "T2", t: "Opened by hand: the children under their dispatcher", why: "The operator clicked corefix's chevron: one running, one blocked, one failed — a settled activation keeps no row. Each child is an agent row (operator, 2026-12-12): the role label, the specialist and its activation id on the first line, the model and the worktree's last segment on the second, and the viewer's own status dot in the right cluster at the pane's own offset — one indent step below the pane's text column, each under its own rounded elbow on that column. The count stays on the row above while the nest is open.",
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"] })}${mainThread("corefix")}</div>`,
   },
   {
@@ -239,7 +243,7 @@ const FRAMES = [
     d: () => `<div class="frame desktop">${sidebar({ expanded: ["%31"], sel: "cc9ad0a6" })}${activationThread()}</div>`,
   },
   {
-    id: "T5", t: "The indent geometry", why: "Guides at 8/16/24/32 px from the row box: row padding, the window's text column (the nest stays out of it), the dispatcher's text column where the connector runs, and the child's text one indent step right of it. There is no marker slot: the child's name starts at 32, and the dot sits in the agent rows' own 14px slot at the right edge.",
+    id: "T5", t: "The indent geometry", why: "Guides at 8/16/24/32 px from the row box: row padding, the window's text column (the nest stays out of it), the dispatcher's text column where the connector runs, and the child's text one indent step right of it. There is no marker slot: the child's role label starts at 32, and the dot sits in the agent rows' own 14px slot at the right edge.",
     d: () => `<div class="frame desktop wide">${geo()}</div>`,
   },
 ]
@@ -247,7 +251,7 @@ const FRAMES = [
 const mtop = (t) => `<div class="top" style="padding:0 12px"><span class="ib">${i("menu")}</span><span class="t ink tsm">${t}</span><div class="r"><span class="ib">${i("x")}</span></div></div>`
 const MFRAMES = [
   {
-    id: "M1", t: "Phone: folded by default, the same nest one tap away", why: "390 wide: the sidebar is the screen. The count circle and the chevron are unchanged; tapping the chevron opens the same nest, the elbow, the 24px child rows and the dot unchanged — the name truncates and the work ref keeps its place beside it.",
+    id: "M1", t: "Phone: folded by default, the same nest one tap away", why: "390 wide: the sidebar is the screen. The count circle and the chevron are unchanged; tapping the chevron opens the same nest, the elbow, the 48px child rows and the dot unchanged — the name truncates and the activation id keeps its place beside it.",
     d: () => `<div class="frame mobile">${mtop("Sessions")}<div class="side" style="flex:1">${sidebar({ expanded: [] }).replace(/^<div class="side">|<\/div>$/g, "")}</div></div>`,
   },
   {

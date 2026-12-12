@@ -2,8 +2,9 @@ import type { AgentStatus } from "./types.ts"
 
 /**
  * The specialist lifecycle as rows in the thread (design: docs/design/specialist-events.md,
- * approved 2026-11-30). One row per event the runtime itself recorded. The verbs are the
- * runtime's words; the row is a line, not a card, and it never nests inside a turn.
+ * approved 2026-11-30, revised to the agent-message row 2026-12-03). One row per event the runtime
+ * itself recorded. The verbs are the runtime's words; the row is an agent message (§4) and never
+ * nests inside a turn.
  */
 export type SpecialistVerb =
   | "dispatched"
@@ -87,86 +88,40 @@ export function specialistEventWord(row: SpecialistEventRow): string {
   return row.live && row.verb === "dispatched" ? "running" : row.verb
 }
 
-export type SpecialistTokenRole = "lead" | "name" | "work" | "verb" | "arrow" | "to"
+/**
+ * The header's reading order (operator, 2026-12-12): the specialist comes first on every row, with
+ * its role chip and its activation id, then the arrow and the dispatcher. The activation id
+ * therefore always sits on the party it belongs to, not at the far end of the line, and a
+ * dispatcher never precedes the name the row is about.
+ */
+export interface SpecialistParties {
+  /** Always the specialist: the row is the specialist's message (§4.1). */
+  lead: string
+  /** The dispatcher, or "" when the transcript recorded none: no arrow to nobody. */
+  to: string
+}
 
-export interface SpecialistEventToken {
-  role: SpecialistTokenRole
-  text: string
+export function specialistParties(row: SpecialistEventRow): SpecialistParties {
+  return { lead: row.specialist, to: row.dispatcher }
 }
 
 /**
- * The row's words and their order (§4.1). Agent-first: `corefix dispatched pr-reviewer XTRM-1190`.
- * Specialist-first: `pr-reviewer XTRM-1190 → corefix asked`. Without the dispatcher's name the
- * arrow is omitted and the row falls back to `pr-reviewer XTRM-1190 dispatched`.
+ * The chevron's rule (§4.1, §7.0 #5): it opens the activation and appears only on a row that still
+ * opens something. A terminal row (`finished`, `failed`, `stopped`) carries no chevron; its words
+ * still open the same read-only view (§5).
  */
-export function specialistEventTokens(row: SpecialistEventRow): SpecialistEventToken[] {
-  const work: SpecialistEventToken[] = row.work ? [{ role: "work", text: row.work }] : []
-  const verb = specialistEventWord(row)
-  if (AGENT_FIRST.has(row.verb)) {
-    if (row.dispatcher) {
-      return [
-        { role: "lead", text: row.dispatcher },
-        { role: "verb", text: verb },
-        { role: "name", text: row.specialist },
-        ...work,
-      ]
-    }
-    return [{ role: "lead", text: row.specialist }, ...work, { role: "verb", text: verb }]
-  }
-  const addressed: SpecialistEventToken[] = row.dispatcher
-    ? [
-        { role: "arrow", text: "→" },
-        { role: "to", text: row.dispatcher },
-      ]
-    : []
-  return [{ role: "lead", text: row.specialist }, ...work, ...addressed, { role: "verb", text: verb }]
+export function specialistEventOpens(row: SpecialistEventRow): boolean {
+  return row.verb === "dispatched" || row.verb === "asked" || row.verb === "escalated" || row.live === true
 }
 
-/** The fold's own line: `pr-reviewer XTRM-1190 → corefix 2 events` (§5, as-built §9.4). */
-export function groupTokens(row: SpecialistEventRow): SpecialistEventToken[] {
-  return [
-    { role: "lead", text: row.specialist },
-    ...(row.work ? [{ role: "work" as const, text: row.work }] : []),
-    ...(row.dispatcher
-      ? [
-          { role: "arrow" as const, text: "→" },
-          { role: "to" as const, text: row.dispatcher },
-        ]
-      : []),
-  ]
-}
+/** `act:` plus the first eight characters of the runtime id: the header's identity (§4.1, `act:9a61d0c4`). */
+export { shortActivationId } from "./specialists.ts"
 
-const DETAIL_LIMIT = 160
-
-function firstLine(value: string, limit = DETAIL_LIMIT): string {
-  const line = value.replace(/\s+/g, " ").trim()
-  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line
-}
-
-/** The inline detail: the failure's first line or the ask's first sentence, truncated. */
-export function specialistEventDetail(row: SpecialistEventRow): string {
-  if (row.verb === "failed") return firstLine(row.body ?? "")
-  if (row.verb === "asked" || row.verb === "escalated") {
-    const body = (row.body ?? "").replace(/\s+/g, " ").trim()
-    if (!body) return ""
-    const sentence = /^.*?[.!?](?=\s|$)/.exec(body)?.[0] ?? body
-    return firstLine(sentence)
-  }
-  return ""
-}
-
-/** The body the row opens: the full ask, or the full error. Only asked, escalated and failed carry one. */
+/** The body the row draws in its bubble: the full ask, escalation or error. The other five verbs carry none. */
 export function specialistEventBody(row: SpecialistEventRow): string | undefined {
   if (row.verb !== "asked" && row.verb !== "escalated" && row.verb !== "failed") return undefined
   const body = (row.body ?? "").trim()
   return body || undefined
-}
-
-/** The body carries more than the inline detail: the row offers its disclosure. */
-export function specialistEventExpandable(row: SpecialistEventRow): boolean {
-  const body = specialistEventBody(row)
-  if (!body) return false
-  return body.replace(/\s+/g, " ").trim() !== specialistEventDetail(row)
 }
 
 /** Two rows describe the same activation: a fold may join them when nothing sits between them. */

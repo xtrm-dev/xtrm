@@ -1,4 +1,4 @@
-import { AppWindow, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Maximize2, Minimize2, Monitor, Moon, MousePointer2, MoveHorizontal, Network, PanelLeft, Plus, Reply, Server, Settings, Sun, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowUpRight, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, Layers, LoaderCircle, Maximize2, Minimize2, Monitor, Moon, MousePointer2, MoveHorizontal, Network, PanelLeft, Plus, Reply, RotateCcw, Server, Square, Settings, Sun, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react"
 
 /**
  * The console's icon component, copied from packages/xtrm-app/src/ui/icon.tsx (XTRM-1044).
@@ -34,6 +34,10 @@ const registry = {
   work: Layers,
   /** Row menus and the "+" affordances (XTRM-1160): lucide, as the design note XTRM-1078 §5.2 draws them. */
   plus: Plus,
+  /** A specialist activation's controls (XTRM-1301): open, retry, stop. */
+  open: ArrowUpRight,
+  retry: RotateCcw,
+  stop: Square,
   window: AppWindow,
   split: Columns2,
   session: Monitor,

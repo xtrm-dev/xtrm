@@ -7,7 +7,8 @@
 // - the dispatcher row holds the disclosure chevron right after its name, folded by default, and the
 //   count of its rows as a circle on the second line after the folder metadata;
 // - the nest is open by default while a child is live, and the chevron folds and unfolds it;
-// - every child row is one line, 24 px, at the dispatcher's text start plus one INDENT_REM (8 px);
+// - every child row is the pane row's two-line anatomy (48 px), at the dispatcher's text start plus
+//   one INDENT_REM (8 px): role label, name, activation id on line 1; model and repository on line 2;
 // - the connector's vertical rides the dispatcher's text column and its 4 px arm keeps 4 px clear of
 //   the child's name (R7), with a 4 px rounded corner (R6);
 // - the child's dot sits in the pane's own dot column;
@@ -204,7 +205,7 @@ async function elbow(page, selector) {
     const before = getComputedStyle(row, "::before")
     const after = getComputedStyle(row, "::after")
     const box = row.getBoundingClientRect()
-    const name = row.querySelector("span")
+    const name = row.querySelector('[data-testid="specialist-name"]') ?? row.querySelector("span")
     const dot = row.querySelector('[data-testid="sidebar-dot"], [data-testid="sidebar-dot-slot"]')
     return {
       left: parseFloat(before.left),
@@ -232,6 +233,11 @@ async function open(width, height, theme) {
   }, theme)
   const page = await context.newPage()
   const errors = []
+  // A refused request names its own URL: the console text alone says "404" and leaves the reader guessing
+  // which route the app asked for (the same rule the lifecycle gate follows).
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`)
+  })
   page.on("console", (message) => message.type() === "error" && errors.push(message.text().slice(0, 200)))
   page.on("pageerror", (error) => errors.push(String(error)))
   const actions = []
@@ -257,6 +263,9 @@ async function open(width, height, theme) {
       })
     }
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
+    // The shell asks which host it runs on; unmocked, this route 404s and the gate reads it as a console
+    // error (main rotted the same way before XTRM-1301 fixed the lifecycle gate).
+    if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents, capturedAt: NOW }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -344,10 +353,10 @@ for (const [width, height] of [
     await tap(page, disclosure, `${tag} open`)
     check(`${tag} the live and blocked children are drawn once opened`, (await rows.count()) === live.length, String(await rows.count()))
 
-    // One line, 24 px, one level below the dispatcher.
+    // The pane row's anatomy (operator, 2026-12-12): two lines, 48 px, one level below the dispatcher.
     const heights = []
     for (let index = 0; index < live.length; index += 1) heights.push((await rows.nth(index).boundingBox()).height)
-    check(`${tag} every child row is 24px tall`, heights.every((value) => Math.abs(value - 24) < 0.6), JSON.stringify(heights))
+    check(`${tag} every child row holds the pane row's 48px`, heights.every((value) => Math.abs(value - 48) < 0.6), JSON.stringify(heights))
     check(`${tag} a child is one aria level below its dispatcher`, Number(await rows.first().getAttribute("aria-level")) === paneLevel + 1)
     check(`${tag} the child names the runtime's words`, /specialists (running|needs reply|blocked)/.test(await rows.first().getAttribute("aria-label")))
     check(`${tag} each child row carries its activation id`, (await rows.nth(0).getAttribute("data-activation")) === children[0].id)
@@ -363,15 +372,57 @@ for (const [width, height] of [
     check(`${tag} the connector is a 1px hairline`, first.border === "1px", first.border)
     check(`${tag} the continuation starts at the row's half height`, Math.abs(first.afterTop - 12) < 0.6, `${first.afterTop}px`)
 
-    // The work ref sits immediately after the specialist's name (operator ruling, 2026-11-29).
-    const work = await page.evaluate(() => {
+    // Line 1 reads role, name, activation id; line 2 reads model and repository (operator, 2026-12-12).
+    const lines = await page.evaluate(() => {
       const row = document.querySelector("[data-activation]")
-      const name = row.querySelector("span.truncate").getBoundingClientRect()
-      const ref = row.querySelector('[data-testid="specialist-work"]').getBoundingClientRect()
-      return { gap: ref.left - name.right, text: row.querySelector('[data-testid="specialist-work"]').textContent }
+      const box = (node) => node.getBoundingClientRect()
+      const role = row.querySelector('[data-testid="specialist-role"]')
+      const name = row.querySelector('[data-testid="specialist-name"]')
+      const id = row.querySelector('[data-testid="specialist-id"]')
+      // The pane row's own role label: the size, weight and ink the activation id is measured against.
+      const paneRole = document.querySelector('[data-key="p:%31"] [data-testid="pane-row-line2"] span')
+      const paneRoleStyle = getComputedStyle(paneRole)
+      const line2 = row.querySelector('[data-testid="specialist-row-line2"]')
+      return {
+        role: role?.textContent?.trim() ?? "",
+        roleLeft: role ? box(role).left : null,
+        rowText: row.textContent?.replace(/\s+/g, " ").trim() ?? "",
+        roleSize: paneRoleStyle.fontSize,
+        roleWeight: paneRoleStyle.fontWeight,
+        roleColor: paneRoleStyle.color,
+        idSize: getComputedStyle(id).fontSize,
+        idWeight: getComputedStyle(id).fontWeight,
+        idColor: getComputedStyle(id).color,
+        name: name?.textContent?.trim() ?? "",
+        nameLeft: box(name).left,
+        id: id?.textContent?.trim() ?? "",
+        idLeft: box(id).left,
+        idFont: getComputedStyle(id).fontFamily,
+        idTitle: id.getAttribute("title"),
+        nameSize: getComputedStyle(name).fontSize,
+        line2: line2?.textContent?.trim() ?? "",
+        line2Top: box(line2).top,
+        nameBottom: box(name).bottom,
+      }
     })
-    check(`${tag} the issue key follows the specialist name`, work.gap >= -0.5 && work.gap <= 10, `${work.gap.toFixed(1)}px`)
-    check(`${tag} the issue key is the activation's work ref`, work.text.trim() === children[0].work, work.text)
+    // The row no longer names the role (operator, 2026-12-12): the nest is the specialist's, and the word
+    // on every row of it was repetition.
+    check(`${tag} the row carries no role word`, !/Specialist/.test(lines.rowText), lines.rowText.slice(0, 60))
+    check(`${tag} the specialist's name opens the row`, lines.rowText.startsWith(lines.name), `${lines.rowText.slice(0, 30)} / ${lines.name}`)
+    check(`${tag} the name is the pane row's text size`, lines.nameSize === "13px", lines.nameSize)
+    check(`${tag} the activation id follows the name`, lines.idLeft >= lines.nameLeft && /^act:[0-9a-f]{8}$/.test(lines.id), lines.id)
+    check(`${tag} the activation id is set in mono`, /mono|Menlo|Consolas/i.test(lines.idFont), lines.idFont)
+    // The id wears the role's own size, weight and ink, not a dimmer token of its own (operator, 2026-12-12).
+    check(`${tag} the activation id is the role's size`, lines.idSize === lines.roleSize, `${lines.idSize} vs ${lines.roleSize}`)
+    check(`${tag} the activation id is the role's weight`, lines.idWeight === lines.roleWeight, `${lines.idWeight} vs ${lines.roleWeight}`)
+    check(`${tag} the activation id is the role's ink`, lines.idColor === lines.roleColor, `${lines.idColor} vs ${lines.roleColor}`)
+    check(`${tag} the whole id is in the tooltip`, lines.idTitle === children[0].id, lines.idTitle ?? "null")
+    check(
+      `${tag} the second line carries the model and the repository`,
+      lines.line2.includes("claude-sonnet-4-5") && lines.line2.includes("core-sp-executor-core-2829"),
+      lines.line2,
+    )
+    check(`${tag} the second line sits under the first`, lines.line2Top >= lines.nameBottom - 0.5, `${lines.line2Top} vs ${lines.nameBottom}`)
 
     // The dot column is the pane's own.
     check(`${tag} the child's dot sits in the pane's dot column`, Math.abs(first.dotCenter - paneDot.center) < 0.6, `${(first.dotCenter - paneDot.center).toFixed(1)}px`)
@@ -385,6 +436,34 @@ for (const [width, height] of [
     check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length))
     await tap(page, disclosure, `${tag} unfold`)
     check(`${tag} the chevron unfolds it again`, (await rows.count()) === live.length, String(await rows.count()))
+
+    // The row menu (operator, 2026-12-12, §5.8): open, copy, the controls the state allows, Stop last.
+    const openRowMenu = async (index) => {
+      await rows.nth(index).click({ button: "right" })
+      await page.waitForSelector('[role="menuitem"]', { timeout: 10_000 })
+      return page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent?.trim() ?? ""))
+    }
+    const closeRowMenu = async () => {
+      await page.keyboard.press("Escape")
+      await page.waitForTimeout(200)
+    }
+    const blockedMenu = await openRowMenu(0)
+    check(`${tag} the row menu opens on an activation`, blockedMenu[0]?.startsWith("Open activation"), JSON.stringify(blockedMenu))
+    check(`${tag} the menu copies the whole activation id`, blockedMenu[1]?.includes(children[0].id), JSON.stringify(blockedMenu))
+    check(`${tag} a blocked row offers Reply to the ask`, blockedMenu.some((label) => label.startsWith("Reply to the ask")), JSON.stringify(blockedMenu))
+    check(`${tag} the danger item is Stop and it is last`, blockedMenu.at(-1)?.startsWith("Stop activation"), JSON.stringify(blockedMenu))
+    await closeRowMenu()
+    const runningMenu = await openRowMenu(1)
+    check(`${tag} a running row offers Stop alone`, runningMenu.some((label) => label.startsWith("Stop activation")) && !runningMenu.some((label) => label.startsWith("Reply to the ask")), JSON.stringify(runningMenu))
+    page.once("dialog", (dialog) => void dialog.accept())
+    await page.getByRole("menuitem", { name: /Stop activation/ }).click()
+    await page.waitForTimeout(300)
+    const menuStop = actions.at(-1)
+    check(
+      `${tag} the menu's Stop posts the stop verb for that activation`,
+      menuStop?.action === "stop" && menuStop?.activationId === children[1].id && menuStop?.reason === "stopped from the viewer",
+      JSON.stringify(menuStop),
+    )
 
     // Keyboard: from the dispatcher into the nest, Enter opens read-only, Back returns.
     await pane.focus()
