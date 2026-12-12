@@ -154,19 +154,7 @@ render() {
       elif .source == "ev"     then "32"
       elif .source == "intent" then "35"
       else "0" end;
-    def kind_short:
-      if   .kind == "step.satisfied"   then "SAT  "
-      elif .kind == "step.start"       then "START"
-      elif .kind == "step.done"        then "DONE "
-      elif .kind == "step.failed"      then "FAIL "
-      elif .kind == "step.ready"       then "READY"
-      elif .kind == "reviewer.verdict" then "VERD "
-      elif .kind == "chain.close"      then "CLOSE"
-      elif .kind == "escalation"       then "ESCLT"
-      elif .kind == "message.rejected" then "MRJCT"
-      elif .kind == "dispatch"         then "DISP "
-      else .kind end;
-    "\(((.ts // "") | if length >= 19 then .[11:19] else "--:--:--" end))  \(col(src_col; (.source | pad(6))))  \(kind_short | pad(24))  \((.who // "-") | pad(22))  \(.detail // "")"
+    "\(((.ts // "") | if length >= 19 then .[11:19] else "--:--:--" end))  \(col(src_col; (.source | pad(6))))  \((.kind // "-") | pad(26))  \((.who // "-") | pad(22))  \(.detail // "")"
   '
 }
 

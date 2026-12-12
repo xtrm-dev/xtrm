@@ -44,7 +44,7 @@ function makeEvidence(step: string, kind: string, id: string, summary: string): 
   };
 }
 
-async function buildRun(tmp: string, terminalStatus: string): Promise<{ p: any; runState: any }> {
+async function buildRun(tmp: string, terminalStatus: string, withFacts = true): Promise<{ p: any; runState: any }> {
   const stateDir = path.join(tmp, "state");
   const chainRunId = "run-sre-test1";
   const p = paths(stateDir, chainRunId);
@@ -90,11 +90,13 @@ async function buildRun(tmp: string, terminalStatus: string): Promise<{ p: any; 
   // Chain facts come from the run conversation, never from a log file: this run has a
   // run task with one in-flight fact, and no forensics/events.jsonl anywhere.
   await ensureChainRunTask(p);
-  await commitChain(p, {
-    facts: [
-      { ts: "2026-08-19T01:00:01Z", chain_id: "chain-sre-test", role: "runtime", step_id: "explorer", kind: "step.start", detail: "explorer dispatched" },
-    ],
-  });
+  if (withFacts) {
+    await commitChain(p, {
+      facts: [
+        { ts: "2026-08-19T01:00:01Z", chain_id: "chain-sre-test", role: "runtime", step_id: "explorer", kind: "step.start", detail: "explorer dispatched" },
+      ],
+    });
+  }
   return { p, runState: run };
 }
 
@@ -202,6 +204,30 @@ describe("writeSreTriageBundle", () => {
       expect(report.schema).toBe("chain-report.v1");
       expect(report.terminal_state).toBe("escalated");
       expect(facts.some((f) => f.kind === "sre-triage.bundle.written")).toBeTrue();
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("fails closed when the record holds no facts for the run", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "finalize-"));
+    try {
+      const { p, runState } = await buildRun(tmp, "closed_pass", false);
+      const facts: any[] = [];
+      const res = await writeSreTriageBundle({
+        paths: p,
+        runState,
+        targetRepo: path.join(tmp, "target"),
+        terminalState: "satisfied",
+        chainId: "chain-sre-test",
+        chainRunId: "run-sre-test1",
+        onFact: (f) => facts.push(f),
+      });
+      // A closed run always wrote chain.close, so an empty fact set is a broken record: the
+      // bundle must not be produced as if the run had no activity (review 6312588749).
+      expect(res).toBeNull();
+      const warning = facts.find((f) => f.kind === "fact.warning");
+      expect(warning?.detail).toContain("holds no facts");
     } finally {
       await fsp.rm(tmp, { recursive: true, force: true });
     }

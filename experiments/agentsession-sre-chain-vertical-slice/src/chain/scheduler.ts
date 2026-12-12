@@ -65,14 +65,14 @@ async function writeReportLogJsonSafe(
   terminalState: "closed" | "escalated" | "blocked",
 ): Promise<void> {
   try {
-    // rundir = the directory that holds chain/, evidence/, channels/, forensics/…
-    // paths.rundir may be undefined if the store shape changes; fall back to inference.
+    // rundir = the directory that holds chain/, evidence/, channels/ and pi-agent/.
+    // paths.rundir is the store's own field; the inferences below cover an older shape.
     const anyPaths: any = ctx.paths as any;
     const runDir: string =
       anyPaths.rundir ??
       anyPaths.runDir ??
       anyPaths.chainDir?.replace(/\/chain\/?$/, "") ??
-      pathmod.dirname((anyPaths.chainDir ?? anyPaths.forensicsPath ?? ""));
+      pathmod.dirname(anyPaths.chainDir ?? "");
     if (!runDir) return;
     const outPath = pathmod.join(runDir, "report-log.json");
 

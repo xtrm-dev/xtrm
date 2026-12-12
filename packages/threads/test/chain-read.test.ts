@@ -4,7 +4,8 @@
 // the `xtrm.chain.run` family and its facts as `xtrm.chain.fact` entries of the run conversation,
 // written through pi-durable itself. If the address or the entry kind drifts, this test fails.
 import { strict as assert } from "node:assert"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -39,6 +40,15 @@ const noModels = new Proxy({}, { get: () => () => { throw new Error("no model su
 
 let stateDir = ""
 let sessionFile = ""
+/** The store's files, as the read path must leave them. */
+const database = () => path.join(stateDir, "chains.sqlite")
+const digest = (file: string): string | null => {
+  try {
+    return createHash("sha256").update(readFileSync(file)).digest("hex")
+  } catch {
+    return null
+  }
+}
 
 /** A Pi session file in the shape the parser reads: a name, a user turn and an assistant turn. */
 function writeTranscript(file: string): void {
@@ -54,9 +64,9 @@ before(async () => {
   stateDir = await mkdtemp(path.join(os.tmpdir(), "threads-chain-"))
   // The viewer reads the directories the operator configured; a request never widens them.
   process.env.THREADS_CHAIN_STATE_DIRS = stateDir
-  // The run directory and its resolved-chain mirror are the store's own address for a run.
-  mkdirSync(path.join(stateDir, RUN_ID, "chain"), { recursive: true })
-  writeFileSync(path.join(stateDir, RUN_ID, "chain", "resolved-chain.json"), "{}", "utf8")
+  // The run directory is only a candidate: what the run IS comes from the record. Deliberately
+  // no mirror file here (no chain/resolved-chain.json), which is the mirror_error case.
+  mkdirSync(path.join(stateDir, RUN_ID), { recursive: true })
   sessionFile = path.join(stateDir, RUN_ID, "pi-agent", "exec-1", "session.jsonl")
   mkdirSync(path.dirname(sessionFile), { recursive: true })
   writeTranscript(sessionFile)
@@ -112,8 +122,9 @@ test("only a state directory holding a store is read, and THREADS_CHAIN_STATE_DI
   assert.deepEqual(chainStateDirs(), [stateDir], "the configured directory is what the process reads")
 })
 
-test("a run is discovered by its directory, and read from its record", async () => {
-  assert.deepEqual(listChainRunIds(stateDir), [RUN_ID])
+test("a run is discovered from the record, with no mirror file to depend on", async () => {
+  assert.equal(existsSync(path.join(stateDir, RUN_ID, "chain", "resolved-chain.json")), false)
+  assert.deepEqual(await listChainRunIds(stateDir), [RUN_ID])
   const payload = await listChainRuns([stateDir])
   assert.equal(payload.runs.length, 1)
   const run = payload.runs[0]!
@@ -142,6 +153,54 @@ test("the run's facts are the runtime's lines, in commit order", async () => {
     ],
   )
   assert.equal(payload.facts[0]!.at, Date.parse("2026-12-12T00:00:01Z"))
+})
+
+// Review 6312588749, finding 1: the viewer must not write into an operator's state directory.
+// pi-durable 1.8.0 cannot open a store read-only (its open always migrates), so the read path
+// copies the files and reads the copy; these assertions fail if it ever opens the original.
+test("reading a settled store creates no -shm or -wal beside it and changes nothing", async () => {
+  // A settled store has no WAL: close the writer's leftovers, as a checkpointed run would.
+  rmSync(`${database()}-wal`, { force: true })
+  rmSync(`${database()}-shm`, { force: true })
+  const before = digest(database())
+  assert.ok(before)
+  await chainRun(stateDir, RUN_ID)
+  await chainStepTranscript(stateDir, RUN_ID, "explorer")
+  assert.equal(digest(database()), before, "the database file changed")
+  assert.equal(existsSync(`${database()}-wal`), false, "a -wal was created in the state dir")
+  assert.equal(existsSync(`${database()}-shm`), false, "a -shm was created in the state dir")
+})
+
+test("reading beside a live writer leaves both files byte-identical", async () => {
+  // A writer that stays open keeps the WAL: this is the case a polling viewer actually meets.
+  const writer = await Harness.open(
+    await openNodeSqliteStorage(database()),
+    { models: noModels as never, registry: createRegistry() },
+    BACKGROUND_CONTEXT,
+  )
+  let writerClosed = false
+  try {
+    await writer.commit(async (tx) => {
+      const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } })
+      await tx.appendEntry(FACT, conversation.id, {
+        data: { ts: "2026-12-12T00:00:10Z", chain_id: CHAIN_ID, role: "runtime", kind: "fact.warning", detail: "live writer" },
+      })
+    }, BACKGROUND_CONTEXT)
+    // The writer's own -shm is expected here; what must not change is any of the three.
+    const before = {
+      db: digest(database()),
+      wal: digest(`${database()}-wal`),
+      shm: digest(`${database()}-shm`),
+    }
+    const payload = await chainRun(stateDir, RUN_ID)
+    assert.ok(payload)
+    assert.equal(digest(database()), before.db, "the database file changed while reading")
+    assert.equal(digest(`${database()}-wal`), before.wal, "the WAL changed while reading")
+    assert.equal(digest(`${database()}-shm`), before.shm, "the shared-memory file changed while reading")
+  } finally {
+    if (!writerClosed) await writer.close(BACKGROUND_CONTEXT)
+    writerClosed = true
+  }
 })
 
 test("a state directory this viewer does not read is refused before any store is opened", async () => {

@@ -158,7 +158,11 @@ export async function writeSreTriageBundle(args: {
   let forensicsLines = "";
   try {
     const facts = await readChainFacts(p);
-    forensicsLines = facts.map((fact) => JSON.stringify(fact)).join("\n") + (facts.length ? "\n" : "");
+    // Fail closed: a run reaches this call by closing, and closing is itself a fact
+    // (chain.close), so an empty or missing fact set means the record is not the run this
+    // bundle claims to describe. The old read of forensics/events.jsonl failed the same way.
+    if (facts.length === 0) return fail("chain record holds no facts for this run");
+    forensicsLines = facts.map((fact) => JSON.stringify(fact)).join("\n") + "\n";
   } catch (e: any) {
     return fail(`chain facts unreadable: ${e?.message ?? e}`);
   }

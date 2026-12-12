@@ -385,24 +385,34 @@ export interface ReduceOutput {
  * second lossy vocabulary this replaced (an open `as any` kind the store could not name)
  * cannot return.
  */
-export type ChainFactKind =
-  | "chain.ready"
-  | "step.ready"
-  | "step.start"
-  | "step.done"
-  | "step.failed"
-  | "step.satisfied"
-  | "reviewer.verdict"
-  | "coordinator.action"
-  | "escalation"
-  | "message.rejected"
-  | "chain.close"
-  | "provenance.receipt"
-  | "provenance.receipt.failed"
-  | "report.log.written"
-  | "report.log.failed"
-  | "fact.warning"
-  | "sre-triage.bundle.written";
+/**
+ * The closed vocabulary of chain facts: what XTRM knows and Pi does not (ADR-010 §4).
+ *
+ * A list, not only a type, because the boundary is enforced at runtime too:
+ * tests/chain-fact-vocabulary.test.ts reads the fact kinds the bridges emit and holds them
+ * to this list, so a `activation.*`-style second vocabulary cannot come back unnoticed.
+ */
+export const CHAIN_FACT_KINDS = [
+  "chain.ready",
+  "step.ready",
+  "step.start",
+  "step.done",
+  "step.failed",
+  "step.satisfied",
+  "reviewer.verdict",
+  "coordinator.action",
+  "escalation",
+  "message.rejected",
+  "chain.close",
+  "provenance.receipt",
+  "provenance.receipt.failed",
+  "report.log.written",
+  "report.log.failed",
+  "fact.warning",
+  "sre-triage.bundle.written",
+] as const;
+
+export type ChainFactKind = (typeof CHAIN_FACT_KINDS)[number];
 
 /** One chain fact: a standalone entry in the chain-run conversation (§2). */
 export interface ChainFact {

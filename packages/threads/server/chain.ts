@@ -16,13 +16,19 @@
  * and pi-durable is the only sanctioned reader. The import is confined to this module, with the
  * one document address it needs, so an upstream API change is a one-file change here too.
  *
- * Read-only by contract: `Harness.open(..., { readOnly: true })` recovers nothing, runs no task
- * and refuses every write, which is what a viewer of a session another process drives needs.
- * SQLite's own file locks keep it safe beside that writer.
+ * Read-only by contract, in the strong sense: **nothing this module does writes into an
+ * operator's state directory**. pi-durable 1.8.0 cannot open a store read-only — its
+ * `SqliteStorage.open` always runs `applySqliteMigrations`, which opens a write transaction
+ * (`CREATE TABLE IF NOT EXISTS` + `INSERT OR IGNORE`), so `{ mode: "read-only" }` fails with
+ * "attempt to write a readonly database" before a single row is read. The viewer therefore
+ * takes a copy of the store's files into a private temp directory and reads the copy. The
+ * source files are only ever read; SQLite's own locks keep that safe beside the writer, and the
+ * copy is refreshed when the source's files change (review 6312588749, finding 1).
  */
 
-import { existsSync, readdirSync } from "node:fs"
-import { homedir } from "node:os"
+import { copyFile, mkdtemp, rm } from "node:fs/promises"
+import { existsSync, readdirSync, statSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
@@ -64,35 +70,105 @@ const noModels = new Proxy(
   },
 )
 
-/** One read-only Harness per state directory, so a poll does not reopen SQLite. */
-const harnesses = new Map<string, Promise<Harness>>()
-
-function readOnlyHarness(stateDir: string): Promise<Harness> {
-  const existing = harnesses.get(stateDir)
-  if (existing) return existing
-  const opened = (async () =>
-    Harness.open(
-      await openNodeSqliteStorage(join(stateDir, STORAGE_FILENAME)),
-      { models: noModels as never, registry: createRegistry(), readOnly: true },
-      BACKGROUND_CONTEXT,
-    ))()
-  // A failed open is not cached as a permanent failure: drop it so the next poll can retry.
-  opened.catch(() => harnesses.delete(stateDir))
-  harnesses.set(stateDir, opened)
-  return opened
+/**
+ * A snapshot of one store: the private copy the viewer reads, and the version key it was taken
+ * at. The copy is what makes the read safe — no row of the operator's database is opened for
+ * writing, and no `-shm`/`-wal` file is created beside it.
+ */
+interface StoreSnapshot {
+  /** Identity of the source files when the copy was taken; a commit changes it. */
+  version: string
+  /** The private directory holding the copy; removed when the snapshot is replaced. */
+  dir: string
+  harness: Harness
 }
 
-/** Close every cached reader. Tests call this; a server process exits with the handles. */
-export async function closeChainStores(): Promise<void> {
-  const open = [...harnesses.values()]
-  harnesses.clear()
-  for (const pending of open) {
-    try {
-      await (await pending).close(BACKGROUND_CONTEXT)
-    } catch {
-      // a reader that never opened has nothing to close
-    }
+/** One snapshot per state directory, and at most one rebuild in flight per directory. */
+const snapshots = new Map<string, StoreSnapshot>()
+const rebuilding = new Map<string, Promise<StoreSnapshot | null>>()
+
+/**
+ * Identity of the store's files. A commit writes the WAL (and sometimes the database file at a
+ * checkpoint), so both are part of the key: a snapshot is stale the moment either changes.
+ */
+function storeVersion(stateDir: string): string | null {
+  const database = join(stateDir, STORAGE_FILENAME)
+  try {
+    const main = statSync(database)
+    const wal = statSync(`${database}-wal`, { throwIfNoEntry: false })
+    return `${main.mtimeMs}:${main.size}:${wal?.mtimeMs ?? 0}:${wal?.size ?? 0}`
+  } catch {
+    return null
   }
+}
+
+async function disposeSnapshot(snapshot: StoreSnapshot): Promise<void> {
+  try {
+    await snapshot.harness.close(BACKGROUND_CONTEXT)
+  } catch {
+    // a reader that never opened has nothing to close
+  }
+  await rm(snapshot.dir, { recursive: true, force: true })
+}
+
+/**
+ * Copy the store's files and open the copy.
+ *
+ * The database file is copied first and the WAL second, so the only possible skew is a WAL
+ * checkpointed between the two copies: then the database is newer than the WAL, which SQLite
+ * reads as the state it already holds. A torn trailing WAL frame (a commit landing mid-copy) is
+ * discarded by SQLite's own checksums. Either way the viewer sees a consistent, slightly older
+ * state and the next refresh catches up.
+ */
+async function openSnapshot(stateDir: string, version: string): Promise<StoreSnapshot> {
+  const dir = await mkdtemp(join(tmpdir(), "threads-chain-run-"))
+  const target = join(dir, STORAGE_FILENAME)
+  await copyFile(join(stateDir, STORAGE_FILENAME), target)
+  try {
+    await copyFile(`${join(stateDir, STORAGE_FILENAME)}-wal`, `${target}-wal`)
+  } catch {
+    // No WAL means everything is checkpointed; the database file alone is the state.
+  }
+  const harness = await Harness.open(
+    await openNodeSqliteStorage(target),
+    { models: noModels as never, registry: createRegistry(), readOnly: true },
+    BACKGROUND_CONTEXT,
+  )
+  return { version, dir, harness }
+}
+
+/**
+ * The snapshot to read, refreshed when the source changed. A caller that races a rebuild joins
+ * it rather than opening a second copy of the same version.
+ */
+async function snapshotFor(stateDir: string): Promise<StoreSnapshot | null> {
+  const version = storeVersion(stateDir)
+  if (version === null) return null
+  const cached = snapshots.get(stateDir)
+  if (cached?.version === version) return cached
+  const inflight = rebuilding.get(stateDir)
+  if (inflight) return inflight
+  const build = (async () => {
+    const previous = snapshots.get(stateDir)
+    snapshots.delete(stateDir)
+    if (previous) await disposeSnapshot(previous)
+    const snapshot = await openSnapshot(stateDir, version)
+    snapshots.set(stateDir, snapshot)
+    return snapshot
+  })()
+    .catch(() => null)
+    .finally(() => rebuilding.delete(stateDir))
+  rebuilding.set(stateDir, build)
+  return build
+}
+
+/** Close every cached snapshot and remove its copy. Tests call this; a server exits with them. */
+export async function closeChainStores(): Promise<void> {
+  await Promise.allSettled([...rebuilding.values()])
+  const open = [...snapshots.values()]
+  snapshots.clear()
+  rebuilding.clear()
+  for (const snapshot of open) await disposeSnapshot(snapshot)
 }
 
 /**
@@ -119,25 +195,6 @@ export function chainStateDirs(env: NodeJS.ProcessEnv = process.env): string[] {
   return out
 }
 
-/**
- * The run ids under one state directory.
- *
- * Discovery is the run directory's own name — the address the store gives each run — because the
- * store does not list document family keys. What the run *is* is then read from the record, not
- * from these directories.
- */
-export function listChainRunIds(stateDir: string): string[] {
-  let entries: string[]
-  try {
-    entries = readdirSync(stateDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-  } catch {
-    return []
-  }
-  return entries.filter((id) => existsSync(join(stateDir, id, "chain", "resolved-chain.json"))).sort()
-}
-
 /** The document's JSON as this reader needs it; a read-only snapshot is not narrowed by pi-durable. */
 interface StoredRunDoc {
   run_state?: {
@@ -160,10 +217,34 @@ interface StoredRunDoc {
   run_task?: { run_conversation_id?: string } | null
 }
 
+/** One run's document from the snapshot, or null when the record does not hold the run. */
 async function readDoc(stateDir: string, chainRunId: string): Promise<StoredRunDoc | null> {
-  const harness = await readOnlyHarness(stateDir)
-  const doc = (await harness.snapshot(RUN_DOC, chainRunId, BACKGROUND_CONTEXT)) as StoredRunDoc | undefined
+  const snapshot = await snapshotFor(stateDir)
+  if (!snapshot) return null
+  const doc = (await snapshot.harness.snapshot(RUN_DOC, chainRunId, BACKGROUND_CONTEXT)) as StoredRunDoc | undefined
   return doc ?? null
+}
+
+/**
+ * Every run id under one state directory, read from the record.
+ *
+ * A directory is a candidate only because pi-durable lists no document family keys, but the
+ * answer comes from the record: a run counts when its document reads, never because a mirror
+ * file was written. A run whose mirror write failed is therefore visible (review 6312588749).
+ */
+export async function listChainRunIds(stateDir: string): Promise<string[]> {
+  let candidates: string[]
+  try {
+    candidates = readdirSync(stateDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+  } catch {
+    return []
+  }
+  const held = await Promise.all(
+    candidates.map(async (candidate) => ((await readDoc(stateDir, candidate)) ? candidate : null)),
+  )
+  return held.filter((candidate): candidate is string => candidate !== null).sort()
 }
 
 function summaryOf(stateDir: string, chainRunId: string, doc: StoredRunDoc): ChainRunSummary {
@@ -216,7 +297,8 @@ export async function listChainRuns(dirs: string[] = chainStateDirs()): Promise<
   const runs: ChainRunSummary[] = []
   let error: string | undefined
   for (const stateDir of dirs) {
-    for (const chainRunId of listChainRunIds(stateDir)) {
+    // Discovery already read each document once; the summary is taken from the same read.
+    for (const chainRunId of await listChainRunIds(stateDir)) {
       try {
         const doc = await readDoc(stateDir, chainRunId)
         if (doc) runs.push(summaryOf(stateDir, chainRunId, doc))
@@ -247,7 +329,9 @@ export async function chainRun(stateDir: string, chainRunId: string): Promise<Ch
   const conversationId = doc.run_task?.run_conversation_id
   const facts: ChainFactLine[] = []
   if (conversationId) {
-    const harness = await readOnlyHarness(stateDir)
+    const snapshot = await snapshotFor(stateDir)
+    if (!snapshot) return { ...summary, facts: [] }
+    const harness = snapshot.harness
     const conversation = await harness.conversation(conversationId as never, BACKGROUND_CONTEXT)
     if (conversation) {
       let cursor: number | undefined
