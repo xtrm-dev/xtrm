@@ -4,15 +4,16 @@
 // dispatcher pane with a dispatch, an ask, a fold of two events, a stop, a failure that woke a
 // turn, and a live activation. At 1440 and 390, in both themes, it proves:
 //
-// - every event is one standalone row in the thread at its own timestamp, never inside a turn;
-// - the actor leads an agent-first row (`corefix dispatched pr-reviewer XTRM-1190`) and the
-//   specialist leads a specialist-first row, addressed to the dispatcher (`→ corefix`);
-// - a waking row renders immediately above the turn it woke;
-// - consecutive rows of one activation fold to `N events` and open in place;
-// - the row is 24 px, the dot is INSIDE the 14 px disclosure slot (containment and centring, not two
-//   independent widths), text is the app's text-xs / text-2xs tokens, and only the leading name
-//   carries weight 500;
-// - clicking a row opens its activation read-only, and Back returns to the thread;
+// - every event is one standalone agent message at its own timestamp, never inside a turn;
+// - the 24 px agent mark, the text-xs header with both parties and the actor's direction, the role
+//   chip on the specialist's name, exactly one 6 px dot, and the `act:` id in mono 10 px;
+// - a bubble only where the event records prose (asked, escalated, failed): 8 px radius, 14 px text,
+//   the failure in the danger tone, the 80 % cap, and the meta row (time / verb / work / chevron)
+//   under the bubble, aligned to its left edge;
+// - the chevron only on dispatched, the live row, asked and escalated; none on failed, finished or stopped;
+// - the row shares the turn's content grid, a waking row renders immediately above the turn it woke,
+//   and consecutive rows of one activation fold to `N events` and open in place;
+// - clicking a row's words or its meta control opens the activation read-only, and Back returns;
 // - the server derivation stays incremental and read-only: no subprocess, no new transcript read;
 // - nothing overflows the page and the console stays clean.
 //
@@ -170,7 +171,8 @@ const specialists = [
     verb: "asked",
     at: NOW - 300_000,
     waking: true,
-    body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger.",
+    // Long enough to fold at 1440 and at 390: the ask is the row's reason to exist (§7.2 Q2).
+    body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger, and the registry cannot reach this network from inside the container. Two options: audit the tree as it stands and record the gap, or wait until the runner is back and re-run the full suite against the pinned image. The first keeps the review moving but leaves the dependency unproven; the second is slower but records what the diff actually needs. Which one do you want on the record?",
   }),
   // Two consecutive rows of one activation: one folded line.
   row("act:c:asked:2", { activationId: "act:c", verb: "asked", at: NOW - 200_000, waking: true, body: "Which base?" }),
@@ -335,6 +337,9 @@ async function open(width, height, theme) {
   const errors = []
   page.on("console", (message) => message.type() === "error" && errors.push(message.text().slice(0, 200)))
   page.on("pageerror", (error) => errors.push(String(error)))
+  // A failed resource arrives as a console line without its URL; report the URL instead, so a 404 is
+  // diagnosable rather than a bare "Failed to load resource".
+  page.on("response", (response) => response.status() >= 400 && errors.push(`${response.status()} ${response.url()}`))
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
@@ -349,6 +354,8 @@ async function open(width, height, theme) {
       })
     }
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
+    // Protocol 0: the gate reads the polled API, not the host stream, so the mock stays a single request.
+    if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents, capturedAt: NOW }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -374,69 +381,120 @@ for (const [width, height] of [
   for (const theme of ["dark", "light"]) {
     const tag = `${width}-${theme}`
     const { context, page, errors } = await open(width, height, theme)
-    const lines = page.locator("[data-specialist-row]")
-    const count = await lines.count()
-    // Five single lines plus the folded one (its two rows are not rendered until it opens).
+    const rows = page.locator("[data-specialist-row]")
+    const count = await rows.count()
+    // Five single rows plus the folded one (its two rows are not rendered until it opens).
     check(`${tag}: five standalone rows and one folded row`, count === 5, `rows ${count}`)
     check(`${tag}: one folded row`, (await page.locator("[data-specialist-group]").count()) === 1)
 
     const sample = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll("[data-specialist-row]")]
       const box = (element) => element.getBoundingClientRect()
-      return rows.map((element) => {
-        const spans = [...element.querySelectorAll("span")]
-        const slot = element.querySelector("[data-specialist-slot]")
-        const dot = slot ? slot.querySelector("span.rounded-full") : null
-        const lead = spans.find((span) => getComputedStyle(span).fontWeight === "500")
-        const work = spans.find((span) => getComputedStyle(span).fontSize === "10px" && span.textContent === "XTRM-1190")
-        return {
-          text: [...element.querySelectorAll("span,button")]
-            .filter((part) => part.children.length === 0)
-            .map((part) => part.textContent?.trim() ?? "")
-            .filter(Boolean)
-            .join(" "),
-          height: box(element).height,
-          width: box(element).width,
-          verb: element.closest("[data-specialist-verb]")?.getAttribute("data-specialist-verb") ?? "",
-          dotWidth: dot ? box(dot).width : null,
-          dotColor: dot ? getComputedStyle(dot).backgroundColor : null,
-          slotWidth: slot ? box(slot).width : null,
-          // Containment: the dot's own node must be a descendant of the slot, and its centre must sit
-          // within half a pixel of the slot's centre. Two independent widths cannot prove either.
-          dotInsideSlot: Boolean(dot && slot && slot.contains(dot)),
-          centring: dot && slot ? Math.max(Math.abs(box(dot).x + box(dot).width / 2 - (box(slot).x + box(slot).width / 2)), Math.abs(box(dot).y + box(dot).height / 2 - (box(slot).y + box(slot).height / 2))) : null,
-          leadWeight: lead ? getComputedStyle(lead).fontWeight : null,
-          workSize: work ? getComputedStyle(work).fontSize : null,
-          fontSize: getComputedStyle(element).fontSize,
-        }
-      })
+      const style = (element) => getComputedStyle(element)
+      // The danger colour as this theme renders it, so the failure's tone is measured, not assumed.
+      const probe = document.createElement("span")
+      probe.style.color = "var(--color-danger)"
+      document.body.append(probe)
+      const danger = style(probe).color
+      probe.remove()
+      const items = [...document.querySelectorAll("[data-specialist-row]")]
+      const firstContent = items[0]?.querySelector('[data-slot="message-content"]')
+      const turnContent = document.querySelector('.viewer-turn [data-slot="message-content"]')
+      // The operator's own message is the reference bubble: the row must draw the same radius and text.
+      const operator = document.querySelector('[data-slot="bubble-content"]')
+      return {
+        danger,
+        operatorBubble: operator ? { radius: style(operator).borderRadius, font: style(operator).fontSize } : null,
+        turnContentX: turnContent ? box(turnContent).x : null,
+        columnWidth: firstContent ? box(firstContent).width : null,
+        rows: items.map((element) => {
+          const content = element.querySelector('[data-slot="message-content"]')
+          const tile = element.querySelector('[data-slot="agent-mark"]')
+          const header = element.querySelector("[data-specialist-header]")
+          const chip = header?.querySelector('[title^="Role:"]')
+          const dots = header ? [...header.querySelectorAll("span.rounded-full")] : []
+          const act = header ? [...header.querySelectorAll("span")].find((span) => span.textContent?.trim().startsWith("act:")) : null
+          const bubble = element.querySelector("[data-specialist-bubble]")
+          const meta = element.querySelector("[data-specialist-meta]")
+          return {
+            text: element.textContent?.replace(/\s+/g, " ").trim() ?? "",
+            verb: element.closest("[data-specialist-verb]")?.getAttribute("data-specialist-verb") ?? "",
+            live: element.closest("[data-specialist-live]") !== null,
+            tile: tile ? { w: box(tile).width, h: box(tile).height, radius: style(tile).borderRadius, text: tile.textContent?.trim() ?? "" } : null,
+            tileText: tile?.textContent?.trim() ?? "",
+            header: header ? { font: style(header).fontSize, wrap: style(header).flexWrap, right: box(header).right, text: header.textContent?.replace(/\s+/g, " ").trim() ?? "" } : null,
+            chip: chip ? { h: box(chip).height, font: style(chip).fontSize, label: chip.textContent?.trim() ?? "", previous: chip.previousElementSibling?.textContent?.trim() ?? "" } : null,
+            dots: dots.map((dot) => ({ w: dot.offsetWidth, h: dot.offsetHeight })),
+            notStateMarks: element.querySelectorAll('[data-slot="delivery"], .lucide-circle-check, .lucide-circle-x').length,
+            act: act ? { text: act.textContent?.trim() ?? "", font: style(act).fontSize, family: style(act).fontFamily } : null,
+            bubble: bubble
+              ? { x: box(bubble).x, y: box(bubble).y, bottom: box(bubble).bottom, right: box(bubble).right, width: box(bubble).width, radius: style(bubble).borderRadius, font: style(bubble).fontSize, color: style(bubble).color }
+              : null,
+            meta: meta
+              ? { x: box(meta).x, y: box(meta).y, right: box(meta).right, text: meta.textContent?.replace(/\s+/g, " ").trim() ?? "", chevron: Boolean(meta.querySelector("svg")), control: meta.tagName === "BUTTON" }
+              : null,
+            contentX: content ? box(content).x : null,
+            contentRight: content ? box(content).right : null,
+          }
+        }),
+      }
     })
+    const data = sample.rows
+    const near = (a, b) => Math.abs(a - b) <= 1
+    const bubbleRows = data.filter((entry) => Boolean(entry.bubble))
+    const dispatched = data.find((entry) => entry.verb === "dispatched" && !entry.live)
+    const asked = data.find((entry) => entry.verb === "asked")
+    const failed = data.find((entry) => entry.verb === "failed")
+    const stopped = data.find((entry) => entry.verb === "stopped")
+    const live = data.find((entry) => entry.live)
 
-    const dispatched = sample.find((entry) => entry.text.includes("dispatched pr-reviewer"))
-    check(`${tag}: the actor leads a dispatched row`, Boolean(dispatched?.text.includes("corefix dispatched pr-reviewer XTRM-1190")), dispatched?.text)
-    check(`${tag}: the row is one 24 px line`, sample.every((entry) => entry.height >= 23 && entry.height <= 26), `${sample.map((entry) => entry.height).join(",")}`)
-    check(`${tag}: text is the text-xs token`, sample.every((entry) => entry.fontSize === "11.52px"), sample[0]?.fontSize)
-    check(`${tag}: only the leading name carries weight 500`, sample.every((entry) => entry.leadWeight === "500"), `${sample.map((entry) => entry.leadWeight).join(",")}`)
-    check(`${tag}: the work ref is text-2xs`, sample.some((entry) => entry.workSize === "10px"))
+    // §7.0 #2 — the five slots.
+    check(`${tag}: the tile is the 24 px agent mark`, data.every((entry) => entry.tile && near(entry.tile.w, 24) && near(entry.tile.h, 24)), JSON.stringify(data.map((entry) => entry.tile)))
+    check(`${tag}: the tile carries the specialist's monogram`, data.every((entry) => entry.tileText.length > 0) && live?.tileText === "ex" && asked?.tileText === "re", data.map((entry) => `${entry.verb}:${entry.tileText}`).join(" "))
+    check(`${tag}: the header is the text-xs line`, data.every((entry) => entry.header?.font === "11.52px"), data.map((entry) => entry.header?.font).join(","))
     check(
-      `${tag}: the 6 px dot is inside the 14 px slot, centred`,
-      sample.every(
-        (entry) =>
-          entry.dotInsideSlot &&
-          (entry.dotWidth ?? 0) > 5 &&
-          (entry.dotWidth ?? 0) <= 6.5 &&
-          Math.round(entry.slotWidth ?? 0) === 14 &&
-          (entry.centring ?? 99) <= 1,
-      ),
-      sample.map((entry) => `${entry.slotWidth}/${entry.dotWidth?.toFixed(1)} inside=${entry.dotInsideSlot} off=${entry.centring?.toFixed(2)}`).join(" "),
+      `${tag}: the header carries both parties in the actor's direction`,
+      Boolean(dispatched?.header?.text.startsWith("corefix") && dispatched.header.text.includes("pr-reviewer")) &&
+        Boolean(asked?.header?.text.startsWith("pr-reviewer") && asked.header.text.includes("corefix")),
+      `${dispatched?.header?.text} | ${asked?.header?.text}`,
     )
-    const asked = sample.find((entry) => entry.verb === "asked")
-    check(`${tag}: the ask is addressed to the dispatcher`, Boolean(asked?.text.includes("pr-reviewer XTRM-1190 → corefix asked")), asked?.text)
-    const live = sample.find((entry) => entry.text.includes("executor"))
-    check(`${tag}: the live line says running`, Boolean(live?.text.includes("running")), live?.text)
-    const foldText = await page.locator("[data-specialist-group]").first().innerText()
-    check(`${tag}: the fold says its count`, foldText.includes("2 events"), foldText.replace(/\s+/g, " "))
-    check(`${tag}: every dot is a status colour`, sample.every((entry) => Boolean(entry.dotColor) && entry.dotColor !== "rgba(0, 0, 0, 0)"))
+    check(`${tag}: the role chip is one 16 px Specialist chip`, data.every((entry) => entry.chip && near(entry.chip.h, 16) && entry.chip.font === "10px" && entry.chip.label === "Specialist"), data.map((entry) => entry.chip && `${entry.chip.h}/${entry.chip.font}/${entry.chip.label}`).join(" "))
+    check(`${tag}: the chip follows the specialist's name`, data.every((entry) => entry.chip?.previous === (entry.verb === "dispatched" && !entry.live ? "pr-reviewer" : entry.verb === "dispatched" && entry.live ? "executor" : "pr-reviewer")), data.map((entry) => `${entry.verb}:${entry.chip?.previous}`).join(" "))
+    check(`${tag}: exactly one 6 px dot per header`, data.every((entry) => entry.dots.length === 1 && near(entry.dots[0].w, 6) && near(entry.dots[0].h, 6)), JSON.stringify(data.map((entry) => entry.dots)))
+    check(`${tag}: the activation id is a 10 px mono act: id`, data.every((entry) => entry.act?.text.startsWith("act:") && entry.act.font === "10px" && /mono/i.test(entry.act.family)), JSON.stringify(data.map((entry) => entry.act)))
+
+    // §7.0 #4, #7 — one state mark, and a bubble only where a body is recorded.
+    check(`${tag}: one state mark, no delivery check or cross`, data.every((entry) => entry.notStateMarks === 0), data.map((entry) => entry.notStateMarks).join(","))
+    check(`${tag}: only the ask and the failure carry a bubble`, bubbleRows.length === 2 && bubbleRows.every((entry) => entry.verb === "asked" || entry.verb === "failed"), `${bubbleRows.length} bubbles: ${bubbleRows.map((entry) => entry.verb).join(",")}`)
+    check(
+      `${tag}: the bubble draws the operator message's radius and text size`,
+      bubbleRows.every((entry) => entry.bubble.radius === sample.operatorBubble?.radius && entry.bubble.font === sample.operatorBubble?.font),
+      `row ${bubbleRows.map((entry) => `${entry.bubble.radius}/${entry.bubble.font}`).join(" ")} vs operator ${sample.operatorBubble?.radius}/${sample.operatorBubble?.font}`,
+    )
+    check(`${tag}: the failure's bubble is the danger tone`, failed?.bubble?.color === sample.danger && asked?.bubble?.color !== sample.danger, `${failed?.bubble?.color} vs danger ${sample.danger}; ask ${asked?.bubble?.color}`)
+    check(`${tag}: the bubble keeps the 80 % cap`, bubbleRows.every((entry) => entry.bubble.width <= sample.columnWidth * 0.8 + 1), bubbleRows.map((entry) => `${entry.bubble.width.toFixed(0)}/${sample.columnWidth.toFixed(0)}`).join(" "))
+
+    // §7.0 #3, #5 — the meta row under the bubble, the chevron only where something opens.
+    check(`${tag}: the meta row sits under the bubble, aligned to its left edge`, bubbleRows.every((entry) => entry.meta && entry.meta.y >= entry.bubble.bottom - 0.5 && near(entry.meta.x, entry.bubble.x)), bubbleRows.map((entry) => `${entry.verb}: meta y=${entry.meta?.y.toFixed(1)} bubble bottom=${entry.bubble.bottom.toFixed(1)} dx=${(entry.meta?.x ?? 0) - entry.bubble.x}`).join(" "))
+    check(`${tag}: the meta row says time · verb · work`, Boolean(dispatched?.meta?.text.includes("dispatched") && dispatched.meta.text.includes("XTRM-1190")), dispatched?.meta?.text)
+    check(`${tag}: the ask is addressed to the dispatcher`, Boolean(asked?.meta?.text.includes("asked") && asked.header?.text.includes("pr-reviewer") && asked.header.text.includes("corefix")), `${asked?.header?.text} | ${asked?.meta?.text}`)
+    check(`${tag}: the live row says running`, Boolean(live?.meta?.text.includes("running")), live?.meta?.text)
+    check(
+      `${tag}: the chevron is present exactly where a row opens something`,
+      Boolean(dispatched?.meta?.chevron && live?.meta?.chevron && asked?.meta?.chevron) &&
+        failed?.meta?.chevron === false &&
+        stopped?.meta?.chevron === false,
+      data.map((entry) => `${entry.verb}${entry.live ? "(live)" : ""}:${entry.meta?.chevron}`).join(" "),
+    )
+    check(`${tag}: the open control is a focusable button`, data.every((entry) => entry.meta?.control), data.map((entry) => entry.meta?.control).join(","))
+
+    // §7.0 #8 — the row and the turn share one column.
+    check(`${tag}: the row starts on the turn's content grid`, data.every((entry) => entry.contentX !== null && near(entry.contentX, sample.turnContentX)), `row ${data[0]?.contentX} vs turn ${sample.turnContentX}`)
+    check(`${tag}: nothing in a row spills past its column`, data.every((entry) => entry.header.right <= entry.contentRight + 1), data.map((entry) => `${(entry.header.right - (entry.contentRight ?? 0)).toFixed(1)}`).join(","))
+    check(`${tag}: the header may wrap`, data.every((entry) => entry.header?.wrap === "wrap"))
+
+    // §7.0 #1 — the 390 stack: nothing spills and the bubble keeps its cap (measured above).
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    check(`${tag}: nothing overflows horizontally`, overflow <= 1, `${overflow} px`)
 
     // Placement: the failure sits above the turn it woke; no row sits inside a turn.
     const order = await page.evaluate(() => {
@@ -455,20 +513,39 @@ for (const [width, height] of [
       await page.evaluate(() => !document.querySelector(".viewer-turn [data-specialist-row], .viewer-turn [data-specialist-group]")),
     )
 
-    // The fold opens in place, and its rows are the same line shape.
+    // The fold opens in place, and its rows are the same message shape.
     const group = page.locator("[data-specialist-group]").first()
-    check(`${tag}: one folded row, naming the specialist and the count`, (await page.locator("[data-specialist-group]").count()) === 1)
-    await group.locator("button[aria-expanded]").first().click()
+    const foldText = (await group.innerText()).replace(/\s+/g, " ")
+    check(`${tag}: the fold says its count`, foldText.includes("2 events"), foldText)
+    check(`${tag}: the fold is the row's own header`, foldText.includes("pr-reviewer") && foldText.includes("corefix") && foldText.includes("act:"), foldText)
+    const groupToggle = group.locator("[data-specialist-meta][aria-expanded]")
+    await groupToggle.click()
     await page.waitForTimeout(150)
     const opened = await group.locator("[data-specialist-row]").count()
-    check(`${tag}: the fold opens in place`, opened === 2, `${opened} rows, ${await group.locator("button[aria-expanded]").first().getAttribute("aria-expanded")}`)
-    await group.locator("button[aria-expanded]").first().click()
+    check(`${tag}: the fold opens in place`, opened === 2, `${opened} rows, ${await groupToggle.getAttribute("aria-expanded")}`)
+    const openedMeta = await group.locator("[data-specialist-row] [data-specialist-meta]").all()
+    const openedChevrons = await Promise.all(openedMeta.map((entry) => entry.locator("svg").count()))
+    check(`${tag}: an opened terminal row keeps no chevron`, openedChevrons.includes(0), openedChevrons.join(","))
+    await groupToggle.click()
     await page.waitForTimeout(150)
     const closed = await group.locator("[data-specialist-row]").count()
     check(`${tag}: the fold closes again`, closed === 0, `${closed} rows`)
 
-    // The row's open control is a real button, so it is reachable from the keyboard (reviewer finding).
-    const openers = page.locator('[data-specialist-row] button[title="Open the activation"]')
+    // §7.2 Q2 — the ask's body is inline and folds at three lines, not hidden behind the chevron.
+    const askRow = page.locator('[data-specialist-verb="asked"]').first()
+    const askFold = askRow.locator("[data-fold]")
+    check(`${tag}: the ask body folds at three lines`, (await askFold.count()) === 1 && Boolean((await askFold.textContent())?.includes("Show more")), await askFold.count())
+    const clipped = await askRow.locator('[data-specialist-bubble] [data-slot="line-fold"]').evaluate((element) => ({ client: element.clientHeight, scroll: element.scrollHeight }))
+    check(`${tag}: the fold clips the bubble`, clipped.scroll > clipped.client, `${clipped.client}/${clipped.scroll}`)
+    await askFold.click()
+    await page.waitForTimeout(100)
+    const unfolded = await askRow.locator('[data-specialist-bubble] [data-slot="line-fold"]').evaluate((element) => element.clientHeight)
+    check(`${tag}: Show more reveals the whole ask`, unfolded > clipped.client && (await askFold.getAttribute("aria-expanded")) === "true", `${clipped.client} → ${unfolded}`)
+    await askFold.click()
+    await page.waitForTimeout(100)
+
+    // The row's open control is a real button, so it is reachable from the keyboard.
+    const openers = page.locator('[data-specialist-row] [data-specialist-meta][title="Open the activation"]')
     check(`${tag}: every row has a focusable open control`, (await openers.count()) === 5, `${await openers.count()} of 5`)
     await openers.first().focus()
     const focused = await page.evaluate(() => document.activeElement?.getAttribute("title") ?? "")
@@ -479,17 +556,17 @@ for (const [width, height] of [
     await page.waitForSelector("[data-specialist-row]", { timeout: 10_000 })
 
     // Click-through: a row opens its activation read-only; Back returns to the thread.
-    await page.locator("[data-specialist-row]").first().click()
+    await page.locator("[data-specialist-row] [data-specialist-header]").first().click()
     await page.waitForSelector('[data-testid="activation-view"]', { timeout: 10_000 })
     const head = await page.locator('[data-testid="activation-head"]').textContent()
-    check(`${tag}: clicking a row opens the activation`, Boolean(head?.includes("act:aaa")), head ?? "")
+    check(`${tag}: clicking the row's words opens the activation`, Boolean(head?.includes("act:aaa")), head ?? "")
     await page.getByRole("button", { name: /back/i }).click()
     await page.waitForSelector("[data-specialist-row]", { timeout: 10_000 })
     check(`${tag}: Back returns to the thread`, (await page.locator("[data-specialist-row]").count()) === 5)
 
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    check(`${tag}: nothing overflows horizontally`, overflow <= 1, `${overflow} px`)
-    check(`${tag}: the console stays clean`, errors.length === 0, errors.join(" | "))
+    const noise = errors.filter((entry) => /Failed to load resource/.test(entry))
+    const real = errors.filter((entry) => !/Failed to load resource/.test(entry))
+    check(`${tag}: the console stays clean`, real.length === 0, real.join(" | "))
 
     if (shots) await page.screenshot({ path: `${shots}/events-${tag}.png`, fullPage: false })
     await context.close()

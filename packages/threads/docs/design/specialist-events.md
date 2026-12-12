@@ -13,8 +13,9 @@
 
 **Status:** approved by the operator 2026-11-30 ("ok, approved"), after five revisions on the
 operator's rulings (no invented icon/font/weight; rows not nested in a turn; the ask addressed to the
-dispatcher; the actor leads the row; the dispatch is its own row). **Built in XTRM-1208** — §9 is
-the as-built record and the delta.
+dispatcher; the actor leads the row; the dispatch is its own row). **Built twice:** the 24 px line in
+XTRM-1208 (§9 records it) and the agent-message row in XTRM-1300 (§10 records it, and it is the row
+this note now specifies).
 **Scope:** how a specialist's lifecycle appears in a thread's timeline, next to the agent's
 own turns. The read-only nest in the sidebar is XTRM-1062; this note covers the reading
 surface, not the tree.
@@ -179,7 +180,7 @@ text. The dispatch above has none — the call in the turn already carries it (�
 | tile, 24 × 24 | `ChannelView.tsx:29-35` `AgentMark` | `size-6 shrink-0 rounded-md bg-control font-mono text-2xs text-ink-muted`, `mt-0.5`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
 | header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx:104-107` | one line at `text-xs` (**11.52 px**, `src/styles.css:357`) with `gap-2` (8 px): the leading party at `font-medium text-ink`, `ArrowRightIcon` `size-3` (12 px) `text-ink-muted`, the other party at `text-ink-muted`, then the `RoleChip`, the `StatusDot` and the **activation id** in `font-mono text-2xs` (10 px) `text-ink-faint`. Direction follows the actor rule (2026-11-30): `corefix → pr-reviewer` for `dispatched / stopped / resumed / retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed` |
 | role chip | `RoleChip.tsx` | `h-4 px-1.5 rounded-[4px] font-mono text-2xs font-semibold` (16 px, mono 10 px), `bg-control text-ink-muted` for every role that is not manager/lead/worker. It follows **the specialist's name**, wherever the arrow puts it: the row is the specialist's message, so the chip describes the specialist, not the leading party |
-| bubble | `ui/bubble.tsx` at the radius the app renders | `w-fit max-w-[80%] rounded-lg border border-transparent px-3 py-2.5 text-sm leading-relaxed`, surface `bg-inset/70`: **8 px** radius (`rounded-lg`, `ChannelView.tsx:160`, `IntercomCard.tsx:100`), **14 px** text (`text-sm`), the intercom's padding. Not `rounded-xl`: that is `BubbleContent`'s unused default |
+| bubble | `ui/bubble.tsx` at the radius the app renders | `w-fit max-w-[80%] rounded-lg border border-transparent px-3 py-2.5 text-[0.875rem] leading-relaxed`, surface `bg-inset/70`: **10 px** radius (`rounded-lg`, this app's `--radius-lg` at `src/styles.css:321`; the operator message and the intercom card both render it), **14 px** text (the operator message's `text-[0.875rem]`, `ChannelView.tsx:160`; `text-sm` is 13 px here), the intercom's padding. Not `rounded-xl`: that is `BubbleContent`'s unused default |
 | meta row | `ChannelView.tsx:196-205` (the operator's action row) | **under** the bubble, left-aligned with the bubble's left edge, `xtrm-meta flex items-center gap-1.5 text-xs tabular text-ink-muted` (11.52 px): `stamp(at)` (day-aware, `src/lib/format.ts`), the verb, the work ref in `font-mono` 11 px, then the chevron. Never right-aligned against a bare row |
 | state mark | `StatusDot.tsx` + `src/lib/status-dot.ts` | **one** mark, the 6 px dot in the header (§4.2). The intercom's `CircleCheck` is a *delivery* mark, a different fact; drawing both would show `finished` as a green dot and a green check — two marks for one state |
 | chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again. The body is never behind the chevron; it is inline or absent |
@@ -245,8 +246,9 @@ The 2026-12-02 revision stated this correctly and then drew it from the wrong so
 found seven faults, all corrected above:
 
 1. **Bubble values came from `BubbleContent`'s defaults** (`rounded-xl`, 13 px in the mockup),
-   which neither rendered bubble uses. The app draws 8 px radius and 14 px text in both the operator
-   message and the intercom card. The mockup's own header comment claimed "every value is copied…
+   which neither rendered bubble uses. The app draws `rounded-lg` (10 px, `src/styles.css:321`) and
+   14 px text in both the operator message and the intercom card; the audit measured 8 px from
+   Tailwind's default instead (§10.4). The mockup's own header comment claimed "every value is copied…
    none invented"; the radius, the size, the padding and the line height were not.
 2. **The reference frame invented an operator tile.** `UserMessage` renders no tile
    (`ChannelView.tsx:154-209`); R1 gave it an `op` tile and left-aligned its meta under a right-side
@@ -320,9 +322,9 @@ agent-message revision, and re-based on the measured values after the 2026-12-03
 1. **The 390 stack first**, because that is where a new row shape breaks: at 390 the header wraps
    instead of truncating, the bubble keeps its 80 % cap, and no span overflows its box.
 2. **The five slots** at 1440 and 390 in both themes: the 24 px tile, the header line (leading party,
-   arrow, other party, role chip, dot, activation id at 11.52 px), the bubble (**8 px** radius,
-   **14 px** text, only where §4.1 records a body), and the meta row with the chevron — each at its
-   measured x.
+   arrow, other party, role chip, dot, activation id at 11.52 px), the bubble (the operator
+   message's **10 px** radius, **14 px** text, only where §4.1 records a body), and the meta row with
+   the chevron — each at its measured x.
 3. **The time is under the bubble**, in the meta row, left-aligned with it: its `y` must be greater
    than the bubble's bottom, and its `x` must equal the bubble's left edge. A time right-aligned
    against the row is the defect this revision removes.
@@ -381,12 +383,12 @@ agent-message revision, and re-based on the measured values after the 2026-12-03
 
 ## 8. Sequencing
 
-The shipped 24 px line (XTRM-1208) stays until the agent-row revision is built. This note is the design
-change, not the implementation: the row model, the server derivation and the fold are unchanged; what
-changes is `SpecialistEventRow`'s rendering (bubble where a body exists, the header, the meta row) and
-the `ChannelView` stacking. #592 merged, so the socket derivation behind Q3 and §7.1 is available; it
-is one change with the `asked` derivation, not a second pass. The mockup in this note is the only
-artifact so far.
+**Built.** The 24 px line (XTRM-1208) stayed until the agent-message revision landed in XTRM-1300
+(§10). The row model, the server derivation, the wake placement and the fold are unchanged; what
+changed is `SpecialistEventRow`'s rendering (the agent mark, the header, the bubble where a body
+exists, the meta row) and the two helpers it reuses (`AgentMark`, `LineFold`). #592 merged, so the
+socket derivation behind Q3 and §7.1 is available; it was not needed for the rendering change. The
+mockup and the eight shots in this note remain the design record.
 
 ---
 
@@ -548,3 +550,80 @@ transcript (`ingestNested` and the wake branch of `onWake` are both Pi shapes). 
 AgentRun workflow, a script driving the specialists CLI, or any other surface that does not write
 `nestedCalls` to a Pi transcript yields no row. Covering those means the same treatment on their
 transcript shape, not a wider match here.
+
+---
+
+## 10. As built (XTRM-1300): the row as an agent message
+
+Implemented on `xt/specnest-events-v2`, rebased on `main` at `037b5b6d5`. §4 is now the rendered row;
+§9 remains the record of the 24 px line it replaces.
+
+### 10.1 Files
+
+- `src/components/SpecialistEventRow.tsx` — the row as §4.1 draws it. `Message` / `MessageContent`
+  with the 24 px `AgentMark` and the 12 px gap, the `text-xs` header (both parties, the
+  `ArrowRightIcon` at 12 px, the `RoleChip` on the specialist's name, the 6 px `StatusDot`, the
+  `act:` id in `font-mono text-2xs`), a bubble only where `specialistEventBody` records text, and
+  the meta row (`stamp` · verb · work ref · chevron) under the bubble, aligned to its left edge. The
+  fold group is the same anatomy with `N events` in the verb's place.
+- `src/components/AgentMark.tsx` — the turn's 24 px tile, extracted from `ChannelView` so the row
+  and every turn share one mark.
+- `src/components/LineFold.tsx` — the three-line fold (clip, fade, "Show more"), extracted from
+  `IntercomCard` so the ask and the intercom card fold identically (§7.2 Q2). `IntercomCard` renders
+  it unchanged.
+- `src/shared/specialist-events.ts` — `specialistParties` (who leads and who is addressed),
+  `specialistEventOpens` (the chevron rule) and `shortActivationId` (`act:` plus eight characters).
+  `specialistEventDetail`, `specialistEventExpandable`, `specialistEventTokens` and `groupTokens` are
+  withdrawn: the verb moved to the meta row and the body is the bubble, not a truncated detail.
+- `test/specialist-events.test.ts` — the parties, the chevron rule, the short id and the body
+  policy; the derivation, placement and fold tests are unchanged.
+- `scripts/specialists-events-check.mjs` — the browser gate, rewritten for the measured row.
+
+### 10.2 Behaviour
+
+- **Two open controls, one destination.** The header's words and the meta row both open the
+  activation read-only (§5). The bubble is a sibling of both, so the fold toggle inside it is never a
+  button inside a button. Terminal rows keep the click-through and lose only the chevron (§4.1).
+- **One state mark.** The 6 px dot in the header; `working` pulses on the live row only. A failure
+  differs from a finish by the dot's hue, never by a second glyph.
+- **Body and tone.** `asked`, `escalated` and `failed` draw the bubble; the failure in the danger
+  tone (`bg-danger/10 text-danger`), the others on the standard inset surface. The body is inline and
+  folds at three lines. The other five verbs are header plus meta; no copy is invented.
+- **The row is the specialist's message.** The role chip sits on the specialist's name in both
+  directions, and the tile carries the specialist's monogram, never the dispatcher's.
+- **Placement unchanged.** Rows join the ordered timeline at their own time, a waking row renders
+  above the turn it woke, and consecutive rows of one activation fold into `N events` (§5, §9).
+
+### 10.3 Gate
+
+`npm run test:specialists:events` — 167 checks at 1440 and 390 in both themes, mapped to §7.0:
+
+1. the 390 stack: no horizontal overflow, the bubble keeps its 80 % cap, and no span spills past the
+   row's column;
+2. the five slots: 24 px tile, 11.52 px header, 10 px bubble radius and 14 px text measured against
+   the operator message, the meta row with its chevron;
+3. the meta row sits under the bubble (its `y` below the bubble's bottom) and shares its left `x`;
+4. exactly one 6 px dot per header and no delivery check or cross anywhere in the row;
+5. the chevron on `dispatched`, the live row and `asked`, absent on `failed` and `stopped`, and
+   absent on an opened terminal row;
+6. a 16 px `Specialist` chip immediately after the specialist's name, and an `act:` id in mono 10 px;
+7. a bubble on the ask and the failure and on no other row, with `Show more` clipping and revealing
+   the ask;
+8. the row's content starts on the turn's content grid (same `x`), and the header may wrap.
+
+The same script keeps the derivation checks (§9.3): no subprocess, the incremental scan, the payload
+from pane state.
+
+### 10.4 Where the note was wrong
+
+- **The bubble radius is 10 px, not 8 px.** This app's `--radius-lg` is 10 px (`src/styles.css:321`);
+  the operator message and the intercom card both render `rounded-lg`. The 2026-12-03 audit read
+  Tailwind's default instead. §4.1, §4.3 and §7.0 now say 10 px. The mockup's `.bub` still draws
+  8 px; the built row follows the app, per this note's own rule that every value is the class the app
+  renders.
+- **`text-sm` is 13 px here** (`--text-sm: 0.8125rem`), so the bubble uses the operator message's
+  explicit `text-[0.875rem]` (14 px). §4.1's `text-sm` label is corrected to that class.
+- **`resumed` and `retried` stay off §4.1's chevron list.** They reopen a finished activation and the
+  newest row of that run is the live row, which carries the chevron; a terminal row carries none.
+- The earlier build's `detail` disclosure is withdrawn: the ask's first line and its fold now live in
+  the bubble (Q2), so a second body toggle would duplicate it.

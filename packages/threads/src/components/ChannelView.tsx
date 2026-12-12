@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 
 import { Icon } from "@/shell/icon"
+import { AgentMark } from "@/components/AgentMark"
 import { ActivityRun } from "@/components/ActivityDisclosure"
 import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
@@ -15,7 +16,7 @@ import { Message, MessageContent } from "@/components/ui/message"
 import { StoppedTurn } from "@/components/presence/StoppedTurn"
 import { MessageScrollerItem, useMessageScroller } from "@/components/ui/message-scroller"
 import { DELIVERY_WORD, deliveryOfOptimistic, deliveryOfUser, latestReplyAt, latestUserIds, type Delivery } from "@/lib/delivery"
-import { dayKey, dayLabel, fullDate, monogram, stamp } from "@/lib/format"
+import { dayKey, dayLabel, fullDate, stamp } from "@/lib/format"
 import { splitPresence } from "@/lib/presence"
 import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
 import type { ChannelItem, Turn } from "@/lib/thread"
@@ -25,14 +26,6 @@ import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastS
 import { turnBlocks } from "@/lib/fold"
 import { cn } from "@/lib/utils"
 import type { ViewerAgent, ViewerEvent } from "@/shared/types"
-
-function AgentMark({ name }: { name: string }) {
-  return (
-    <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-control font-mono text-2xs text-ink-muted">
-      {monogram(name)}
-    </div>
-  )
-}
 
 const DELIVERY_TITLE: Record<Delivery, string> = {
   queued: "Sending: the send request is in flight.",
