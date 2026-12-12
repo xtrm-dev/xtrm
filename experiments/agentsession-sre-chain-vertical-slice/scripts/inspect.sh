@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # One-shot chain observer.
 #
-# `once` mode merges forensics/messages/evidence/intents into ONE time-sorted
+# `once` mode merges facts/messages/evidence/intents into ONE time-sorted
 # stream and prints one-shot summaries.
 #
-# `tail-all` mode continuously follows ALL FOUR append-only streams
-# (forensics/messages/evidence/intents) and interleaves them by arrival.
+# `tail-all` mode continuously follows the three JSONL mirrors
+# (messages/evidence/intents) and interleaves them by arrival. Chain facts are
+# not a file: they are entries in the durable store, so they are followed by
+# `tail-forensics`.
 #
-# `tail-forensics` mode follows ONLY forensics/events.jsonl (kept for
-# backwards compatibility with the earlier `tail` naming).
+# `tail-forensics` follows ONLY the chain facts, read from the durable store by
+# scripts/chain-facts.ts (the name is kept: it replaces the deleted
+# forensics/events.jsonl).
+#
+# Every fact shown here comes from the record. Per-step activity is Pi's own
+# transcript under pi-agent/<execution-id>/, not a rendered fact.
 #
 # Usage:
 #   scripts/inspect.sh                            # latest run (once)
@@ -19,6 +25,7 @@
 #   STATE_DIR=/some/where scripts/inspect.sh      # override state dir
 set -euo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="${STATE_DIR:-$HOME/.cache/agentsession-sre-chain-vertical-slice}"
 RUN="${1:-}"
 MODE="${2:-once}"
@@ -86,11 +93,9 @@ merge_stream() {
   tmp=$(mktemp)
   trap 'rm -f "$tmp"' RETURN
 
-  # forensics facts
-  if [[ -f "$B/forensics/events.jsonl" ]]; then
-    jq -c '{ts, source:"fact", kind, who:(.role // .participant_id // "-"), detail:(.detail // "")}' \
-      "$B/forensics/events.jsonl" >> "$tmp"
-  fi
+  # chain facts, from the durable store (there is no activity log)
+  bun run "$HERE/chain-facts.ts" --state-dir "$STATE_DIR" --run "$RUN" --json 2>/dev/null | \
+    jq -c '{ts, source:"fact", kind, who:(.role // .participant_id // "-"), detail:(.detail // "")}' >> "$tmp" 2>/dev/null || true
 
   # channel messages
   if [[ -f "$B/channels/messages.jsonl" ]]; then
@@ -200,21 +205,20 @@ case "$MODE" in
   tail|tail-forensics)
     show_chain; show_state; show_beads
     show_stream
-    hdr "following forensics/events.jsonl only (Ctrl+C to stop)"
-    tail -F "$B/forensics/events.jsonl" 2>/dev/null | \
-      jq -c '{ts, source:"fact", kind, who:(.role // .participant_id // "-"), detail:(.detail // "")}' | \
+    hdr "following chain facts from the durable store (Ctrl+C to stop)"
+    bun run "$HERE/chain-facts.ts" --state-dir "$STATE_DIR" --run "$RUN" --json --follow | \
+      jq -c --unbuffered '{ts, source:"fact", kind, who:(.role // .participant_id // "-"), detail:(.detail // "")}' | \
       render
     ;;
   tail-all)
     show_chain; show_state; show_beads
     show_stream
-    hdr "following all four streams (Ctrl+C to stop)"
-    # Concurrently tail forensics/messages/evidence/intents into a shared
-    # normalized envelope stream, then render. Streams are interleaved by
-    # arrival order — each stream keeps its own append order; there is no
-    # global reordering.
+    hdr "following messages/evidence/intents (chain facts: use tail-forensics)"
+    # Concurrently tail the three mirrors into a shared normalized envelope
+    # stream, then render. Streams are interleaved by arrival order — each
+    # stream keeps its own append order; there is no global reordering. Chain
+    # facts are followed by `tail-forensics`, which reads the record.
     tail -F -n 0 -q \
-      "$B/forensics/events.jsonl" \
       "$B/channels/messages.jsonl" \
       "$B/evidence/index.jsonl" \
       "$B/chain/scheduler-intents.jsonl" 2>/dev/null | \
@@ -230,7 +234,7 @@ case "$MODE" in
           { ts: "", source:"intent", kind, who:.participant_id,
             detail: (.step_id + "  attempt=" + (.attempt|tostring)) }
         else
-          { ts, source:"fact", kind, who:(.role // .participant_id // "-"), detail:(.detail // "") }
+          empty
         end
       ' | render
     ;;

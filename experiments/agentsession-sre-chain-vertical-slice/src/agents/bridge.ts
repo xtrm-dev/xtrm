@@ -17,7 +17,7 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { resolveModel as getModel } from "./model-resolver.ts";
-import type { ParticipantIdentity, RuntimeFact } from "../chain/types.ts";
+import type { ParticipantIdentity, ChainFact } from "../chain/types.ts";
 import { piSessionDir, type Paths } from "../chain/store.ts";
 import { buildTools, DEFAULT_SRE_ALLOWLIST, DEFAULT_SRE_DENYLIST } from "../tools/index.ts";
 import { nowIso } from "../util/ids.ts";
@@ -45,7 +45,7 @@ export interface DispatchArgs {
   /** Resume: reopen this persisted Pi session file instead of starting fresh. */
   resumePiSessionFile?: string;
   perTurnTimeoutMs?: number;
-  onFact: (fact: RuntimeFact) => void;
+  onFact: (fact: ChainFact) => void;
 }
 
 export interface DispatchResult {
@@ -80,7 +80,11 @@ function makeAppendResourceLoader(appendPrompt: string): ResourceLoader {
     // Return undefined for getSystemPrompt so pi uses its default coding-agent prompt
     // which is where the "Available tools" section is emitted.
     getSystemPrompt: () => undefined,
+    // Sources are only for pi's own reload bookkeeping; this loader appends one
+    // in-memory prompt and reads no file.
+    getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [appendPrompt],
+    getAppendSystemPromptSources: () => [],
     extendResources: () => {},
     reload: async () => {},
   };
@@ -202,62 +206,24 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
   let piSessionId: string | undefined;
   let agentEnded = false;
   let agentEndError: string | undefined;
+  // The activation's own entries are the per-step activity record (ADR-010 §4): Pi writes
+  // them to this attempt's session file, and nothing here reshapes, caps or renames them.
+  // This subscription therefore only watches for the end of the run.
   const done = new Promise<void>((resolve) => {
     const unsub = session.subscribe((event) => {
-      // ---- LIVE STREAM patch (uncommitted): forward Pi runtime events to onFact
-      const emitLive = (kind: string, detail: string) => {
-        try {
-          args.onFact({
-            ts: new Date().toISOString(),
-            chain_id: args.identity.chain_id,
-            step_id: args.identity.step_id,
-            participant_id: args.identity.participant_id,
-            role: args.identity.role,
-            kind: kind as any,
-            detail,
-            meta: { execution_id: args.identity.execution_id },
-          } as any);
-        } catch { /* best-effort */ }
-      };
-      const ev: any = event;
-      switch (ev.type) {
-        case "agent_start": emitLive("activation.start", `pi_session=${ev.sessionId ?? ev.session_id ?? "?"}`); return;
-        case "message_start": emitLive("activation.msg.start", `role=${ev.role ?? ev.messageRole ?? "?"}`); return;
-        case "message_end": {
-          const t = ev.text ?? ev.content ?? ev.assistantText ?? "";
-          const snip = typeof t === "string" ? t.replace(/\s+/g, " ").slice(0, 160) : "";
-          emitLive("activation.msg.end", `len=${(typeof t === "string" ? t.length : 0)}  head="${snip}"`);
-          return;
-        }
-        case "tool_execution_start": {
-          const name = ev.name ?? ev.toolName ?? ev.tool ?? "?";
-          const argStr = (() => { try { return JSON.stringify(ev.arguments ?? ev.input ?? {}).slice(0, 200); } catch { return "?"; } })();
-          emitLive("activation.tool.start", `${name}  args=${argStr}`); return;
-        }
-        case "tool_execution_end": {
-          const name = ev.name ?? ev.toolName ?? ev.tool ?? "?";
-          const okv = (ev.ok ?? ev.success ?? (ev.error == null)) ? "ok" : `err=${ev.error ?? "?"}`;
-          emitLive("activation.tool.end", `${name}  ${okv}`); return;
-        }
-        case "bash_execution_update":
-          emitLive("activation.bash", (ev.line ?? ev.text ?? "").toString().replace(/\s+/g," ").slice(0, 200)); return;
-        case "agent_settled":
-          emitLive("activation.settled", `settled`); return;
+      if (event.type !== "agent_end") return;
+      agentEnded = true;
+      if (event.willRetry) {
+        // let it retry — resolve on the second agent_end
+        return;
       }
-      if (event.type === "agent_end") {
-        agentEnded = true;
-        if (event.willRetry) {
-          // let it retry — resolve on the second agent_end
-          return;
-        }
-        try {
-          piSessionId = session.sessionId;
-        } catch {
-          // ignore
-        }
-        unsub();
-        resolve();
+      try {
+        piSessionId = session.sessionId;
+      } catch {
+        // ignore
       }
+      unsub();
+      resolve();
     });
   });
 
@@ -277,34 +243,6 @@ export async function dispatchActivation(args: DispatchArgs): Promise<DispatchRe
       detail: `AgentSession prompt threw: ${agentEndError}`,
     });
   } finally {
-    // ---- LIVE MESSAGES dump (xtrm-pq1.5): one activation.msg fact per
-    // session message. ponytail: moved from catch to finally so it fires on
-    // the happy path -- the previous placement only ran when session.prompt
-    // threw, so a successful activation emitted zero activation.msg.<role>
-    // facts.
-    try {
-      const msgs = ((session as any).state?.messages ?? []) as any[];
-      for (let i = 0; i < msgs.length; i++) {
-        const m: any = msgs[i];
-        let snippet = "";
-        try {
-          const c = m.content;
-          if (typeof c === "string") snippet = c;
-          else snippet = JSON.stringify(c);
-        } catch { snippet = "?"; }
-        const head = String(snippet ?? "").replace(/\s+/g, " ").slice(0, 240);
-        args.onFact({
-          ts: new Date().toISOString(),
-          chain_id: args.identity.chain_id,
-          step_id: args.identity.step_id,
-          participant_id: args.identity.participant_id,
-          role: args.identity.role,
-          kind: ("activation.msg." + (m.role ?? "?")) as any,
-          detail: "#" + i + "  " + head,
-          meta: { execution_id: args.identity.execution_id, idx: i, msg_role: m.role },
-        } as any);
-      }
-    } catch { /* best-effort */ }
     session.dispose();
   }
 

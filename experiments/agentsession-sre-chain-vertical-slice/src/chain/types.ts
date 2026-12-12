@@ -331,33 +331,62 @@ export interface AuthoritativeInputs {
 export interface ReduceOutput {
   newRunState: RunState;
   intents: SchedulerIntent[];
-  logs: RuntimeFact[];
+  logs: ChainFact[];
 }
 
-/** Structured runtime fact (§13 stdout is a rendering of these). */
-export interface RuntimeFact {
+/**
+ * The chain-fact vocabulary (ADR-010 §4).
+ *
+ * A chain fact is what XTRM knows and Pi does not: the run was created, a step became
+ * ready or was dispatched, an attempt settled, a verdict was recorded, a close was
+ * decided, an incident opened. Per-step activity is NOT a chain fact: Pi's own entries
+ * (`pi.user`, `pi.assistant`, `pi.tool-result`, `pi.compaction`) in the attempt's session
+ * file are that record, and XTRM never reshapes, caps or renames them.
+ *
+ * The kind union is closed on purpose: a kind that is not in it cannot be stored, so the
+ * second lossy vocabulary this replaced (an open `as any` kind the store could not name)
+ * cannot return.
+ */
+export type ChainFactKind =
+  | "chain.ready"
+  | "step.ready"
+  | "step.start"
+  | "step.done"
+  | "step.failed"
+  | "step.satisfied"
+  | "reviewer.verdict"
+  | "coordinator.action"
+  | "escalation"
+  | "message.rejected"
+  | "chain.close"
+  | "provenance.receipt"
+  | "provenance.receipt.failed"
+  | "report.log.written"
+  | "report.log.failed"
+  | "fact.warning"
+  | "sre-triage.bundle.written";
+
+/** One chain fact: a standalone entry in the chain-run conversation (§2). */
+export interface ChainFact {
   ts: string;
   chain_id: string;
   participant_id?: string;
   role?: ParticipantRole | "runtime";
   step_id?: string;
-  kind:
-    | "chain.ready"
-    | "step.ready"
-    | "step.start"
-    | "step.done"
-    | "step.failed"
-    | "step.satisfied"
-    | "reviewer.verdict"
-    | "coordinator.action"
-    | "escalation"
-    | "message.rejected"
-    | "chain.close"
-    | "provenance.receipt"
-    | "provenance.receipt.failed";
+  kind: ChainFactKind;
   detail: string;
   meta?: Record<string, unknown>;
 }
+
+/**
+ * The name the pure reducer and the scheduler use for the same chain facts.
+ *
+ * Both modules are frozen for this slice (ADR-002 §4 owns the reducer; the scheduler is
+ * being merged on its own branch), so the alias keeps their imports compiling without a
+ * second vocabulary. New code writes `ChainFact`; a storage shape named `RuntimeFact` no
+ * longer exists.
+ */
+export type RuntimeFact = ChainFact;
 
 /** Participant identity assembled by host (spec §5). */
 export interface ParticipantIdentity {
