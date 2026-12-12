@@ -25,7 +25,8 @@ export function participantId(chainId: string, role: string): string {
       `participant id is ambiguous: chain ${JSON.stringify(chainId)} with role ${JSON.stringify(role)}` +
         " would produce the same participant id as" +
         ` chain ${JSON.stringify(ambiguous.chainId)} with role ${JSON.stringify(ambiguous.role)}` +
-        ` because a part contains the separator ${JSON.stringify(PARTICIPANT_SEPARATOR)}`,
+        ` because the separator ${JSON.stringify(PARTICIPANT_SEPARATOR)} either occurs inside a part` +
+        " or is reconstituted across the join by a chain id ending in ':' or a role starting with ':'",
     );
   }
   return `${chainId}${PARTICIPANT_SEPARATOR}${role}`;
@@ -33,8 +34,11 @@ export function participantId(chainId: string, role: string): string {
 
 /**
  * The other (chain, role) pair that `participantId` would encode identically,
- * or null. Splitting at the FIRST separator occurrence gives the counterpart:
- * whatever follows it in the ambiguous part belongs to the role.
+ * or null. Splitting the FIRST separator occurrence out of the joined id gives
+ * the counterpart, which covers both ways the join can be ambiguous: a part
+ * that itself contains the separator, and a separator reconstituted ACROSS the
+ * join (chain "a:" with role "b" and chain "a" with role ":b" both encode to
+ * "a:::b", so both would share one participant id and one transcript directory).
  */
 function ambiguousParticipant(chainId: string, role: string): { chainId: string; role: string } | null {
   const inChain = chainId.indexOf(PARTICIPANT_SEPARATOR);
@@ -49,12 +53,33 @@ function ambiguousParticipant(chainId: string, role: string): { chainId: string;
     const tail = role.slice(inRole + PARTICIPANT_SEPARATOR.length);
     return { chainId: `${chainId}${PARTICIPANT_SEPARATOR}${head}`, role: tail };
   }
-  return null;
+  // Neither part carries the separator, but the join can still move it: a chain
+  // id ending in ':' and a role starting with ':' reconstitute `::` across the
+  // boundary, so ("a:", "b") and ("a", ":b") both encode to "a:::b". The pair
+  // is unambiguous only when its one occurrence is the one the join inserted;
+  // any other occurrence, before or after it, means another split is valid.
+  const joined = `${chainId}${PARTICIPANT_SEPARATOR}${role}`;
+  const first = joined.indexOf(PARTICIPANT_SEPARATOR);
+  if (first !== chainId.length) {
+    return {
+      chainId: joined.slice(0, first),
+      role: joined.slice(first + PARTICIPANT_SEPARATOR.length),
+    };
+  }
+  // Overlapping occurrences matter here: "a:::b" has `::` at index 1 AND 2, so
+  // the search starts one character after the join, not after the separator.
+  const shifted = joined.indexOf(PARTICIPANT_SEPARATOR, chainId.length + 1);
+  if (shifted < 0) return null;
+  return {
+    chainId: joined.slice(0, shifted),
+    role: joined.slice(shifted + PARTICIPANT_SEPARATOR.length),
+  };
 }
 
 /**
  * Characters that survive `filesystemSafeId` unchanged. Everything else is
- * escaped, so the output alphabet is `[a-z0-9-]` on its own.
+ * escaped as `_` + lowercase hex + `_`, so the output alphabet is `[a-z0-9_-]`
+ * and a literal `_` only ever delimits an escape.
  */
 const SAFE_ID_CHAR = /^[a-z0-9-]$/;
 
@@ -93,9 +118,10 @@ export function filesystemSafeId(value: string): string {
 
 /**
  * Execution id of one attempt of one participant. Injective over
- * (chain, role, attempt): `participantId` rejects a separator inside a part,
- * `filesystemSafeId` escapes instead of substituting, and the attempt is a
- * non-negative integer appended after the last `-` of the id.
+ * (chain, role, attempt): `participantId` rejects a separator inside a part or
+ * reconstituted across the join, `filesystemSafeId` escapes instead of
+ * substituting, and the attempt is a non-negative integer appended after the
+ * last `-` of the id.
  */
 export function executionId(participantId: string, attempt: number): string {
   // A signed or fractional attempt would inject a `-` into the id and could

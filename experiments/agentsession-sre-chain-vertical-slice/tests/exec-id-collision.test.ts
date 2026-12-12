@@ -102,7 +102,10 @@ describe("execution ids: the colliding pairs now resolve to different directorie
     }
   });
 
-  test("attempts of one participant stay distinct, and an attempt never aliases another participant", async () => {
+  test("invariant: attempts of one participant stay distinct, and an attempt never aliases another participant", async () => {
+    // This case already held under the old substitution rule (attempt 1 vs 2,
+    // and `chain-`/1 vs `chain`/11 were distinct there too), so it pins an
+    // invariant that survived the change. It is NOT XTRM-1295 collision cover.
     const root = await mkdtemp(join(tmpdir(), "exec-id-attempt-"));
     try {
       const one = execDir(root, "chain-sre", "diagnostician", 1);
@@ -156,18 +159,41 @@ describe("execution ids: ambiguity fails closed instead of sharing one directory
     expect(() => participantId("a", "b::c")).toThrow(/"a::b" with role "c"/);
   });
 
-  test("the other separators a role can carry stay distinct because they are escaped", async () => {
+  test("a separator reconstituted across the join fails closed: (\"a:\", \"b\") vs (\"a\", \":b\")", () => {
+    // Neither part CONTAINS `::`; a trailing colon on the chain and a leading
+    // colon on the role reconstitute it across the join. Both pairs therefore
+    // encode to `a:::b`, and pre-fix both attempts resolved to
+    // exec-a_3a__3a__3a_b-1 in ONE transcript directory.
+    expect("a:" + "::" + "b").toBe("a" + "::" + ":b");
+
+    expect(() => participantId("a:", "b")).toThrow(/participant id is ambiguous/);
+    expect(() => participantId("a:", "b")).toThrow(/"a:" with role "b"/);
+    expect(() => participantId("a:", "b")).toThrow(/"a" with role ":b"/);
+
+    expect(() => participantId("a", ":b")).toThrow(/participant id is ambiguous/);
+    expect(() => participantId("a", ":b")).toThrow(/"a" with role ":b"/);
+    expect(() => participantId("a", ":b")).toThrow(/"a:" with role "b"/);
+  });
+
+  test("a separator other than :: inside a part is escaped in place, not folded away", async () => {
     const root = await mkdtemp(join(tmpdir(), "exec-id-sep-"));
     try {
-      const dirs = new Set([
-        execDir(root, "a:b", "c", 1),
-        execDir(root, "a", "b:c", 1),
-        execDir(root, "a/b", "c", 1),
-        execDir(root, "a", "b/c", 1),
-        execDir(root, "a b", "c", 1),
-        execDir(root, "a", "b c", 1),
-      ]);
-      expect(dirs.size).toBe(6);
+      const pairs: Array<[string, string]> = [
+        ["a:b", "c"],
+        ["a", "b:c"],
+        ["a/b", "c"],
+        ["a", "b/c"],
+        ["a b", "c"],
+        ["a", "b c"],
+      ];
+      // One colliding class under the old substitution rule ...
+      const legacy = new Set(pairs.map(([c, r]) => legacyExecutionId(participantId(c, r), 1)));
+      expect(legacy.size).toBe(1);
+
+      // ... six distinct directories now: the escape keeps a separator at the
+      // position it was written at instead of folding it into the same `-` run.
+      const dirs = new Set(pairs.map(([c, r]) => execDir(root, c, r, 1)));
+      expect(dirs.size).toBe(pairs.length);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
