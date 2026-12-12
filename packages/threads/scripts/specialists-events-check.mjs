@@ -5,7 +5,7 @@
 // turn, and a live activation. At 1440 and 390, in both themes, it proves:
 //
 // - every event is one standalone agent message at its own timestamp, never inside a turn;
-// - the 24 px agent mark, the text-xs header that leads with the specialist (role chip, name, dot,
+// - the 24 px agent mark, the text-xs header that leads with the specialist (role word, name chip, dot,
 //   `act:` id in mono 10 px) and then names the dispatcher, on every verb;
 // - a bubble only where the event records prose (asked, escalated, failed): 8 px radius, 14 px text,
 //   the failure in the danger tone, the 80 % cap, and the meta row (time / verb / work / chevron)
@@ -411,10 +411,11 @@ for (const [width, height] of [
           const content = element.querySelector('[data-slot="message-content"]')
           const tile = element.querySelector('[data-slot="agent-mark"]')
           const header = element.querySelector("[data-specialist-header]")
-          const chip = header?.querySelector('[title^="Role:"]')
+          const chip = header?.querySelector("[data-specialist-name]")
           const dots = header ? [...header.querySelectorAll("span.rounded-full")] : []
           const act = header ? [...header.querySelectorAll("span")].find((span) => span.textContent?.trim().startsWith("act:")) : null
           const kids = header ? [...header.children] : []
+          const role = header?.querySelector("[data-specialist-role]")
           const indexOf = (predicate) => kids.findIndex(predicate)
           const arrowAt = indexOf((node) => node.tagName.toLowerCase() === "svg")
           const bubble = element.querySelector("[data-specialist-bubble]")
@@ -427,14 +428,15 @@ for (const [width, height] of [
             tileText: tile?.textContent?.trim() ?? "",
             header: header ? { font: style(header).fontSize, wrap: style(header).flexWrap, right: box(header).right, text: header.textContent?.replace(/\s+/g, " ").trim() ?? "" } : null,
             order: {
-              chip: indexOf((node) => node.matches('[title^="Role:"]')),
-              name: indexOf((node) => node.matches(".font-medium")),
+              role: indexOf((node) => node.matches("[data-specialist-role]")),
+              chip: indexOf((node) => node.matches("[data-specialist-name]")),
               dot: indexOf((node) => node.matches("span.rounded-full")),
               act: indexOf((node) => (node.textContent ?? "").trim().startsWith("act:")),
               arrow: arrowAt,
               to: arrowAt >= 0 ? indexOf((node, index) => index > arrowAt && node.tagName === "SPAN") : -1,
             },
-            chip: chip ? { h: box(chip).height, font: style(chip).fontSize, label: chip.textContent?.trim() ?? "" } : null,
+            chip: chip ? { h: box(chip).height, font: style(chip).fontSize, label: chip.textContent?.trim() ?? "", family: style(chip).fontFamily } : null,
+            role: role ? role.textContent?.trim() ?? "" : null,
             dots: dots.map((dot) => ({ w: dot.offsetWidth, h: dot.offsetHeight })),
             notStateMarks: element.querySelectorAll('[data-slot="delivery"], .lucide-circle-check, .lucide-circle-x').length,
             act: act ? { text: act.textContent?.trim() ?? "", font: style(act).fontSize, family: style(act).fontFamily } : null,
@@ -469,8 +471,8 @@ for (const [width, height] of [
       `${tag}: the specialist leads every header, with its act: id before the arrow`,
       data.every(
         (entry) =>
-          entry.order.chip === 0 &&
-          entry.order.name === 1 &&
+          entry.order.role === 0 &&
+          entry.order.chip === 1 &&
           entry.order.dot === 2 &&
           entry.order.act === 3 &&
           (entry.order.arrow === 4 || entry.order.arrow === -1),
@@ -478,13 +480,19 @@ for (const [width, height] of [
       JSON.stringify(data.map((entry) => entry.order)),
     )
     check(
-      `${tag}: the role chip opens the row and the name follows it`,
-      data.every((entry) => entry.chip && near(entry.chip.h, 16) && entry.chip.font === "10px" && entry.chip.label === "Specialist"),
-      data.map((entry) => entry.chip && `${entry.chip.h}/${entry.chip.font}/${entry.chip.label}`).join(" "),
+      `${tag}: the role word labels the name, and the name is the chip`,
+      data.every((entry) => entry.role === "Specialist" && entry.chip && near(entry.chip.h, 16) && entry.chip.font === "10px" && /mono/i.test(entry.chip.family)),
+      data.map((entry) => `${entry.role}/${entry.chip && `${entry.chip.h}/${entry.chip.font}/${entry.chip.label}`}`).join(" "),
+    )
+    check(
+      `${tag}: the chip carries the specialist's name, not the role word`,
+      data.every((entry) => entry.chip?.label && entry.chip.label !== "Specialist" && entry.header?.text.includes(entry.chip.label)),
+      data.map((entry) => `${entry.verb}:${entry.chip?.label}`).join(" "),
     )
     check(
       `${tag}: the header names both parties in one direction, the specialist first`,
       Boolean(asked?.header?.text.startsWith("Specialistpr-reviewer") && asked.header.text.indexOf("act:") < asked.header.text.indexOf("corefix")),
+      asked?.header?.text,
       asked?.header?.text,
     )
     check(`${tag}: exactly one 6 px dot per header`, data.every((entry) => entry.dots.length === 1 && near(entry.dots[0].w, 6) && near(entry.dots[0].h, 6)), JSON.stringify(data.map((entry) => entry.dots)))
@@ -546,7 +554,7 @@ for (const [width, height] of [
     const group = page.locator("[data-specialist-group]").first()
     const foldText = (await group.innerText()).replace(/\s+/g, " ")
     check(`${tag}: the fold says its count`, foldText.includes("2 events"), foldText)
-    check(`${tag}: the fold is the row's own header`, foldText.includes("Specialist pr-reviewer") && foldText.includes("corefix") && foldText.includes("act:"), foldText)
+    check(`${tag}: the fold is the row's own header`, foldText.includes("Specialist") && foldText.includes("pr-reviewer") && foldText.includes("corefix") && foldText.includes("act:"), foldText)
     const groupToggle = group.locator("[data-specialist-meta][aria-expanded]")
     await groupToggle.click()
     await page.waitForTimeout(150)

@@ -3,7 +3,6 @@ import { ArrowRightIcon } from "lucide-react"
 
 import { AgentMark } from "@/components/AgentMark"
 import { LineFold } from "@/components/LineFold"
-import { RoleChip } from "@/components/RoleChip"
 import { StatusDot } from "@/components/StatusDot"
 import { Message, MessageContent } from "@/components/ui/message"
 import { fullDate, stamp } from "@/lib/format"
@@ -33,21 +32,40 @@ import {
  */
 
 /** The lifecycle row is the specialist's message: the chip names the specialist wherever the arrow puts it. */
-const SPECIALIST_ROLE = "specialist"
+const SPECIALIST_ROLE = "Specialist"
 
 const OPEN_CONTROL =
   "rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
 
 /**
- * The header line (§4.1; reading order per the operator, 2026-12-12): the specialist leads on every
- * row — role chip, name, state dot, its `act:` id — then the arrow and the dispatcher. The id sits on
+ * The specialist's name in the app's chip, so the role word before it is the label and the name is the
+ * subject it labels (operator, 2026-12-12). Same 16 px chip as `RoleChip`, in the ink tone: the name
+ * must stay the brightest token on the line.
+ */
+function NameChip({ name }: { name: string }) {
+  return (
+    <span
+      data-specialist-name=""
+      title={`Specialist: ${name}`}
+      className="inline-flex h-4 min-w-0 shrink items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold tracking-normal text-ink normal-case"
+    >
+      <span className="truncate">{name}</span>
+    </span>
+  )
+}
+
+/**
+ * The header line (§4.1; reading order per the operator, 2026-12-12): the role word, the specialist's
+ * name in the chip, the state dot, its `act:` id — then the arrow and the dispatcher. The id sits on
  * the party it identifies, never at the far end of the line.
  */
 function Header({ row, parties }: { row: Row; parties: SpecialistParties }) {
   return (
     <span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-      <RoleChip role={SPECIALIST_ROLE} />
-      <span className="min-w-0 truncate font-medium text-ink">{parties.lead}</span>
+      <span data-specialist-role="" className="shrink-0 text-ink-muted">
+        {SPECIALIST_ROLE}
+      </span>
+      <NameChip name={parties.lead} />
       <StatusDot status={specialistEventStatus(row.verb)} label={specialistEventWord(row)} pulse={row.live === true} />
       <span className="shrink-0 font-mono text-2xs text-ink-faint" title={row.activationId}>
         {shortActivationId(row.activationId)}

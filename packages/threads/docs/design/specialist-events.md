@@ -178,8 +178,8 @@ text. The dispatch above has none — the call in the turn already carries it (�
 | Part | Source | Value |
 |---|---|---|
 | tile, 24 × 24 | `ChannelView.tsx:29-35` `AgentMark` | `size-6 shrink-0 rounded-md bg-control font-mono text-2xs text-ink-muted`, `mt-0.5`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
-| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx:104-107` | one line at `text-xs` (**11.52 px**, `src/styles.css:357`) with `gap-2` (8 px). Reading order (operator, 2026-12-12): the `RoleChip`, the specialist at `font-medium text-ink`, the `StatusDot`, the **activation id** in `font-mono text-2xs` (10 px) `text-ink-faint`, then `ArrowRightIcon` `size-3` (12 px) `text-ink-muted` and the dispatcher at `text-ink-muted` — `[Specialist] pr-reviewer act:9a61d0c4 → corefix` on every verb. The specialist leads every row, so the id sits on the party it identifies and never trails a dispatcher name; the 2026-11-30 actor rule is withdrawn |
-| role chip | `RoleChip.tsx` | `h-4 px-1.5 rounded-[4px] font-mono text-2xs font-semibold` (16 px, mono 10 px), `bg-control text-ink-muted` for every role that is not manager/lead/worker. It **opens the row**, immediately before the specialist's name (operator, 2026-12-12): the chip is the label the name belongs to, so it reads `[Specialist] pr-reviewer`, not `pr-reviewer [Specialist]` |
+| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx:104-107` | one line at `text-xs` (**11.52 px**, `src/styles.css:357`) with `gap-2` (8 px). Reading order (operator, 2026-12-12): the role word `Specialist` at `text-ink-muted`, the specialist's **name in the chip**, the `StatusDot`, the **activation id** in `font-mono text-2xs` (10 px) `text-ink-faint`, then `ArrowRightIcon` `size-3` (12 px) `text-ink-muted` and the dispatcher at `text-ink-muted` — `Specialist pr-reviewer act:9a61d0c4 → corefix` on every verb. The specialist leads every row, so the id sits on the party it identifies and never trails a dispatcher name; the 2026-11-30 actor rule is withdrawn |
+| role and name | `RoleChip.tsx` (styling) | The role word `Specialist` is plain `text-xs text-ink-muted`; the **name carries the chip** (operator, 2026-12-12): `inline-flex h-4 rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink` with `truncate` (16 px, mono 10 px, ink tone so the name stays the brightest token). `RoleChip` itself is unchanged and stays the app's role pill in the turn header |
 | bubble | `ui/bubble.tsx` at the radius the app renders | `w-fit max-w-[80%] rounded-lg border border-transparent px-3 py-2.5 text-[0.875rem] leading-relaxed`, surface `bg-inset/70`: **10 px** radius (`rounded-lg`, this app's `--radius-lg` at `src/styles.css:321`; the operator message and the intercom card both render it), **14 px** text (the operator message's `text-[0.875rem]`, `ChannelView.tsx:160`; `text-sm` is 13 px here), the intercom's padding. Not `rounded-xl`: that is `BubbleContent`'s unused default |
 | meta row | `ChannelView.tsx:196-205` (the operator's action row) | **under** the bubble, left-aligned with the bubble's left edge, `xtrm-meta flex items-center gap-1.5 text-xs tabular text-ink-muted` (11.52 px): `stamp(at)` (day-aware, `src/lib/format.ts`), the verb, the work ref in `font-mono` 11 px, then the chevron. Never right-aligned against a bare row |
 | state mark | `StatusDot.tsx` + `src/lib/status-dot.ts` | **one** mark, the 6 px dot in the header (§4.2). The intercom's `CircleCheck` is a *delivery* mark, a different fact; drawing both would show `finished` as a green dot and a green check — two marks for one state |
@@ -335,8 +335,8 @@ agent-message revision, and re-based on the measured values after the 2026-12-03
    cross; `finished` and `failed` differ by the dot's colour (`bg-success` vs `bg-danger`).
 5. **The chevron is present exactly where something opens**: present on `dispatched`, the live row,
    `asked`, `escalated`; absent on `failed`, `finished` and `stopped`.
-6. **The role and the activation are on the row**: a `RoleChip` before the specialist's name, and an
-   `act:` id in `font-mono` 10 px between the dot and the arrow, on every verb.
+6. **The role and the activation are on the row**: the role word before the name, the name in a 16 px
+   chip, and an `act:` id in `font-mono` 10 px between the dot and the arrow, on every verb.
 7. **A bodyless row has no bubble**: a `dispatched` row is header + meta at the turn's 36 px text
    start, and an `asked` row adds the bubble. A gate that finds a bubble on a dispatch is a gate that
    accepts invented copy.
@@ -564,9 +564,10 @@ Implemented on `xt/specnest-events-v2`, rebased on `main` at `037b5b6d5`. §4 is
 ### 10.1 Files
 
 - `src/components/SpecialistEventRow.tsx` — the row as §4.1 draws it. `Message` / `MessageContent`
-  with the 24 px `AgentMark` and the 12 px gap, the `text-xs` header (both parties, the
-  `ArrowRightIcon` at 12 px, the `RoleChip` on the specialist's name, the 6 px `StatusDot`, the
-  `act:` id in `font-mono text-2xs`), a bubble only where `specialistEventBody` records text, and
+  with the 24 px `AgentMark` and the 12 px gap, the `text-xs` header (the role word, the specialist's
+  name in the chip, the 6 px `StatusDot`, the `act:` id in `font-mono text-2xs`, then the
+  `ArrowRightIcon` at 12 px and the dispatcher), a bubble only where `specialistEventBody` records
+  text, and
   the meta row (`stamp` · verb · work ref · chevron) under the bubble, aligned to its left edge. The
   fold group is the same anatomy with `N events` in the verb's place.
 - `src/components/AgentMark.tsx` — the turn's 24 px tile, extracted from `ChannelView` so the row
@@ -593,9 +594,9 @@ Implemented on `xt/specnest-events-v2`, rebased on `main` at `037b5b6d5`. §4 is
 - **Body and tone.** `asked`, `escalated` and `failed` draw the bubble; the failure in the danger
   tone (`bg-danger/10 text-danger`), the others on the standard inset surface. The body is inline and
   folds at three lines. The other five verbs are header plus meta; no copy is invented.
-- **The row is the specialist's message.** The role chip opens the row and the specialist follows
-  it, so the reading order is the same on every verb — `[Specialist] pr-reviewer act:… → corefix`
-  (operator, 2026-12-12; the actor-first rule of 2026-11-30 is withdrawn). The tile carries the
+- **The row is the specialist's message.** The role word opens the row and the specialist's name
+  follows in the chip, so the reading order is the same on every verb — `Specialist pr-reviewer
+  act:… → corefix` (operator, 2026-12-12; the actor-first rule of 2026-11-30 is withdrawn). The tile carries the
   specialist's monogram, never the dispatcher's.
 - **The fold keeps one header.** The group draws the tile, the header and the `act:` id; its opened
   events are compact lines indented one tile (36 px), each a bubble where one exists plus
@@ -616,8 +617,8 @@ Implemented on `xt/specnest-events-v2`, rebased on `main` at `037b5b6d5`. §4 is
 4. exactly one 6 px dot per header and no delivery check or cross anywhere in the row;
 5. the chevron on `dispatched`, the live row and `asked`, absent on `failed` and `stopped`, and
    absent on an opened terminal row;
-6. a 16 px `Specialist` chip at the head of the row, the specialist next, then the dot, the `act:` id
-   in mono 10 px and the arrow to the dispatcher — the same order on every verb;
+6. the role word, then the specialist's name in a 16 px mono chip, then the dot, the `act:` id in
+   mono 10 px and the arrow to the dispatcher — the same order on every verb;
 7. a bubble on the ask and the failure and on no other row, with `Show more` clipping and revealing
    the ask;
 8. the row's content starts on the turn's content grid (same `x`), and the header may wrap.
@@ -635,10 +636,11 @@ tile inside the group, one tile of indent, and their meta aligned with the group
   renders.
 - **`text-sm` is 13 px here** (`--text-sm: 0.8125rem`), so the bubble uses the operator message's
   explicit `text-[0.875rem]` (14 px). §4.1's `text-sm` label is corrected to that class.
-- **The header order became specialist-first (2026-12-12).** §4.1's actor rule put the dispatcher
-  first on `dispatched / stopped / resumed / retried`, which left the `act:` id trailing a name it
-  does not identify and the chip on the second name. Every verb now reads
-  `[Specialist] pr-reviewer act:… → dispatcher`.
+- **The header order became specialist-first, with the chip on the name (2026-12-12).** §4.1's actor
+  rule put the dispatcher first on `dispatched / stopped / resumed / retried`, which left the `act:`
+  id trailing a name it does not identify and the chip on the second name. Every verb now reads
+  `Specialist pr-reviewer act:… → dispatcher`, and the chip sits behind the name, with the role word
+  as a plain muted label before it.
 - **`resumed` and `retried` stay off §4.1's chevron list.** They reopen a finished activation and the
   newest row of that run is the live row, which carries the chevron; a terminal row carries none.
 - The earlier build's `detail` disclosure is withdrawn: the ask's first line and its fold now live in
