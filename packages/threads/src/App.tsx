@@ -23,10 +23,11 @@ import { reconnectDelay, STREAM_FALLBACK_MS, subscribeHost, supportsHostStream, 
 import { DetailIdentity } from "@/lib/details"
 import { placeHost } from "@/lib/host-glyph"
 import { agentInstanceKey, paneOnServer } from "@/shared/agent-key"
-import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
+import { activationAction, answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
 import type { LaunchPlacement } from "@/shared/launch"
+import type { ActivationMenuAction } from "@/lib/menus"
 
 import { matchEchoes, optimisticInScope, type OptimisticMessage } from "@/lib/optimistic"
 import { splitPresence } from "@/lib/presence"
@@ -594,6 +595,38 @@ export default function App() {
   const localKeys = useMemo(() => new Set(localAgents.map((agent) => paneOnServer(agent, agent.paneId))), [localAgents])
   const controlReady = transport.writes
 
+  /**
+   * A specialist row's menu, executed against the runtime's own channel (§5.6). The host is the
+   * authority: every path re-reads discovery afterwards and never predicts the outcome. A timeout is
+   * reported as an unknown result because a queued mutation may still apply, and Stop asks first.
+   */
+  async function runActivationControl(action: ActivationMenuAction) {
+    if (action.kind === "activation-open") {
+      const agent = liveSessions.flatMap((entry) => entry.agents).find((candidate) => candidate.paneId === action.paneId)
+      if (agent) openActivation(agent, action.activationId, action.rowKey)
+      return
+    }
+    if (action.kind === "activation-stop") {
+      const confirmed = window.confirm(
+        `Stop ${action.specialist} ${action.activationId}? Its session is disposed and an open ask goes unanswered.`,
+      )
+      if (!confirmed) return
+    }
+    try {
+      const result = await activationAction(
+        action.paneId,
+        action.activationId,
+        action.kind === "activation-stop" ? "stop" : "retry",
+        action.kind === "activation-stop" ? { reason: "stopped from the viewer" } : {},
+      )
+      reloadSessions.current()
+      if (!result.ok) setNotice("The host did not answer in time. The outcome is unknown — it may still apply, so the row has been re-read.")
+      else setNotice(action.kind === "activation-stop" ? `Stopped ${action.activationId}` : `Retried ${action.activationId}`)
+    } catch (error) {
+      setNotice(`Activation ${action.kind === "activation-stop" ? "stop" : "retry"} failed: ${errorText(error)}`)
+    }
+  }
+
   function openActivation(agent: ViewerAgent, id: string, key?: string) {
     const pane = paneOnServer(agent, agent.paneId)
     const session = liveSessions.find((entry) => entry.name === agent.tmuxSession &&
@@ -930,6 +963,7 @@ export default function App() {
           onCollapse={() => shell.setOpen(false)}
           activationKey={activationView?.key ?? null}
           onSelectActivation={openActivation}
+          onActivationControl={(action) => void runActivationControl(action)}
           onNewThread={controlReady ? openDraft : undefined}
           onMove={(request, to) => void runMove(request, to)}
           onCloseThread={setClosing}

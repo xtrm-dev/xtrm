@@ -115,10 +115,7 @@ export function specialistEventOpens(row: SpecialistEventRow): boolean {
 }
 
 /** `act:` plus the first eight characters of the runtime id: the header's identity (§4.1, `act:9a61d0c4`). */
-export function shortActivationId(id: string): string {
-  const hex = id.startsWith("act:") ? id.slice(4) : id
-  return `act:${hex.slice(0, 8)}`
-}
+export { shortActivationId } from "./specialists.ts"
 
 /** The body the row draws in its bubble: the full ask, escalation or error. The other five verbs carry none. */
 export function specialistEventBody(row: SpecialistEventRow): string | undefined {

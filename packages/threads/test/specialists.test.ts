@@ -9,6 +9,7 @@ import type { ViewerAgent } from "../src/shared/types.ts"
 import {
   ACTIVATION_QUIET_MS,
   activationMarker,
+  activationRepo,
   nestedActivations,
   activationMetrics,
   activationStatus,
@@ -632,4 +633,11 @@ test("a record dropped at the end of the file marks the row partial too", () => 
     else process.env.THREADS_TAIL_BYTES = old
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("the row's repository is the worktree's last segment", () => {
+  assert.equal(activationRepo("/home/u/dev/xtrm/.xtrm/worktrees/xtrm-xt-pi-5072/"), "xtrm-xt-pi-5072")
+  assert.equal(activationRepo("/tmp/x"), "x")
+  assert.equal(activationRepo(null), null)
+  assert.equal(activationRepo("   "), null)
 })

@@ -125,10 +125,9 @@ svg { display: block; }
    own column. Each child attaches with its own rounded elbow (4px), not one bracket. */
 .spblock { position: relative; }
 .sprow {
-  position: relative; display: flex; align-items: center; gap: 6px;
-  height: 24px; border-radius: 6px; padding-right: 8px;
-  padding-left: calc(var(--sp-line, 24px) + 8px);
-  font-size: 0.72rem; line-height: 1rem;
+  position: relative; display: flex; align-items: flex-start; gap: 6px;
+  min-height: 48px; border-radius: 10px; padding: 6px 8px 6px calc(var(--sp-line, 24px) + 8px);
+  font-size: 0.8rem; line-height: 1.25rem;
 }
 .sprow.sel { background: var(--x-selected); }
 .sprow.hov { background: var(--x-hover); }
@@ -150,9 +149,16 @@ svg { display: block; }
 .mark.blk { color: var(--x-accent-ink); }
 .mark.err { color: var(--x-danger); }
 .mark.ok, .mark.idle, .mark.stop { color: var(--x-ink-faint); }
-/* the child row is drawn like an agent row: name at the text column, work ref, the dot slot */
+/* the child row is an agent row (operator, 2026-12-12): role label, name, activation id on line 1;
+   model and repository on line 2; the dot slot in the same column and at the same offset as a pane. */
+.sprow .body { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
+.sprow .l1 { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sprow .l2 { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); }
+.sprow .rolelbl { flex: none; color: var(--x-ink-muted); }
 .sprow .nm2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); }
-.sprow .work { flex: none; color: var(--x-ink-faint); }
+.sprow .actid { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.62rem; color: var(--x-ink-faint); }
+.sprow .repo { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sprow .rc { padding-top: 3px; }
 
 /* main pane */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--x-deep); position: relative; }

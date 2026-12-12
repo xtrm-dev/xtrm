@@ -6,7 +6,7 @@ import { modShortcut } from "@/shell/layout"
 import type { Scope } from "@/lib/scope"
 import { fetchTopology, type TopologyPayload } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
-import { type MenuAction } from "@/lib/menus"
+import { type ActivationMenuAction, type MenuAction } from "@/lib/menus"
 import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import { readStored, writeStored } from "@/lib/storage"
 import { buildTree, flatten } from "@/lib/tree"
@@ -53,6 +53,7 @@ export function Sidebar({
   onNewThread,
   onMove,
   onCloseThread,
+  onActivationControl,
   flashKey = null,
   draftRow = null,
   onNotice,
@@ -78,6 +79,8 @@ export function Sidebar({
   onMove?: (request: MoveRequest, to: string) => void
   /** Close thread… on an agent row (XTRM-1172): opens the close dialog for that pane. */
   onCloseThread?: (paneId: string) => void
+  /** The activation's own controls (§5.8): the runtime's channel, reached by its menu. */
+  onActivationControl?: (action: ActivationMenuAction) => void
   /** The row that just arrived by a move, which fades in once. */
   flashKey?: string | null
   /** The open draft's placement and state: the tree shows its dashed draft row there (design note §5.3). */
@@ -149,10 +152,11 @@ export function Sidebar({
       else if (action.kind === "create") onNewThread?.(action.placement)
       else if (action.kind === "move") onMove?.(action.request, action.to)
       else if (action.kind === "close") onCloseThread?.(action.paneId)
+      else if (action.kind === "activation-open" || action.kind === "activation-stop" || action.kind === "activation-retry") onActivationControl?.(action)
       else if (action.kind === "collapse-all") setClosed(new Set(tree.flatMap((session) => [session.key, ...session.windows.map((window) => window.key)])))
       else if (action.kind === "expand-all") setClosed(new Set())
     },
-    [tree, onNewThread, onMove, onCloseThread, onNotice],
+    [tree, onNewThread, onMove, onCloseThread, onActivationControl, onNotice],
   )
 
   return (

@@ -12,7 +12,16 @@ import {
   type SpecialistNode,
   type WindowNode,
 } from "@/lib/tree"
-import { activationId, activationLabel, activationMetrics, activationStatus, activationVerb, nestedActivations } from "@/shared/specialists"
+import {
+  activationId,
+  activationLabel,
+  activationMetrics,
+  activationRepo,
+  activationStatus,
+  activationVerb,
+  nestedActivations,
+  shortActivationId,
+} from "@/shared/specialists"
 
 /** No nest opened explicitly: every nest follows its default (§5.1). */
 const NO_KEYS: ReadonlySet<string> = new Set()
@@ -219,23 +228,45 @@ function PaneRowBody({
   )
 }
 
-/** A specialist activation: one line, at the dispatcher's text start, the dot in the pane's own dot column
- *  (design note §5.3, R1–R3). The words live in the tooltip and the accessible label, never on the row. */
+/**
+ * A specialist activation in the pane row's own anatomy (§5.3, operator 2026-12-12): the role label, the
+ * specialist and its activation id on the first line, the model and the repository on the second, and the
+ * dot in the pane's dot column at the pane's offset. Same sizes and weights as a pane, so a nest reads as
+ * one list rather than two densities.
+ */
 function SpecialistRowBody({ node }: { node: SpecialistNode }) {
   const { activation } = node
   const state = activationStatus(activation)
+  const repo = activationRepo(activation.worktree)
   return (
     <>
-      <span className="min-w-0 truncate text-xs text-read" style={{ marginLeft: "var(--row-indent)" }}>
-        {activation.specialist}
+      <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)" }}>
+        <span className="flex min-w-0 items-center gap-1">
+          <span data-testid="specialist-role">
+            <RoleLabel role="specialist" />
+          </span>
+          <span data-testid="specialist-name" className="min-w-0 truncate text-sm text-read">{activation.specialist}</span>
+          {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
+              two activations of one specialist never read alike, and the id is the runtime's own. */}
+          <span
+            data-testid="specialist-id"
+            title={activation.id}
+            className="shrink-0 font-mono text-2xs text-ink-faint"
+          >
+            {shortActivationId(activation.id)}
+          </span>
+        </span>
+        <span data-testid="specialist-row-line2" className="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">
+          {activation.model ? <span className="shrink-0">{activation.model}</span> : null}
+          {repo ? (
+            <span className="flex min-w-0 items-center gap-0.5" title={activation.worktree ?? undefined}>
+              <Icon name="folder" size="micro" className="shrink-0" />
+              <span className="min-w-0 truncate">{repo}</span>
+            </span>
+          ) : null}
+        </span>
       </span>
-      {/* The work ref sits immediately after the name (operator ruling, 2026-11-29): it stays put while
-          the name truncates, so two activations of one specialist never read alike. */}
-      <span data-testid="specialist-work" className="shrink-0 text-2xs text-ink-muted">
-        {activation.work}
-      </span>
-      <span className="min-w-0 flex-1" />
-      <SidebarDot status={state.status} note={state.note} />
+      <SidebarDot status={state.status} note={state.note} className="mt-[0.1875rem]" />
     </>
   )
 }
@@ -387,12 +418,13 @@ export function SessionTree({
     <div role="tree" aria-label="tmux sessions" className="flex flex-col">
       {rows.map((row) => {
         const node = row.node
-        // A specialist activation row (design note §5.3): one line, selected as its own entity, no row menu.
+        // A specialist activation row (design note §5.3, §5.8): the pane row's anatomy, selected as its
+        // own entity, with the runtime's control channel behind its menu.
         if (node.kind === "specialist") {
           const { activation } = node
           const state = activationStatus(activation)
           const current = row.key === activationKey
-          return (
+          const element = (
             <div
               key={row.key}
               ref={(element) => {
@@ -423,12 +455,18 @@ export function SessionTree({
                   if (focusedRef.current === key && refs.current.get(key)?.isConnected) focusedRef.current = null
                 }, 0)
               }}
-              onKeyDown={(event) => handleKeyDown(event, row)}
+              onKeyDown={(event) => {
+                if (controlReady && node.pane.location.localActions && openMenuFromKeyboard(event)) return
+                handleKeyDown(event, row)
+              }}
               style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
               className={cn(
                 "sp-row group/row",
                 ROW_BASE,
-                "h-6",
+                ROW_TWO_LINE,
+                // The host may not report a model yet (a starting activation), and an empty second line
+                // would collapse the row to 32 px: hold the two-line height so the list never jumps.
+                "min-h-12",
                 current && ROW_SELECTED,
                 row.index === row.siblings - 1 && "sp-last",
                 row.key === flashKey && "xtrm-row-flash",
@@ -437,6 +475,18 @@ export function SessionTree({
               <SpecialistRowBody node={node} />
             </div>
           )
+          const target: MenuTarget = {
+            kind: "specialist",
+            paneId: node.pane.agent.paneId,
+            rowKey: node.key,
+            activationId: activation.id,
+            specialist: activation.specialist,
+            phase: activation.phase,
+            askMessageId: activation.askMessageId ?? null,
+          }
+          return controlReady && node.pane.location.localActions
+            ? <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
+            : element
         }
         const selected = row.key === selectedKey
         // The host glyph stands beside the name it belongs to, so its words join the row's accessible name
