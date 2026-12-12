@@ -8,6 +8,12 @@
  * This test does not drive an AgentSession (that needs a model): it holds the bridges' own
  * emitters to the closed chain-fact vocabulary. A restored `activation.msg.end` fails both
  * assertions — the kind is not declared, and no `activation.` kind may exist at all.
+ *
+ * Both *shapes* of the reversion are covered, because the first attempt only caught one (review
+ * 6312886119): a rewritten literal (`kind: "activation.msg.end"`) is caught by the kind scan, and
+ * the emitters' real shape — `emitLive("activation.msg.end", detail)` passing `kind: kind as any`,
+ * and the old finally-dump `"activation.msg." + role` — is caught only by the quoted-literal
+ * scan, which does not care how the string reaches the fact.
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,6 +23,8 @@ import { CHAIN_FACT_KINDS } from "../src/chain/types.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const BRIDGES = ["src/agents/bridge.ts", "src/agents/specialist-bridge.ts"];
+/** A quoted string that begins the deleted vocabulary, in either quote style. */
+const ACTIVATION_LITERAL = /["']activation\./;
 
 /** Every TypeScript source under `dir`, recursively. */
 function sourceFiles(dir: string): string[] {
@@ -53,5 +61,19 @@ describe("a bridge emits only declared chain facts", () => {
     }
     expect(offenders).toEqual([]);
     expect(CHAIN_FACT_KINDS.filter((kind) => kind.startsWith("activation."))).toEqual([]);
+  });
+
+  // The reversion the review shipped: the emitter is restored as it was (`emitLive("activation.
+  // msg.end", …)` with `kind: kind as any`), so no `kind: "<literal>"` exists to scan.
+  test("no source file quotes an activation.* string at all", () => {
+    const offenders: string[] = [];
+    for (const file of sourceFiles(join(ROOT, "src"))) {
+      readFileSync(file, "utf8")
+        .split("\n")
+        .forEach((line, index) => {
+          if (ACTIVATION_LITERAL.test(line)) offenders.push(`${file.slice(ROOT.length + 1)}:${index + 1}`);
+        });
+    }
+    expect(offenders).toEqual([]);
   });
 });
