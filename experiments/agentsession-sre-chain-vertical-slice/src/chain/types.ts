@@ -5,13 +5,23 @@
 
 import type { RemediationLoop, VerdictRoute } from "../chain-contracts/chain-source.ts";
 
-/** Stable role identity — used in system prompts, tool authority, kind allowlists. */
+/**
+ * Role identity — used in system prompts, tool authority and channel authority.
+ *
+ * A role is the participant a step binds at materialization time (its specialist,
+ * or its own step id for a deterministic executor), so the vocabulary belongs to
+ * the CHAIN, not to this runtime. The five SRE names below are the values the SRE
+ * chain uses; `(string & {})` admits any other chain's roles while keeping the
+ * literal hints. A closed union here would force every second chain to rename its
+ * participants to SRE ones — exactly the shape dependency ADR-010 §7 removes.
+ */
 export type ParticipantRole =
   | "chain-coordinator"
   | "explorer"
   | "observability-analyst"
   | "sre-diagnostician"
-  | "reviewer";
+  | "reviewer"
+  | (string & {});
 
 /** Runtime class — determines gate/advisor/step/coordinator semantics. */
 export type ParticipantClass = "coordinator" | "advisor" | "step" | "gate";
@@ -258,13 +268,19 @@ export interface EvidenceEnvelope {
   producer_role: ParticipantRole;
   step_id: string;
   execution_id: string;
-  kind:
-    | "topology.map"
-    | "observability.snapshot"
-    | "diagnostician.report"
-    | "reviewer.verdict"
-    | "coordinator.decision"
-    | "sre_exec.result";
+  /**
+   * Evidence kind, authored by the declaring chain
+   * (`result_requirements.evidence_kinds`, ADR-010 §7).
+   *
+   * The chain contracts already treat a kind as an opaque authored string
+   * (`chain-source.ts` ResultRequirementsSchema), and satisfaction is read from
+   * the definition. A closed union here re-imposed the SRE vocabulary on every
+   * chain at the runtime boundary, so the field is a string. Two kinds remain
+   * meaningful to the frozen reducer: `reviewer.verdict` carries a gate's bare
+   * PASS/PARTIAL/FAIL, and `coordinator.decision` is the coordinator class
+   * default.
+   */
+  kind: string;
   summary: string; // one-line ≤300 chars
   schema_version: 1;
   body_ref: string; // relative path under evidence/
