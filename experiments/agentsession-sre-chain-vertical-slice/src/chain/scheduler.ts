@@ -299,8 +299,10 @@ function describeUnrecordedAttempt(
     );
   }
   if (transcripts === 1) {
-    // Ownership is not asserted: execution ids are not injective, so the
-    // directory can be shared with another participant (XTRM-1295).
+    // Execution ids are injective since XTRM-1295, and a directory this build
+    // writes always carries an escape, so it cannot be a legacy id's directory.
+    // Ownership is still not inferred from the name: the recorded file is the
+    // only resume anchor (XTRM-1294).
     return (
       `${where}: a transcript exists in ${dir} but none was recorded for this attempt,` +
       " which is the state of a run created before session files were recorded" +

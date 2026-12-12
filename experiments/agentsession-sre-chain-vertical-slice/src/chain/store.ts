@@ -270,14 +270,32 @@ export async function saveChainProgress(p: Paths, projection: unknown): Promise<
  * into the same session directory. A retried step gets a NEW execution id and
  * therefore a NEW directory.
  *
+ * The execution id is already the injective, filesystem-safe encoding of the
+ * participant and attempt (`executionId`), so this function does not sanitise
+ * again: a second substitution pass (`[^A-Za-z0-9] -> _`) would fold two ids
+ * that `executionId` separated back into one directory name, which is exactly
+ * the collision XTRM-1295 fixed there. The id is validated instead, so an id
+ * that is not a plain directory name fails closed with the id named rather
+ * than being rewritten into another attempt's directory.
+ *
  * A resume attempt does not create its session here: it opens the session file
  * recorded by the PREVIOUS attempt (`SessionManager.open`), so the earlier
  * conversation continues. This directory is then only the parent for new
- * branches of that session.
+ * branches of that session. An existing directory keeps the name it was
+ * created with, and a recorded file is opened by its recorded path, so no run
+ * that already recorded `last_pi_session_file` is invalidated by the encoding
+ * change.
  */
 export function piSessionDir(p: Paths, executionId: string): string {
-  const safe = executionId.replace(/[^a-zA-Z0-9._-]+/g, "_");
-  return path.join(p.piAgentDir, safe);
+  // Legacy ids used `[A-Za-z0-9-]` and new ids use `[a-z0-9_-]`; both are
+  // plain, path-safe directory names and are joined unchanged.
+  if (!/^[A-Za-z0-9._-]+$/.test(executionId) || executionId === "." || executionId === "..") {
+    throw new Error(
+      `execution id ${JSON.stringify(executionId)} is not a safe transcript directory name` +
+        " (expected letters, digits, '.', '_' or '-', and not '.' or '..')",
+    );
+  }
+  return path.join(p.piAgentDir, executionId);
 }
 
 // ---------------------------------------------------------------------------
