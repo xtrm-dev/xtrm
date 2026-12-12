@@ -5,14 +5,15 @@
 // turn, and a live activation. At 1440 and 390, in both themes, it proves:
 //
 // - every event is one standalone agent message at its own timestamp, never inside a turn;
-// - the 24 px agent mark, the text-xs header with both parties and the actor's direction, the role
-//   chip on the specialist's name, exactly one 6 px dot, and the `act:` id in mono 10 px;
+// - the 24 px agent mark, the text-xs header that leads with the specialist (role chip, name, dot,
+//   `act:` id in mono 10 px) and then names the dispatcher, on every verb;
 // - a bubble only where the event records prose (asked, escalated, failed): 8 px radius, 14 px text,
 //   the failure in the danger tone, the 80 % cap, and the meta row (time / verb / work / chevron)
 //   under the bubble, aligned to its left edge;
 // - the chevron only on dispatched, the live row, asked and escalated; none on failed, finished or stopped;
 // - the row shares the turn's content grid, a waking row renders immediately above the turn it woke,
-//   and consecutive rows of one activation fold to `N events` and open in place;
+//   and consecutive rows of one activation fold to `N events` that opens into indented compact
+//   lines under the group's own header;
 // - clicking a row's words or its meta control opens the activation read-only, and Back returns;
 // - the server derivation stays incremental and read-only: no subprocess, no new transcript read;
 // - nothing overflows the page and the console stays clean.
@@ -413,6 +414,9 @@ for (const [width, height] of [
           const chip = header?.querySelector('[title^="Role:"]')
           const dots = header ? [...header.querySelectorAll("span.rounded-full")] : []
           const act = header ? [...header.querySelectorAll("span")].find((span) => span.textContent?.trim().startsWith("act:")) : null
+          const kids = header ? [...header.children] : []
+          const indexOf = (predicate) => kids.findIndex(predicate)
+          const arrowAt = indexOf((node) => node.tagName.toLowerCase() === "svg")
           const bubble = element.querySelector("[data-specialist-bubble]")
           const meta = element.querySelector("[data-specialist-meta]")
           return {
@@ -422,7 +426,15 @@ for (const [width, height] of [
             tile: tile ? { w: box(tile).width, h: box(tile).height, radius: style(tile).borderRadius, text: tile.textContent?.trim() ?? "" } : null,
             tileText: tile?.textContent?.trim() ?? "",
             header: header ? { font: style(header).fontSize, wrap: style(header).flexWrap, right: box(header).right, text: header.textContent?.replace(/\s+/g, " ").trim() ?? "" } : null,
-            chip: chip ? { h: box(chip).height, font: style(chip).fontSize, label: chip.textContent?.trim() ?? "", previous: chip.previousElementSibling?.textContent?.trim() ?? "" } : null,
+            order: {
+              chip: indexOf((node) => node.matches('[title^="Role:"]')),
+              name: indexOf((node) => node.matches(".font-medium")),
+              dot: indexOf((node) => node.matches("span.rounded-full")),
+              act: indexOf((node) => (node.textContent ?? "").trim().startsWith("act:")),
+              arrow: arrowAt,
+              to: arrowAt >= 0 ? indexOf((node, index) => index > arrowAt && node.tagName === "SPAN") : -1,
+            },
+            chip: chip ? { h: box(chip).height, font: style(chip).fontSize, label: chip.textContent?.trim() ?? "" } : null,
             dots: dots.map((dot) => ({ w: dot.offsetWidth, h: dot.offsetHeight })),
             notStateMarks: element.querySelectorAll('[data-slot="delivery"], .lucide-circle-check, .lucide-circle-x').length,
             act: act ? { text: act.textContent?.trim() ?? "", font: style(act).fontSize, family: style(act).fontFamily } : null,
@@ -451,14 +463,30 @@ for (const [width, height] of [
     check(`${tag}: the tile is the 24 px agent mark`, data.every((entry) => entry.tile && near(entry.tile.w, 24) && near(entry.tile.h, 24)), JSON.stringify(data.map((entry) => entry.tile)))
     check(`${tag}: the tile carries the specialist's monogram`, data.every((entry) => entry.tileText.length > 0) && live?.tileText === "ex" && asked?.tileText === "re", data.map((entry) => `${entry.verb}:${entry.tileText}`).join(" "))
     check(`${tag}: the header is the text-xs line`, data.every((entry) => entry.header?.font === "11.52px"), data.map((entry) => entry.header?.font).join(","))
+    // The operator's reading order (2026-12-12): role, specialist name, dot, its act: id, then the
+    // arrow and the dispatcher, on every verb.
     check(
-      `${tag}: the header carries both parties in the actor's direction`,
-      Boolean(dispatched?.header?.text.startsWith("corefix") && dispatched.header.text.includes("pr-reviewer")) &&
-        Boolean(asked?.header?.text.startsWith("pr-reviewer") && asked.header.text.includes("corefix")),
-      `${dispatched?.header?.text} | ${asked?.header?.text}`,
+      `${tag}: the specialist leads every header, with its act: id before the arrow`,
+      data.every(
+        (entry) =>
+          entry.order.chip === 0 &&
+          entry.order.name === 1 &&
+          entry.order.dot === 2 &&
+          entry.order.act === 3 &&
+          (entry.order.arrow === 4 || entry.order.arrow === -1),
+      ),
+      JSON.stringify(data.map((entry) => entry.order)),
     )
-    check(`${tag}: the role chip is one 16 px Specialist chip`, data.every((entry) => entry.chip && near(entry.chip.h, 16) && entry.chip.font === "10px" && entry.chip.label === "Specialist"), data.map((entry) => entry.chip && `${entry.chip.h}/${entry.chip.font}/${entry.chip.label}`).join(" "))
-    check(`${tag}: the chip follows the specialist's name`, data.every((entry) => entry.chip?.previous === (entry.verb === "dispatched" && !entry.live ? "pr-reviewer" : entry.verb === "dispatched" && entry.live ? "executor" : "pr-reviewer")), data.map((entry) => `${entry.verb}:${entry.chip?.previous}`).join(" "))
+    check(
+      `${tag}: the role chip opens the row and the name follows it`,
+      data.every((entry) => entry.chip && near(entry.chip.h, 16) && entry.chip.font === "10px" && entry.chip.label === "Specialist"),
+      data.map((entry) => entry.chip && `${entry.chip.h}/${entry.chip.font}/${entry.chip.label}`).join(" "),
+    )
+    check(
+      `${tag}: the header names both parties in one direction, the specialist first`,
+      Boolean(asked?.header?.text.startsWith("Specialistpr-reviewer") && asked.header.text.indexOf("act:") < asked.header.text.indexOf("corefix")),
+      asked?.header?.text,
+    )
     check(`${tag}: exactly one 6 px dot per header`, data.every((entry) => entry.dots.length === 1 && near(entry.dots[0].w, 6) && near(entry.dots[0].h, 6)), JSON.stringify(data.map((entry) => entry.dots)))
     check(`${tag}: the activation id is a 10 px mono act: id`, data.every((entry) => entry.act?.text.startsWith("act:") && entry.act.font === "10px" && /mono/i.test(entry.act.family)), JSON.stringify(data.map((entry) => entry.act)))
 
@@ -513,22 +541,45 @@ for (const [width, height] of [
       await page.evaluate(() => !document.querySelector(".viewer-turn [data-specialist-row], .viewer-turn [data-specialist-group]")),
     )
 
-    // The fold opens in place, and its rows are the same message shape.
+    // The fold opens in place: the group keeps the tile, the header and the act id, and its events
+    // indent under that content as compact lines — no repeated headers, no repeated tiles.
     const group = page.locator("[data-specialist-group]").first()
     const foldText = (await group.innerText()).replace(/\s+/g, " ")
     check(`${tag}: the fold says its count`, foldText.includes("2 events"), foldText)
-    check(`${tag}: the fold is the row's own header`, foldText.includes("pr-reviewer") && foldText.includes("corefix") && foldText.includes("act:"), foldText)
+    check(`${tag}: the fold is the row's own header`, foldText.includes("Specialist pr-reviewer") && foldText.includes("corefix") && foldText.includes("act:"), foldText)
     const groupToggle = group.locator("[data-specialist-meta][aria-expanded]")
     await groupToggle.click()
     await page.waitForTimeout(150)
-    const opened = await group.locator("[data-specialist-row]").count()
+    const opened = await group.locator("[data-specialist-compact]").count()
     check(`${tag}: the fold opens in place`, opened === 2, `${opened} rows, ${await groupToggle.getAttribute("aria-expanded")}`)
-    const openedMeta = await group.locator("[data-specialist-row] [data-specialist-meta]").all()
+    const compactGeometry = await group.evaluate((element) => {
+      const box = (node) => node.getBoundingClientRect()
+      const groupContent = element.querySelector('[data-slot="message-content"]')
+      return {
+        headers: element.querySelectorAll("[data-specialist-header]").length,
+        tiles: element.querySelectorAll('[data-slot="agent-mark"]').length,
+        indent: [...element.querySelectorAll("[data-specialist-compact]")].map((node) => {
+          const text = node.querySelector("[data-specialist-meta]")
+          return text ? box(text).x - box(element).x : null
+        }),
+        align: [...element.querySelectorAll("[data-specialist-compact]")].map((node) => {
+          const text = node.querySelector("[data-specialist-meta]")
+          return text ? box(text).x - box(groupContent).x : null
+        }),
+      }
+    })
+    check(`${tag}: the group's header is not repeated inside it`, compactGeometry.headers === 1 && compactGeometry.tiles === 1, JSON.stringify(compactGeometry))
+    check(
+      `${tag}: the fold's events indent one tile under the group and line up with its header`,
+      compactGeometry.indent.every((value) => value !== null && near(value, 36)) && compactGeometry.align.every((value) => value !== null && near(value, 0)),
+      `${JSON.stringify(compactGeometry.indent)} / ${JSON.stringify(compactGeometry.align)}`,
+    )
+    const openedMeta = await group.locator("[data-specialist-compact] [data-specialist-meta]").all()
     const openedChevrons = await Promise.all(openedMeta.map((entry) => entry.locator("svg").count()))
     check(`${tag}: an opened terminal row keeps no chevron`, openedChevrons.includes(0), openedChevrons.join(","))
     await groupToggle.click()
     await page.waitForTimeout(150)
-    const closed = await group.locator("[data-specialist-row]").count()
+    const closed = await group.locator("[data-specialist-compact]").count()
     check(`${tag}: the fold closes again`, closed === 0, `${closed} rows`)
 
     // §7.2 Q2 — the ask's body is inline and folds at three lines, not hidden behind the chevron.

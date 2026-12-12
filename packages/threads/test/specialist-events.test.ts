@@ -128,29 +128,13 @@ test("rows carry the runtime's eight verbs and their dots", () => {
   assert.equal(specialistEventStatus("stopped"), "unknown")
 })
 
-test("agent-first rows lead with the actor; specialist-first rows lead with the specialist", () => {
-  assert.deepEqual(specialistParties(row({ verb: "dispatched" })), {
-    lead: "corefix",
-    to: "pr-reviewer",
-    specialistLeads: false,
-  })
-  assert.deepEqual(specialistParties(row({ verb: "asked" })), {
-    lead: "pr-reviewer",
-    to: "corefix",
-    specialistLeads: true,
-  })
-  // No dispatcher name in the payload: the row still reads, with no arrow to nobody and the
-  // specialist leading, so the role chip still sits on the specialist.
-  assert.deepEqual(specialistParties(row({ verb: "finished", dispatcher: "" })), {
-    lead: "pr-reviewer",
-    to: "",
-    specialistLeads: true,
-  })
-  assert.deepEqual(specialistParties(row({ verb: "stopped", dispatcher: "" })), {
-    lead: "pr-reviewer",
-    to: "",
-    specialistLeads: true,
-  })
+test("the specialist leads every row; the dispatcher is the address, never the subject", () => {
+  // The operator's reading order (2026-12-12): role, name, activation id, then the dispatcher.
+  assert.deepEqual(specialistParties(row({ verb: "dispatched" })), { lead: "pr-reviewer", to: "corefix" })
+  assert.deepEqual(specialistParties(row({ verb: "asked" })), { lead: "pr-reviewer", to: "corefix" })
+  // No dispatcher name in the payload: the row still reads, with no arrow to nobody.
+  assert.deepEqual(specialistParties(row({ verb: "finished", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
+  assert.deepEqual(specialistParties(row({ verb: "stopped", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
 })
 
 test("the chevron opens only where the event is still open", () => {
@@ -787,15 +771,7 @@ test("a poll that carries no event still offers the rows when they moved", () =>
 })
 
 test("the fold line uses the row grammar: specialist-first, no verb", () => {
-  assert.deepEqual(specialistParties(row({ verb: "asked" })), {
-    lead: "pr-reviewer",
-    to: "corefix",
-    specialistLeads: true,
-  })
+  assert.deepEqual(specialistParties(row({ verb: "asked" })), { lead: "pr-reviewer", to: "corefix" })
   // Same fallback rule as a row: without a dispatcher there is no arrow and no invented name.
-  assert.deepEqual(specialistParties(row({ verb: "asked", dispatcher: "" })), {
-    lead: "pr-reviewer",
-    to: "",
-    specialistLeads: true,
-  })
+  assert.deepEqual(specialistParties(row({ verb: "asked", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
 })

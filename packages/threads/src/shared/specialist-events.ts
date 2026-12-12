@@ -88,26 +88,21 @@ export function specialistEventWord(row: SpecialistEventRow): string {
   return row.live && row.verb === "dispatched" ? "running" : row.verb
 }
 
-/** The header's two parties (§4.1). The agent leads the verbs it performed; otherwise the specialist leads. */
+/**
+ * The header's reading order (operator, 2026-12-12): the specialist comes first on every row, with
+ * its role chip and its activation id, then the arrow and the dispatcher. The activation id
+ * therefore always sits on the party it belongs to, not at the far end of the line, and a
+ * dispatcher never precedes the name the row is about.
+ */
 export interface SpecialistParties {
-  /** Who speaks first on the header: the dispatcher for the verbs it performed, else the specialist. */
+  /** Always the specialist: the row is the specialist's message (§4.1). */
   lead: string
-  /** The party addressed on the right of the arrow, or "" when the transcript recorded no dispatcher. */
+  /** The dispatcher, or "" when the transcript recorded none: no arrow to nobody. */
   to: string
-  /** The specialist leads the header: the role chip sits on the leading name and nowhere else. */
-  specialistLeads: boolean
 }
 
-/**
- * The row's two parties (§4.1): `corefix → pr-reviewer` for `dispatched / stopped / resumed /
- * retried`, `pr-reviewer → corefix` for `asked / escalated / finished / failed`. Without the
- * dispatcher's name the arrow is omitted, so the header never addresses nobody.
- */
 export function specialistParties(row: SpecialistEventRow): SpecialistParties {
-  const agentLeads = AGENT_FIRST.has(row.verb) && Boolean(row.dispatcher)
-  return agentLeads
-    ? { lead: row.dispatcher, to: row.specialist, specialistLeads: false }
-    : { lead: row.specialist, to: row.dispatcher, specialistLeads: true }
+  return { lead: row.specialist, to: row.dispatcher }
 }
 
 /**

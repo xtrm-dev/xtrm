@@ -38,23 +38,26 @@ const SPECIALIST_ROLE = "specialist"
 const OPEN_CONTROL =
   "rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
 
-/** The header line (§4.1): both parties, the role chip on the specialist, the dot and the activation id. */
+/**
+ * The header line (§4.1; reading order per the operator, 2026-12-12): the specialist leads on every
+ * row — role chip, name, state dot, its `act:` id — then the arrow and the dispatcher. The id sits on
+ * the party it identifies, never at the far end of the line.
+ */
 function Header({ row, parties }: { row: Row; parties: SpecialistParties }) {
   return (
     <span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+      <RoleChip role={SPECIALIST_ROLE} />
       <span className="min-w-0 truncate font-medium text-ink">{parties.lead}</span>
-      {parties.specialistLeads ? <RoleChip role={SPECIALIST_ROLE} /> : null}
-      {parties.to ? (
-        <>
-          <ArrowRightIcon className="size-3 shrink-0 self-center text-ink-muted" aria-hidden />
-          <span className="min-w-0 truncate text-ink-muted">{parties.to}</span>
-          {parties.specialistLeads ? null : <RoleChip role={SPECIALIST_ROLE} />}
-        </>
-      ) : null}
       <StatusDot status={specialistEventStatus(row.verb)} label={specialistEventWord(row)} pulse={row.live === true} />
       <span className="shrink-0 font-mono text-2xs text-ink-faint" title={row.activationId}>
         {shortActivationId(row.activationId)}
       </span>
+      {parties.to ? (
+        <>
+          <ArrowRightIcon className="size-3 shrink-0 self-center text-ink-muted" aria-hidden />
+          <span className="min-w-0 truncate text-ink-muted">{parties.to}</span>
+        </>
+      ) : null}
     </span>
   )
 }
@@ -106,31 +109,55 @@ function Meta({ row, opens, onActivate }: { row: Row; opens: boolean; onActivate
   )
 }
 
-export function SpecialistEventLine({ row, onOpen }: { row: Row; onOpen?: (row: Row) => void }) {
+/**
+ * One lifecycle event. Standalone it is the agent message; inside a fold (`compact`) it drops the
+ * tile and the header — the group already carries both — and indents under the group's content, so
+ * an opened fold reads as that activation's events, not as five more rows saying the same thing.
+ */
+export function SpecialistEventLine({
+  row,
+  onOpen,
+  compact = false,
+}: {
+  row: Row
+  onOpen?: (row: Row) => void
+  compact?: boolean
+}) {
   const parties = specialistParties(row)
   const activate = onOpen ? () => onOpen(row) : undefined
+  const column = (
+    <MessageContent className={cn("items-start gap-1.5", compact && "pl-9")}>
+      {compact ? null : activate ? (
+        <button
+          type="button"
+          aria-label={`Open ${row.specialist} ${shortActivationId(row.activationId)}`}
+          onClick={activate}
+          title="Open the activation"
+          className={cn(OPEN_CONTROL, "min-w-0 max-w-full text-left")}
+        >
+          <Header row={row} parties={parties} />
+        </button>
+      ) : (
+        <Header row={row} parties={parties} />
+      )}
+      <Body row={row} />
+      <Meta row={row} opens={specialistEventOpens(row)} onActivate={activate} />
+    </MessageContent>
+  )
   return (
-    <div data-specialist-verb={row.verb} data-specialist-live={row.live ? "" : undefined}>
-      <Message align="start" className="gap-3" data-specialist-row="">
-        <AgentMark name={row.specialist} />
-        <MessageContent className="items-start gap-1.5">
-          {activate ? (
-            <button
-              type="button"
-              aria-label={`Open ${row.specialist} ${shortActivationId(row.activationId)}`}
-              onClick={activate}
-              title="Open the activation"
-              className={cn(OPEN_CONTROL, "min-w-0 max-w-full text-left")}
-            >
-              <Header row={row} parties={parties} />
-            </button>
-          ) : (
-            <Header row={row} parties={parties} />
-          )}
-          <Body row={row} />
-          <Meta row={row} opens={specialistEventOpens(row)} onActivate={activate} />
-        </MessageContent>
-      </Message>
+    <div
+      data-specialist-verb={row.verb}
+      data-specialist-compact={compact ? "" : undefined}
+      data-specialist-live={row.live ? "" : undefined}
+    >
+      {compact ? (
+        column
+      ) : (
+        <Message align="start" className="gap-3" data-specialist-row="">
+          <AgentMark name={row.specialist} />
+          {column}
+        </Message>
+      )}
     </div>
   )
 }
@@ -179,7 +206,7 @@ export function SpecialistEventGroup({ rows, onOpen }: { rows: Row[]; onOpen?: (
       {open ? (
         <div id={controls} className="mt-2 flex flex-col gap-2">
           {rows.map((row) => (
-            <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} />
+            <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} compact />
           ))}
         </div>
       ) : null}
