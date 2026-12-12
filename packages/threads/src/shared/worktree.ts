@@ -13,6 +13,13 @@ export interface WorktreeFile {
   tracked: boolean
 }
 
+/** A path git hides from `git status` by an index flag; release refuses a tree that has one. */
+export interface HiddenPath {
+  path: string
+  /** `S` in `git ls-files -v` for skip-worktree; a lowercase flag for assume-unchanged. */
+  flag: "skip-worktree" | "assume-unchanged"
+}
+
 /** GET /api/worktree-status: the pane's tree as git reads it now, plus the agent's state. */
 export interface WorktreeStatus {
   paneId: string
@@ -27,17 +34,24 @@ export interface WorktreeStatus {
    */
   ahead: number
   files: WorktreeFile[]
+  /**
+   * Paths an index flag hides from `git status` (skip-worktree, assume-unchanged). `xt worktree release` refuses
+   * them, because the hidden change is invisible to every reader; the dialog lists them and clears the flag so the
+   * change becomes an ordinary one to commit or discard.
+   */
+  hidden: HiddenPath[]
   agentStatus: AgentStatus
   /** @agent_issue, for the commit message's prefill; null when the pane has none. */
   issue: string | null
 }
 
 /** retry-close: release by path the tree a stopped close kept (CORE-2841); the server holds the path. */
-export type WorktreeAction = "commit-push" | "discard" | "close" | "retry-close"
+export type WorktreeAction = "commit-push" | "discard" | "unhide" | "close" | "retry-close"
 
 export type WorktreeActionRequest =
   | { paneId: string; action: "commit-push"; message: string }
   | { paneId: string; action: "discard"; files: string[] }
+  | { paneId: string; action: "unhide" }
   | { paneId: string; action: "close" }
   | { paneId: string; action: "retry-close" }
 
@@ -72,6 +86,8 @@ export interface KeptWorktreeStatus {
     blockers: ReleaseBlocker[]
     /** False when the stop could not read the pane's process id: Retry close then releases the tree but leaves the pane open. */
     closesPane: boolean
+    /** True when the pane no longer exists: Retry close removes only the tree, and there is no agent to close. */
+    paneGone?: boolean
   }
 }
 
@@ -83,7 +99,8 @@ export type WorktreeStatusAnswer = WorktreeStatus | KeptWorktreeStatus
  * pane's process: a record whose stop could not read it releases the tree but leaves the pane open, and the dialog
  * must say that rather than promise a close it will not do.
  */
-export function stoppedPaneNote(closesPane: boolean): string {
+export function stoppedPaneNote(closesPane: boolean, paneGone = false): string {
+  if (paneGone) return "Retry close removes the tree; the pane is gone, so there is no agent to close. Or run this yourself (never forced):"
   return closesPane
     ? "When nothing holds the worktree any more, Retry close removes it; the pane's new agent will be closed too (never while it works). Or run this yourself (never forced):"
     : "When nothing holds the worktree any more, Retry close removes it; the pane stays open, because the stop could not read its process id. Or run this yourself (never forced):"
@@ -128,8 +145,11 @@ export function editsBlocked(agentStatus: AgentStatus): string | null {
 }
 
 /** Why Close thread is off, or null when it is on (§5.4, F7). */
-export function closeBlocked(status: Pick<WorktreeStatus, "files" | "ahead" | "agentStatus">): string | null {
+export function closeBlocked(status: Pick<WorktreeStatus, "files" | "ahead" | "agentStatus" | "hidden">): string | null {
   if (status.agentStatus === "working") return "the agent is working"
+  // A hidden change is not in the Changes list, so neither Commit and push nor Discard could clear it; clearing the
+  // flag is the only step that makes it visible, and release refuses the tree until then.
+  if (status.hidden.length) return "clear the paths git hides first"
   if (status.files.length || status.ahead > 0) return "commit and push first"
   return null
 }

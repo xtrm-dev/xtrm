@@ -46,17 +46,21 @@ import {
   DEFAULT_REFS_ARGV,
   discardSteps,
   gitArgv,
+  HIDDEN_ARGV,
   noUpstreamArgv,
+  parseHidden,
   parseAction,
   parseStatus,
   readRelease,
   releaseActor,
+  releaseExemptsHidden,
   PANE_PIDS_FORMAT,
   panePids,
   releaseArgv,
   retryArgv,
   shouldKillPane,
   STATUS_ARGV,
+  unhidePlan,
 } from "./worktree.ts"
 import { dropKeptTree, keptTree, recordKeptTree, type KeptTree } from "./kept-trees.ts"
 import { closeBlocked, type KeptWorktreeStatus, type WorktreeActionAnswer, type WorktreeStatus } from "../src/shared/worktree.ts"
@@ -1160,7 +1164,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
     const kept = await keptVerdict(paneId)
     if (kept.state === "kept" || kept.state === "unknown") {
-      await sendJson(req, res, 200, await keptStatus(paneId, kept.kept))
+      await sendJson(req, res, 200, await keptStatus(paneId, kept.kept, kept.state === "kept" && kept.paneGone === true))
       return true
     }
     const agent = await worktreeAgent(paneId, false)
@@ -1196,14 +1200,18 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
         throw new ApiError(503, `${verdict.why}; the record is kept, try again`, { finish })
       }
       // The pane now runs a fresh agent in the main checkout; a retry never closes it mid-turn (#535 review).
-      let now: ViewerAgent | undefined
-      try {
-        now = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === request.paneId)
-      } catch (error) {
-        throw new ApiError(503, `could not read the sessions (${firstLine(error)}); the record is kept, try again`, { finish })
+      // With no pane there is no agent to ask, and nothing to close: the retry only removes the tree.
+      if (!verdict.paneGone) {
+        let now: ViewerAgent | undefined
+        try {
+          now = (await writeDiscovery()).sessions.flatMap((session) => session.agents).find((agent) => agent.paneId === request.paneId)
+        } catch (error) {
+          throw new ApiError(503, `could not read the sessions (${firstLine(error)}); the record is kept, try again`, { finish })
+        }
+        if (now?.status === "working") throw new ApiError(409, "the pane's new agent is working; Retry close would close it. Stop it with Esc first", { finish })
       }
-      if (now?.status === "working") throw new ApiError(409, "the pane's new agent is working; Retry close would close it. Stop it with Esc first", { finish })
-      const answer = await releaseAndClose(retryArgv(kept.worktree, releaseActor(operatorName())), kept.root, kept.worktree, request.paneId, "retry-close", kept.pid)
+      // A gone pane is released by path with no process id to close: the kill rule needs `leftPid` to name the pane.
+      const answer = await releaseAndClose(retryArgv(kept.worktree, releaseActor(operatorName())), kept.root, kept.worktree, request.paneId, "retry-close", verdict.paneGone ? null : kept.pid)
       await sendJson(req, res, 200, answer)
       return true
     }
@@ -1226,7 +1234,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       return true
     }
 
-    const plan = request.action === "commit-push" ? commitPushSteps(fresh, request.message) : discardSteps(fresh, request.files)
+    const plan = request.action === "commit-push" ? commitPushSteps(fresh, request.message) : request.action === "unhide" ? unhidePlan(fresh) : discardSteps(fresh, request.files)
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     const ran: string[][] = []
     let failure = ""
@@ -1238,8 +1246,18 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
         break
       }
     }
-    const done = request.action === "commit-push" ? (fresh.files.length ? "committed and pushed" : "pushed") : `discarded ${request.files.length} file${request.files.length === 1 ? "" : "s"}`
-    const summary = (failure || done).slice(0, 600)
+    const done =
+      request.action === "commit-push"
+        ? fresh.files.length
+          ? "committed and pushed"
+          : "pushed"
+        : request.action === "unhide"
+          ? `cleared ${fresh.hidden.length} hidden path${fresh.hidden.length === 1 ? "" : "s"}`
+          : `discarded ${request.files.length} file${request.files.length === 1 ? "" : "s"}`
+    const after = await readStatus(agent).catch(() => null)
+    // A cleared flag makes the change it hid an ordinary one: say how many the Changes list gained.
+    const revealed = request.action === "unhide" && after ? after.files.length - fresh.files.length : 0
+    const summary = (failure || (revealed > 0 ? `${done}; ${revealed} change${revealed === 1 ? "" : "s"} now listed` : done)).slice(0, 600)
     await audit({
       at: new Date(started).toISOString(),
       route: "/api/worktree-action",
@@ -1249,7 +1267,6 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
       outcome: { status: failure ? "failed" : "ok", reason_code: request.action, summary: summary.slice(0, 240) },
       ms: Date.now() - started,
     })
-    const after = await readStatus(agent).catch(() => null)
     const answer: WorktreeActionAnswer = { status: failure ? "failed" : "ok", action: request.action, summary, status_after: after }
     await sendJson(req, res, 200, answer)
     return true
@@ -1354,7 +1371,7 @@ function realPath(path: string): string {
  * means a tmux or git error could not tell, and the record stays.
  */
 async function keptVerdict(paneId: string): Promise<
-  | { state: "kept"; kept: KeptTree; finish: string }
+  | { state: "kept"; kept: KeptTree; finish: string; paneGone?: boolean }
   | { state: "none" }
   | { state: "gone"; kept: KeptTree; why: string; finish?: string }
   | { state: "unknown"; kept: KeptTree; why: string; finish?: string }
@@ -1383,10 +1400,10 @@ async function keptVerdict(paneId: string): Promise<
   }
   const pane = await readPanePid(paneId)
   if (!pane.ok) return { state: "unknown", kept, why: `could not read the pane list (${pane.detail})`, finish }
-  if (pane.pid === null) {
-    dropKeptTree(paneId)
-    return { state: "gone", kept, why: "the pane is gone", finish }
-  }
+  // A gone pane is not a reason to forget the tree: nothing can be killed, and release by path still removes it.
+  // Dropping the record here left the operator with a hand command that release itself answers with `stopped`
+  // (XTRM-1179 follow-up).
+  if (pane.pid === null) return { state: "kept", kept, finish, paneGone: true }
   if (kept.pid !== null && pane.pid !== kept.pid) {
     dropKeptTree(paneId)
     return { state: "gone", kept, why: "the pane runs another process than the one release left", finish }
@@ -1395,7 +1412,7 @@ async function keptVerdict(paneId: string): Promise<
 }
 
 /** The read's stopped answer: the record's tree, release's reason, and the hand command (XTRM-1179). */
-async function keptStatus(paneId: string, kept: KeptTree): Promise<KeptWorktreeStatus> {
+async function keptStatus(paneId: string, kept: KeptTree, paneGone = false): Promise<KeptWorktreeStatus> {
   const found = (await currentDiscovery().catch(() => null))?.sessions.filter(isDefaultSocket).flatMap((session) => session.agents).find((agent) => agent.paneId === paneId)
   return {
     paneId,
@@ -1408,8 +1425,10 @@ async function keptStatus(paneId: string, kept: KeptTree): Promise<KeptWorktreeS
       finish: finishCommand(kept.root, kept.worktree),
       detail: kept.detail,
       blockers: kept.blockers,
-      // A record whose stop could not read the pane's process id never closes the pane on Retry (#537 review).
-      closesPane: kept.pid !== null,
+      // A record whose stop could not read the pane's process id never closes the pane on Retry (#537 review),
+      // and a pane that is gone cannot be closed at all.
+      closesPane: kept.pid !== null && !paneGone,
+      ...(paneGone ? { paneGone } : {}),
     },
   }
 }
@@ -1452,17 +1471,22 @@ async function releaseAndClose(argv: string[], root: string, worktree: string, p
   }
   // A retry left the pane open either because its record never knew the process id, or because the pane has run
   // another process since the verdict (it was recreated between the check and the release): say which (#537 review).
-  const leftOpenUnknown = action === "retry-close" && leftPid === null && state === "released" && !killed
+  const leftOpenUnknown = action === "retry-close" && leftPid === null && pid !== null && state === "released" && !killed
   const leftOpenOther = action === "retry-close" && leftPid != null && pid !== null && pid !== leftPid && state === "released" && !killed
-  const paneNote = leftOpenUnknown
-    ? "; pane left open: the record does not know its process id, so Retry close never closes it"
-    : leftOpenOther
-      ? `; pane left open: it runs another process now (pid ${pid}), not the one release left`
-      : ""
+  const leftOpenGone = action === "retry-close" && pid === null && state === "released" && !killed
+  const paneNote = leftOpenGone
+    ? "; pane left open: it is gone, so there was nothing to close"
+    : leftOpenUnknown
+      ? "; pane left open: the record does not know its process id, so Retry close never closes it"
+      : leftOpenOther
+        ? `; pane left open: it runs another process now (pid ${pid}), not the one release left`
+        : ""
   // A pane tmux reported absent cannot be reopened, so its record would be dead weight. A tmux error leaves the
   // pane unknown: the record is written with a null pid, and a later Retry then never kills that pane.
-  if (state === "stopped-kept" && !(pane.ok && pane.pid === null)) {
+  if (state === "stopped-kept") {
     // A retry keeps the process id it knew (null stays null): it never upgrades an unknown pane into a killable one.
+    // A tree kept while no pane exists keeps a record with a null pid, so the next Retry still removes it and never
+    // closes whatever may appear in that pane later.
     const recorded = leftPid === undefined ? pid : leftPid
     recordKeptTree(paneId, { worktree, root, pid: recorded, detail: outcome.detail, blockers: outcome.blockers, at: new Date().toISOString() })
   } else if (state === "released") dropKeptTree(paneId)
@@ -1515,6 +1539,9 @@ async function readStatus(agent: ViewerAgent): Promise<WorktreeStatus> {
     return result.stdout
   }
   const status = parseStatus(await read(STATUS_ARGV))
+  // Release's own scaffolding carries these flags by design and it does not refuse them, so the dialog must not
+  // either; only a path release would refuse can block a close.
+  const hidden = parseHidden(await read(HIDDEN_ARGV)).filter((entry) => !releaseExemptsHidden(worktree, entry.path))
   let ahead = status.upstream ? status.aheadOfUpstream : null
   if (ahead === null) {
     const defaults = (await read(DEFAULT_REFS_ARGV)).split("\n").map((line) => line.trim()).filter(Boolean)
@@ -1531,6 +1558,7 @@ async function readStatus(agent: ViewerAgent): Promise<WorktreeStatus> {
     upstream: status.upstream,
     ahead,
     files: status.files,
+    hidden,
     agentStatus: agent.status,
     issue: /^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(issue) ? issue : null,
   }
