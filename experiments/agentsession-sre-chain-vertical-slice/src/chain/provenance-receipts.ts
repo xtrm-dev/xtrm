@@ -21,7 +21,7 @@
 
 import * as path from "node:path";
 import * as fsp from "node:fs/promises";
-import type { EvidenceEnvelope, ResolvedChain, RuntimeFact, RunState, StepExecutionState } from "./types.ts";
+import type { ChainFact, EvidenceEnvelope, ResolvedChain, RunState, StepExecutionState } from "./types.ts";
 import type { Paths } from "./store.ts";
 import { makeIdentity } from "./scheduler.ts";
 import { stepById } from "./topology.ts";
@@ -37,7 +37,7 @@ import { writeJsonAtomic } from "../util/fs.ts";
 export interface EmitterContext {
   paths: Paths;
   chain: ResolvedChain;
-  onFact: (fact: RuntimeFact) => void;
+  onFact: (fact: ChainFact) => void;
 }
 
 export interface ProvenanceReceiptRecord {

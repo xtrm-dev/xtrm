@@ -16,7 +16,7 @@ import { runToCompletion } from "../chain/scheduler.ts";
 import { createLogger, defaultRender } from "../util/logger.ts";
 import { nowIso, shortId } from "../util/ids.ts";
 import { sha256File } from "../util/fs.ts";
-import type { DesignInputsFingerprint } from "../chain/types.ts";
+import type { ChainFact, DesignInputsFingerprint } from "../chain/types.ts";
 import { resolveSreSpecialistBindings } from "../specialists/sre-team.ts";
 import { loadSpecialistBindings, saveSpecialistBindings } from "../specialists/bindings.ts";
 
@@ -82,12 +82,13 @@ async function main() {
   const p = paths(stateDir, chainRunId);
   await initRunDir(p);
 
+  // Facts are persisted by the scheduler's commits (durable entries in the chain-run
+  // conversation); the logger only prints them. There is no activity log to open.
   const logger = createLogger({
-    forensicsPath: p.forensicsEvents,
     ndjsonMode: args.json,
     humanRender: defaultRender,
   });
-  const onFact = (f: any) => void logger.fact(f);
+  const onFact = (f: ChainFact) => void logger.fact(f);
 
   if (args.resume) {
     const existing = await loadResolvedChain(p);
@@ -238,7 +239,7 @@ async function main() {
   logger.human(`See: ${p.projectionsDir}/chain-progress.json`);
   logger.human(`Evidence: ${p.evidenceIndex}`);
   logger.human(`Messages: ${p.messagesJsonl}`);
-  logger.human(`Forensics: ${p.forensicsEvents}`);
+  logger.human(`Run record: ${p.stateDir}/chains.sqlite (chain facts are entries in the run conversation)`);
 }
 
 main().catch((e) => {

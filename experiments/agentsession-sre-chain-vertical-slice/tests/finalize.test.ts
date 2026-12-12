@@ -10,10 +10,18 @@ import { test, expect, describe } from "bun:test";
 import * as path from "node:path";
 import * as os from "node:os";
 import * as fsp from "node:fs/promises";
-import { paths, initRunDir, saveRunState, saveResolvedChain } from "../src/chain/store.ts";
+import {
+  appendEvidenceIndex,
+  appendMessage,
+  commitChain,
+  ensureChainRunTask,
+  initRunDir,
+  paths,
+  saveResolvedChain,
+  saveRunState,
+} from "../src/chain/store.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
-import { appendJsonl } from "../src/util/fs.ts";
 import { writeSreTriageBundle, terminalStateOf, utcCompact } from "../src/chain/finalize.ts";
 import type { EvidenceEnvelope } from "../src/chain/types.ts";
 
@@ -36,7 +44,7 @@ function makeEvidence(step: string, kind: string, id: string, summary: string): 
   };
 }
 
-async function buildRun(tmp: string, terminalStatus: string): Promise<{ p: any; runState: any }> {
+async function buildRun(tmp: string, terminalStatus: string, withFacts = true): Promise<{ p: any; runState: any }> {
   const stateDir = path.join(tmp, "state");
   const chainRunId = "run-sre-test1";
   const p = paths(stateDir, chainRunId);
@@ -53,7 +61,7 @@ async function buildRun(tmp: string, terminalStatus: string): Promise<{ p: any; 
   });
   await saveResolvedChain(p, chain);
   const run = initialRunState(chain, chainRunId);
-  run.status = terminalStatus;
+  run.status = terminalStatus as typeof run.status;
   run.reviewer_verdict = terminalStatus === "closed_pass" ? "PASS" : undefined;
   // Mark all steps satisfied for a closed run.
   for (const st of Object.values(run.steps)) st.status = "satisfied";
@@ -63,16 +71,32 @@ async function buildRun(tmp: string, terminalStatus: string): Promise<{ p: any; 
     makeEvidence("coordinator-entry", "coordinator.decision", "ev-coordinato-test1", "ENTRY: baseline opened"),
     makeEvidence("explorer", "topology.map", "ev-topology-m-test1", "EXPLORER: 6 containers mapped"),
   ];
-  await appendJsonl(p.evidenceIndex, evs[0]);
-  await appendJsonl(p.evidenceIndex, evs[1]);
+  for (const ev of evs) await appendEvidenceIndex(p, ev);
   await fsp.writeFile(
     path.join(p.evidenceDir, "ev-coordinato-test1.json"),
     JSON.stringify({ phase: "entry", incident_restatement: "baseline", next_actions: ["check alerts"] }),
     "utf8",
   );
   await fsp.writeFile(path.join(p.evidenceDir, "ev-topology-m-test1.json"), JSON.stringify({ hosts: ["h1"] }), "utf8");
-  await fsp.writeFile(p.messagesJsonl, JSON.stringify({ id: 1, kind: "work.turn" }) + "\n", "utf8");
-  await fsp.writeFile(p.forensicsEvents, JSON.stringify({ kind: "step.start" }) + "\n", "utf8");
+  await appendMessage(p, {
+    channel_id: "chain:chain-sre-test",
+    id: 1,
+    author: { participant_id: "chain-sre-test::chain-coordinator", participant_role: "chain-coordinator" },
+    kind: "work.turn",
+    audience: { visibility: "chain", action_targets: [] },
+    body: { summary: "baseline opened" },
+    created_at: "2026-08-19T01:00:00Z",
+  });
+  // Chain facts come from the run conversation, never from a log file: this run has a
+  // run task with one in-flight fact, and no forensics/events.jsonl anywhere.
+  await ensureChainRunTask(p);
+  if (withFacts) {
+    await commitChain(p, {
+      facts: [
+        { ts: "2026-08-19T01:00:01Z", chain_id: "chain-sre-test", role: "runtime", step_id: "explorer", kind: "step.start", detail: "explorer dispatched" },
+      ],
+    });
+  }
   return { p, runState: run };
 }
 
@@ -185,11 +209,10 @@ describe("writeSreTriageBundle", () => {
     }
   });
 
-  test("missing messages file emits fact.warning and does not throw", async () => {
+  test("fails closed when the record holds no facts for the run", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "finalize-"));
     try {
-      const { p, runState } = await buildRun(tmp, "closed_pass");
-      await fsp.rm(p.messagesJsonl, { force: true });
+      const { p, runState } = await buildRun(tmp, "closed_pass", false);
       const facts: any[] = [];
       const res = await writeSreTriageBundle({
         paths: p,
@@ -200,8 +223,38 @@ describe("writeSreTriageBundle", () => {
         chainRunId: "run-sre-test1",
         onFact: (f) => facts.push(f),
       });
+      // A closed run always wrote chain.close, so an empty fact set is a broken record: the
+      // bundle must not be produced as if the run had no activity (review 6312588749).
       expect(res).toBeNull();
-      expect(facts.some((f) => f.kind === "fact.warning")).toBeTrue();
+      const warning = facts.find((f) => f.kind === "fact.warning");
+      expect(warning?.detail).toContain("holds no facts");
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("produces the bundle with forensics/events.jsonl absent", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "finalize-"));
+    try {
+      const { p, runState } = await buildRun(tmp, "closed_pass");
+      // The activity log is not a bundle input and does not exist for this run.
+      expect(await fsp.access(path.join(p.root, "forensics"), 0).then(() => true, () => false)).toBeFalse();
+      const facts: any[] = [];
+      const res = await writeSreTriageBundle({
+        paths: p,
+        runState,
+        targetRepo: path.join(tmp, "target"),
+        terminalState: "satisfied",
+        chainId: "chain-sre-test",
+        chainRunId: "run-sre-test1",
+        onFact: (f) => facts.push(f),
+      });
+      expect(res).not.toBeNull();
+      // The bundle's forensics.jsonl is the run conversation's chain facts, read back.
+      const lines = (await fsp.readFile(path.join(res!.bundle_path, "forensics.jsonl"), "utf8")).trim().split("\n").filter(Boolean);
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!).kind).toBe("step.start");
+      expect(facts.some((f) => f.kind === "fact.warning")).toBeFalse();
     } finally {
       await fsp.rm(tmp, { recursive: true, force: true });
     }

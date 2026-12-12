@@ -16,11 +16,11 @@
  *      exposed, so call sites keep their call shapes.
  *   2. The substrate is authoritative. The files written next to it
  *      (`chain/run-state.json`, `projections/chain-progress.json`,
- *      `evidence/index.jsonl`, `channels/messages.jsonl`) are MIRRORS, kept
- *      only because `scripts/inspect.sh` and `writeSreTriageBundle` still read
- *      them until slice 03 re-points those consumers. A mirror is always
- *      derived from the committed value and never read back as truth unless
- *      the substrate has no record for that run yet.
+ *      `evidence/index.jsonl`, `channels/messages.jsonl`) are MIRRORS.
+ *      `writeSreTriageBundle` reads the record, not the mirrors; `scripts/
+ *      inspect.sh` and the threads viewer read the record for chain facts too.
+ *      A mirror is always derived from the committed value and never read back
+ *      as truth unless the substrate has no record for that run yet.
  *
  * Storage discipline (ADR-010 §1): pi-durable provides no cross-process
  * locking, so exactly one process may hold a run's storage. The host opens the
@@ -58,7 +58,7 @@ import type {
   DesignInputsFingerprint,
   ResolvedChain,
   RunState,
-  RuntimeFact,
+  ChainFact,
   StepConversationOwner,
   StepExecutionState,
 } from "./types.ts";
@@ -223,9 +223,10 @@ function chainRegistry() {
 }
 
 /**
- * One typed fact entry: reducer facts are standalone entries in the chain-run
- * conversation (ADR-010 §2), not a parallel JSONL log. `data` carries the
- * existing `RuntimeFact` unchanged, so no vocabulary moved in this slice.
+ * One typed chain-fact entry: facts are standalone entries in the chain-run
+ * conversation (ADR-010 §2), not a parallel JSONL log, and the kind union is
+ * closed on what Pi does not know (ADR-010 §4). Per-step activity never reaches
+ * this entry: Pi's own entries in the attempt's session file are that record.
  */
 const ChainFactEntry = defineEntry<JsonObject>("xtrm.chain.fact");
 
@@ -931,8 +932,9 @@ const appendLocks = new Map<string, Promise<void>>();
 
 /**
  * Serialized JSONL append with a per-file mutex and fsync per record, for the
- * activity log (`forensics/events.jsonl`, removed by slice 03). The substrate
- * does not own this file, so it keeps the append semantics it always had.
+ * sidecar files the substrate does not own (the run's mirrors, the scheduler's
+ * intents). There is no activity log: chain facts are entries (ADR-010 §4) and
+ * per-step activity is Pi's own session file.
  */
 export async function appendSidecarJsonl(target: string, record: unknown): Promise<void> {
   const line = JSON.stringify(record) + "\n";
@@ -1206,7 +1208,7 @@ export async function dispatchStepTask(
     attempt: number;
     executionId: string | null;
     document?: ChainDocument;
-    fact?: RuntimeFact;
+    fact?: ChainFact;
     /**
      * The run state this dispatch produces. Written in the SAME commit as the
      * child task, its conversation and its `step.start` entry, so "dispatched"
@@ -1338,7 +1340,7 @@ export interface ChainStepSettlement {
 
 export interface ChainCommitArgs {
   /** Facts appended as entries to the chain-run conversation, in order. */
-  facts?: RuntimeFact[];
+  facts?: ChainFact[];
   /** The chain document as it stands after this commit. */
   document?: ChainDocument;
   /** The run-state projection, when the caller advanced it. */
@@ -1771,13 +1773,13 @@ export async function listChainTasks(stateDir: string, chainRunId: string): Prom
 }
 
 /** Every fact entry in the chain-run conversation, oldest first. */
-export async function readChainFacts(stateDir: string, chainRunId: string): Promise<RuntimeFact[]> {
+export async function readChainFacts(stateDir: string, chainRunId: string): Promise<ChainFact[]> {
   const refs = await loadRunTaskRefs(stateDir, chainRunId);
   if (!refs) return [];
   const harness = await openChainStorage(stateDir);
   const conversation = await harness.conversation(conversationIdOf(refs.run_conversation_id), BACKGROUND_CONTEXT);
   if (!conversation) return [];
-  const facts: RuntimeFact[] = [];
+  const facts: ChainFact[] = [];
   let cursor: number | undefined;
   for (;;) {
     const page = await conversation.entries(
@@ -1788,7 +1790,7 @@ export async function readChainFacts(stateDir: string, chainRunId: string): Prom
     );
     for (const entry of page.items) {
       if (entry.kind !== ChainFactEntry.kind) continue;
-      facts.push(entry.data as unknown as RuntimeFact);
+      facts.push(entry.data as unknown as ChainFact);
     }
     if (!page.next) break;
     cursor = page.next as unknown as number;

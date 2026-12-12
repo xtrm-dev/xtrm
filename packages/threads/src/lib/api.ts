@@ -1,5 +1,14 @@
 import type { PermissionAction } from "@/lib/permission"
-import type { ActivationPayload, SessionsPayload, ThreadMeta, ThreadPayload, ViewerEvent } from "@/shared/types"
+import type {
+  ActivationPayload,
+  ChainRunPayload,
+  ChainRunsPayload,
+  ChainStepPayload,
+  SessionsPayload,
+  ThreadMeta,
+  ThreadPayload,
+  ViewerEvent,
+} from "@/shared/types"
 
 /**
  * A refusal or failure the route answered. `finish` carries the hand command the Retry close refusals add
@@ -287,4 +296,27 @@ export function fetchWorktreeStatus(paneId: string): Promise<import("@/shared/wo
 /** Commit and push, Discard or Close. A refusal from release is an answer (status "refused"), not an error. */
 export function worktreeAction(body: import("@/shared/worktree").WorktreeActionRequest): Promise<import("@/shared/worktree").WorktreeActionAnswer> {
   return request("/api/worktree-action", { method: "POST", body: JSON.stringify(body) })
+}
+
+// --- Chain runs (XTRM-1289, ADR-010 §4) ----------------------------------------------------------
+
+/**
+ * Every chain run the server can read, from the durable store. A run is not a pane, so this is
+ * its own read: the record is `<state-dir>/chains.sqlite`, and one run's address is
+ * `stateDir` + `chainRunId`.
+ */
+export function fetchChainRuns(): Promise<ChainRunsPayload> {
+  return request<ChainRunsPayload>("/api/chain/runs")
+}
+
+/** One run: its summary and its chain facts, verbatim, oldest first. */
+export function fetchChainRun(stateDir: string, chainRunId: string): Promise<ChainRunPayload> {
+  const query = new URLSearchParams({ stateDir, run: chainRunId })
+  return request<ChainRunPayload>(`/api/chain/run?${query}`)
+}
+
+/** One step's drill-down: the attempt's own Pi transcript, normalized like every other thread. */
+export function fetchChainStep(stateDir: string, chainRunId: string, step: string): Promise<ChainStepPayload> {
+  const query = new URLSearchParams({ stateDir, run: chainRunId, step })
+  return request<ChainStepPayload>(`/api/chain/step?${query}`)
 }

@@ -11,6 +11,12 @@
  * do not diverge from the declared file list or the chain-report.v1 schema
  * without coordinating the mercury/infra side.
  *
+ * Every input is read from the durable store (ADR-010 §4): the run state comes
+ * from the caller, the resolved chain and the evidence index from the record,
+ * and `forensics.jsonl` is the run's chain facts read back from the chain-run
+ * conversation. There is no `forensics/events.jsonl` to read and no fail-closed
+ * path for its absence.
+ *
  * Failure semantics: a write failure emits `fact.warning` and never sinks an
  * otherwise-successful chain (scheduler calls this best-effort).
  */
@@ -18,9 +24,10 @@
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import type { Paths } from "./store.ts";
-import type { RunState, RuntimeFact, EvidenceEnvelope, ResolvedChain } from "./types.ts";
+import { loadResolvedChain, readChainFacts, readEvidenceIndex, readMessages } from "./store.ts";
+import type { RunState, ChainFact, EvidenceEnvelope } from "./types.ts";
 import { nowIso } from "../util/ids.ts";
-import { readJsonl, readJsonSafe } from "../util/fs.ts";
+import { readJsonSafe } from "../util/fs.ts";
 
 /** Terminal states that trigger a bundle write. */
 export type TerminalState = "satisfied" | "escalated";
@@ -90,7 +97,7 @@ export async function writeSreTriageBundle(args: {
   terminalState: TerminalState;
   chainId: string;
   chainRunId: string;
-  onFact: (fact: RuntimeFact) => void;
+  onFact: (fact: ChainFact) => void;
   startedAt?: string | null;
 }): Promise<BundleWriteResult | null> {
   const { paths: p, runState, targetRepo, terminalState, chainId, chainRunId, onFact, startedAt } = args;
@@ -103,7 +110,7 @@ export async function writeSreTriageBundle(args: {
         role: "runtime",
         kind: "fact.warning",
         detail: `sre-triage bundle write failed: ${detail}`,
-      } as any);
+      });
     } catch {
       /* best-effort */
     }
@@ -113,14 +120,14 @@ export async function writeSreTriageBundle(args: {
   // --- Load run artifacts (best-effort; missing inputs = warning, not crash).
   let evidenceEntries: EvidenceEnvelope[] = [];
   try {
-    evidenceEntries = await readJsonl<EvidenceEnvelope>(p.evidenceIndex);
+    evidenceEntries = await readEvidenceIndex(p);
   } catch (e: any) {
     return fail(`evidence index unreadable: ${e?.message ?? e}`);
   }
 
   const roleByStep = new Map<string, string>();
   try {
-    const chain = await readJsonSafe<ResolvedChain>(p.resolvedChain);
+    const chain = await loadResolvedChain(p);
     for (const s of chain?.topology ?? []) roleByStep.set(s.step_id, s.role);
   } catch {
     /* leave empty */
@@ -138,17 +145,26 @@ export async function writeSreTriageBundle(args: {
     }
   }
 
+  // The channel record is read from the record too; the JSONL beside it is a mirror.
   let messagesLines = "";
   try {
-    messagesLines = await fsp.readFile(p.messagesJsonl, "utf8");
+    const messages = await readMessages(p);
+    messagesLines = messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : "");
   } catch (e: any) {
-    return fail(`messages.jsonl unreadable: ${e?.message ?? e}`);
+    return fail(`channel record unreadable: ${e?.message ?? e}`);
   }
+  // The run's activity, read from the record: chain facts are entries in the chain-run
+  // conversation, so the bundle carries them in the file the shape already declares.
   let forensicsLines = "";
   try {
-    forensicsLines = await fsp.readFile(p.forensicsEvents, "utf8");
+    const facts = await readChainFacts(p);
+    // Fail closed: a run reaches this call by closing, and closing is itself a fact
+    // (chain.close), so an empty or missing fact set means the record is not the run this
+    // bundle claims to describe. The old read of forensics/events.jsonl failed the same way.
+    if (facts.length === 0) return fail("chain record holds no facts for this run");
+    forensicsLines = facts.map((fact) => JSON.stringify(fact)).join("\n") + "\n";
   } catch (e: any) {
-    return fail(`forensics/events.jsonl unreadable: ${e?.message ?? e}`);
+    return fail(`chain facts unreadable: ${e?.message ?? e}`);
   }
 
   // --- Compose the deterministic bundle.
@@ -259,7 +275,7 @@ export async function writeSreTriageBundle(args: {
         bytes_written: bytes,
         elapsed_ms: result.elapsed_ms,
       },
-    } as any);
+    });
     return result;
   } catch (e: any) {
     return fail(`write threw: ${e?.message ?? e}`);

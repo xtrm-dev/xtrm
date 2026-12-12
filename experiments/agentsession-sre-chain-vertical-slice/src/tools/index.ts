@@ -37,7 +37,7 @@ export interface ToolHostContext {
   targetRepo: string;
   execAllowlist: RegExp[];
   execDenylist: RegExp[];
-  onFact?: (fact: import("../chain/types.ts").RuntimeFact) => void;
+  onFact?: (fact: import("../chain/types.ts").ChainFact) => void;
 }
 
 /** Wrap a text payload into the pi tool result shape. */

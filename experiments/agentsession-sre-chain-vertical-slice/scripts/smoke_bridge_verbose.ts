@@ -82,7 +82,9 @@ const resourceLoader: ResourceLoader = {
   getThemes: () => ({ themes: [], diagnostics: [] }),
   getAgentsFiles: () => ({ agentsFiles: [] }),
   getSystemPrompt: () => undefined,
+  getSystemPromptSource: () => undefined,
   getAppendSystemPrompt: () => [rolePrompt],
+  getAppendSystemPromptSources: () => [],
   extendResources: () => {},
   reload: async () => {},
 };
@@ -132,10 +134,11 @@ await done;
 console.log("\n=== SESSION MESSAGES ===");
 for (const m of session.state.messages) {
   console.log(`\n--- ${m.role} ---`);
-  if (typeof m.content === "string") {
-    console.log(m.content.slice(0, 1200));
+  const content = (m as { content?: unknown }).content;
+  if (typeof content === "string") {
+    console.log(content.slice(0, 1200));
   } else {
-    console.log(JSON.stringify(m.content, null, 2).slice(0, 2000));
+    console.log(JSON.stringify(content ?? m, null, 2).slice(0, 2000));
   }
 }
 session.dispose();
