@@ -105,6 +105,10 @@ async function writeReportLogJsonSafe(
       (acc, o) => (acc === null || o.observed_at >= acc.observed_at ? o : acc),
       null,
     );
+    // `null` here is intended, not a gap: it means no settled step ever observed
+    // the tree (a run that settled nothing, or a target that is not a checkout).
+    // The report states the evidence the run closed on; reporting a live HEAD
+    // nobody observed would be a claim the run cannot support.
     const targetSha: string | null = latest?.head_sha ?? null;
 
     // Compose per-step summary from runState + resolved-chain topology

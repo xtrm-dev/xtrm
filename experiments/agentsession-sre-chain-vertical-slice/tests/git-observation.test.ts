@@ -7,12 +7,15 @@
  *      real tree — a scratch repo with a known commit and a dirty file yields
  *      exactly that sha, that branch, dirty=true and the file in the diffstat;
  *   2. it runs as an argv array through the substrate execution environment:
- *      no module under `src/` imports `node:child_process` and the module's git
- *      verb allowlist contains no mutating command;
- *   3. an unobservable tree records no observation instead of failing or
- *      inventing a clean one;
+ *      the timeout handed to `ExecutionEnv.exec` is in SECONDS (pi-durable
+ *      multiplies by 1000), one whole observation shares a single budget, and
+ *      the read-only verb guard refuses a mutating command before any process
+ *      starts;
+ *   3. a hanging or unobservable tree produces no observation within the bound
+ *      instead of stalling a settlement or throwing;
  *   4. a run records ONE observation per settled step, records none for a step
- *      that never settled, and the terminal report carries both.
+ *      that never settled or for an unobservable target, and the terminal report
+ *      carries both.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -22,12 +25,15 @@ import { join } from "node:path";
 
 import {
   GIT_OBSERVE_COMMANDS,
+  GIT_OBSERVE_TIMEOUT_S,
+  isReadOnlyGitArgs,
   observeGit,
   parseDiffstat,
+  runObservationGitCall,
 } from "../src/chain/git-observe.ts";
-import { createChainExecutionEnv } from "../src/chain/durable.ts";
+import { createChainExecutionEnv, type ExecutionEnv } from "../src/chain/durable.ts";
 import { initialRunState, reduceChain } from "../src/chain/reducer.ts";
-import { routeIntents, runToCompletion } from "../src/chain/scheduler.ts";
+import { runToCompletion } from "../src/chain/scheduler.ts";
 import { initRunDir, loadRunState, paths, saveRunState } from "../src/chain/store.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
 import { publishEvidence } from "../src/evidence/index.ts";
@@ -42,6 +48,12 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+async function scratchDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+}
 
 async function gitIn(repo: string, args: string[]): Promise<string> {
   const proc = Bun.spawn(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
@@ -63,8 +75,7 @@ interface ScratchRepo {
 
 /** A real git checkout in /tmp: one commit, one tracked file. */
 async function scratchRepo(): Promise<ScratchRepo> {
-  const dir = await mkdtemp(join(tmpdir(), "chain-git-observe-"));
-  scratchDirs.push(dir);
+  const dir = await scratchDir("chain-git-observe-");
   await gitIn(dir, ["init", "--quiet"]);
   await gitIn(dir, ["config", "user.email", "chain-test@example.invalid"]);
   await gitIn(dir, ["config", "user.name", "chain test"]);
@@ -77,6 +88,59 @@ async function scratchRepo(): Promise<ScratchRepo> {
     branch: await gitIn(dir, ["rev-parse", "--abbrev-ref", "HEAD"]),
     file: "notes.txt",
   };
+}
+
+// ---------------------------------------------------------------------------
+// A stand-in environment: it speaks pi-durable's contract, where `timeout` is
+// in SECONDS. It records every argv and kills a call that outlives its limit.
+// ---------------------------------------------------------------------------
+
+interface FakeCall {
+  argv: readonly string[];
+  timeoutSeconds: number;
+}
+
+interface FakeOutcome {
+  stdout?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+}
+
+function fakeEnv(
+  behavior: (call: FakeCall) => Promise<FakeOutcome>,
+): { env: ExecutionEnv; calls: FakeCall[] } {
+  const calls: FakeCall[] = [];
+  const env = {
+    async exec(command: readonly string[], options: any) {
+      const argv = command as readonly string[];
+      const timeoutSeconds = Number(options?.timeout);
+      const call = { argv, timeoutSeconds };
+      calls.push(call);
+      const outcome = await behavior(call);
+      if (outcome.timedOut) {
+        return { ok: false, error: { code: "timeout", message: "command timed out" } };
+      }
+      if (outcome.stdout !== undefined) {
+        options?.onOutput?.(outcome.stdout, undefined, { stream: "stdout" });
+      }
+      return { ok: true, value: { exitCode: outcome.exitCode ?? 0 } };
+    },
+  } as unknown as ExecutionEnv;
+  return { env, calls };
+}
+
+const FAKE_HEAD = "c8e8977870d5d3ee7be7bb0da6f7b0f5f0f7a0b1";
+
+/** What git would answer for the four allowlisted reads. */
+function gitAnswer(argv: readonly string[]): FakeOutcome {
+  const [, verb, ...rest] = argv;
+  if (verb === "rev-parse" && rest[0] === "HEAD") return { stdout: `${FAKE_HEAD}\n` };
+  if (verb === "rev-parse") return { stdout: "main\n" };
+  if (verb === "status") return { stdout: "" };
+  if (verb === "diff") {
+    return { stdout: " a.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n" };
+  }
+  return { stdout: "" };
 }
 
 describe("observeGit reads the real tree through the execution environment", () => {
@@ -106,8 +170,7 @@ describe("observeGit reads the real tree through the execution environment", () 
   });
 
   test("an unobservable tree records no observation instead of inventing one", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "chain-git-observe-nogit-"));
-    scratchDirs.push(dir);
+    const dir = await scratchDir("chain-git-observe-nogit-");
     await writeFile(join(dir, "loose.txt"), "not a repo\n", "utf8");
     await expect(observeGit(createChainExecutionEnv(dir), { repo: dir })).resolves.toBeNull();
   });
@@ -123,28 +186,87 @@ describe("observeGit reads the real tree through the execution environment", () 
   });
 });
 
-describe("the observation path is argv-only and read-only", () => {
-  test("the git verb allowlist contains no mutating command", () => {
-    const forbidden = new Set([
-      "checkout",
-      "reset",
-      "clean",
-      "stash",
-      "commit",
-      "add",
-      "rm",
-      "mv",
-      "merge",
-      "rebase",
-      "push",
-      "switch",
-      "restore",
-    ]);
-    for (const argv of GIT_OBSERVE_COMMANDS) {
-      expect(forbidden.has(argv[0])).toBe(false);
+describe("the observation is argv-only, read-only and bounded", () => {
+  test("the timeout handed to exec is in SECONDS, within one shared budget", async () => {
+    const { env, calls } = fakeEnv(async (call) => gitAnswer(call.argv));
+    const observation = await observeGit(env, { repo: "/repo" });
+
+    expect(observation).not.toBeNull();
+    expect(observation!.head_sha).toBe(FAKE_HEAD);
+    expect(calls).toHaveLength(4);
+    // The regression this catches: 10_000 (milliseconds) is read by pi-durable as
+    // 10_000 seconds, i.e. ~2.8 hours, so a hung git stalls a settlement.
+    expect(GIT_OBSERVE_TIMEOUT_S).toBe(10);
+    expect(GIT_OBSERVE_TIMEOUT_S).toBeLessThan(60);
+    for (const call of calls) {
+      expect(call.timeoutSeconds).toBeGreaterThan(0);
+      expect(call.timeoutSeconds).toBeLessThanOrEqual(GIT_OBSERVE_TIMEOUT_S);
     }
-    // Every entry is an argv array: no entry is a shell string.
-    for (const argv of GIT_OBSERVE_COMMANDS) expect(Array.isArray(argv)).toBe(true);
+    // The first call gets the whole budget; the rest get what is left of it.
+    expect(calls[0]!.timeoutSeconds).toBe(GIT_OBSERVE_TIMEOUT_S);
+    // Every call is an argv array whose program is git, never a shell string.
+    expect(calls.every((c) => Array.isArray(c.argv) && c.argv[0] === "git")).toBe(true);
+  });
+
+  test("a git that hangs yields null inside the bound instead of throwing", async () => {
+    const { env, calls } = fakeEnv(async (call) => {
+      // Hang for exactly the limit the caller allowed, then report a timeout the
+      // way pi-durable does (a non-ok Result, not a throw).
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1, call.timeoutSeconds * 1000)));
+      return { timedOut: true };
+    });
+
+    const started = Date.now();
+    const observation = await observeGit(env, { repo: "/repo", timeoutSeconds: 0.05 });
+    const elapsed = Date.now() - started;
+
+    expect(observation).toBeNull();
+    expect(elapsed).toBeLessThan(1000);
+    // It stopped at the first call: no settlement waits for four timeouts.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.timeoutSeconds).toBeLessThanOrEqual(0.06);
+  });
+
+  test("the budget belongs to the whole observation, not to each of its calls", async () => {
+    const { env, calls } = fakeEnv(async (call) => {
+      const limitMs = call.timeoutSeconds * 1000;
+      const workMs = 150;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(workMs, Math.max(limitMs, 1))));
+      return workMs > limitMs ? { timedOut: true } : gitAnswer(call.argv);
+    });
+
+    const started = Date.now();
+    const observation = await observeGit(env, { repo: "/repo", timeoutSeconds: 0.2 });
+    const elapsed = Date.now() - started;
+
+    // Four calls at the full 200ms each would take ~600ms and still succeed.
+    expect(observation).toBeNull();
+    expect(elapsed).toBeLessThan(450);
+    expect(calls.length).toBeLessThan(4);
+  });
+
+  test("the read-only guard refuses a mutating verb before any process starts", async () => {
+    const forbidden = [
+      ["checkout", "--", "."],
+      ["reset", "--hard"],
+      ["clean", "-fdx"],
+      ["stash"],
+      ["commit", "-m", "x"],
+      ["merge", "main"],
+      ["", "HEAD"],
+    ];
+    for (const argv of forbidden) {
+      expect(isReadOnlyGitArgs(argv)).toBe(false);
+    }
+    for (const argv of GIT_OBSERVE_COMMANDS) {
+      expect(isReadOnlyGitArgs(argv)).toBe(true);
+    }
+
+    const { env, calls } = fakeEnv(async () => ({ stdout: "" }));
+    const refused = await runObservationGitCall(env, ["checkout", "--", "."], "/repo", 1);
+    expect(refused.ok).toBe(false);
+    // The guard, not the environment, stopped it: nothing was spawned.
+    expect(calls).toHaveLength(0);
   });
 
   test("no module in the chain runtime spawns a process directly", async () => {
@@ -246,140 +368,184 @@ interface ReportLog {
   steps: ReportStep[];
 }
 
+interface DrivenRun {
+  run: NonNullable<Awaited<ReturnType<typeof loadRunState>>>;
+  facts: RuntimeFact[];
+  prompts: Array<{ step: string; prompt: string }>;
+  report: ReportLog;
+}
+
+/**
+ * Drive the real scheduler loop against `targetRepo` with a stub activation
+ * executor. `onStep` may touch the target tree before the step publishes, so a
+ * test can prove the observation is taken at that step's own boundary.
+ */
+async function driveRun(args: {
+  targetRepo: string;
+  workDir: string;
+  runId: string;
+  onStep?: (step: string) => Promise<void>;
+  reduce?: typeof reduceChain;
+}): Promise<DrivenRun> {
+  const c = chain();
+  const p = paths(args.workDir, args.runId);
+  await initRunDir(p);
+  await saveRunState(p, initialRunState(c, args.runId));
+
+  const facts: RuntimeFact[] = [];
+  const prompts: Array<{ step: string; prompt: string }> = [];
+  const enqueue = makeQueue();
+  const dispatch = (a: DispatchArgs): Promise<DispatchResult> =>
+    enqueue(async () => {
+      const step = a.identity.step_id;
+      prompts.push({ step, prompt: a.assignmentPrompt });
+      await args.onStep?.(step);
+      if (step === "coordinator-entry" || step === "coordinator-close") {
+        await publish(a, "coordinator.decision", "decision");
+      } else if (step === "explorer") {
+        await publish(a, "topology.map", "map");
+      } else if (step === "observability") {
+        await publish(a, "observability.snapshot", "snapshot");
+      } else if (step === "diagnostician") {
+        await publish(a, "diagnostician.report", "report");
+      } else if (step === "reviewer") {
+        // FAIL is a terminal verdict: the run stops escalating instead of
+        // looping, so every step that can settle in this run does.
+        await publish(a, "reviewer.verdict", "FAIL: missing evidence");
+      }
+      return {
+        execution_id: a.identity.execution_id,
+        pi_session_id: `pi-${step}`,
+        session_file: `${args.workDir}/pi-agent/sessions/${step}.jsonl`,
+        agent_end_ok: true,
+        final_state_message_count: 1,
+      };
+    });
+
+  await runToCompletion(
+    {
+      paths: p,
+      chain: c,
+      channelId: "ch-observe",
+      targetRepo: args.targetRepo,
+      onFact: (f) => facts.push(f),
+      dispatch,
+      reduce: args.reduce,
+    },
+    "incident brief",
+  );
+
+  const run = (await loadRunState(p))!;
+  const report = JSON.parse(await readFile(join(p.root, "report-log.json"), "utf8")) as ReportLog;
+  return { run, facts, prompts, report };
+}
+
 describe("the scheduler observes once per settled step at its boundary", () => {
   test("every settled step carries the tree at its own settlement; the report repeats it", async () => {
     const repo = await scratchRepo();
-    const dir = await mkdtemp(join(tmpdir(), "chain-git-observe-run-"));
-    scratchDirs.push(dir);
-    try {
-      const c = chain();
-      const p = paths(dir, "run-observe");
-      await initRunDir(p);
-      await saveRunState(p, initialRunState(c, "run-observe"));
+    const workDir = await scratchDir("chain-git-observe-run-");
 
-      const facts: RuntimeFact[] = [];
-      const prompts: Array<{ step: string; prompt: string }> = [];
-      const enqueue = makeQueue();
-      const dispatch = (args: DispatchArgs): Promise<DispatchResult> =>
-        enqueue(async () => {
-          const step = args.identity.step_id;
-          prompts.push({ step, prompt: args.assignmentPrompt });
-          if (step === "coordinator-entry" || step === "coordinator-close") {
-            await publish(args, "coordinator.decision", "decision");
-          } else if (step === "explorer") {
-            // The step changes the tree it is being observed on: the explorer's
-            // own observation must show the change, the entry step's must not.
-            await writeFile(join(repo.dir, "notes.txt"), "one\ntwo\nthree\n", "utf8");
-            await publish(args, "topology.map", "map");
-          } else if (step === "observability") {
-            await publish(args, "observability.snapshot", "snapshot");
-          } else if (step === "diagnostician") {
-            await publish(args, "diagnostician.report", "report");
-          } else if (step === "reviewer") {
-            // FAIL is a terminal verdict: the run stops escalating instead of
-            // looping, so every step that could settle in this run does.
-            await publish(args, "reviewer.verdict", "FAIL: missing evidence");
-          }
-          return {
-            execution_id: args.identity.execution_id,
-            pi_session_id: `pi-${step}`,
-            session_file: `${dir}/pi-agent/sessions/${step}.jsonl`,
-            agent_end_ok: true,
-            final_state_message_count: 1,
-          };
-        });
-
-      await runToCompletion(
-        { paths: p, chain: c, channelId: "ch-observe", targetRepo: repo.dir, onFact: (f) => facts.push(f), dispatch },
-        "incident brief",
-      );
-
-      const run = (await loadRunState(p))!;
-      const settled = Object.values(run.steps).filter((s) => s.last_execution_id !== undefined);
-      expect(settled.length).toBeGreaterThan(0);
-
-      // ONE observation per settled step, and it names the real head.
-      for (const step of settled) {
-        expect(step.last_git_observation).toBeDefined();
-        expect(step.last_git_observation!.head_sha).toBe(repo.sha);
-        expect(step.last_git_observation!.branch).toBe(repo.branch);
-      }
-      // The entry step settled on a clean tree; the explorer settled on the tree
-      // it had just dirtied. An observation cached once per run cannot show both.
-      const entry = run.steps["coordinator-entry"]!.last_git_observation!;
-      const explorer = run.steps["explorer"]!.last_git_observation!;
-      expect(entry.dirty).toBe(false);
-      expect(explorer.dirty).toBe(true);
-      expect(explorer.diffstat.files).toEqual([repo.file]);
-
-      // The step fact carries the same observation as evidence for a reader.
-      const observed = facts.filter((f) => f.meta && (f.meta as any).git_observation);
-      expect(observed.length).toBe(settled.length);
-
-      // The observation is handed to the next step as evidence: the reviewer's
-      // assignment names the tree the diagnostician left behind.
-      const reviewerPrompt = prompts.find((p) => p.step === "reviewer")!.prompt;
-      expect(reviewerPrompt).toContain("## Upstream git observations");
-      expect(reviewerPrompt).toContain("from explorer: head=");
-      // The entry step has no upstream observation to cite.
-      const entryPrompt = prompts.find((p) => p.step === "coordinator-entry")!.prompt;
-      expect(entryPrompt).toContain("(none recorded yet)");
-
-      const report = JSON.parse(await readFile(join(p.root, "report-log.json"), "utf8")) as ReportLog;
-      expect(report.target_repo_sha).toBe(repo.sha);
-      expect(report.git_observations.map((o) => o.step_id).sort()).toEqual(
-        settled.map((s) => s.step_id).sort(),
-      );
-      for (const step of report.steps) {
-        const settledState = run.steps[step.step_id]!;
-        if (settledState.last_execution_id === undefined) {
-          expect(step.git_observation).toBeNull();
-        } else {
-          expect(step.git_observation).not.toBeNull();
-          expect(step.git_observation!.head_sha).toBe(repo.sha);
+    const { run, facts, prompts, report } = await driveRun({
+      targetRepo: repo.dir,
+      workDir,
+      runId: "run-observe",
+      onStep: async (step) => {
+        // The step changes the tree it is being observed on: the explorer's own
+        // observation must show the change, the entry step's must not.
+        if (step === "explorer") {
+          await writeFile(join(repo.dir, "notes.txt"), "one\ntwo\nthree\n", "utf8");
         }
-      }
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+      },
+    });
+
+    const settled = Object.values(run.steps).filter((s) => s.last_execution_id !== undefined);
+    expect(settled.length).toBeGreaterThan(0);
+
+    // ONE observation per settled step, and it names the real head.
+    for (const step of settled) {
+      expect(step.last_git_observation).toBeDefined();
+      expect(step.last_git_observation!.head_sha).toBe(repo.sha);
+      expect(step.last_git_observation!.branch).toBe(repo.branch);
     }
+    // The entry step settled on a clean tree; the explorer settled on the tree it
+    // had just dirtied. An observation cached once per run cannot show both.
+    const entry = run.steps["coordinator-entry"]!.last_git_observation!;
+    const explorer = run.steps["explorer"]!.last_git_observation!;
+    expect(entry.dirty).toBe(false);
+    expect(explorer.dirty).toBe(true);
+    expect(explorer.diffstat.files).toEqual([repo.file]);
+
+    // The step fact carries the same observation as evidence for a reader.
+    const observed = facts.filter((f) => f.meta && (f.meta as any).git_observation);
+    expect(observed.length).toBe(settled.length);
+
+    // The observation is handed to the next step as evidence: the reviewer's
+    // assignment names the tree the earlier steps left behind.
+    const reviewerPrompt = prompts.find((p) => p.step === "reviewer")!.prompt;
+    expect(reviewerPrompt).toContain("## Upstream git observations");
+    expect(reviewerPrompt).toContain("from explorer: head=");
+    // The entry step has no upstream observation to cite.
+    const entryPrompt = prompts.find((p) => p.step === "coordinator-entry")!.prompt;
+    expect(entryPrompt).toContain("(none recorded yet)");
+
+    expect(report.target_repo_sha).toBe(repo.sha);
+    expect(report.git_observations.map((o) => o.step_id).sort()).toEqual(
+      settled.map((s) => s.step_id).sort(),
+    );
+    for (const step of report.steps) {
+      const settledState = run.steps[step.step_id]!;
+      if (settledState.last_execution_id === undefined) {
+        expect(step.git_observation).toBeNull();
+      } else {
+        expect(step.git_observation).not.toBeNull();
+        expect(step.git_observation!.head_sha).toBe(repo.sha);
+      }
+    }
+  });
+
+  test("a run whose target is not a git checkout settles with no observation and no failure", async () => {
+    const target = await scratchDir("chain-git-observe-plain-");
+    const workDir = await scratchDir("chain-git-observe-plain-run-");
+
+    const { run, facts, report } = await driveRun({
+      targetRepo: target,
+      workDir,
+      runId: "run-plain",
+    });
+
+    const settled = Object.values(run.steps).filter((s) => s.last_execution_id !== undefined);
+    expect(settled.length).toBeGreaterThan(0);
+    // Absence is recorded honestly: the step settled, git just had nothing to say.
+    for (const step of settled) {
+      expect(step.last_git_observation).toBeUndefined();
+      expect(step.status).not.toBe("failed");
+    }
+    expect(report.git_observations).toEqual([]);
+    expect(report.target_repo_sha).toBeNull();
+    expect(report.steps.every((s) => s.git_observation === null)).toBe(true);
+    // The absent observation never became a failure of the settlement itself.
+    expect(facts.some((f) => /git|observation/i.test(f.detail) && f.kind === "step.failed")).toBe(false);
   });
 
   test("a run with no settled step reports no observation", async () => {
     const repo = await scratchRepo();
-    const dir = await mkdtemp(join(tmpdir(), "chain-git-observe-none-"));
-    scratchDirs.push(dir);
-    try {
-      const c = chain();
-      const p = paths(dir, "run-none");
-      await initRunDir(p);
-      await saveRunState(p, initialRunState(c, "run-none"));
+    const workDir = await scratchDir("chain-git-observe-none-");
 
-      // Strip the intents: nothing is dispatched, so no step settles.
-      const reduce = ((input: Parameters<typeof reduceChain>[0]) => ({
-        ...reduceChain(input),
-        intents: [],
-      })) as typeof reduceChain;
+    // Strip the intents: nothing is dispatched, so no step settles.
+    const reduce = ((input: Parameters<typeof reduceChain>[0]) => ({
+      ...reduceChain(input),
+      intents: [],
+    })) as typeof reduceChain;
 
-      await runToCompletion(
-        {
-          paths: p,
-          chain: c,
-          channelId: "ch-none",
-          targetRepo: repo.dir,
-          onFact: () => {},
-          reduce,
-        },
-        "incident brief",
-      );
+    const { report } = await driveRun({
+      targetRepo: repo.dir,
+      workDir,
+      runId: "run-none",
+      reduce,
+    });
 
-      const report = JSON.parse(await readFile(join(p.root, "report-log.json"), "utf8")) as ReportLog;
-      expect(report.git_observations).toEqual([]);
-      expect(report.target_repo_sha).toBeNull();
-      expect(report.steps.every((s) => s.git_observation === null)).toBe(true);
-      // and the routing helper still separates intents the way it did
-      expect(routeIntents([]).active).toEqual([]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    expect(report.git_observations).toEqual([]);
+    expect(report.target_repo_sha).toBeNull();
+    expect(report.steps.every((s) => s.git_observation === null)).toBe(true);
   });
 });
