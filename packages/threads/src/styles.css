@@ -42,6 +42,10 @@
   --x-segment: var(--x-surface); /* Mercury composes a selected segment as surface on a control track */
   --x-hover: rgb(15 15 20 / 0.045);
   --x-pressed: rgb(15 15 20 / 0.08);
+  /* The operator's own message bubble: one navy in every theme (operator, 2026-12-12), with its own ink.
+     Fixed on purpose, so it does not follow the palette or the theme; #173e76 under #ffffff measures 10.7:1. */
+  --x-operator-bubble: #173e76;
+  --x-operator-ink: #ffffff;
   --x-ink: #18181b;
   --x-ink-muted: #5f5f68;
   --x-ink-faint: #94949c;
@@ -187,7 +191,7 @@
 
 /* Console palette (XTRM-1046). The console's region assignments (packages/xtrm-app/src/shell/AppShell.tsx:82
    canvas bg-surface, :93 sidebar bg-sidebar; src/agent/Composer.tsx:279 composer bg-surface with a border;
-   src/styles.css:302-303 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-114).
+   src/styles.css:306-307 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-118).
    Only the assignments and the dark sidebar differ from Threads; every other token already equals the console's. */
 :root[data-palette="console"] {
   --x-canvas: var(--x-surface);

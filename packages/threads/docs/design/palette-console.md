@@ -26,11 +26,11 @@ Every `--x-*` colour token in the viewer already equals the console's, with one 
 |---|---|---|---|
 | Page canvas, thread, presence line, composer margin, header bar | `deep` | `surface` | `shell/AppShell.tsx:82` (`bg-surface`); the top bar has no fill, `shell/AppShell.tsx:25` |
 | Sidebar plane | `sidebar` | `sidebar` | `shell/AppShell.tsx:93` (`bg-sidebar`) |
-| Composer fill | `--x-composer-fill` = `surface`, one step up from the canvas; focus rises to `raised` | `--x-composer-fill` = `raised` (the canvas is `surface` here, so the box steps up); focus keeps that fill and deepens the shadow | `styles.css:114-115`, `:188-189`; `.xtrm-composer-box` `styles.css:794-800` (Desktop dark focus takes `control`: `--x-composer-focus`, `styles.css:222`) |
-| Composer elevation (XTRM-1087) | no border and no ring in any palette, preset, theme or state; a slight drop shadow (`--x-composer-shadow`) sets the box above the canvas, and focus deepens it (`--x-composer-shadow-focus`) | same | `styles.css:121-122`, `:169-170`; `.xtrm-composer-box` `styles.css:794-800`. The console's own composer (`agent/Composer.tsx:279`) still carries a border; the viewer no longer mirrors it |
-| Composer box | `rounded-lg`; 56px high at one line (a 32px textarea: 24px line plus 8px of text padding, inside a 12px inset); no border and no ring, a drop shadow instead | same | `components/Composer.tsx:254` (row inset), `:261` (`min-h-[calc(1lh+0.5rem)]`, `leading-6`), `.xtrm-composer-box` `styles.css:794-800` |
+| Composer fill | `--x-composer-fill` = `surface`, one step up from the canvas; focus rises to `raised` | `--x-composer-fill` = `raised` (the canvas is `surface` here, so the box steps up); focus keeps that fill and deepens the shadow | `styles.css:118-119`, `:188-189`; `.xtrm-composer-box` `styles.css:798-804` (Desktop dark focus takes `control`: `--x-composer-focus`, `styles.css:226`) |
+| Composer elevation (XTRM-1087) | no border and no ring in any palette, preset, theme or state; a slight drop shadow (`--x-composer-shadow`) sets the box above the canvas, and focus deepens it (`--x-composer-shadow-focus`) | same | `styles.css:125-126`, `:169-170`; `.xtrm-composer-box` `styles.css:798-804`. The console's own composer (`agent/Composer.tsx:279`) still carries a border; the viewer no longer mirrors it |
+| Composer box | `rounded-lg`; 56px high at one line (a 32px textarea: 24px line plus 8px of text padding, inside a 12px inset); no border and no ring, a drop shadow instead | same | `components/Composer.tsx:254` (row inset), `:261` (`min-h-[calc(1lh+0.5rem)]`, `leading-6`), `.xtrm-composer-box` `styles.css:798-804` |
 | Composer input | transparent | transparent | `agent/Composer.tsx:296` (`bg-transparent`) |
-| Rendered code frame | `surface`; hairline in light only | `deep`; `border-muted` in both | `styles.css:476-488` (`.xtrm-prose pre`) |
+| Rendered code frame | `surface`; hairline in light only | `deep`; `border-muted` in both | `styles.css:480-492` (`.xtrm-prose pre`) |
 | Quiet panels in the thread (activity detail, intercom card) | `surface` at 40 / 70% | `control` at 40 / 70% | no console counterpart; chosen so the panel stays visible when canvas = surface |
 | Popovers, presence panel, tooltips | `raised` + `shadow-float` | unchanged | `shell/ContextSidebar.tsx:54`, `shell/InspectorDock.tsx:122` (`bg-raised`) |
 
@@ -38,38 +38,38 @@ Every `--x-*` colour token in the viewer already equals the console's, with one 
 
 | Token | Threads | Console | Console source |
 |---|---|---|---|
-| `--x-canvas` | `var(--x-deep)` = `#0d0d0d` | `var(--x-surface)` = `#151515` | `styles.css:113`, `:187` |
-| `--x-sidebar` | `#181818` | `#232323` | `styles.css:138`, `:195` |
-| `--x-surface` | `#151515` | `#151515` | `styles.css:139` |
-| `--x-raised` | `#1e1e1e` | `#1e1e1e` | `styles.css:140` |
-| `--x-control` | `#262626` | `#262626` | `styles.css:141` |
-| `--x-composer-fill` | `var(--x-surface)` = `#151515` | `var(--x-raised)` = `#1e1e1e` | `styles.css:114`, `:188` |
-| `--x-composer-focus` | `var(--x-raised)` = `#1e1e1e` (focus rises one plane) | `var(--x-raised)` = `#1e1e1e` (no plane left: the shadow deepens) | `styles.css:115`, `:189` |
-| `--x-composer-shadow` | `0 6px 22px -10px rgb(0 0 0 / .38)` | same | `styles.css:175` |
-| `--x-composer-shadow-focus` | `0 8px 26px -10px rgb(0 0 0 / .48)` | same | `styles.css:176` |
+| `--x-canvas` | `var(--x-deep)` = `#0d0d0d` | `var(--x-surface)` = `#151515` | `styles.css:117`, `:187` |
+| `--x-sidebar` | `#181818` | `#232323` | `styles.css:142`, `:195` |
+| `--x-surface` | `#151515` | `#151515` | `styles.css:143` |
+| `--x-raised` | `#1e1e1e` | `#1e1e1e` | `styles.css:144` |
+| `--x-control` | `#262626` | `#262626` | `styles.css:145` |
+| `--x-composer-fill` | `var(--x-surface)` = `#151515` | `var(--x-raised)` = `#1e1e1e` | `styles.css:118`, `:188` |
+| `--x-composer-focus` | `var(--x-raised)` = `#1e1e1e` (focus rises one plane) | `var(--x-raised)` = `#1e1e1e` (no plane left: the shadow deepens) | `styles.css:119`, `:189` |
+| `--x-composer-shadow` | `0 6px 22px -10px rgb(0 0 0 / .38)` | same | `styles.css:179` |
+| `--x-composer-shadow-focus` | `0 8px 26px -10px rgb(0 0 0 / .48)` | same | `styles.css:180` |
 | `--x-inset` | `var(--x-surface)` | `var(--x-control)` = `#262626` | viewer role |
-| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#0d0d0d` | `styles.css:197` |
-| `--x-code-edge` | `transparent` | `var(--x-border-muted)` = `rgb(255 255 255 / .08)` | `styles.css:125`, `:192` |
+| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#0d0d0d` | `styles.css:201` |
+| `--x-code-edge` | `transparent` | `var(--x-border-muted)` = `rgb(255 255 255 / .08)` | `styles.css:129`, `:192` |
 
 ### Tokens, light
 
 | Token | Threads | Console | Console source |
 |---|---|---|---|
-| `--x-canvas` | `var(--x-deep)` = `#f4f4f5` | `var(--x-surface)` = `#ffffff` | `styles.css:113`, `:187` |
+| `--x-canvas` | `var(--x-deep)` = `#f4f4f5` | `var(--x-surface)` = `#ffffff` | `styles.css:117`, `:187` |
 | `--x-sidebar` | `#f4f4f5` | `#f4f4f5` | `styles.css:37` |
 | `--x-surface` | `#ffffff` | `#ffffff` | `styles.css:38` |
 | `--x-raised` | `#ffffff` | `#ffffff` | `styles.css:39` |
 | `--x-control` | `#efeff1` | `#efeff1` | `styles.css:40` |
-| `--x-composer-fill` | `var(--x-surface)` = `#ffffff` | `var(--x-raised)` = `#ffffff` | `styles.css:114`, `:188` |
-| `--x-composer-focus` | `var(--x-raised)` = `#ffffff` (white is the ceiling: focus deepens the shadow) | `var(--x-raised)` = `#ffffff` (no fill step on white: the shadow deepens) | `styles.css:115`, `:189` |
-| `--x-composer-shadow` | `0 6px 20px -10px rgb(15 15 20 / .12)` | same | `styles.css:121` |
-| `--x-composer-shadow-focus` | `0 8px 24px -10px rgb(15 15 20 / .16)` | same | `styles.css:122` |
+| `--x-composer-fill` | `var(--x-surface)` = `#ffffff` | `var(--x-raised)` = `#ffffff` | `styles.css:118`, `:188` |
+| `--x-composer-focus` | `var(--x-raised)` = `#ffffff` (white is the ceiling: focus deepens the shadow) | `var(--x-raised)` = `#ffffff` (no fill step on white: the shadow deepens) | `styles.css:119`, `:189` |
+| `--x-composer-shadow` | `0 6px 20px -10px rgb(15 15 20 / .12)` | same | `styles.css:125` |
+| `--x-composer-shadow-focus` | `0 8px 24px -10px rgb(15 15 20 / .16)` | same | `styles.css:126` |
 | `--x-inset` | `var(--x-surface)` | `var(--x-control)` = `#efeff1` | viewer role |
-| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#f4f4f5` | `styles.css:197` |
-| `--x-code-edge` | `var(--x-border-muted)` | `var(--x-border-muted)` = `rgb(15 15 20 / .07)` | `styles.css:125`, `:192` |
+| `--x-code` | `var(--x-surface)` | `var(--x-deep)` = `#f4f4f5` | `styles.css:201` |
+| `--x-code-edge` | `var(--x-border-muted)` | `var(--x-border-muted)` = `rgb(15 15 20 / .07)` | `styles.css:129`, `:192` |
 
 The text, border, accent, danger and success tokens are identical in both palettes and in the console
-(`styles.css:34-127`, `:186-243`), so no text or border token is swapped.
+(`styles.css:34-131`, `:186-243`), so no text or border token is swapped.
 
 ## Where the viewer reads them
 

@@ -47,13 +47,20 @@ function budget() {
 
 const limits = budget()
 const within = limits.load <= 15 && limits.psi <= 10 && limits.mem >= 4
+/**
+ * `THREADS_EVENTS_GATE_IGNORE_BUDGET=1` runs the correctness checks on a busy host and says so in the
+ * log. The budget exists so a performance figure is never read from a loaded machine; when only the
+ * layout is under test, the figures are not being read at all.
+ */
+const forced = process.env.THREADS_EVENTS_GATE_IGNORE_BUDGET === "1"
 console.log(
   `budget: load1 ${limits.load.toFixed(2)} (<=15)  cpu psi ${limits.psi.toFixed(1)} (<=10)  mem ${limits.mem.toFixed(1)} GB (>=4, hard floor 3)`,
 )
-if (!within) {
-  console.error("gate aborted: host outside the gate budget")
+if (!within && !forced) {
+  console.error("gate aborted: host outside the gate budget (THREADS_EVENTS_GATE_IGNORE_BUDGET=1 runs the layout checks anyway)")
   process.exit(2)
 }
+if (!within) console.warn("budget ignored by THREADS_EVENTS_GATE_IGNORE_BUDGET=1: no performance figure from this run is comparable")
 
 /** The rows of two real transcripts, and what one poll costs once the state is warm. */
 async function measure(files) {
@@ -402,9 +409,13 @@ for (const [width, height] of [
       const turnContent = document.querySelector('.viewer-turn [data-slot="message-content"]')
       // The operator's own message is the reference bubble: the row must draw the same radius and text.
       const operator = document.querySelector('[data-slot="bubble-content"]')
+      // The operator bubble is one navy in every theme (operator, 2026-12-12): its fill and ink are fixed,
+      // so the gate pins them rather than letting a theme token drift them back.
+      const operatorFill = operator ? { bg: style(operator).backgroundColor, ink: style(operator).color } : null
       return {
         danger,
         operatorBubble: operator ? { radius: style(operator).borderRadius, font: style(operator).fontSize } : null,
+        operatorFill,
         turnContentX: turnContent ? box(turnContent).x : null,
         columnWidth: firstContent ? box(firstContent).width : null,
         rows: items.map((element) => {
@@ -492,8 +503,7 @@ for (const [width, height] of [
     check(
       `${tag}: the header names both parties in one direction, the specialist first`,
       Boolean(asked?.header?.text.startsWith("Specialistpr-reviewer") && asked.header.text.indexOf("act:") < asked.header.text.indexOf("corefix")),
-      asked?.header?.text,
-      asked?.header?.text,
+      `${asked?.header?.text}`,
     )
     check(`${tag}: exactly one 6 px dot per header`, data.every((entry) => entry.dots.length === 1 && near(entry.dots[0].w, 6) && near(entry.dots[0].h, 6)), JSON.stringify(data.map((entry) => entry.dots)))
     check(`${tag}: the activation id is a 10 px mono act: id`, data.every((entry) => entry.act?.text.startsWith("act:") && entry.act.font === "10px" && /mono/i.test(entry.act.family)), JSON.stringify(data.map((entry) => entry.act)))
@@ -501,6 +511,11 @@ for (const [width, height] of [
     // §7.0 #4, #7 — one state mark, and a bubble only where a body is recorded.
     check(`${tag}: one state mark, no delivery check or cross`, data.every((entry) => entry.notStateMarks === 0), data.map((entry) => entry.notStateMarks).join(","))
     check(`${tag}: only the ask and the failure carry a bubble`, bubbleRows.length === 2 && bubbleRows.every((entry) => entry.verb === "asked" || entry.verb === "failed"), `${bubbleRows.length} bubbles: ${bubbleRows.map((entry) => entry.verb).join(",")}`)
+    check(
+      `${tag}: the operator bubble is #173e76 with white ink in this theme`,
+      sample.operatorFill?.bg === "rgb(23, 62, 118)" && sample.operatorFill?.ink === "rgb(255, 255, 255)",
+      JSON.stringify(sample.operatorFill),
+    )
     check(
       `${tag}: the bubble draws the operator message's radius and text size`,
       bubbleRows.every((entry) => entry.bubble.radius === sample.operatorBubble?.radius && entry.bubble.font === sample.operatorBubble?.font),

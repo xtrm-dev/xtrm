@@ -151,7 +151,9 @@ const UserMessage = memo(function UserMessage({
           <BubbleContent
             data-fold-host="user"
             className={cn(
-              "rounded-lg border-0 bg-control px-3 py-3 text-[0.875rem] leading-[1.4] whitespace-pre-wrap text-read",
+              // The Bubble's own `muted` variant paints the content with --x-muted; this bubble is one navy in
+              // every theme, so its fill and ink are marked important to win that variant's utility.
+              "rounded-lg border-0 bg-[var(--x-operator-bubble)]! px-3 py-3 text-[0.875rem] leading-[1.4] whitespace-pre-wrap text-[var(--x-operator-ink)]!",
               joinsAbove && "rounded-tr-sm",
               joinsBelow && "rounded-br-sm",
             )}
@@ -159,7 +161,15 @@ const UserMessage = memo(function UserMessage({
             <div className={cn(folded && "xtrm-bubble-fold xtrm-fold-fade")}>
               {body}
             </div>
-            {tall ? <FoldToggle className="mt-2" expanded={expanded} onToggle={() => setExpanded((value) => !value)} /> : null}
+            {tall ? (
+              // The fold control sits on the bubble's navy, so it takes the bubble's ink: --x-ink-muted is
+              // measured against the palette's surfaces, not this fixed fill.
+              <FoldToggle
+                className="mt-2 text-white/90! hover:text-white!"
+                expanded={expanded}
+                onToggle={() => setExpanded((value) => !value)}
+              />
+            ) : null}
           </BubbleContent>
         </Bubble>
         {/* One line at any width (XTRM-1047): time, recipient or delivery, Reply, Copy, right aligned. The fold

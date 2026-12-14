@@ -204,6 +204,15 @@ for (const [palette, theme, set] of sets) {
   }
 }
 
+// The operator's own bubble is one navy in every theme (operator, 2026-12-12), so its pair is a fixed
+// value, not a plane of the palette: white on #173e76 must clear prose's 7:1 without help.
+const OPERATOR_BUBBLE = [0x17, 0x3e, 0x76]
+const OPERATOR_INK = [0xff, 0xff, 0xff]
+const operatorRatio = ratio(OPERATOR_INK, OPERATOR_BUBBLE)
+const operatorOk = operatorRatio >= PROSE_MIN
+if (!operatorOk) failures += 1
+console.log(`${operatorOk ? "PASS" : "FAIL"} ${"every theme".padEnd(12)} ${"--".padEnd(5)} ${"operator bubble ink".padEnd(40)} on ${"operator bubble".padEnd(14)} ${operatorRatio.toFixed(2)}`)
+
 if (failures) {
   console.error(`${failures} pair(s) below 4.5:1`)
 }
