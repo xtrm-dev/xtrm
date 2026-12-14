@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { HalfSwitch } from "@/shell/HalfSwitch"
 import { IconButton } from "@/shell/IconButton"
@@ -11,6 +11,7 @@ import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import { readStored, writeStored } from "@/lib/storage"
 import { buildTree, flatten } from "@/lib/tree"
 import type { LaunchPlacement } from "@/shared/launch"
+import { OverlayScrollbar } from "@/components/ui/overlay-scrollbar"
 import type { MoveRequest } from "@/shared/move"
 import type { ChatWidth } from "@/lib/chat-width"
 import type { ViewerAgent, ViewerSession } from "@/shared/types"
@@ -112,6 +113,7 @@ export function Sidebar({
   }, [closed, open])
 
   const tree = useMemo(() => buildTree(sessions, localHostId), [sessions, localHostId])
+  const treeScrollRef = useRef<HTMLDivElement | null>(null)
   // The Move submenus list tmux's own windows, the Placement picker's source (/api/topology), read again on
   // every discovery poll so a move or a new window shows up in the next menu.
   const [tmuxWindows, setTmuxWindows] = useState<TopologyPayload["windows"] | null>(null)
@@ -193,7 +195,7 @@ export function Sidebar({
           </div>
         }
       />
-      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-1 pb-2">
+      <div ref={treeScrollRef} className="overlay-scroll min-h-0 flex-1 overflow-y-auto px-1 pr-2 pb-2">
         {/* A draft whose place is the top of the tree: a new session, or a session the tree does not show. */}
         {draftRow && draftSlot(flatten(tree, closed, open), draftRow.placement).at === "top" ? <DraftRow state={draftRow.state} /> : null}
         {tree.length ? (
@@ -219,6 +221,7 @@ export function Sidebar({
           </p>
         )}
       </div>
+      <OverlayScrollbar target={treeScrollRef} />
       {/* The console's bottom popover (packages/xtrm-app SourceFooter): the appearance settings the
           top bar used to carry now live at the foot of the sidebar (operator, 2026-12-01). */}
       <SystemFooter theme={theme} onThemeChange={onThemeChange} chatWidth={chatWidth} onChatWidthChange={onChatWidthChange} />

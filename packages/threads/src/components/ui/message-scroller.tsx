@@ -1,4 +1,5 @@
 import * as React from "react"
+import { OverlayScrollbar } from "@/components/ui/overlay-scrollbar"
 import { ChevronDownIcon } from "lucide-react"
 
 import { RESTORE_MS, followMode, recall, remember, restoreExpired, smoothStep } from "@/lib/stick"
@@ -568,25 +569,36 @@ function MessageScroller({ className, ...props }: React.ComponentProps<"div">) {
 
 function MessageScrollerViewport({ className, onScroll, ...props }: React.ComponentProps<"div">) {
   const { registerViewport, scheduleScroll, sync, scheduleSync, ready } = useScrollerContext()
+  const overlayRef = React.useRef<HTMLDivElement | null>(null)
+  const attachViewport = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      overlayRef.current = element
+      registerViewport(element)
+    },
+    [registerViewport],
+  )
   // First paint is synchronous; every later render coalesces into one frame.
   React.useLayoutEffect(() => {
     if (!ready) sync()
     else scheduleSync()
   }, [ready, sync, scheduleSync])
   return (
-    <div
-      ref={registerViewport}
-      onScroll={(event) => {
-        scheduleScroll()
-        onScroll?.(event)
-      }}
-      data-slot="message-scroller-viewport"
-      className={cn(
-        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain [overflow-anchor:none]",
-        className,
-      )}
-      {...props}
-    />
+    <>
+      <div
+        ref={attachViewport}
+        onScroll={(event) => {
+          scheduleScroll()
+          onScroll?.(event)
+        }}
+        data-slot="message-scroller-viewport"
+        className={cn(
+          "size-full min-h-0 min-w-0 scroll-fade-b overlay-scroll overflow-y-auto overscroll-contain [overflow-anchor:none]",
+          className,
+        )}
+        {...props}
+      />
+      <OverlayScrollbar target={overlayRef} />
+    </>
   )
 }
 

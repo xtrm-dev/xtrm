@@ -44,10 +44,10 @@ contrast audit), `docs/design/t3code-chat-audit.md` (the restyle audit), `docs/d
    `Replied` only when a later turn settled (`src/lib/delivery.ts:13-49`).
 4. **The reader's place is not disturbed.** No layout animation, no row that changes height when it
    enters the viewport, no scroll that fights the reader's own gesture
-   (`src/styles.css:687-688`, `src/lib/stick.ts:8`).
+   (`src/styles.css:702-703`, `src/lib/stick.ts:8`).
 5. **Motion carries meaning or it does not happen.** Opacity and a translate of at most 4px, nothing
    that changes layout, and every animation has a `prefers-reduced-motion` branch
-   (console-ui-system.md §18; `src/styles.css:691-725`, `:792-802`).
+   (console-ui-system.md §18; `src/styles.css:706-740`, `:792-802`).
 6. **A word can leave the screen, never the accessibility tree.** The sidebar dropped the state word in
    favour of the dot; the word stayed as the dot's `aria-label`, its tooltip and part of the row's label
    (XTRM-1048; `src/lib/status-dot.ts:71-90`).
@@ -95,7 +95,7 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:899-920` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:914-935` |
 | palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:206-263` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
@@ -319,7 +319,7 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `6px` vertically on a pane row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:910-922` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:925-937` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
 Radii come from three tokens (`src/styles.css:333-335`): `--radius-sm` 6px, `--radius-md` 8px,
@@ -348,7 +348,7 @@ type error, not a runtime fallback.
 
 ### 4.5 Motion
 
-Every animation, its reason, and its reduced-motion branch. All of it is in `src/styles.css:691-725` and
+Every animation, its reason, and its reduced-motion branch. All of it is in `src/styles.css:706-740` and
 `:792-802`; the rules are console-ui-system.md §18.
 
 | name | timing | carries | reduced motion |
@@ -364,7 +364,7 @@ Every animation, its reason, and its reduced-motion branch. All of it is in `src
 | fold fade | static mask, 4rem eased stops | the cut of a folded message | none needed (not motion) |
 
 The fold fade is a mask, not an overlay colour, so no colour has to match the bubble or card behind it
-and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:791-804`). Its stops are eased over
+and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:806-819`). Its stops are eased over
 `4rem`: `0.92`, `0.74`, `0.48`, `0.22`, `0.06`, transparent.
 
 ### 4.6 Status colour
@@ -416,7 +416,7 @@ how long" without opening the presence panel.
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:899-920`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:914-935`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -572,12 +572,12 @@ States:
 | state | what shows | source |
 |---|---|---|
 | at rest | bubble, and one meta line: time `·` `to <agent>` `·` delivery mark, all visible | `src/components/ChannelView.tsx:167-190` |
-| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:786-795` |
+| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:801-810` |
 | sending | spinner in place of the mark, `animate-spin` with `motion-reduce:animate-none` | `src/components/ChannelView.tsx:56-70` |
 | seen | double check in `ink-muted` | same |
 | replied | double check in `accent-ink` | same |
 | not sent | danger mark plus the reason as text, and a `dismiss` action | `src/components/ChannelView.tsx:48-54`, `:183-190` |
-| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:807-810`, `src/components/ChannelView.tsx:160-165` |
+| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:822-825`, `src/components/ChannelView.tsx:160-165` |
 | joined | consecutive messages share an edge: the later one loses its outer corner on the joined side | `src/components/ChannelView.tsx:146-152` |
 
 The meta line is visible at rest on every operator message, because a mark alone looked like a floating
@@ -770,7 +770,7 @@ Geometry: a 56px one-line box that grows to `max-h-52` (`208px`), no border and 
 state, a fill one step above the canvas, a slight drop shadow, `16px/24px` prompt, a 32px bare send glyph
 at the box's bottom right, and an empty attach slot on the left for a control that does not exist yet
 (`src/components/Composer.tsx:225-319`). The box carries `--x-composer-fill`, `--x-composer-focus`,
-`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:848-854`), so
+`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:863-869`), so
 a palette decides the step, the elevation and the focus signal without touching the component.
 
 The two controls are bare glyphs (XTRM-1149). Send is a `16px` `CornerDownLeftIcon` — a return arrow, the
@@ -876,11 +876,11 @@ stay at full opacity, the shimmer and fades stop, the metadata transition is rem
 still distinguishes every state.
 
 **Pointer.** A coarse pointer reveals row metadata at rest (`@media (pointer: coarse)`,
-`src/styles.css:792-796`), because hover does not exist there. The resize handle is `8px` wide with a
+`src/styles.css:807-811`), because hover does not exist there. The resize handle is `8px` wide with a
 `16px` keyboard step; the composer's send button is `32px`; no transcript row is a pointer target.
 
 **Motion and layout stability.** No row changes height on entering the viewport — `content-visibility` is
-deliberately not used (`src/styles.css:683-684`). The scroller owns anchoring: rows are indexed once per
+deliberately not used (`src/styles.css:698-699`). The scroller owns anchoring: rows are indexed once per
 mutation, offsets are cached, and a reader's position is restored by index rather than by pixel.
 
 ## 8. Performance
@@ -1062,6 +1062,7 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | 2026-11-27 | Composer send and stop are bare glyphs: an outline square in ink and a return arrow in the github tone, no filled boxes, hover by tone or opacity; the hint reads only `@ to mention` | XTRM-1149 |
 | 2026-11-27 | One scrollbar: every scroll container in both packages takes the chat's thin dim bar (`* { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent }` in the base layer), so no container falls back to the browser default; the composer's `@ to mention` moves onto the box's 12px text inset; the send button names its key (`Send (Enter)`) | XTRM-1153 |
 | 2026-12-12 | One scrollbar, now 6 px and real: `*::-webkit-scrollbar` sets the width and colour, so the bar takes its own layout space instead of floating over the rows (a selected sidebar row could slide under the old overlay bar). The standard `scrollbar-width` stays for Firefox only, inside `@supports (-moz-appearance: none)`, because any standard value makes Chromium ignore the pseudo-element — including Tailwind's core `scrollbar-thin`, which is why `.scrollbar-thin` and `.thin-scrollbar` are reset to `auto` unlayered. Bars appear only where content overflows. | XTRM-1301 |
+| 2026-12-12 | The sidebar tree and the thread scroller draw their own 6 px thumb (`ui/overlay-scrollbar.tsx`, portalled, fixed-positioned against the scroller's rect, shown while scrolling or hovered, hidden at rest) and hide the native bar with `.overlay-scroll`. Reason: the operator reads the app in Ladybird, which parses `scrollbar-width` / `scrollbar-color` and honours neither (measured 9 px and the same paint for auto, thin and a custom colour) and draws that bar over the row; only `scrollbar-width: none` is honoured. Because an unlayered rule beats every layer, the unstyled `* { scrollbar-width: thin }` in `@supports (-moz-appearance: none)` also matched Ladybird (its `CSS.supports` answers true for `-moz-appearance`), so `.overlay-scroll` is unlayered and after it. | XTRM-1301 |
 | 2026-11-27 | The sidebar marks the host: a `monitor` glyph on a window whose agents all run on this machine, a `server` glyph when they run on another host, in front of the name; a mixed window defers the glyph to its pane rows; an absent host reads as this machine | XTRM-1155, for XTRM-1139 |
 | 2026-11-28 | The top bar names the scope as a trail (session, window, agent): the leaf is text with `aria-current="page"`, every step above it is a button that selects that scope's level, and the host glyph and the agent count leave the bar because the sidebar carries both | XTRM-1155 |
 | 2026-11-28 | The bar takes the sidebar row's geometry — 44px, 13px text in a 20px line box, 14px glyphs, every mark on the row's centre line — so the bar and the tree read as rows of one table | XTRM-1155 |

@@ -601,6 +601,7 @@
   /* `.thin-scrollbar` and `.scrollbar-thin` declare nothing here: the Firefox-only block below does, because
      a standard `scrollbar-width` in Chromium is exactly what suppresses the 6 px `::-webkit-scrollbar` bar. */
 
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
@@ -624,6 +625,20 @@
     scrollbar-width: thin;
     scrollbar-color: var(--color-border-strong) transparent;
   }
+}
+
+/* A scroller that draws the app's own thumb (`src/components/ui/overlay-scrollbar.tsx`): the native bar is
+   hidden in every engine. `scrollbar-width: none` is the one scrollbar declaration Ladybird honours
+   (measured: auto, thin and a custom colour all paint the same 9 px bar over the row; none removes it),
+   and this must sit AFTER the unlayered `*` block above — unlayered beats layered, whatever the
+   specificity, which is why the first attempt (inside `@layer utilities`) lost to it. */
+.overlay-scroll {
+  scrollbar-width: none;
+}
+.overlay-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 @utility scrollbar-none {
