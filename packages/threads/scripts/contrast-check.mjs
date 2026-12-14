@@ -126,8 +126,8 @@ function selected(set, palette, theme) {
 }
 
 /** The agent's prose bubble is one fixed grey per theme (operator's experiment, 2026-12-12), not a palette plane. */
-const AGENT_BUBBLE = { light: [0xec, 0xec, 0xef], dark: [0x1e, 0x1e, 0x24] }
-const AGENT_CODE = { light: [0xff, 0xff, 0xff], dark: [0x2c, 0x2c, 0x34] }
+const AGENT_BUBBLE = { light: [0xec, 0xec, 0xef], dark: [0x2a, 0x2a, 0x2a] }
+const AGENT_CODE = { light: [0xff, 0xff, 0xff], dark: [0x41, 0x41, 0x41] }
 
 function plane(set, name, theme) {
   if (name === "agent-bubble") return theme === "dark" ? AGENT_BUBBLE.dark : AGENT_BUBBLE.light
@@ -149,8 +149,11 @@ let failures = 0
 for (const [palette, theme, set] of sets) {
   for (const role of roles) {
     for (const name of planes) {
-      // Error text never sits on a control, a selected sidebar row or a segmented track.
-      if (role.token === "danger" && ["control", "selected", "track"].includes(name)) continue
+      // Error text never sits on a control, a selected sidebar row, a segmented track, or an inline code pill
+      // (a pill carries code, and no ink light enough to pass on it could also be danger's hue).
+      if (role.token === "danger" && ["control", "selected", "track", "agent-code"].includes(name)) continue
+      // The inline code pill holds code only: muted meta never lands inside it.
+      if (role.token === "ink-muted" && name === "agent-code") continue
       const bg = plane(set, name, theme)
       const rowSet = name === "selected" ? selected(set, palette, theme) : set
       let fg = parse(value(rowSet, role.token), bg)

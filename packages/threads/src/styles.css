@@ -155,10 +155,11 @@
   --x-hover: rgb(255 255 255 / 0.03);
   --x-pressed: rgb(255 255 255 / 0.06);
   --x-ink: #ececef;
-  /* A blue-leaning neutral, not the control plane's #262626: at #242426 the bubble read as a control.
-     The chip inside it is lighter than the bubble, because a well (#151515) read as a hole. */
-  --x-agent-bubble: #1e1e24;
-  --x-agent-code: #2c2c34;
+  /* A plain grey, as the operator asked (2026-12-12): #242426 read as the control plane, a blue-leaning
+     neutral read as blue. #2a2a2a holds every dark ink — prose 12.17, muted 5.53, danger 4.99 — and the
+     inline code pill is the operator's #414141, lighter than the bubble: a well (#151515) read as a hole. */
+  --x-agent-bubble: #2a2a2a;
+  --x-agent-code: #414141;
   --x-ink-muted: #a0a0a8;
   --x-ink-faint: #6a6a72;
   --x-icon-ink: #a0a0a8; /* chrome marks follow the text tone; standard equals muted */
@@ -202,7 +203,7 @@
 
 /* Console palette (XTRM-1046). The console's region assignments (packages/xtrm-app/src/shell/AppShell.tsx:82
    canvas bg-surface, :93 sidebar bg-sidebar; src/agent/Composer.tsx:279 composer bg-surface with a border;
-   src/styles.css:317-318 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-125).
+   src/styles.css:318-319 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-125).
    Only the assignments and the dark sidebar differ from Threads; every other token already equals the console's. */
 :root[data-palette="console"] {
   --x-canvas: var(--x-surface);
@@ -510,6 +511,8 @@
      dark, #efeff1 on #ececef in light). The code frame's plane is the one an inline chip already borrows. */
   [data-agent-bubble] .xtrm-prose code {
     background: var(--x-agent-code);
+    /* A chip a step off the bubble is thin (1.24:1 in dark); the hairline is what makes it a chip there. */
+    border: 1px solid var(--x-border-muted);
   }
   .xtrm-prose pre code {
     padding: 0;
