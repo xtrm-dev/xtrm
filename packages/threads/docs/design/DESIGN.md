@@ -44,15 +44,15 @@ contrast audit), `docs/design/t3code-chat-audit.md` (the restyle audit), `docs/d
    `Replied` only when a later turn settled (`src/lib/delivery.ts:13-49`).
 4. **The reader's place is not disturbed.** No layout animation, no row that changes height when it
    enters the viewport, no scroll that fights the reader's own gesture
-   (`src/styles.css:648-649`, `src/lib/stick.ts:8`).
+   (`src/styles.css:653-654`, `src/lib/stick.ts:8`).
 5. **Motion carries meaning or it does not happen.** Opacity and a translate of at most 4px, nothing
    that changes layout, and every animation has a `prefers-reduced-motion` branch
-   (console-ui-system.md §18; `src/styles.css:652-686`, `:792-802`).
+   (console-ui-system.md §18; `src/styles.css:657-691`, `:792-802`).
 6. **A word can leave the screen, never the accessibility tree.** The sidebar dropped the state word in
    favour of the dot; the word stayed as the dot's `aria-label`, its tooltip and part of the row's label
    (XTRM-1048; `src/lib/status-dot.ts:71-90`).
 7. **Every value is a token.** No component holds a raw colour; the `@theme` block is the only bridge
-   from `--x-*` to utility classes (`src/styles.css:281-367`).
+   from `--x-*` to utility classes (`src/styles.css:286-372`).
 8. **Quiet by default.** Chrome does not shout: metadata reveals on hover except where the operator
    ruled that it reads at rest, and the transcript itself is the only loud element.
 
@@ -95,8 +95,8 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:861-882` |
-| palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:200-257` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:866-887` |
+| palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:205-262` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
 
@@ -135,7 +135,7 @@ cascade as the implementation baseline.
 
 ### 4.1 Colour: five palettes, one token set
 
-All colour is a CSS variable on `:root` (`src/styles.css:34-136` light, `:129-180` dark), exposed to
+All colour is a CSS variable on `:root` (`src/styles.css:34-138` light, `:129-180` dark), exposed to
 Tailwind v4 through `@theme` so no component holds a raw colour (`:271-357`). A palette is a set of
 region assignments and, for Desktop, plane values; a theme is light or dark; a soft-text variant is a
 text-only layer on top of a base palette.
@@ -144,12 +144,12 @@ Five palettes ship: **Threads** (default), **Threads · soft text**, **Console**
 and **Desktop** (`src/lib/palette.ts:15-17`; operator ruling 2026-11-26, §10). The header's Colours
 control sets `data-palette` on `<html>` and the choice persists in `localStorage`; a theme sets
 `data-theme`; a soft-text palette keeps its base's `data-palette` and adds `data-text="soft"`
-(`src/lib/palette.ts`, `src/styles.css:244-253`). A switch rewrites variables only: no component fork,
+(`src/lib/palette.ts`, `src/styles.css:249-258`). A switch rewrites variables only: no component fork,
 no reload, no scroll change.
 
 #### 4.1.1 Threads — the full token set
 
-Every token below is declared in `src/styles.css:34-136` (light) and `:129-180` (dark).
+Every token below is declared in `src/styles.css:34-138` (light) and `:129-180` (dark).
 
 | token | light | dark | role |
 |---|---|---|---|
@@ -159,7 +159,8 @@ Every token below is declared in `src/styles.css:34-136` (light) and `:129-180` 
 | `--x-raised` | `#ffffff` | `#1e1e1e` | popovers, presence panel |
 | `--x-control` | `#efeff1` | `#262626` | controls, code chips |
 | `--x-operator-bubble` | `#173e76` | `#173e76` | the operator's message bubble only (operator, 2026-12-12): one navy in every theme, with `--x-operator-ink` `#ffffff`; 10.7:1 |
-| `--x-agent-bubble` | `#ececef` | `#242426` | the agent's prose bubble (operator's experiment, 2026-12-12): a neutral grey per theme, held to 4.5:1 or better for every ink the prose can print; capped at `--x-agent-bubble-wide` `75%` of the content column |
+| `--x-agent-bubble` | `#ececef` | `#1e1e24` | the agent's prose bubble (operator's experiment, 2026-12-12): a neutral grey per theme, held to 4.5:1 or better for every ink the prose can print; capped at `--x-agent-bubble-wide` `75%` of the content column. Dark is a blue-leaning neutral: at `#242426` it read as the control plane, and the chip inside it read as a hole |
+| `--x-agent-code` | `#ffffff` | `#2c2c34` | the inline code chip inside that bubble: a step off the bubble, lighter than it in dark (the code well `#151515` punched a hole in the message) |
 | `--x-segment` | `--x-surface` | `--x-surface` | selected segment: surface on a control track, ringed in `--x-border-muted` (Mercury Library `.ml-seg`) |
 | `--x-hover` | `rgb(15 15 20 / 0.045)` | `rgb(255 255 255 / 0.03)` | hover wash, selected row in list |
 | `--x-pressed` | `rgb(15 15 20 / 0.08)` | `rgb(255 255 255 / 0.06)` | pressed state, track |
@@ -206,7 +207,7 @@ identical. The viewer draws no rail.
 
 #### 4.1.2 Region roles — which plane each region wears
 
-Region roles are the one indirection that makes a palette a palette (`src/styles.css:116-134`,
+Region roles are the one indirection that makes a palette a palette (`src/styles.css:118-136`,
 `:169-181`). A component asks for a role, never for `--x-surface`.
 
 | role | Threads | Console | Desktop |
@@ -229,7 +230,7 @@ step and the drop shadow are its only separation, and focus either rises a plane
 #### 4.1.3 Console — differences from Threads
 
 The console palette changes assignments and the dark sidebar only; every other token already equals the
-console's (`src/styles.css:200-207`). Light: canvas becomes the surface `#ffffff`, the composer steps up
+console's (`src/styles.css:205-212`). Light: canvas becomes the surface `#ffffff`, the composer steps up
 to `#ffffff` with a barely visible hairline (`--x-border-muted`), inset panels become `--x-control`
 `#efeff1`, and the code frame becomes the deep plane `#f4f4f5`. Dark: sidebar `#232323`, canvas
 `#151515`, composer `#1e1e1e` with no hairline, inset `#262626`, code `#0d0d0d`.
@@ -237,7 +238,7 @@ to `#ffffff` with a barely visible hairline (`--x-border-muted`), inset panels b
 #### 4.1.4 Desktop — the operator's Claude Desktop values
 
 Desktop is dark-only and replaces planes and text roles; region assignments stay the Threads ones
-(`src/styles.css:216-233`). In the light theme no block matches, so Desktop in light is the Threads light
+(`src/styles.css:221-238`). In the light theme no block matches, so Desktop in light is the Threads light
 set.
 
 | token | value |
@@ -259,12 +260,12 @@ Not supplied by the operator and therefore inherited from the dark base, marked 
 `docs/design/palette-console.md`: `--x-border-muted`, `--x-border-subtle`, `--x-border-strong`,
 `--x-ink-faint`, `--x-hover`, `--x-pressed`, `--x-accent`, `--x-danger`. The danger value above is the
 one inference that changed: `#f07171` measured 4.1:1 on the focused composer fill `#383838`, so the
-palette uses `#f58f8f` at 5.1:1 (`src/styles.css:231`).
+palette uses `#f58f8f` at 5.1:1 (`src/styles.css:236`).
 
 #### 4.1.5 Soft text — one text-only layer
 
 A soft-text palette keeps its base's surfaces, borders and accents and overrides five ink variables
-only (`src/styles.css:244-253`; `test/palette.test.ts` holds the block to that list). Dark only.
+only (`src/styles.css:249-258`; `test/palette.test.ts` holds the block to that list). Dark only.
 
 | token | value | role |
 |---|---|---|
@@ -285,7 +286,7 @@ control, and Desktop's selected row lifts it to `#c8c8c8` (5.73:1) like muted te
 ### 4.2 Type scale
 
 Four steps plus one sub-step, all in `rem` so they follow the operator's root size
-(`src/styles.css:359-366`). The console's ladder is console-ui-system.md §3.3; the viewer instantiated
+(`src/styles.css:364-371`). The console's ladder is console-ui-system.md §3.3; the viewer instantiated
 it at these values.
 
 | class | size | line height | px at a 16px root | use in the viewer |
@@ -301,7 +302,7 @@ textarea (`src/components/Composer.tsx:237`). The under-row is one step down at 
 the prompt reads as the subject and the target as its caption.
 
 Headings inside rendered markdown: `1.25rem`, `1.125rem`, `1rem`, `0.875rem` with weight 600
-(`src/styles.css:424-441`). Code: `0.85em` inline, `0.75rem`/`1.15rem` in a frame (`:465-484`).
+(`src/styles.css:429-446`). Code: `0.85em` inline, `0.75rem`/`1.15rem` in a frame (`:465-484`).
 
 ### 4.3 Spacing and radii
 
@@ -318,10 +319,10 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `6px` vertically on a pane row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:872-884` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:877-889` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
-Radii come from three tokens (`src/styles.css:327-329`): `--radius-sm` 6px, `--radius-md` 8px,
+Radii come from three tokens (`src/styles.css:332-334`): `--radius-sm` 6px, `--radius-md` 8px,
 `--radius-lg` 10px. In use: sidebar rows and menu items 8px; the operator bubble, the composer box, the
 popover panels and the shell's diagram card 10px; chips, buttons and code chips 6px. The operator ruled
 the bubble and composer radius at 10px against t3code's 16px (XTRM-1024 seq2).
@@ -347,7 +348,7 @@ type error, not a runtime fallback.
 
 ### 4.5 Motion
 
-Every animation, its reason, and its reduced-motion branch. All of it is in `src/styles.css:652-686` and
+Every animation, its reason, and its reduced-motion branch. All of it is in `src/styles.css:657-691` and
 `:792-802`; the rules are console-ui-system.md §18.
 
 | name | timing | carries | reduced motion |
@@ -363,7 +364,7 @@ Every animation, its reason, and its reduced-motion branch. All of it is in `src
 | fold fade | static mask, 4rem eased stops | the cut of a folded message | none needed (not motion) |
 
 The fold fade is a mask, not an overlay colour, so no colour has to match the bubble or card behind it
-and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:753-766`). Its stops are eased over
+and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:758-771`). Its stops are eased over
 `4rem`: `0.92`, `0.74`, `0.48`, `0.22`, `0.06`, transparent.
 
 ### 4.6 Status colour
@@ -415,7 +416,7 @@ how long" without opening the presence panel.
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:861-882`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:866-887`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -571,12 +572,12 @@ States:
 | state | what shows | source |
 |---|---|---|
 | at rest | bubble, and one meta line: time `·` `to <agent>` `·` delivery mark, all visible | `src/components/ChannelView.tsx:167-190` |
-| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:748-757` |
+| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:753-762` |
 | sending | spinner in place of the mark, `animate-spin` with `motion-reduce:animate-none` | `src/components/ChannelView.tsx:56-70` |
 | seen | double check in `ink-muted` | same |
 | replied | double check in `accent-ink` | same |
 | not sent | danger mark plus the reason as text, and a `dismiss` action | `src/components/ChannelView.tsx:48-54`, `:183-190` |
-| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:769-772`, `src/components/ChannelView.tsx:160-165` |
+| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:774-777`, `src/components/ChannelView.tsx:160-165` |
 | joined | consecutive messages share an edge: the later one loses its outer corner on the joined side | `src/components/ChannelView.tsx:146-152` |
 
 The meta line is visible at rest on every operator message, because a mark alone looked like a floating
@@ -769,7 +770,7 @@ Geometry: a 56px one-line box that grows to `max-h-52` (`208px`), no border and 
 state, a fill one step above the canvas, a slight drop shadow, `16px/24px` prompt, a 32px bare send glyph
 at the box's bottom right, and an empty attach slot on the left for a control that does not exist yet
 (`src/components/Composer.tsx:225-319`). The box carries `--x-composer-fill`, `--x-composer-focus`,
-`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:810-816`), so
+`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:815-821`), so
 a palette decides the step, the elevation and the focus signal without touching the component.
 
 The two controls are bare glyphs (XTRM-1149). Send is a `16px` `CornerDownLeftIcon` — a return arrow, the
@@ -851,7 +852,7 @@ items and a custom field (`:104-142`); menus are buttons with `aria-expanded` th
 toggles the sidebar; Escape clears the reply bar, then the draft, then closes an open menu.
 
 **Focus.** One global `:focus-visible` rule draws a 2px accent ring with a 1px offset
-(`src/styles.css:389-391`). No component removes an outline without replacing it: the resize handle
+(`src/styles.css:394-396`). No component removes an outline without replacing it: the resize handle
 replaces it with an accent line on its own edge (`src/shell/resizable.tsx:160`), the composer with its
 inset ring. Collapsing the sidebar moves focus to the reopen button, so focus is never lost.
 
@@ -875,11 +876,11 @@ stay at full opacity, the shimmer and fades stop, the metadata transition is rem
 still distinguishes every state.
 
 **Pointer.** A coarse pointer reveals row metadata at rest (`@media (pointer: coarse)`,
-`src/styles.css:754-758`), because hover does not exist there. The resize handle is `8px` wide with a
+`src/styles.css:759-763`), because hover does not exist there. The resize handle is `8px` wide with a
 `16px` keyboard step; the composer's send button is `32px`; no transcript row is a pointer target.
 
 **Motion and layout stability.** No row changes height on entering the viewport — `content-visibility` is
-deliberately not used (`src/styles.css:644-645`). The scroller owns anchoring: rows are indexed once per
+deliberately not used (`src/styles.css:649-650`). The scroller owns anchoring: rows are indexed once per
 mutation, offsets are cached, and a reader's position is restored by index rather than by pixel.
 
 ## 8. Performance

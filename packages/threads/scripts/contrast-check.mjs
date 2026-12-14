@@ -106,7 +106,7 @@ function mix(fg, bg, alpha) {
 // quiet panel in the thread, drawn at 40% over the canvas as ActivityDisclosure draws it.
 // selected is the sidebar's selected row (the --x-selected wash over the sidebar); track is the segmented
 // controls' control-plane track (--x-control, the plane the three controls actually paint).
-const planes = ["deep", "surface", "raised", "control", "canvas", "sidebar", "composer-focus", "code", "inset", "selected", "track", "agent-bubble"]
+const planes = ["deep", "surface", "raised", "control", "canvas", "sidebar", "composer-focus", "code", "inset", "selected", "track", "agent-bubble", "agent-code"]
 const roles = [
   { name: "ink (prose 90%)", token: "ink", alpha: 0.9 },
   { name: "ink", token: "ink" },
@@ -126,10 +126,12 @@ function selected(set, palette, theme) {
 }
 
 /** The agent's prose bubble is one fixed grey per theme (operator's experiment, 2026-12-12), not a palette plane. */
-const AGENT_BUBBLE = { light: [0xec, 0xec, 0xef], dark: [0x24, 0x24, 0x26] }
+const AGENT_BUBBLE = { light: [0xec, 0xec, 0xef], dark: [0x1e, 0x1e, 0x24] }
+const AGENT_CODE = { light: [0xff, 0xff, 0xff], dark: [0x2c, 0x2c, 0x34] }
 
 function plane(set, name, theme) {
   if (name === "agent-bubble") return theme === "dark" ? AGENT_BUBBLE.dark : AGENT_BUBBLE.light
+  if (name === "agent-code") return theme === "dark" ? AGENT_CODE.dark : AGENT_CODE.light
   if (name === "inset") {
     const canvas = parse(value(set, "canvas"), [255, 255, 255])
     return mix(parse(value(set, "inset"), canvas), canvas, 0.4)

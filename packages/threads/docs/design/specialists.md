@@ -114,7 +114,7 @@ for state (§3.3).
 word (`STATUS_DOT`, `SIDEBAR_DOT`, `SIDEBAR_DOT_SHOWN`, `STATUS_WORD`, `sidebarDotLabel`), and
 `SidebarDot` draws it in a `size-3.5` slot for every sidebar row. The specialist row reuses that
 component and nothing else, so "equal treatment" (R2) is literal: same component, same table, same
-slot, same animation, same reduced-motion behaviour (`src/styles.css:652-686`).
+slot, same animation, same reduced-motion behaviour (`src/styles.css:657-691`).
 
 ## 3. The join, precisely
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The design documents cite src/styles.css by line range as the evidence for each claim. The stylesheet
 // grows, the numbers rot, and a reader who follows a citation lands on unrelated CSS: the palette table
-// cited `styles.css:83` for `--x-canvas` and pointed at `--x-diff-del`. This check keeps the citations
+// cited one token's line for another and pointed at `--x-diff-del`. This check keeps the citations
 // honest: every cited range must exist, must start on real CSS, and must contain the token or the
 // selector its own line names (XTRM-1180).
 import { readFileSync } from "node:fs";

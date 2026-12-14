@@ -178,9 +178,9 @@ text. The dispatch above has none — the call in the turn already carries it (�
 | Part | Source | Value |
 |---|---|---|
 | tile, 24 × 24 | `ChannelView.tsx:29-35` `AgentMark` | `size-6 shrink-0 rounded-md bg-control font-mono text-2xs text-ink-muted`, `mt-0.5`, `monogram()` from `src/lib/format.ts` — the **specialist's**, always, so two dispatches of one specialist read alike and two specialists never share a tile |
-| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx:104-107` | one line at `text-xs` (**11.52 px**, `src/styles.css:367`) with `gap-2` (8 px). Reading order (operator, 2026-12-12): the role word `Specialist` at `text-ink-muted`, the specialist's **name in the chip**, the `StatusDot`, the **activation id** in `font-mono text-2xs` (10 px) `text-ink-faint`, then `ArrowRightIcon` `size-3` (12 px) `text-ink-muted` and the dispatcher at `text-ink-muted` — `Specialist pr-reviewer act:9a61d0c4 → corefix` on every verb. The specialist leads every row, so the id sits on the party it identifies and never trails a dispatcher name; the 2026-11-30 actor rule is withdrawn |
+| header line | `ChannelView.tsx:242-246` + `IntercomCard.tsx:104-107` | one line at `text-xs` (**11.52 px**, `src/styles.css:372`) with `gap-2` (8 px). Reading order (operator, 2026-12-12): the role word `Specialist` at `text-ink-muted`, the specialist's **name in the chip**, the `StatusDot`, the **activation id** in `font-mono text-2xs` (10 px) `text-ink-faint`, then `ArrowRightIcon` `size-3` (12 px) `text-ink-muted` and the dispatcher at `text-ink-muted` — `Specialist pr-reviewer act:9a61d0c4 → corefix` on every verb. The specialist leads every row, so the id sits on the party it identifies and never trails a dispatcher name; the 2026-11-30 actor rule is withdrawn |
 | role and name | `RoleChip.tsx` (styling) | The role word `Specialist` is plain `text-xs text-ink-muted`; the **name carries the chip** (operator, 2026-12-12): `inline-flex h-4 rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink` with `truncate` (16 px, mono 10 px, ink tone so the name stays the brightest token). `RoleChip` itself is unchanged and stays the app's role pill in the turn header |
-| bubble | `ui/bubble.tsx` at the radius the app renders | `w-fit max-w-[80%] rounded-lg border border-transparent px-3 py-2.5 text-[0.875rem] leading-relaxed`, surface `bg-inset/70`: **10 px** radius (`rounded-lg`, this app's `--radius-lg` at `src/styles.css:331`; the operator message and the intercom card both render it), **14 px** text (the operator message's `text-[0.875rem]`, `ChannelView.tsx:160`; `text-sm` is 13 px here), the intercom's padding. Not `rounded-xl`: that is `BubbleContent`'s unused default |
+| bubble | `ui/bubble.tsx` at the radius the app renders | `w-fit max-w-[80%] rounded-lg border border-transparent px-3 py-2.5 text-[0.875rem] leading-relaxed`, surface `bg-inset/70`: **10 px** radius (`rounded-lg`, this app's `--radius-lg` at `src/styles.css:336`; the operator message and the intercom card both render it), **14 px** text (the operator message's `text-[0.875rem]`, `ChannelView.tsx:160`; `text-sm` is 13 px here), the intercom's padding. Not `rounded-xl`: that is `BubbleContent`'s unused default |
 | meta row | `ChannelView.tsx:196-205` (the operator's action row) | **under** the bubble, left-aligned with the bubble's left edge, `xtrm-meta flex items-center gap-1.5 text-xs tabular text-ink-muted` (11.52 px): `stamp(at)` (day-aware, `src/lib/format.ts`), the verb, the work ref in `font-mono` 11 px, then the chevron. Never right-aligned against a bare row |
 | state mark | `StatusDot.tsx` + `src/lib/status-dot.ts` | **one** mark, the 6 px dot in the header (§4.2). The intercom's `CircleCheck` is a *delivery* mark, a different fact; drawing both would show `finished` as a green dot and a green check — two marks for one state |
 | chevron, 12 px | `src/shell/icon.tsx` `chevronRight` | opens the activation view — **only on rows that open something**: `dispatched`, the live row, `asked`, `escalated`. `failed`, `finished` and `stopped` carry **no** chevron: a terminal row would open a panel whose only content is the row again. The body is never behind the chevron; it is inline or absent |
@@ -221,7 +221,7 @@ mapped `waiting` to grey, which the thread never draws. The animations are `view
 and `viewer-fade` (1.8 s), both suppressed under `prefers-reduced-motion`. The pulse marks the
 **live** row only (`pulse={row.live === true}`); every past `working` row draws `bg-accent` at rest,
 so scrollback never animates. No new hue, icon, font, weight or size: the scale is
-`--text-xs: 0.72rem` and `--text-2xs: 0.625rem` (`src/styles.css:367-370`), one medium weight, and
+`--text-xs: 0.72rem` and `--text-2xs: 0.625rem` (`src/styles.css:372-375`), one medium weight, and
 the only icons are `arrowRight`, `chevronRight` and the marks the app already has. **Operator rule
 (2026-11-30):** "do not invent new and non-fitting icons, fonts, weights. everything MUST fit the
 apps style".
@@ -246,7 +246,7 @@ The 2026-12-02 revision stated this correctly and then drew it from the wrong so
 found seven faults, all corrected above:
 
 1. **Bubble values came from `BubbleContent`'s defaults** (`rounded-xl`, 13 px in the mockup),
-   which neither rendered bubble uses. The app draws `rounded-lg` (10 px, `src/styles.css:331`) and
+   which neither rendered bubble uses. The app draws `rounded-lg` (10 px, `src/styles.css:336`) and
    14 px text in both the operator message and the intercom card; the audit measured 8 px from
    Tailwind's default instead (§10.4). The mockup's own header comment claimed "every value is copied…
    none invented"; the radius, the size, the padding and the line height were not.
@@ -629,7 +629,7 @@ tile inside the group, one tile of indent, and their meta aligned with the group
 
 ### 10.4 Where the note was wrong
 
-- **The bubble radius is 10 px, not 8 px.** This app's `--radius-lg` is 10 px (`src/styles.css:331`);
+- **The bubble radius is 10 px, not 8 px.** This app's `--radius-lg` is 10 px (`src/styles.css:336`);
   the operator message and the intercom card both render `rounded-lg`. The 2026-12-03 audit read
   Tailwind's default instead. §4.1, §4.3 and §7.0 now say 10 px. The mockup's `.bub` still draws
   8 px; the built row follows the app, per this note's own rule that every value is the class the app
