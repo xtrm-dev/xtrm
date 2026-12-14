@@ -10,7 +10,7 @@
 //   metrics  src/tools/specialist/specialist-display.ts:248-266  (`<elapsed> <n> turn(s) <spend>`, `asked 19s`, `idle 42s`)
 //   work     src/tools/specialist/specialist-display.ts:98-100   (issue_ref ?? bead_id ?? issue_id)
 //   identity `<specialist>:<shortId>`  plugins/specialists/hooks/register.tsx:244
-//   dot      src/lib/status-dot.ts  (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, STATUS_WORD) + src/styles.css:660-694
+//   dot      src/lib/status-dot.ts  (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, STATUS_WORD) + src/styles.css:691-725
 // The dot is the viewer's agent dot, in the same slot, with the same colours and animations.
 const P = {
   plus: '<path d="M12 5v14M5 12h14"/>',

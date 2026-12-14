@@ -52,7 +52,7 @@
   --x-agent-bubble: #ececef;
   /* The inline code chip inside that bubble: the code frame's plane in light (white, a step off the grey). */
   --x-agent-code: #ffffff;
-  --x-agent-bubble-wide: 75%;
+  --x-agent-bubble-wide: 80%;
   --x-ink: #18181b;
   --x-ink-muted: #5f5f68;
   --x-ink-faint: #94949c;
@@ -503,8 +503,6 @@
     /* A rendered `pre` carries no class, so it takes the thin-scrollbar treatment here rather than
        from `.thin-scrollbar`: same width and colour, declared where this container can hold them. */
     overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
   }
   /* Inside the agent's bubble the inline code chip needs a plane of its own: the bubble's grey sits within a
      couple of steps of --color-control, so the chip vanished (measured: #262626 chip on a #242426 bubble in
@@ -600,18 +598,32 @@
 
 /* Copied from xtrm-app src/styles.css: the sidebar scroller and the tabular counts. */
 @layer utilities {
-  .thin-scrollbar {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
-  }
+  /* `.thin-scrollbar` and `.scrollbar-thin` declare nothing here: the Firefox-only block below does, because
+     a standard `scrollbar-width` in Chromium is exactly what suppresses the 6 px `::-webkit-scrollbar` bar. */
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 }
 
-@utility scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-strong) transparent;
+/* Firefox-only thin bars (measured: Firefox has no ::-webkit-scrollbar, and EVERY Chromium — including
+   this repo's headless gate — ignores that pseudo-element the moment a standard `scrollbar-width` is set,
+   which is what happened when the bars were "always on" and wide). Kept at the top level: nesting
+   @supports inside a rule made Tailwind emit the bare declaration as well, guard and all. */
+/* Tailwind's CORE `scrollbar-thin` utility (in tailwindcss/dist/lib.js) sets a standard `scrollbar-width`,
+   and Chromium then ignores the 6 px `::-webkit-scrollbar` bar above — measured 10 px on the chat scroller
+   against 6 px everywhere else. Unlayered, so it beats the utilities layer; Firefox's own thin is
+   re-asserted immediately after, where a standard property is the only way it can size a bar. */
+.scrollbar-thin,
+.thin-scrollbar {
+  scrollbar-width: auto;
+}
+
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
 }
 
 @utility scrollbar-none {
@@ -637,10 +649,29 @@
     -webkit-tap-highlight-color: transparent;
   }
   /* One scrollbar everywhere (operator, 2026-11-27): the thin, dim one the chat scroller uses.
-     `scrollbar-none` and `no-scrollbar` still hide their own. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+     `scrollbar-none` and `no-scrollbar` still hide their own.
+
+     Operator, 2026-12-12: the bars were "always on" and "very wide", and a selected sidebar row slid
+     under the bar. Both had one cause — Chromium was painting OVERLAY scrollbars (measured 0 px of layout
+     on the sidebar tree: clientWidth === offsetWidth), so the thumb floated above the rows, and thin is
+     10 px there. Styling `::-webkit-scrollbar` buys a real 6 px bar that takes its own space, so a row
+     ends before it. The standard properties are kept for Firefox, which has no ::-webkit-scrollbar, and
+     a standard `scrollbar-width` suppresses the pseudo-elements in Chromium — hence the @supports guard
+     rather than a plain declaration. */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-border-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--x-ink-faint);
   }
 }
 
@@ -705,7 +736,6 @@
 .xtrm-prose .md-table {
   overflow-x: auto;
   margin: 0 0 0.7rem;
-  scrollbar-width: thin;
 }
 .xtrm-prose .md-table > table {
   margin: 0;
