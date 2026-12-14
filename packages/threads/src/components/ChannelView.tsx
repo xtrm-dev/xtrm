@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Icon } from "@/shell/icon"
 import { AgentMark } from "@/components/AgentMark"
@@ -115,6 +115,23 @@ export function ReplyButton({
     >
       <Icon name="reply" size="text" />
     </button>
+  )
+}
+
+/**
+ * The agent's own words in a bubble (operator's experiment, 2026-12-12): at most three quarters of the
+ * lane, on a neutral grey the theme sets. It wraps prose only — narration and the reply — never a tool row,
+ * which keeps its full-width card. The width is `w-fit` with the cap, so a short line stays a short bubble
+ * and a long one stops 25 % short of the column instead of running under the dot column.
+ */
+function AgentBubble({ children }: { children: ReactNode }) {
+  return (
+    <div
+      data-agent-bubble=""
+      className="w-fit max-w-[var(--x-agent-bubble-wide)] rounded-lg bg-[var(--x-agent-bubble)] px-3 py-3"
+    >
+      {children}
+    </div>
   )
 }
 
@@ -248,8 +265,11 @@ const TurnView = memo(function TurnView({
 
           {blocks.map((block) =>
             block.kind === "prose" ? (
-              // Narration between tool calls, in the flow, as the agent wrote it (operator, 2026-11-30).
-              <Markdown key={block.key} text={block.text} />
+              // Narration between tool calls, in the flow, as the agent wrote it (operator, 2026-11-30),
+              // now in the agent's own bubble (operator's experiment, 2026-12-12).
+              <AgentBubble key={block.key}>
+                <Markdown text={block.text} />
+              </AgentBubble>
             ) : (
               <ActivityRun
                 key={block.key}
@@ -271,7 +291,9 @@ const TurnView = memo(function TurnView({
 
           {turn.final ? (
             finalText ? (
-              <Markdown text={finalText} />
+              <AgentBubble>
+                <Markdown text={finalText} />
+              </AgentBubble>
             ) : (
               <div className="text-xs text-ink-muted">
                 {turn.final.stopReason === "error"

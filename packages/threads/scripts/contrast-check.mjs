@@ -106,7 +106,7 @@ function mix(fg, bg, alpha) {
 // quiet panel in the thread, drawn at 40% over the canvas as ActivityDisclosure draws it.
 // selected is the sidebar's selected row (the --x-selected wash over the sidebar); track is the segmented
 // controls' control-plane track (--x-control, the plane the three controls actually paint).
-const planes = ["deep", "surface", "raised", "control", "canvas", "sidebar", "composer-focus", "code", "inset", "selected", "track"]
+const planes = ["deep", "surface", "raised", "control", "canvas", "sidebar", "composer-focus", "code", "inset", "selected", "track", "agent-bubble"]
 const roles = [
   { name: "ink (prose 90%)", token: "ink", alpha: 0.9 },
   { name: "ink", token: "ink" },
@@ -125,7 +125,11 @@ function selected(set, palette, theme) {
   return palette === "desktop" && theme === "dark" ? { ...set, ...selectedRow } : set
 }
 
-function plane(set, name) {
+/** The agent's prose bubble is one fixed grey per theme (operator's experiment, 2026-12-12), not a palette plane. */
+const AGENT_BUBBLE = { light: [0xec, 0xec, 0xef], dark: [0x24, 0x24, 0x26] }
+
+function plane(set, name, theme) {
+  if (name === "agent-bubble") return theme === "dark" ? AGENT_BUBBLE.dark : AGENT_BUBBLE.light
   if (name === "inset") {
     const canvas = parse(value(set, "canvas"), [255, 255, 255])
     return mix(parse(value(set, "inset"), canvas), canvas, 0.4)
@@ -145,7 +149,7 @@ for (const [palette, theme, set] of sets) {
     for (const name of planes) {
       // Error text never sits on a control, a selected sidebar row or a segmented track.
       if (role.token === "danger" && ["control", "selected", "track"].includes(name)) continue
-      const bg = plane(set, name)
+      const bg = plane(set, name, theme)
       const rowSet = name === "selected" ? selected(set, palette, theme) : set
       let fg = parse(value(rowSet, role.token), bg)
       if (role.alpha) fg = mix(fg, bg, role.alpha)

@@ -46,6 +46,11 @@
      Fixed on purpose, so it does not follow the palette or the theme; #173e76 under #ffffff measures 10.7:1. */
   --x-operator-bubble: #173e76;
   --x-operator-ink: #ffffff;
+  /* The agent's own words in a bubble (operator's experiment, 2026-12-12). A neutral grey per theme, chosen
+     against every ink the prose can print — prose, muted meta, links, danger, code chips, table hairlines —
+     not against the canvas alone; `node scripts/contrast-check.mjs` holds it to the same 4.5/7 floors. */
+  --x-agent-bubble: #ececef;
+  --x-agent-bubble-wide: 75%;
   --x-ink: #18181b;
   --x-ink-muted: #5f5f68;
   --x-ink-faint: #94949c;
@@ -148,6 +153,7 @@
   --x-hover: rgb(255 255 255 / 0.03);
   --x-pressed: rgb(255 255 255 / 0.06);
   --x-ink: #ececef;
+  --x-agent-bubble: #242426; /* the light theme's grey inverted for dark prose inks, see :root */
   --x-ink-muted: #a0a0a8;
   --x-ink-faint: #6a6a72;
   --x-icon-ink: #a0a0a8; /* chrome marks follow the text tone; standard equals muted */
@@ -191,7 +197,7 @@
 
 /* Console palette (XTRM-1046). The console's region assignments (packages/xtrm-app/src/shell/AppShell.tsx:82
    canvas bg-surface, :93 sidebar bg-sidebar; src/agent/Composer.tsx:279 composer bg-surface with a border;
-   src/styles.css:306-307 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-118).
+   src/styles.css:312-313 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-123).
    Only the assignments and the dark sidebar differ from Threads; every other token already equals the console's. */
 :root[data-palette="console"] {
   --x-canvas: var(--x-surface);
@@ -493,6 +499,12 @@
     overflow-x: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--color-border-strong) transparent;
+  }
+  /* Inside the agent's bubble the inline code chip needs a plane of its own: the bubble's grey sits within a
+     couple of steps of --color-control, so the chip vanished (measured: #262626 chip on a #242426 bubble in
+     dark, #efeff1 on #ececef in light). The code frame's plane is the one an inline chip already borrows. */
+  [data-agent-bubble] .xtrm-prose code {
+    background: var(--x-code);
   }
   .xtrm-prose pre code {
     padding: 0;
