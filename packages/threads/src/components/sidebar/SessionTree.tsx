@@ -187,6 +187,16 @@ function PaneRowBody({
           >
             {displayAgentName(agent.name, agent.repo, agent.provider)}
           </span>
+          {/* The issue id rides beside the name (operator, 2026-12-15): the row's own identifier, in a
+              grayscale RoleChip-shaped pill. Its title is the row's second line, below. */}
+          {agent.issueNow ? (
+            <span
+              data-testid="pane-row-issue-pill"
+              className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted"
+            >
+              {agent.issueNow.ref}
+            </span>
+          ) : null}
           {/* The specialists' disclosure (design note §5.1): the same chevron the group rows use, right after
               the name, because an activation is the one thing that genuinely runs in this pane. The row still
               selects its scope; the chevron alone folds the nest (the arrow keys do too). */}
@@ -204,15 +214,12 @@ function PaneRowBody({
             </span>
           ) : null}
         </span>
-        {/* Line 2 while Substrate knows the issue (operator, 2026-12-15): the issue held as a claim, else
-            the last one journaled, at the session name's own size and ink. The ref never truncates; the
-            title does, ending in `…` at the column edge — the dot column's left edge. It stays until a
-            newer issue replaces it. */}
-        {agent.issueNow ? (
-          <span data-testid="pane-row-issue" className="flex min-w-0 items-center gap-1 text-sm text-read">
-            {agent.issueNow.state === "journal" ? <span className="shrink-0 text-xs text-ink-faint">journaled</span> : null}
-            <span className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted">{agent.issueNow.ref}</span>
-            {agent.issueNow.title ? <span className="min-w-0 truncate">{agent.issueNow.title}</span> : null}
+        {/* Line 2 while Substrate knows the issue (operator, 2026-12-15): the title alone, at the session
+            name's own size and ink, truncated at the column edge — the dot column's left edge. The id is
+            the pill on line 1; the line stays until a newer issue replaces it. */}
+        {agent.issueNow?.title ? (
+          <span data-testid="pane-row-issue-title" className="min-w-0 truncate text-sm text-read">
+            {agent.issueNow.title}
           </span>
         ) : null}
         {/* Line 2, in the operator's order (XTRM-1048): the role, then the runtime, then the folder and
@@ -274,12 +281,18 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
           >
             {shortActivationId(activation.id)}
           </span>
+          {activation.issueNow ? (
+            <span
+              data-testid="specialist-row-issue-pill"
+              className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted"
+            >
+              {activation.issueNow.ref}
+            </span>
+          ) : null}
         </span>
-        {activation.issueNow ? (
-          <span data-testid="specialist-row-issue" className="flex min-w-0 items-center gap-1 text-sm text-read">
-            {activation.issueNow.state === "journal" ? <span className="shrink-0 text-xs text-ink-faint">journaled</span> : null}
-            <span className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted">{activation.issueNow.ref}</span>
-            {activation.issueNow.title ? <span className="min-w-0 truncate">{activation.issueNow.title}</span> : null}
+        {activation.issueNow?.title ? (
+          <span data-testid="specialist-row-issue-title" className="min-w-0 truncate text-sm text-read">
+            {activation.issueNow.title}
           </span>
         ) : null}
         <span data-testid="specialist-row-line2" className="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">

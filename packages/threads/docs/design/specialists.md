@@ -431,15 +431,15 @@ sonnet-4.5  📁 xtrm-xt-pi-7vsx
   and the count circle (it has no children). Neither has a meaning here.
 - **The height is held at two lines** (`min-h-12`): the host may not report a model yet (a starting
   activation), and an empty second line would collapse the row to 32 px and make the list jump.
-- **Line 2 while Substrate knows something about the row** (operator, 2026-12-15): the issue it
-  holds as a claim, else the one it last journaled. `XTRM-1301 <title>` with no separator dots; a
-  journal-only row prefixes `journaled` in `text-ink-faint`. The title is `text-sm text-read` — the
-  session name's own size, weight and ink — with `truncate`, so it ends with `…` exactly where the
-  content column stops — the dot column's left edge; the ref is mono `text-xs` and never truncates.
-  The row is 68 px when the line is present (48 px otherwise) and the model/folder line moves to
-  third. Pane rows carry the same line (`pane-row-issue`); the ref sits in a `RoleChip`-shaped pill
-  (`h-4 rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted`), grayscale
-  and token-driven (operator, 2026-12-15).
+- **Issue presence while Substrate knows something about the row** (operator, 2026-12-15): the issue
+  it holds as a claim, else the one it last journaled. The **id** is a grayscale `RoleChip`-shaped pill
+  (`h-4 rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted`) on **line 1**,
+  after the name (after the activation id on a specialist row); the **title** is line 2, alone, at
+  `text-sm text-read` — the session name's own size, weight and ink — with `truncate`, so it ends with
+  `…` exactly where the content column stops (the dot column's left edge). No prefix word: a journal
+  entry reads like a claim. The row is 68 px when the issue is present (48 px otherwise) and the
+  model/folder line moves to third. Pane rows carry the same pair (`pane-row-issue-pill`,
+  `pane-row-issue-title`).
 - **The pane name loses the launcher prefix** (`displayAgentName`, `src/lib/format.ts`): the
   `<repo>-xt-<provider>-` prefix repeats the session's repo and the provider on the row's line, so the
   row prints what is left (`market-data-xt-claude-MMD-6755-card-worker` → `MMD-6755-card-worker`) and
