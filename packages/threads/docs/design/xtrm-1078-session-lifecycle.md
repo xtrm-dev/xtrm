@@ -270,6 +270,17 @@ Pane row ▸ **Close thread…** opens a console `DialogFrame` (`packages/xtrm-a
 - Drag and drop of rows is phase 3. Menus are keyboard-accessible and testable first.
 - The server re-reads the pane against a fresh discovery before every move, as `/api/send` does, so a stale id cannot move a reused pane.
 
+### 5.6 Expanded event details (`detailText`)
+
+The inspection views render a row's display strings from the thread payload and fetch the whole event only when the row expands. Some runtimes write structured data beside the message that no existing field holds: Claude's `toolUseResult`, Pi's `toolResult` `details`/`nestedCalls`/`durationMs`, and Pi assistant `durationMs`/`usage`/`model`/`responseId`. XTRM-1327 adds one optional field for that data.
+
+- `ViewerEvent.detailText?: string` sits immediately after `detail?: string` (`packages/threads/src/shared/types.ts`). The server writes it capped at `RAW_CAP` (6,000 characters, `packages/threads/server/session.ts`). It is plain text; no JSON schema is imposed on it.
+- Meta-like rows do not use it. Attachments, Claude `system` subtypes, `pr-link`/`ai-title`, and Pi `custom`/`custom_message`/`system` entries carry their body in `text`, which `EventBody` already renders.
+- The thread payload does not carry it. `lite()` rebuilds each event field by field (`packages/threads/server/api.ts`), so a field it does not name is dropped on purpose. The expanded row reads `/api/event`, whose `detailOf` returns the full normalized event, and `detailText` arrives there. No change to `lite()` was needed.
+- `EventBody` (`packages/threads/src/components/EventDetail.tsx`) renders it under the event body for every kind that has one: assistant, tool-result, bash, notice, compaction and meta. The block is labelled "Details", scrolls inside a bounded box, and is capped at 6,000 characters on the client too. When the field is absent the row renders exactly as before.
+- Coverage written by the runtime adapters: Claude `toolUseResult` on tool-result events; Pi `toolResult` `details`/`nestedCalls`/`durationMs` on tool-result events; Pi assistant `durationMs`/`usage`/`model`/`responseId` on assistant events. Everything meta-like goes to `text`.
+- The Channel's activity rows (`ActivityRow`, `packages/threads/src/components/ActivityDisclosure.tsx`) do not render `detailText`. It appears in the expanded views that use `EventBody`: All events, activation and chain views.
+
 ## 6. Host endpoints (phase 2)
 
 Every route passes `hostVerdict` (`packages/pi-viewer/server/guard.ts:86`), as every `/api/` request does today. The three **POST** routes (`/api/launch`, `/api/worktree-action`, `/api/move`) also pass `requireWrite` (`packages/pi-viewer/server/api.ts:56`) and write one audit line (§7). `/api/worktree-action` and `/api/move` re-check their pane against a fresh discovery. `/api/launch` has no pane before the launch; it validates its placement target (session, window) against a fresh read of the tmux topology instead. The five **GET** routes (`/api/worktree-status`, `/api/repo`, `/api/projects`, `/api/issues`, `/api/topology`) are reads: no `requireWrite`, no audit line. All routes use `execFile` with argv only and `-S <sock>` on every tmux call.

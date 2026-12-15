@@ -191,6 +191,14 @@ export interface ViewerEvent {
   input?: string
   output?: string
   detail?: string
+  /**
+   * Extra detail for the expanded row: structured data the runtime wrote beside
+   * the message (Claude `toolUseResult`, Pi `details`/`nestedCalls`/duration or
+   * assistant metadata). Meta-like rows keep their body in `text` instead.
+   * Written capped at RAW_CAP; not carried by the thread payload, read from
+   * `/api/event` when a row expands.
+   */
+  detailText?: string
   truncated?: boolean
   stopReason?: string
   /** Present when this event is a peer message, not a chat turn or tool step. */

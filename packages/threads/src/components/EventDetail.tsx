@@ -40,6 +40,24 @@ function Part({ part }: { part: ViewerPart }) {
   return null
 }
 
+/** The server writes detailText capped at RAW_CAP (6,000); the client keeps the same bound. */
+const DETAIL_CAP = 6000
+
+function DetailText({ text }: { text: string }) {
+  const shown =
+    text.length > DETAIL_CAP
+      ? `${text.slice(0, DETAIL_CAP)}\n… truncated (${text.length - DETAIL_CAP} more characters)`
+      : text
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-2xs font-medium tracking-wide text-ink-muted uppercase">Details</div>
+      <div className="scrollbar-thin max-h-96 overflow-auto rounded-md bg-inset/40 px-3 py-2 whitespace-pre-wrap text-ink-muted">
+        {shown}
+      </div>
+    </div>
+  )
+}
+
 export function EventBody({ event, className }: { event: ViewerEvent; className?: string }) {
   let body: ReactNode = null
 
@@ -140,6 +158,7 @@ export function EventBody({ event, className }: { event: ViewerEvent; className?
   return (
     <div className={cn("flex flex-col gap-2 text-xs", className)}>
       {body}
+      {event.detailText ? <DetailText text={event.detailText} /> : null}
       {event.stopReason ? <div className="text-2xs text-ink-muted">stop reason: {event.stopReason}</div> : null}
       {event.raw ? (
         <details>
