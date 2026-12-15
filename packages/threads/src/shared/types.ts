@@ -169,6 +169,7 @@ export interface ViewerEvent {
   input?: string
   output?: string
   detail?: string
+  detailText?: string
   truncated?: boolean
   stopReason?: string
   /** Present when this event is a peer message, not a chat turn or tool step. */

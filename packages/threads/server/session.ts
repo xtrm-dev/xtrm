@@ -89,13 +89,14 @@ function assistantParts(content: unknown): ViewerPart[] {
       } catch {
         input = String(raw.arguments ?? "")
       }
-      const capped = cap(input, TOOL_INPUT_CAP)
+      const argumentsError = typeof raw.argumentsError === "string" ? raw.argumentsError : ""
+      const capped = cap(argumentsError ? `argumentsError: ${argumentsError}\n${input}` : input, TOOL_INPUT_CAP)
       parts.push({
         type: "tool-call",
         toolCallId: typeof raw.id === "string" ? raw.id : undefined,
         toolName: typeof raw.name === "string" ? raw.name : "tool",
         input: capped.text,
-        summary: toolSubject(capped.text),
+        summary: argumentsError ? "malformed arguments" : toolSubject(capped.text),
         truncated: capped.truncated || undefined,
       })
     } else if (raw.type === "image") {
@@ -103,6 +104,17 @@ function assistantParts(content: unknown): ViewerPart[] {
     }
   }
   return parts
+}
+
+function argumentsErrorText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined
+  const lines: string[] = []
+  for (const raw of content) {
+    if (!isRecord(raw) || raw.type !== "toolCall" || typeof raw.argumentsError !== "string") continue
+    const name = typeof raw.name === "string" ? raw.name : "tool"
+    lines.push(`${name}: ${raw.argumentsError}`)
+  }
+  return lines.length ? cap(lines.join("\n"), RAW_CAP).text : undefined
 }
 
 export function firstLine(value: string, limit = 180): string {
@@ -452,6 +464,94 @@ function readFirstRecord(file: string, limit: number): string | null {
   }
 }
 
+function jsonText(value: unknown): string {
+  if (typeof value === "string") return value
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function detailsText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (isRecord(value) && Object.keys(value).length === 0) return undefined
+  if (Array.isArray(value) && value.length === 0) return undefined
+  if (typeof value === "string" && !value.trim()) return undefined
+  const text = jsonText(value)
+  return text ? cap(text, RAW_CAP).text : undefined
+}
+
+function durationText(ms: unknown): string | undefined {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return undefined
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
+}
+
+function nestedCallsText(value: unknown): string | undefined {
+  const calls = isRecord(value) && Array.isArray(value.calls) ? value.calls : Array.isArray(value) ? value : null
+  if (!calls?.length) return undefined
+  const lines = calls.map((call, index) => {
+    if (!isRecord(call)) return `${index + 1}. ${String(call)}`
+    const name = typeof call.name === "string" ? call.name : "call"
+    const subject = toolSubject(jsonText(call.arguments ?? {}))
+    const status = typeof call.status === "string" ? call.status : ""
+    const duration = durationText(call.durationMs)
+    const error = typeof call.error === "string" ? firstLine(call.error, 160) : ""
+    return [`${index + 1}. ${name}`, subject && `· ${subject}`, status && `· ${status}`, duration && `· ${duration}`, error && `· ${error}`]
+      .filter(Boolean)
+      .join(" ")
+  })
+  return cap(lines.join("\n"), RAW_CAP).text
+}
+
+function toolResultDetail(message: Raw): string | undefined {
+  const lines: string[] = []
+  const duration = durationText(message.durationMs)
+  if (duration) lines.push(`duration: ${duration}`)
+  const nested = nestedCallsText(message.nestedCalls)
+  if (nested) lines.push(`nested calls:\n${nested}`)
+  const details = detailsText(message.details)
+  if (details) lines.push(`details:\n${details}`)
+  return lines.length ? cap(lines.join("\n"), RAW_CAP).text : undefined
+}
+
+function assistantDetail(message: Raw): string | undefined {
+  const lines: string[] = []
+  const duration = durationText(message.durationMs)
+  if (duration) lines.push(`duration: ${duration}`)
+  if (isRecord(message.usage)) lines.push(`usage: ${jsonText(message.usage)}`)
+  if (typeof message.model === "string") {
+    lines.push(`model: ${typeof message.provider === "string" ? `${message.provider}/` : ""}${message.model}`)
+  }
+  if (typeof message.responseId === "string") lines.push(`response: ${message.responseId}`)
+  if (typeof message.responseModel === "string") lines.push(`response model: ${message.responseModel}`)
+  if (typeof message.thinkingLevel === "string") lines.push(`thinking: ${message.thinkingLevel}`)
+  if (typeof message.api === "string") lines.push(`api: ${message.api}`)
+  return lines.length ? cap(lines.join("\n"), RAW_CAP).text : undefined
+}
+
+function customDataText(customType: string, data: unknown): string | undefined {
+  if (data === undefined || data === null) return undefined
+  if (customType === "xtrm-turn-summary" && isRecord(data)) {
+    const bits: string[] = []
+    if (typeof data.seconds === "number") bits.push(`${data.seconds}s`)
+    if (typeof data.tokens === "number") bits.push(`${data.tokens.toLocaleString("en-US")} tokens`)
+    if (bits.length) return `turn summary · ${bits.join(" · ")}`
+  }
+  if (customType === "codemode-store" && isRecord(data)) {
+    const lines: string[] = []
+    const set = isRecord(data.set) ? data.set : {}
+    for (const [key, value] of Object.entries(set)) {
+      const size = typeof value === "string" ? value.length : jsonText(value).length
+      lines.push(`set ${key} (${size} chars)`)
+    }
+    const deleted = Array.isArray(data.delete) ? data.delete : []
+    for (const key of deleted) lines.push(`delete ${String(key)}`)
+    if (lines.length) return lines.join("\n")
+  }
+  return cap(jsonText(data), RAW_CAP).text
+}
+
 function metaDetail(entry: Raw): { kind: EventKind; summary: string; text?: string } {
   const type = typeof entry.type === "string" ? entry.type : "event"
   if (type === "session") {
@@ -482,15 +582,18 @@ function metaDetail(entry: Raw): { kind: EventKind; summary: string; text?: stri
   if (type === "custom_message") {
     const text = contentText(entry.content)
     const capped = cap(text, TEXT_CAP)
+    const details = detailsText(entry.details)
+    const hidden = entry.display === false
+    const body = [capped.text, details ? `details:\n${details}` : ""].filter(Boolean).join("\n\n")
     return {
       kind: "notice",
-      summary: `notice · ${firstLine(text)}`,
-      text: capped.text,
+      summary: `${hidden ? "hidden notice" : "notice"} · ${firstLine(text || details || "")}`,
+      text: body || undefined,
     }
   }
   if (type === "custom") {
     const customType = typeof entry.customType === "string" ? entry.customType : "custom"
-    return { kind: "meta", summary: `custom · ${customType}` }
+    return { kind: "meta", summary: `custom · ${customType}`, text: customDataText(customType, entry.data) }
   }
   return { kind: "meta", summary: type }
 }
@@ -628,6 +731,7 @@ export function normalizeEvent(
       const capped = cap(meta.body, INTERCOM_CAP)
       return { ...meta, body: capped.text, truncated: capped.truncated || undefined }
     })
+    const argumentsError = argumentsErrorText(message.content)
     return {
       ...base,
       kind: "assistant",
@@ -636,8 +740,12 @@ export function normalizeEvent(
       text: text || undefined,
       parts,
       stopReason,
+      isError: argumentsError ? true : undefined,
       ...(cappedIntercoms.length ? { intercoms: cappedIntercoms } : {}),
       detail: stopReason ? `stopReason: ${stopReason}` : undefined,
+      detailText:
+        [argumentsError ? `argumentsError:\n${argumentsError}` : "", assistantDetail(message)].filter(Boolean).join("\n") ||
+        undefined,
     }
   }
 
@@ -657,6 +765,7 @@ export function normalizeEvent(
         output: capped.text,
         truncated: capped.truncated || undefined,
         detail: "intercom delivery",
+        detailText: toolResultDetail(message),
       }
     }
     return {
@@ -669,6 +778,7 @@ export function normalizeEvent(
       summary: `${toolName} · ${firstLine(output, 140) || (message.isError === true ? "failed" : "done")}`,
       output: capped.text,
       truncated: capped.truncated || undefined,
+      detailText: toolResultDetail(message),
     }
   }
 
@@ -694,13 +804,33 @@ export function normalizeEvent(
   if (role === "system") {
     const text = contentText(message.content)
     const capped = cap(text, 2_000)
-    const snippet = firstLine(text)
+    const sections = isRecord(message.sections) ? message.sections : null
+    const toolsAdded = Array.isArray(message.toolsAdded) ? message.toolsAdded : []
+    const sectionText = sections
+      ? Object.entries(sections)
+          .map(([key, value]) => `${key}:\n${jsonText(value)}`)
+          .join("\n\n")
+      : ""
+    const toolsText = toolsAdded.length
+      ? `tools added:\n${toolsAdded
+          .map((tool) =>
+            isRecord(tool)
+              ? `- ${String(tool.name ?? "tool")}${typeof tool.description === "string" ? `: ${firstLine(tool.description, 120)}` : ""}`
+              : `- ${String(tool)}`,
+          )
+          .join("\n")}`
+      : ""
+    const extras = [sectionText, toolsText].filter(Boolean).join("\n\n")
+    const snippet =
+      firstLine(text) ||
+      (sections && Object.keys(sections).length ? `sections: ${Object.keys(sections).join(", ")}` : "") ||
+      (toolsAdded.length ? `${toolsAdded.length} tools added` : "")
     return {
       ...base,
       kind: "meta",
       role,
       summary: snippet ? `system · ${snippet}` : "system",
-      text: capped.text,
+      text: [capped.text, extras ? cap(extras, RAW_CAP).text : ""].filter(Boolean).join("\n\n"),
     }
   }
 
