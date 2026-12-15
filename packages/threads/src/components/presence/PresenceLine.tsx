@@ -195,13 +195,14 @@ export function PresenceLine({
     if (open && !count && view.kind === "list") closePanel(false)
   })
 
-  // Roving focus inside the list.
+  // Roving focus inside the list; recover if the selected entry disappears during a poll.
+  const focusedEntryExists = entries.some((entry) => entry.agentId === focusId)
   useEffect(() => {
     if (!open || view.kind !== "list") return
-    const next = entries.some((entry) => entry.agentId === focusId) ? focusId : entries[0]?.agentId ?? null
+    const next = focusedEntryExists ? focusId : entries[0]?.agentId ?? null
     if (next !== focusId) setFocusId(next)
     if (next) rowRefs.current.get(next)?.focus()
-  }, [open, view, focusId, entries.length])
+  }, [open, view, focusId, focusedEntryExists])
 
   const detailEntry =
     view.kind === "detail"
@@ -420,9 +421,9 @@ export function PresenceLine({
           side="top"
           label={showSettledSummary ? "Settled agent activity" : count ? `${line.text}. ${open ? "Hide" : "Show"} running agents` : "No running agents"}
           open={open}
-          onOpenChange={(next) => {
+          onOpenChange={(next, reason) => {
             if (next) openPanel()
-            else closePanel(false)
+            else closePanel(reason === "escape-key")
           }}
           triggerRef={lineRef}
           triggerProps={{
@@ -434,7 +435,8 @@ export function PresenceLine({
           triggerClassName={triggerClassName}
           popupClassName="presence-surface rounded-lg shadow-strip-open"
           bodyClassName="p-1"
-          maxHeight={480}
+          maxHeight={view.kind === "list" ? 6 * 32 + 8 : undefined}
+          maxViewportFraction={0.6}
           row={summary}
         >
           <div data-presence-dropup="" onKeyDown={onLayerKey}>{body}</div>
