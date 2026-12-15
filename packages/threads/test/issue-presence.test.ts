@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
+// A short refresh window so the sticky check can wait for the next snapshot.
+process.env.THREADS_ISSUE_PRESENCE_REFRESH_MS = "5"
+
 import type { ViewerSession } from "../src/shared/types.ts"
 import { applyIssuePresence, resetIssuePresence } from "../server/issue-presence.ts"
 
@@ -62,6 +65,44 @@ test("a live claim wins over the last journal, an expired one falls back to it",
   assert.equal(said[4], null)
   const activation = sessions[0]!.agents[4]!.specialists![0]!
   assert.deepEqual(activation.issueNow, { ref: "XTRM-5", title: "Review issue", state: "claim" })
+  overridePickerRun(null)
+  resetIssuePresence()
+})
+
+async function settle(holder: string, want: string | null): Promise<unknown> {
+  for (let i = 0; i < 60; i += 1) {
+    const sessions = session([{ name: "a", holder }] as never)
+    await applyIssuePresence(sessions)
+    const got = sessions[0]!.agents[0]!.issueNow ?? null
+    if ((got?.ref ?? null) === want) return got
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return "never reached"
+}
+
+test("an issue that was shown stays after its claim expires and nothing replaces it", async () => {
+  const now = Date.now()
+  stub(
+    [{ issueRef: "XTRM-7", participantId: "held", activationId: null, createdAt: now - 1000 }],
+    { "XTRM-7": { title: "Held issue", claim: { holder: "held", activationId: null, expiresAt: now + 60_000, releasedAt: null } } },
+  )
+  resetIssuePresence()
+  assert.deepEqual(await settle("held", "XTRM-7"), { ref: "XTRM-7", title: "Held issue", state: "claim" })
+
+  // The claim is gone and no journal entry exists: the next snapshot is empty, the line stays.
+  overridePickerRun(null)
+  stub([], {})
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(await settle("held", "XTRM-7"), { ref: "XTRM-7", title: "Held issue", state: "claim" })
+
+  // A new issue taken replaces it.
+  overridePickerRun(null)
+  stub(
+    [{ issueRef: "XTRM-9", participantId: "held", activationId: null, createdAt: now }],
+    { "XTRM-9": { title: "New issue", claim: { holder: "held", activationId: null, expiresAt: now + 60_000, releasedAt: null } } },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(await settle("held", "XTRM-9"), { ref: "XTRM-9", title: "New issue", state: "claim" })
   overridePickerRun(null)
   resetIssuePresence()
 })

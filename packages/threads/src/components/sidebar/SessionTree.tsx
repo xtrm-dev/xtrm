@@ -195,6 +195,17 @@ function PaneRowBody({
             </span>
           ) : null}
         </span>
+        {/* Line 2 while Substrate knows the issue (operator, 2026-12-15): the issue held as a claim, else
+            the last one journaled, at the session name's own size and ink. The ref never truncates; the
+            title does, ending in `…` at the column edge — the dot column's left edge. It stays until a
+            newer issue replaces it. */}
+        {agent.issueNow ? (
+          <span data-testid="pane-row-issue" className="flex min-w-0 items-center gap-1 text-sm text-read">
+            {agent.issueNow.state === "journal" ? <span className="shrink-0 text-xs text-ink-faint">journaled</span> : null}
+            <span className="shrink-0 font-mono text-xs">{agent.issueNow.ref}</span>
+            {agent.issueNow.title ? <span className="min-w-0 truncate">{agent.issueNow.title}</span> : null}
+          </span>
+        ) : null}
         {/* Line 2, in the operator's order (XTRM-1048): the role, then the runtime, then the folder and
             the repo. Spacing only, no separators; the state rides on the dot alone and is not written
             here a second time. */}
@@ -222,16 +233,6 @@ function PaneRowBody({
             </span>
           ) : null}
         </span>
-        {/* Line 3, only when Substrate knows something about this pane: the issue it holds as a claim, else
-            the one it last journaled. The ref never truncates, the title does — `truncate` ends it at the
-            column edge, which is where the dot column begins. */}
-        {agent.issueNow ? (
-          <span data-testid="pane-row-line3" className="flex min-w-0 items-center gap-1 text-xs text-ink-muted">
-            {agent.issueNow.state === "journal" ? <span className="shrink-0 text-ink-faint">journaled</span> : null}
-            <span className="shrink-0 font-mono text-2xs">{agent.issueNow.ref}</span>
-            {agent.issueNow.title ? <span className="min-w-0 truncate">{agent.issueNow.title}</span> : null}
-          </span>
-        ) : null}
       </span>
       <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
     </>
@@ -265,6 +266,13 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
             {shortActivationId(activation.id)}
           </span>
         </span>
+        {activation.issueNow ? (
+          <span data-testid="specialist-row-issue" className="flex min-w-0 items-center gap-1 text-sm text-read">
+            {activation.issueNow.state === "journal" ? <span className="shrink-0 text-xs text-ink-faint">journaled</span> : null}
+            <span className="shrink-0 font-mono text-xs">{activation.issueNow.ref}</span>
+            {activation.issueNow.title ? <span className="min-w-0 truncate">{activation.issueNow.title}</span> : null}
+          </span>
+        ) : null}
         <span data-testid="specialist-row-line2" className="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">
           {activation.model ? <span className="shrink-0">{activation.model}</span> : null}
           {repo ? (
@@ -274,13 +282,6 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
             </span>
           ) : null}
         </span>
-        {activation.issueNow ? (
-          <span data-testid="specialist-row-line3" className="flex min-w-0 items-center gap-1 text-xs text-ink-muted">
-            {activation.issueNow.state === "journal" ? <span className="shrink-0 text-ink-faint">journaled</span> : null}
-            <span className="shrink-0 font-mono text-2xs">{activation.issueNow.ref}</span>
-            {activation.issueNow.title ? <span className="min-w-0 truncate">{activation.issueNow.title}</span> : null}
-          </span>
-        ) : null}
       </span>
       <SidebarDot status={state.status} note={state.note} className="mt-[0.1875rem]" />
     </>

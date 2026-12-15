@@ -11,7 +11,10 @@ import { issueInfo, journalFeed, mainRootOf, projects, type FeedEntry, type Issu
  * on the discovery poll; the discovery pass only attaches the last one.
  */
 
-const REFRESH_MS = 20_000
+/** Read on each check so a test can shorten the window without re-importing the module. */
+function refreshMs(): number {
+  return Number(process.env.THREADS_ISSUE_PRESENCE_REFRESH_MS ?? 20_000)
+}
 const PROJECT_TTL_MS = 5 * 60_000
 
 type Presence = { byHolder: Map<string, IssueNow>; byActivation: Map<string, IssueNow> }
@@ -103,6 +106,16 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
     byActivation.set(activation, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal" })
   }
 
+  // Sticky: an issue seen once stays until a newer claim or journal entry replaces it (operator,
+  // 2026-12-15). A claim that expires with nothing journaled after it would otherwise empty the line.
+  const previous = snapshot.value
+  for (const [holder, earlier] of previous?.byHolder ?? []) {
+    if (!byHolder.has(holder)) byHolder.set(holder, earlier)
+  }
+  for (const [activation, earlier] of previous?.byActivation ?? []) {
+    if (!byActivation.has(activation)) byActivation.set(activation, earlier)
+  }
+
   return { byHolder, byActivation }
 }
 
@@ -137,7 +150,7 @@ function attach(sessions: readonly ViewerSession[], presence: Presence): void {
 
 /**
  * Attach the presence snapshot to a discovery pass. The first pass waits for one load; later passes
- * attach the last snapshot and refresh in the background when it has aged past REFRESH_MS, so a slow ssh
+ * attach the last snapshot and refresh in the background when it has aged past refreshMs(), so a slow ssh
  * read never delays the sessions payload.
  */
 export async function applyIssuePresence(sessions: readonly ViewerSession[]): Promise<void> {
@@ -148,7 +161,7 @@ export async function applyIssuePresence(sessions: readonly ViewerSession[]): Pr
       ),
     ),
   ]
-  const fresh = snapshot.value !== null && Date.now() - snapshot.at < REFRESH_MS
+  const fresh = snapshot.value !== null && Date.now() - snapshot.at < refreshMs()
   if (fresh) {
     attach(sessions, snapshot.value as Presence)
     return
