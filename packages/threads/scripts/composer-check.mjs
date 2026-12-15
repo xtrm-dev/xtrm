@@ -172,6 +172,7 @@ const read = (page) =>
       underRight: groupRect ? Math.round(groupRect.right * 10) / 10 : null,
       hintLeft: hint ? Math.round(hint.getBoundingClientRect().left * 10) / 10 : null,
       fill: style.backgroundColor,
+      overlay: canvas ? canvas.dataset.chatOverlayActive === "true" : false,
       canvas: canvas ? getComputedStyle(canvas).backgroundColor : null,
       shadow: style.boxShadow,
       // XTRM-1087: the box carries no border and no ring; only a drop shadow may follow it.
@@ -342,7 +343,11 @@ try {
         ? { canvas: "rgb(13, 13, 13)", fill: "rgb(21, 21, 21)" }
         : { canvas: "rgb(244, 244, 245)", fill: "rgb(255, 255, 255)" }
       assert.equal(rest.canvas, want.canvas, `${label}: the ${theme} Threads canvas is applied (${rest.canvas})`)
-      assert.equal(rest.fill, want.fill, `${label}: the ${theme} composer fill is applied (${rest.fill})`)
+      if (rest.overlay) {
+        assert.match(rest.fill, /\/ 0\.88\)$/, `${label}: the overlay composer uses the 88% glass fill (${rest.fill})`)
+      } else {
+        assert.equal(rest.fill, want.fill, `${label}: the ${theme} composer fill is applied (${rest.fill})`)
+      }
       assert.equal(step, true, `${label}: the fill is a step up from the canvas`)
       // XTRM-1087: the box never draws a border or an inset ring, at rest or focused.
       assert.equal(rest.borderWidth, 0, `${label}: the box draws no border (${rest.borderWidth}px)`)
@@ -354,6 +359,9 @@ try {
       await page.waitForTimeout(300)
       const focused = await read(page)
       assert.equal(focused.focused, true, `${label}: the input takes focus`)
+      if (focused.overlay) {
+        assert.match(focused.fill, /\/ 0\.92\)$/, `${label}: the focused overlay composer uses the 92% fill (${focused.fill})`)
+      }
       assert.equal(focused.borderWidth, 0, `${label}: focus draws no border (${focused.borderWidth}px)`)
       assert.equal(focused.hasInset, false, `${label}: focus draws no ring (${focused.shadow})`)
       assert.ok(

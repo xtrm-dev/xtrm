@@ -102,6 +102,9 @@ await page.route("**/api/**", async (route) => {
   if (url.pathname === "/api/sessions") {
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(sessions) })
   }
+  // Boot probes: no host stream, empty topology.
+  if (url.pathname === "/api/host") return route.fulfill({ status: 200, contentType: "application/json", body: "{}" })
+  if (url.pathname === "/api/topology") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ windows: [], roles: [], repos: [], errors: [] }) })
   if (url.pathname !== "/api/thread") {
     return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
   }
@@ -403,7 +406,7 @@ try {
   await settle(page)
 
   // A remembered row that never appears must expire instead of searching forever.
-  const channelKey = "s:xx:channel"
+  const channelKey = JSON.stringify(["s:xx", null, null, "channel", null, "test:tmux"])
   await page.evaluate(() => {
     const viewport = document.querySelector('[data-slot="message-scroller-viewport"]')
     viewport.scrollTop = Math.max(0, viewport.scrollHeight * 0.5)

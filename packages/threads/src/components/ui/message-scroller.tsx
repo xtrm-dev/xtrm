@@ -469,7 +469,9 @@ function MessageScrollerProvider({
       indexRows()
       scheduleSync()
     })
-    observer.observe(content)
+    // Border-box: the composer overlay changes the content's bottom padding, which is
+    // outside the content-box and would otherwise leave scrollHeight growth unseen.
+    observer.observe(content, { box: "border-box" })
     // A composer growth or window resize changes only the viewport height. At the
     // bottom the reader must follow; mid-thread the anchor must survive.
     if (viewport) observer.observe(viewport)
