@@ -262,7 +262,7 @@ const TurnView = memo(function TurnView({
               settled reply share one column and one left edge. */}
           <AgentBubble>
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-xs font-medium text-ink">{name}</span>
+              <span className="truncate text-xs font-semibold text-ink">{name}</span>
               <RoleChip role={agent?.role} />
               <StatusDot status={turn.final ? status : "working"} />
             </div>
