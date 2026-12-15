@@ -141,8 +141,14 @@ export function CloseThreadDialog({
       setNoWorktree(false)
     } catch (caught) {
       if (caught instanceof RequestError && caught.code === NO_WORKTREE_CODE) {
+        // Whatever an earlier read left is stale now: this pane has no linked worktree to act on.
         setNoWorktree(true)
         setLoadError(null)
+        setStatus(null)
+        setKept(null)
+        setStopped(false)
+        setFinish(null)
+        setBlockers(null)
         return
       }
       setNoWorktree(false)
@@ -162,7 +168,7 @@ export function CloseThreadDialog({
 
   // The live state wins over the state the status read saw.
   const agentStatus = agent?.status ?? kept?.agentStatus ?? status?.agentStatus ?? "unknown"
-  const live = status ? { ...status, agentStatus } : null
+  const live = status && !noWorktree ? { ...status, agentStatus } : null
   const name = agent?.name ?? kept?.name ?? status?.name ?? paneId
   const editsOff = editsBlocked(agentStatus)
   const closeOff = live ? closeBlocked(live) : noWorktree ? "no worktree to close" : "reading git state"
@@ -264,7 +270,7 @@ export function CloseThreadDialog({
               <StatusDot status={agentStatus} decorative />
               <span className="text-xs">{gone ? "The pane is gone" : `Agent ${statusWord(agentStatus)}`}</span>
             </div>
-            {editsOff && !stopped ? (
+            {editsOff && !stopped && !noWorktree ? (
               <div role="note" data-close-note="" className="flex items-center gap-2 bg-note/8 px-4 py-2 text-xs text-note">
                 <Icon name="alert" size="micro" className="shrink-0" />
                 {editsOff}
@@ -303,7 +309,7 @@ export function CloseThreadDialog({
               </div>
             ) : null}
 
-            {!kept && hidden.length ? (
+            {!kept && !noWorktree && hidden.length ? (
               <div className={SECTION} data-close-hidden="">
                 <div className={SECTION_TITLE}>
                   <span>Hidden by git</span>
