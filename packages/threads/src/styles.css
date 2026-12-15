@@ -931,6 +931,34 @@
   }
 }
 
+/* Presence is one expanding surface. Keep the opaque theme plane as a fallback and
+   apply backdrop blur only to the raised shell, not to the thread or composer. */
+.presence-surface {
+  background: var(--x-raised);
+}
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .presence-surface {
+    background: color-mix(in srgb, var(--x-raised) 88%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .presence-surface {
+    background: var(--x-raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* The popover paints the row on top of its trigger. Do not let the original text
+   show through the glass. The real button stays operable and accessible. */
+[data-presence-line][data-popup-open] > * {
+  opacity: 0;
+}
+[data-presence-line][data-popup-open] {
+  background: transparent;
+}
+
 /* ── Chat lane (XTRM-1042) ─────────────────────────────────────────────────────
    One variable drives the thread lane, the composer and the presence line, so they always
    align. Set on the root from src/lib/chat-width.ts; 46rem is Comfortable, the default.

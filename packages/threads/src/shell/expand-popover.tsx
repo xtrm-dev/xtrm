@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Popover } from "@base-ui/react/popover"
 
 import { cn } from "@/lib/utils"
@@ -40,13 +40,17 @@ export function ExpandPopover({
   popupClassName,
   bodyClassName,
   maxHeight,
+  maxViewportFraction,
+  triggerRef: externalTriggerRef,
+  triggerProps,
+  manageFinalFocus = false,
   children,
 }: {
   side: "top" | "bottom";
   /** Accessible name for the trigger and for the dialog. */
   label: string;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, reason?: string) => void;
   /** Trigger content. Rendered in the trigger and again, verbatim, as the panel header. */
   row: ReactNode | ((state: { open: boolean }) => ReactNode);
   /** The trigger element's classes; the header copy reuses them so both boxes measure identically. */
@@ -64,11 +68,21 @@ export function ExpandPopover({
    * trigger, so a long list stays a short panel with one scroller (XTRM-1136).
    */
   maxHeight?: number;
+  /** Optional fraction of viewport height, recomputed on resize. */
+  maxViewportFraction?: number;
+  /** Optional caller-owned trigger for focus restoration and semantic attributes. */
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+  triggerProps?: Pick<ComponentPropsWithoutRef<"button">, "aria-disabled" | "tabIndex"> & {
+    [key: `data-${string}`]: string | undefined;
+  };
+  /** Caller restores focus after dismissal or follow-up actions. */
+  manageFinalFocus?: boolean;
   children: ReactNode;
 }) {
   const content = typeof row === "function" ? row({ open }) : row;
 
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const localTriggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = externalTriggerRef ?? localTriggerRef;
   const [cap, setCap] = useState<number | null>(null);
 
   /**
@@ -88,7 +102,8 @@ export function ExpandPopover({
       const rect = trigger.getBoundingClientRect();
       const room = side === "top" ? rect.top : window.innerHeight - rect.bottom;
       const roomCap = Math.max(0, Math.floor(room - 8));
-      setCap(maxHeight === undefined ? roomCap : Math.min(roomCap, maxHeight));
+      const viewportCap = maxViewportFraction === undefined ? roomCap : Math.floor(window.innerHeight * maxViewportFraction);
+      setCap(Math.min(roomCap, maxHeight ?? roomCap, viewportCap));
     };
     measure();
     window.addEventListener("resize", measure);
@@ -97,7 +112,7 @@ export function ExpandPopover({
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [open, side, maxHeight]);
+  }, [open, side, maxHeight, maxViewportFraction]);
 
   const header = (
     <div
@@ -154,8 +169,8 @@ export function ExpandPopover({
   );
 
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
-      <Popover.Trigger ref={triggerRef} aria-label={label} className={triggerClassName}>
+    <Popover.Root open={open} onOpenChange={(next, details) => onOpenChange(next, details.reason)}>
+      <Popover.Trigger {...triggerProps} ref={triggerRef} aria-label={label} className={triggerClassName}>
         {content}
       </Popover.Trigger>
       <Popover.Portal>
@@ -171,6 +186,7 @@ export function ExpandPopover({
         >
           <Popover.Popup
             aria-label={label}
+            finalFocus={manageFinalFocus ? false : undefined}
             data-expand-popover=""
             className="pointer-events-none relative w-[var(--anchor-width)] outline-none"
             onKeyDown={moveThroughRows}
@@ -199,7 +215,7 @@ const ROW_SELECTOR = [
 ].join(",");
 
 function moveThroughRows(event: KeyboardEvent<HTMLDivElement>) {
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (event.defaultPrevented || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
   const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(ROW_SELECTOR)).filter(
     (node) => !node.closest('[aria-hidden="true"]') && !node.hasAttribute("disabled") && node.getAttribute("aria-disabled") !== "true",
   );

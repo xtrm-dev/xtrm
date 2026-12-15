@@ -89,13 +89,17 @@ Mobile (390) uses the same line at 32px with a shorter text: N=1 `working-design
 
 ### 3.3 The expanded panel: the agent list
 
-Activating the line (click, tap, Enter or Space) opens a panel that floats above the line. It is the
-same floating layer the composer already uses for its `@` and `To` menus: `absolute bottom-full`,
-`rounded-lg bg-raised p-1 shadow-float`, width of the composer column on desktop. It overlays the
-thread; it does not push it. [D7]
+On desktop, activating the line opens the existing `ExpandPopover` with `side="top"`.
+One continuous surface shares the trigger's width and bottom edge, expands over the thread,
+and leaves the composer and timeline in place. The surface uses the raised theme plane,
+88% opacity and a 12px backdrop blur; unsupported browsers and reduced-transparency
+preferences use the opaque raised plane. No blur is applied to the surrounding application.
+The earlier static frames [D7]–[D8] illustrate the content, not the current desktop geometry.
 
-- Header: `Working · 4` in `text-2xs text-ink-faint` (section heading ink), and on the right
-  `Close` (ghost, `Esc`).
+- One active agent opens directly into live activity. Multiple agents open the list.
+- The expanded trigger is the summary: active count, state counts, and a collapse chevron.
+  The list does not repeat the summary or add a separate Close button on desktop.
+  Mobile retains the bottom sheet and its Close control.
 - One row per running agent, 32px (`list` density, console §4.2), in **tree order** (window index,
   pane index), not start order, so rows never reshuffle while the panel is open. Agents that need
   attention sort first.
@@ -110,8 +114,11 @@ thread; it does not push it. [D7]
 
 ### 3.4 One agent's live tools and metadata
 
-Activating a row (click, Enter, →) replaces the list with that agent's detail inside the same panel,
-with a back control. [D8]
+Activating a row (click, Enter, →) replaces the list with that agent's detail inside the same panel.
+A back control is available when other agents remain active, or in the mobile sheet.
+The desktop detail prioritizes activity and shows step/tool counts and actions in a compact header.
+The single-agent view does not repeat the identity already shown in the summary.
+The full metadata grid is available through the folded Agent details control; the mobile grid is unchanged.
 
 - Header: `← back`, mark, name, status dot + status word, and two ghost actions: `Message` (sets the
   composer's `To` target to this agent and focuses the textarea) and `Open pane` (switches the thread
@@ -193,7 +200,7 @@ match is shown unchanged. The full name stays in the detail header and in `title
 
 - Tab order: thread → presence line → composer textarea → `To` → `Send`. The line is one `button`
   with `aria-expanded` and `aria-controls`; at N=0 it is `aria-disabled` and skipped.
-- Panel open: focus moves to the first row. ↑/↓ move between rows (roving `tabindex`), Home/End jump,
+- Panel open: focus moves to the first row in the list or to an action in the direct single-agent detail. ↑/↓ move between list rows (roving `tabindex`), Home/End jump,
   Enter or → opens the detail, Escape closes the panel and returns focus to the line.
 - Detail: ← or Backspace or the back control returns to the list with focus on the same row; Escape
   closes the panel. Tab cycles the detail's actions and activity rows.
