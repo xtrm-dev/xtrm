@@ -93,7 +93,7 @@ Use Figtree Variable for interface and transcript prose and Geist Mono Variable 
 | Dialog title | 18 / 24 / 600 | Close and launch overlays. |
 | Numeric metadata | 11 / 16 / 400 mono, tabular figures | Dense aligned numbers, time and keyboard hints. |
 
-Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.4` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:417-510`).
+Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.4` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:417-511`).
 
 ## Spacing, radii, and size
 

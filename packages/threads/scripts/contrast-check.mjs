@@ -169,6 +169,21 @@ for (const [palette, theme, set] of sets) {
   if (prose < PROSE_MIN) failures += 1
   console.log(`${prose >= PROSE_MIN ? "PASS" : "FAIL"} ${palette.padEnd(12)} ${theme.padEnd(5)} thread prose (read) on canvas, minimum 7:1 ${prose.toFixed(2)}`)
 }
+// XTRM-1307: the sidebar PR pill paints its state on bg-control (merged success-ink, closed full ink, open
+// ink-muted — the latter two already gated by their roles above), including on a selected row. Held to the
+// same 4.5:1 in every palette. (Closed as danger measured 4.20:1 on the Desktop selected row — measured, rejected.)
+for (const [palette, theme, set] of sets) {
+  for (const name of ["control", "selected"]) {
+    const bg = plane(set, name, theme)
+    const rowSet = name === "selected" ? selected(set, palette, theme) : set
+    for (const token of ["success-ink"]) {
+      const result = ratio(parse(value(rowSet, token), bg), bg)
+      const ok = result >= 4.5
+      if (!ok) failures += 1
+      console.log(`${ok ? "PASS" : "FAIL"} ${palette.padEnd(12)} ${theme.padEnd(5)} ${("pr pill " + token).padEnd(40)} on ${name.padEnd(14)} ${result.toFixed(2)}`)
+    }
+  }
+}
 // ink-faint is a glyph and heading role only; it must not carry transcript text.
 for (const [palette, theme, set] of sets) {
   const bg = plane(set, "canvas")

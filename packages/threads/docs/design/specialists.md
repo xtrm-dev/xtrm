@@ -114,7 +114,7 @@ for state (§3.3).
 word (`STATUS_DOT`, `SIDEBAR_DOT`, `SIDEBAR_DOT_SHOWN`, `STATUS_WORD`, `sidebarDotLabel`), and
 `SidebarDot` draws it in a `size-3.5` slot for every sidebar row. The specialist row reuses that
 component and nothing else, so "equal treatment" (R2) is literal: same component, same table, same
-slot, same animation, same reduced-motion behaviour (`src/styles.css:711-745`).
+slot, same animation, same reduced-motion behaviour (`src/styles.css:712-746`).
 
 ## 3. The join, precisely
 
@@ -449,6 +449,12 @@ sonnet-4.5  📁 xtrm-xt-pi-7vsx
   future, not released) beats the journal entry, an expired one falls back to it, and an issue shown
   once stays (sticky) until a newer claim or journal entry replaces it — a claim that expires with
   nothing after it no longer empties the line.
+- **The issue's PR pill** (XTRM-1307, advisor pass over t3code): when Substrate links a PR to the
+  shown issue, a `PR #N` pill in the same chip shape rides the metadata line after the repo
+  (`pane-pr-pill` / `specialist-pr-pill`, link when `sb` carries a URL). State ink: merged
+  `text-success-ink`, closed full `text-ink`, open `text-ink-muted`; a state not yet read back from
+  GitHub (`stateSource` not `observed`) tooltips as reported-open. Data is the already-fetched
+  `primaryPr` on the same `sb issue show` — zero extra calls; absence renders nothing.
 - **Selection** is `bg-selected`, the same as a pane row, and opens the read-only activation (§5.6).
 - The mockup (`docs/design/mockups/specialists.{html,css,js}`) draws this row: `T2`, `T5`, `M1`.
 - The elbow (`.sp-row::before`) is unchanged; its corner starts at the first line's height.

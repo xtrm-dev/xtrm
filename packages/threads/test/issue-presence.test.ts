@@ -118,3 +118,38 @@ test("displayAgentName strips only the launcher's own repo-provider prefix", asy
   assert.equal(displayAgentName("market-data-xt-claude-", "market-data", "claude"), "market-data-xt-claude-")
   assert.equal(displayAgentName("plain-name", null, "pi"), "plain-name")
 })
+
+test("the primary PR rides the issue line: merged observed, open assumed, absent when unlinked", async () => {
+  const now = Date.now()
+  stub(
+    [
+      { issueRef: "XTRM-21", participantId: "merged", activationId: null, createdAt: now - 1000 },
+      { issueRef: "XTRM-22", participantId: "fresh", activationId: null, createdAt: now - 1000 },
+      { issueRef: "XTRM-23", participantId: "plain", activationId: null, createdAt: now - 1000 },
+    ],
+    {
+      "XTRM-21": {
+        title: "Merged PR issue",
+        claim: { holder: "merged", activationId: null, expiresAt: now + 60_000, releasedAt: null },
+        primaryPr: { repository: "xtrm-dev/xtrm", number: 550, relation: "created_from", url: "https://example.test/pr/550", state: "merged", stateSource: "observed", title: "feat", mergedAt: now - 5000 },
+      },
+      "XTRM-22": {
+        title: "Assumed PR issue",
+        claim: { holder: "fresh", activationId: null, expiresAt: now + 60_000, releasedAt: null },
+        primaryPr: { repository: "xtrm-dev/xtrm", number: 551, relation: "created_from", url: null, state: "open", stateSource: "assumed", title: null, mergedAt: null },
+      },
+      "XTRM-23": { title: "No PR issue", claim: { holder: "plain", activationId: null, expiresAt: now + 60_000, releasedAt: null }, primaryPr: null },
+    },
+  )
+  resetIssuePresence()
+  const sessions = session([
+    { name: "a", holder: "merged" },
+    { name: "b", holder: "fresh" },
+    { name: "c", holder: "plain" },
+  ] as never)
+  await applyIssuePresence(sessions)
+  const said = sessions[0]!.agents.map((agent) => agent.issueNow ?? null)
+  assert.deepEqual(said[0]!.pr, { number: 550, state: "merged", assumed: false, url: "https://example.test/pr/550" })
+  assert.deepEqual(said[1]!.pr, { number: 551, state: "open", assumed: true, url: null })
+  assert.equal(said[2]!.pr, undefined)
+})

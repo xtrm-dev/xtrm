@@ -262,6 +262,17 @@ export interface IssueClaim {
 export interface IssueInfo {
   title: string
   claim: IssueClaim | null
+  /** The issue's primary linked PR as `sb issue show` reports it (`primaryPr`), or null when none is linked. */
+  pr: IssuePr | null
+}
+
+/** One linked PR: `stateSource` is `observed` once the reconciler read it from GitHub, else `assumed`. */
+export interface IssuePr {
+  number: number
+  state: string | null
+  stateSource: string | null
+  mergedAt: number | null
+  url: string | null
 }
 
 /**
@@ -272,8 +283,18 @@ export function issueInfo(ref: string): Promise<IssueInfo> {
   return cached(`issue:${ref}`, 60_000, async () => {
     const data = unwrap<Record<string, unknown>>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD))
     const claim = data.claim as Record<string, unknown> | null | undefined
+    const primaryPr = data.primaryPr as Record<string, unknown> | null | undefined
     return {
       title: String(data.title ?? ""),
+      pr: primaryPr
+        ? {
+            number: Number(primaryPr.number ?? 0) || 0,
+            state: typeof primaryPr.state === "string" ? primaryPr.state : null,
+            stateSource: typeof primaryPr.stateSource === "string" ? primaryPr.stateSource : null,
+            mergedAt: typeof primaryPr.mergedAt === "number" ? primaryPr.mergedAt : null,
+            url: typeof primaryPr.url === "string" ? primaryPr.url : null,
+          }
+        : null,
       claim: claim
         ? {
             holder: String(claim.holder ?? ""),

@@ -8,6 +8,7 @@ import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
+import { Shimmer } from "@/components/Shimmer"
 import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
 import { StatusDot } from "@/components/StatusDot"
@@ -17,6 +18,7 @@ import { StoppedTurn } from "@/components/presence/StoppedTurn"
 import { MessageScrollerItem, useMessageScroller } from "@/components/ui/message-scroller"
 import { DELIVERY_WORD, deliveryOfOptimistic, deliveryOfUser, latestReplyAt, latestUserIds, type Delivery } from "@/lib/delivery"
 import { dayKey, dayLabel, fullDate, stamp } from "@/lib/format"
+import { Elapsed } from "@/lib/ticker"
 import { splitPresence } from "@/lib/presence"
 import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
 import type { ChannelItem, Turn } from "@/lib/thread"
@@ -285,7 +287,9 @@ const TurnView = memo(function TurnView({
 
             {!turn.final && blocks.length === 0 ? (
               <div className="flex items-center py-1 text-xs text-ink-muted">
-                <span className="viewer-fade">Working…</span>
+                <Shimmer>
+                  Working for <Elapsed start={turn.start} />
+                </Shimmer>
               </div>
             ) : null}
 

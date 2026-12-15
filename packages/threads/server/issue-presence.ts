@@ -1,5 +1,5 @@
 import type { IssueNow, ViewerSession } from "../src/shared/types.ts"
-import { issueInfo, journalFeed, mainRootOf, projects, type FeedEntry, type IssueClaim, type IssueInfo } from "./pickers.ts"
+import { issueInfo, journalFeed, mainRootOf, projects, type FeedEntry, type IssueClaim, type IssueInfo, type IssuePr } from "./pickers.ts"
 
 /**
  * The Substrate issue each live agent holds (a claim) or last journaled, for the sidebar's third line.
@@ -28,6 +28,12 @@ export function resetIssuePresence(): void {
   snapshot = { at: 0, value: null }
   refreshing = null
   projectCache = { at: 0, id: null }
+}
+
+function prOf(pr: IssuePr | null): IssueNow["pr"] {
+  if (!pr || !pr.number) return null
+  const state = pr.mergedAt !== null || pr.state === "merged" ? "merged" : pr.state === "closed" ? "closed" : "open"
+  return { number: pr.number, state, assumed: pr.stateSource !== "observed", url: pr.url }
 }
 
 function live(claim: IssueClaim | null, now: number): claim is IssueClaim {
@@ -74,11 +80,12 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
   await Promise.all(
     Array.from({ length: Math.min(4, queue.length) }, async () => {
       for (let ref = queue.shift(); ref !== undefined; ref = queue.shift()) {
-        infos.set(ref, await issueInfo(ref).catch(() => ({ title: "", claim: null })))
+        infos.set(ref, await issueInfo(ref).catch(() => ({ title: "", claim: null, pr: null })))
       }
     }),
   )
   const titleOf = (ref: string) => infos.get(ref)?.title ?? ""
+  const prFor = (ref: string) => prOf(infos.get(ref)?.pr ?? null)
 
   const now = Date.now()
   const claimByHolder = new Map<string, string>()
@@ -95,7 +102,7 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
     const claimRef = claimByHolder.get(holder)
     const ref = claimRef ?? latestByHolder.get(holder)?.issueRef
     if (!ref) continue
-    byHolder.set(holder, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal" })
+    byHolder.set(holder, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal", ...(prFor(ref) ? { pr: prFor(ref) } : {}) })
   }
 
   const byActivation = new Map<string, IssueNow>()
@@ -103,7 +110,7 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
     const claimRef = claimByActivation.get(activation)
     const ref = claimRef ?? latestByActivation.get(activation)?.issueRef
     if (!ref) continue
-    byActivation.set(activation, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal" })
+    byActivation.set(activation, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal", ...(prFor(ref) ? { pr: prFor(ref) } : {}) })
   }
 
   // Sticky: an issue seen once stays until a newer claim or journal entry replaces it (operator,

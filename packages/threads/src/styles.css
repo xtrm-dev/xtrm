@@ -494,7 +494,8 @@
   .xtrm-prose code {
     font-family: var(--font-mono);
     font-size: 0.85em;
-    padding: 0.1em 0.35em;
+    line-height: 1.2;
+    padding: 0 0.35em;
     border-radius: 4px;
     background: var(--color-control);
   }
@@ -717,11 +718,11 @@
 }
 
 @keyframes viewer-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1); }
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
 .viewer-pulse {
-  animation: viewer-pulse 1.6s ease-in-out infinite;
+  animation: viewer-pulse 2s steps(6) infinite;
 }
 
 /* ── Working presence (XTRM-1035) ── */

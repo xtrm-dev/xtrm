@@ -16,6 +16,7 @@ import { useDetail } from "@/lib/details"
 import { clock, duration } from "@/lib/format"
 import { groupActivity, type FoldLine } from "@/lib/fold"
 import type { ActivityItem, Turn } from "@/lib/thread"
+import { Elapsed } from "@/lib/ticker"
 import { cn } from "@/lib/utils"
 
 function pretty(value: string | undefined): string {
@@ -221,7 +222,9 @@ export const ActivityRun = memo(function ActivityRun({
     if (!isPending) return null
     return (
       <div className="mt-0.5 flex items-center py-1 text-xs text-ink-muted">
-        <span className="viewer-fade text-ink-muted">Working…</span>
+        <Shimmer>
+          Working for <Elapsed start={turn.start} />
+        </Shimmer>
       </div>
     )
   }
