@@ -216,10 +216,12 @@ Every text role is at least 4.5:1 on every plane in both versions; the check pri
 
 ## Presence pill edge (XTRM-1047)
 
-The monogram pills in the presence line above the composer wear a 2px ring (`ring-2 ring-canvas`,
-`src/components/presence/PresenceLine.tsx`). The ring equals the surrounding background, the console's
-cut-out trick, so a pill reads as a cut-out and overlapping pills separate without an outline. It follows
-the canvas token, so each combination uses its own surround (asserted by `npm run test:palette`):
+The monogram pills in the presence line above the composer wear a 2px cut-out ring
+(`presence-mark`, `src/components/presence/PresenceLine.tsx`). The ring equals the surrounding
+background, the console's cut-out trick, so a pill reads as a cut-out and overlapping pills separate
+without an outline. It follows the canvas token, so each combination uses its own surround (asserted by
+`npm run test:palette`); while the trigger wears its hover/focus wash or the drop-up surface is open
+the ring is dropped, so it cannot paint a darker square border on a surface it no longer matches:
 
 | Palette / theme | Canvas, so the pill edge |
 |---|---|

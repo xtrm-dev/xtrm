@@ -93,7 +93,8 @@ On desktop, activating the line opens the existing `ExpandPopover` with `side="t
 One continuous surface shares the trigger's width and bottom edge, expands over the thread,
 and leaves the composer and timeline in place. The surface uses the raised theme plane,
 88% opacity and a 12px backdrop blur; unsupported browsers and reduced-transparency
-preferences use the opaque raised plane. No blur is applied to the surrounding application.
+preferences use the opaque raised plane. Its elevation is the panel shadow without a
+hairline, not the heavier strip-open shadow. No blur is applied to the surrounding application.
 The earlier static frames [D7]–[D8] illustrate the content, not the current desktop geometry.
 
 - One active agent opens directly into live activity. Multiple agents open the list.

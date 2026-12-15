@@ -28,7 +28,7 @@ function Mark({ name, className }: { name: string; className?: string }) {
     <span
       aria-hidden
       className={cn(
-        "flex size-5 shrink-0 items-center justify-center rounded-md bg-control font-mono text-[0.625rem] leading-none text-ink-muted ring-2 ring-canvas",
+        "presence-mark flex size-5 shrink-0 items-center justify-center rounded-md bg-control font-mono text-[0.625rem] leading-none text-ink-muted",
         className,
       )}
     >
@@ -433,7 +433,7 @@ export function PresenceLine({
           }}
           manageFinalFocus
           triggerClassName={triggerClassName}
-          popupClassName="presence-surface rounded-lg shadow-strip-open"
+          popupClassName="presence-surface rounded-lg shadow-panel"
           bodyClassName="p-1"
           maxHeight={view.kind === "list" ? 6 * 32 + 8 : undefined}
           maxViewportFraction={0.6}

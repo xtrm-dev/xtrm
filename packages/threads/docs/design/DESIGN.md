@@ -787,7 +787,9 @@ the bottom edge of the surface. The raised palette plane supplies the glass fill
 fallback; backdrop blur is confined to the shell. The mobile bottom sheet is unchanged.
 The reserved line height remains even when empty. The summary derives from `presenceLine`
 and membership changes are announced through `presenceAnnouncement` with `aria-live="polite"`.
-Monogram pills wear a 2px `ring-canvas` (`docs/design/palette-console.md`).
+Monogram pills wear a 2px canvas-coloured cut-out ring while the row rests on the canvas, and
+drop it while the row wears the hover/focus wash or sits on the glass drop-up
+(`docs/design/palette-console.md`).
 
 
 ### 6.10 Composer, target row and menus

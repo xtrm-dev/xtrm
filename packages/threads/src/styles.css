@@ -936,6 +936,18 @@
 .presence-surface {
   background: var(--x-raised);
 }
+/* The monogram cut-out ring reads against the canvas. While the row wears the hover/focus
+   wash or sits on the glass drop-up, the ring would paint a darker square border around each
+   mark; drop it there instead of outlining marks on a surface it no longer matches. */
+.presence-mark {
+  box-shadow: 0 0 0 2px var(--presence-mark-ring, var(--x-canvas));
+}
+[data-presence-line]:hover .presence-mark,
+[data-presence-line]:focus-visible .presence-mark,
+[data-presence-line][data-popup-open] .presence-mark,
+[data-expand-popover] .presence-mark {
+  --presence-mark-ring: transparent;
+}
 @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
   .presence-surface {
     background: color-mix(in srgb, var(--x-raised) 88%, transparent);

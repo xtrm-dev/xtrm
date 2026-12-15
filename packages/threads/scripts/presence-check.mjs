@@ -203,6 +203,12 @@ try {
         const line = page.locator("[data-presence-line]")
         const anchor = await line.boundingBox()
         const composer = await page.locator("[data-composer-input]").boundingBox()
+        await line.hover()
+        assert.equal(
+          await page.locator("[data-presence-line] .presence-mark").first().evaluate((el) => getComputedStyle(el).getPropertyValue("--presence-mark-ring").trim()),
+          "transparent",
+          "hover drops the canvas cut-out ring",
+        )
         await line.click()
         const dropup = page.locator("[data-presence-dropup]")
         await dropup.getByText("Activity", { exact: false }).first().waitFor()
@@ -214,6 +220,20 @@ try {
         assert.ok(Math.abs(bounds.y + bounds.height - anchor.y - anchor.height) < 2, "drop-up shares bottom edge")
         assert.deepEqual(await page.locator("[data-composer-input]").boundingBox(), composer, "composer stays stationary")
         assert.equal(await shell.evaluate((el) => getComputedStyle(el).backdropFilter), "blur(12px)")
+        const elevation = await shell.evaluate((el) => {
+          const probe = document.createElement("div")
+          probe.className = "shadow-panel"
+          document.body.appendChild(probe)
+          const want = getComputedStyle(probe).boxShadow
+          probe.remove()
+          return { shadow: getComputedStyle(el).boxShadow, want }
+        })
+        assert.equal(elevation.shadow, elevation.want, "the drop-up uses the hairline-free panel elevation, not strip-open")
+        assert.equal(
+          await page.locator("[data-expand-popover-header] .presence-mark").first().evaluate((el) => getComputedStyle(el).getPropertyValue("--presence-mark-ring").trim()),
+          "transparent",
+          "the open surface drops the canvas cut-out ring",
+        )
         assert.equal(await page.locator('[data-slot="message-scroller-viewport"]').evaluate((el) => getComputedStyle(el).filter), "none")
         assert.equal(await dropup.getByText("Directory", { exact: true }).count(), 0, "metadata starts folded")
         await dropup.getByRole("button", { name: "Agent details" }).click()
