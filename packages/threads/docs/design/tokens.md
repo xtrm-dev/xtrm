@@ -84,7 +84,7 @@ Use Figtree Variable for interface and transcript prose and Geist Mono Variable 
 | Interface role | Adoption target (size / line / weight) | First consumers |
 | --- | --- | --- |
 | Badge | 10 / 14 / 500 | Compact badge and inline marker. |
-| Metadata and segmented label | 12 / 16 / 400, selected label 500 | Time, menu hint, sidebar line two, view and settings switches. |
+| Metadata and segmented label | 12 / 16 / 400, selected label 500 | Activity, menu hint, sidebar last line and optional issue title, view and settings switches. Provider glyphs use the 12px micro step and icon-ink; PR glyphs use state ink while the number uses muted text ink. |
 | Pill label | 11 / 18 / 400, active 500 | Text pills. Keep role text legible on its coloured grounds. |
 | Section label | 11 / 16 / 600, `0.06em` tracking | Sidebar group heading and menu group label. Keep the familiar wording. |
 | Row, button and field label | 13 / 20 / 400, selected row 500 | Sidebar entries, actions, menus and regular form fields. |

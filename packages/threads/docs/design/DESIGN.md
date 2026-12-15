@@ -428,7 +428,7 @@ own `3rem` side padding, so its box is the lane plus `6rem` and its text column 
 | surface | height | source |
 |---|---|---|
 | sidebar session and window rows | `28px` | console `sidebar` density, console-ui-system.md §4.2 |
-| sidebar pane row | two lines, `48px` (`3rem`: two line heights plus `py-1.5`) | `src/components/sidebar/geometry.ts:33-40` |
+| sidebar pane row | `48px` unassigned / `64px` assigned (`3rem` / `4rem`: identity, optional title, metadata, `py-1.5`) | `src/components/sidebar/geometry.ts:33-40` |
 | presence agent rows | `32px`, `44px` on a narrow screen | console-ui-system.md §4.2.1; `src/components/presence/PresenceLine.tsx:283` |
 | thread tool-call, grouped tool-call and turn-fold lines | `24px` (`min-h-6`) | console-ui-system.md §4.2.1; `src/components/ActivityDisclosure.tsx:74`, `:161`, `:235` |
 | operator message meta line | one `text-xs` line (`16px` line height), never wraps | `src/components/ChannelView.tsx:167-190` |
@@ -459,16 +459,26 @@ row; and a per-agent status dot with the seven states of §4.6, `idle` and `wait
 
 Rows: a session or window row is one 28px line — name, chevron, and on hover the row's own `+`; a window
 with one pane has
-no row of its own. A pane row is two lines: the agent name on line 1; the role, the runtime word and the
-folder-plus-repo on line 2, with the status dot at the right
-(`src/components/sidebar/SessionTree.tsx:88`). Line 2 is `text-xs` in `ink-muted` and carries no state
-word (XTRM-1048, XTRM-1057). Every role is bold; Lead and Manager also take the thread view's pill
-colours and every other role stays in the normal line ink (operator ruling, XTRM-1028;
-`src/components/sidebar/SessionTree.tsx:31`). The repository is shown, not the cwd (XTRM-1024 seq13), with
-a folder glyph before it (XTRM-1024 seq14).
+no row of its own. A pane row has a 20px identity/activity line, a 16px issue-title line when
+an issue reference is known, and a 16px metadata line. With 6px vertical insets this is 48px
+unassigned or 64px assigned at a 16px root. Line 1 keeps the host, agent name and specialist
+disclosure on the left; the native status mark and label or last-activity age are on the right.
+An activity timestamp is not an open-turn start. No working duration is inferred from it.
+Line 2 is the Substrate title in the reading role at text-xs; when only the reference is known,
+the row holds the line with an explicit unavailable-title fallback.
+The last line uses text-xs in ink-muted: role, repository, specialist count, a 12px neutral provider
+glyph, Substrate key and finally the linked PR. Pi and Claude use T3 Code's SVG geometry with
+Threads' icon-ink and currentColor, not brand colors. The issue key is plain compact monospaced
+text, not a pill. A claim/journal association is not a lifecycle state. PR glyph color comes from
+the existing state tokens; the number uses readable muted ink. Existing PR links remain usable.
+The indented row's own width controls truncation: repository yields first, then the PR number and
+activity label. No provider-specific breakpoint or extra backend lookup is introduced.
+Every role stays bold; the Lead and Manager retain their existing role colors, with a selected
+Desktop-dark Manager contrast lift. Specialist hierarchy, menus, launcher and host rules remain
+unchanged; their linked PR is also the last metadata element.
 
 The tree is keyboard operable with roving focus: one `treeitem` per row, Arrow keys move, and the row's
-accessible name ends with the dot's state word.
+accessible name includes the provider, associated issue when known, native state and host words.
 
 **Host glyph.** Every row that speaks for a window carries one glyph before the name: the lucide `monitor`
 when every agent in that window runs on the machine that serves the viewer, the lucide `server` when it runs
@@ -1144,3 +1154,13 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | 2026-11-30 | The permission card speaks danger, not accent: red mark and border, a 13px header line, the command on one line, 24px text answers, and the raw dialog behind a disclosure. |
 | 2026-12-01 | `needs you` leads with the permission card's shield in `danger`, not an accent dot: a worker waiting for approval must be unmistakable, and accent is also `working`'s hue. |
 | 2026-12-01 | The permission card shows its own progress: the answer route reads the cached discovery (a forced sweep only when the cache cannot answer) and reports `cleared`, the card spins on the pressed answer and says it is waiting until it goes, and a session poll no longer decides when an answer looks finished. |
+
+### 2026-12-15 — sidebar row composition refinement
+
+Operator approval: keep the Substrate title in the middle line; place the provider glyph before the
+issue and keep the PR last. Use the original T3 Code Pi and Claude marks at the micro (12px) step,
+without adding vertical height. The earlier issue-pill placement, trailing bottom-row age and
+provider-text-only rulings are superseded for agent rows by this composition. Keep PR verification
+provenance and the native status semantics. Later transcript and inspector convergence is not in
+this implementation. No lifecycle/attestation state or turn start is invented from the current
+sidebar payload.

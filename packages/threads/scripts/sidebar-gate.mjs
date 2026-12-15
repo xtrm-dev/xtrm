@@ -42,15 +42,15 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const rows = [...document.querySelectorAll('[role=treeitem]')]
       const r = rows.map((e) => e.getBoundingClientRect())
       const uniq = (els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10))]
-      const groups = rows.filter((e) => e.hasAttribute("aria-expanded")), leaves = rows.filter((e) => !e.hasAttribute("aria-expanded"))
-      return { groupHs: uniq(groups), paneHs: uniq(leaves), railLines: document.querySelectorAll('[data-testid=sidebar] [role=tree] .border-l').length, nGroups: groups.length, n: rows.length, hs: [...new Set(r.map((x) => Math.round(x.height * 10) / 10))], contiguous: r.every((x, i) => i === 0 || Math.abs(x.top - r[i - 1].bottom) < 0.6), levels: [...new Set(rows.map((e) => e.getAttribute("aria-level")))].sort(), windowsRows: rows.filter((e) => e.getAttribute("aria-level") === "2" && e.hasAttribute("aria-expanded")).length, panes: rows.filter((e) => !e.hasAttribute("aria-expanded")).length, groupCounts: rows.filter((e) => e.hasAttribute("aria-expanded")).every((e) => /\d+ agents/.test(e.getAttribute("aria-label"))), total: r.length ? Math.round(r.at(-1).bottom - r[0].top) : 0, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }
+      const groups = rows.filter((e) => !e.hasAttribute("data-provider") && !e.hasAttribute("data-activation")), leaves = rows.filter((e) => e.hasAttribute("data-provider")), specialists = rows.filter((e) => e.hasAttribute("data-activation"))
+      return { groupHs: uniq(groups), paneHs: uniq(leaves), paneGeometry: leaves.map((e) => ({ h: e.getBoundingClientRect().height, assigned: !!e.querySelector("[data-testid=pane-row-issue-title]") })), specialistHeight: specialists.reduce((n, e) => n + e.getBoundingClientRect().height, 0), railLines: document.querySelectorAll('[data-testid=sidebar] [role=tree] .border-l').length, nGroups: groups.length, n: rows.length, hs: [...new Set(r.map((x) => Math.round(x.height * 10) / 10))], contiguous: r.every((x, i) => i === 0 || Math.abs(x.top - r[i - 1].bottom) < 0.6), levels: [...new Set(rows.map((e) => e.getAttribute("aria-level")))].sort(), windowsRows: rows.filter((e) => e.getAttribute("aria-level") === "2" && e.hasAttribute("aria-expanded")).length, panes: leaves.length, groupCounts: groups.every((e) => /\d+ agents/.test(e.getAttribute("aria-label"))), total: r.length ? Math.round(r.at(-1).bottom - r[0].top) : 0, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }
     })
     check(tag + " session and window rows are one 28px line", g.groupHs.length === 1 && g.groupHs[0] === 28, JSON.stringify(g.groupHs))
-    check(tag + " pane rows are two lines, 48px (name, then role, runtime, repo)", g.paneHs.length === 1 && g.paneHs[0] === 48, JSON.stringify(g.paneHs))
+    check(tag + " pane rows are 48px unassigned / 64px assigned", g.paneGeometry.length > 0 && g.paneGeometry.every((row) => Math.abs(row.h - (row.assigned ? 64 : 48)) < 0.6), JSON.stringify(g.paneGeometry))
     check(tag + " rows are contiguous and draw no rail lines", g.contiguous && g.railLines === 0, "rails " + g.railLines)
-    check(tag + " tree height " + g.total + "px for " + g.panes + " agents", g.total <= g.nGroups * 28 + g.panes * 48 + 1)
+    check(tag + " tree height " + g.total + "px for " + g.panes + " agents", g.total <= g.nGroups * 28 + g.paneGeometry.reduce((n, row) => n + (row.assigned ? 64 : 48), 0) + g.specialistHeight + 1)
     check(tag + " group rows carry counts", g.groupCounts)
-    // XTRM-1048: the dot carries the state. Line 2 names role, repo and runtime only; every pane row's
+    // The activity slot carries the state; metadata never repeats it. Every pane row's
     // dot is labelled and titled with the state word, the row's aria-label carries the same word, and
     // every dot holds 3:1 against the sidebar it sits on (the non-text minimum).
     // XTRM-1058: an idle or waiting agent draws no dot at all; the row keeps the dot's 14px slot empty
@@ -64,8 +64,14 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const plane = px(getComputedStyle(document.querySelector('[data-testid=sidebar]')).backgroundColor)
       const wordAtEnd = /(^|\s)(idle|running|working|quiet|waiting|error|failed|unknown|needs you)$/i
       const words = ['Working', 'Needs you', 'Quiet', 'Waiting', 'Failed', 'Idle', 'Unknown']
-      return [...document.querySelectorAll('[role=treeitem][aria-level="3"]')].map((row) => {
-        const line2 = (row.querySelector('[data-testid=pane-row-line2]')?.textContent || '').replace(/\s+/g, ' ').trim()
+      return [...document.querySelectorAll('[role=treeitem][data-provider]')].map((row) => {
+        const metadata = row.querySelector("[data-testid=pane-row-line2]")
+        const line2 = (metadata?.textContent || "").replace(/\s+/g, " ").trim()
+        const provider = metadata?.querySelector("[data-testid=provider-glyph]")
+        const pr = metadata?.querySelector("[data-testid=pane-pr-pill]")
+        const identity = row.querySelector("[data-testid=pane-row-identity]")
+        const activity = identity?.querySelector("[data-testid=pane-row-activity]")
+        const providerBox = provider?.getBoundingClientRect()
         const dot = row.querySelector('[data-testid=sidebar-dot]')
         const slot = row.querySelector('[data-testid=sidebar-dot-slot]')
         const mark = dot?.firstElementChild
@@ -79,6 +85,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const colour = [r, gg, b].map((v, i) => Math.round(v * a + plane[i] * (1 - a)))
         return {
           line2,
+          provider: provider?.getAttribute("data-provider-glyph") || "",
+          expectedProvider: row.getAttribute("data-provider"),
+          providerSize: providerBox ? [providerBox.width, providerBox.height] : null,
+          providerTitle: provider?.getAttribute("title") || "",
+          prLast: !pr || metadata?.lastElementChild === pr,
+          activityTop: !!activity && identity?.lastElementChild === activity,
+          assigned: !!row.querySelector("[data-testid=pane-row-issue-title]"),
           wordAtEnd: wordAtEnd.test(line2),
           hasSeparator: line2.includes('·'),
           label: dot?.getAttribute('aria-label') || '',
@@ -95,10 +108,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         }
       })
     })
-    check(tag + " pane row line 2 names the role, the runtime and the repo, with no separator and no state", dots.length > 0 && dots.every((d) => d.line2.length > 0 && !d.wordAtEnd && !d.hasSeparator), JSON.stringify(dots.slice(0, 2).map((d) => d.line2)))
+    check(tag + " metadata uses the 12px provider glyph and PR last", dots.length > 0 && dots.every((d) => d.provider === d.expectedProvider && d.providerTitle && d.providerSize?.every((x) => Math.abs(x - 12) < 0.6) && d.prLast && !d.wordAtEnd && !d.hasSeparator), JSON.stringify(dots.slice(0, 2)))
+    check(tag + " activity is the trailing identity slot", dots.every((d) => d.activityTop))
     const withDot = dots.filter((d) => d.hasDot), withoutDot = dots.filter((d) => !d.hasDot)
     check(tag + " every pane row's dot is labelled and titled with its state", withDot.length > 0 && withDot.every((d) => d.label && d.known && d.title === d.label), JSON.stringify(withDot.slice(0, 2)))
-    check(tag + " the row's aria-label carries the dot's state", withDot.length > 0 && withDot.every((d) => d.rowLabel.endsWith(', ' + d.label)), JSON.stringify(withDot.slice(0, 2).map((d) => d.rowLabel)))
+    check(tag + " the row's aria-label carries the dot's state", withDot.length > 0 && withDot.every((d) => d.rowLabel.includes(', ' + d.label)), JSON.stringify(withDot.slice(0, 2).map((d) => d.rowLabel)))
     check(tag + " every dot holds 3:1 against the sidebar", withDot.length > 0 && withDot.every((d) => d.contrast >= 3), Math.min(...withDot.map((d) => d.contrast)).toFixed(2))
     // The one row that is not a dot: `needs you` draws the permission card's own shield in danger, so
     // an approval request never looks like a working pulse (operator, 2026-12-01).
@@ -111,11 +125,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     // XTRM-1058: idle and waiting bring no dot, and only those two; the slot stays so nothing shifts.
     // The rule is read off the row label, not off the missing dot, so an idle row that wrongly drew a
     // dot still fails, and the count in the detail says whether this tree held an idle agent at all.
-    const idleLike = dots.filter((d) => /, (Idle|Waiting)$/.test(d.rowLabel))
+    const idleLike = dots.filter((d) => /, (Idle|Waiting)(?:,|$)/.test(d.rowLabel))
     check(tag + " every idle or waiting row draws no dot", idleLike.every((d) => !d.hasDot), idleLike.length + " idle rows " + JSON.stringify(idleLike.map((d) => d.rowLabel)))
     check(tag + " a row without a dot keeps the dot's 14px slot empty", withoutDot.every((d) => d.hasSlot && d.slotBox[0] === 14 && d.slotBox[1] === 14), JSON.stringify(withoutDot.slice(0, 2).map((d) => d.slotBox)))
     check(tag + " an idle row still names its state in the aria-label", idleLike.every((d) => d.label === '' || /Idle|Waiting/.test(d.label)), JSON.stringify(idleLike.slice(0, 2).map((d) => d.rowLabel)))
-    check(tag + " rows keep one height with and without a dot", new Set(dots.map((d) => d.rowH)).size === 1, JSON.stringify([...new Set(dots.map((d) => d.rowH))]))
+    check(tag + " activity changes never alter the assigned/unassigned row height", dots.every((d) => Math.abs(d.rowH - (d.assigned ? 64 : 48)) < 0.6), JSON.stringify(dots.map((d) => d.rowH)))
     check(tag + " one-pane windows add no row (window rows have 2+ agents)", await p.evaluate(() => [...document.querySelectorAll('[role=treeitem][aria-level="2"][aria-expanded]')].every((e) => Number(/(\d+) agents/.exec(e.getAttribute("aria-label"))[1]) >= 2)))
     // XTRM-1155: the host glyph. A row that speaks for a whole window (a window row, or the stand-in
     // row of a single-pane window) draws exactly one glyph; a pane row draws none inside a uniform

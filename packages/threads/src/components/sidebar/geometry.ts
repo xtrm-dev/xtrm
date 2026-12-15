@@ -32,10 +32,9 @@ export const ROW_BASE =
 export const ROW_ONE_LINE = "h-7"
 
 /**
- * A two-line pane row is the ruled exception to the 32px list density (§4.2): the second line
- * is text-xs, the step §3.3 gives meta cells (XTRM-1057; the app's meta cells use it too). The row
- * grows to its content: 1.25rem + 1rem of line height + py-1.5 = 3rem (48px). Pane rows are
- * rounded-lg for a softer selection; groups stay one line.
+ * Pane rows use one 1.25rem identity/activity line, an optional 1rem assigned-issue title,
+ * one 1rem metadata line and py-1.5. At a 16px root that is 48px unassigned, 64px assigned.
+ * Specialists retain their existing content-sized rows. Groups stay one line.
  */
 export const ROW_TWO_LINE = "items-start rounded-lg py-1.5"
 

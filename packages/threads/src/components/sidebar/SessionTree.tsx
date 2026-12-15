@@ -35,6 +35,7 @@ import type { IssueNow, ViewerAgent } from "@/shared/types"
 import { sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
+import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
 
 import {
   DISCLOSURE,
@@ -50,8 +51,6 @@ import { MenuRow } from "./MenuRow"
 import { PlusAffordance } from "./PlusAffordance"
 import { RowAge } from "./RowAge"
 import { SidebarDot } from "./SidebarDot"
-
-const PROVIDER_LABEL = { pi: "Pi", claude: "Claude" } as const
 
 /**
  * The host glyph (XTRM-1155): a monitor for this machine, a server for another one. Decorative — the row's
@@ -182,12 +181,12 @@ const PR_STATE = {
 
 function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: string }) {
   const state = PR_STATE[pr.state === "open" && pr.draft ? "draft" : pr.state]
-  const title = `PR #${pr.number} — ${state.word}${pr.verified ? "" : " (reported, not verified)"}`
-  const className = cn("inline-flex shrink-0 items-center gap-0.5 font-normal", state.tone)
+  const title = `${pr.repository}#${pr.number} — ${state.word}${pr.verified ? "" : " (reported, not verified)"}`
+  const className = "inline-flex shrink-0 items-center gap-0.5 font-normal"
   const content = (
     <>
-      <Icon name={state.icon} size="micro" className="shrink-0" />
-      <span className="truncate tabular">#{pr.number}</span>
+      <Icon name={state.icon} size="micro" className={cn("shrink-0", state.tone)} />
+      <span data-testid="pr-number" className="truncate tabular text-ink-muted">#{pr.number}</span>
     </>
   )
   return pr.url ? (
@@ -197,14 +196,31 @@ function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: stri
       target="_blank"
       rel="noreferrer"
       title={title}
+      aria-label={title}
       className={className}
       onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
     >
       {content}
     </a>
   ) : (
-    <span data-testid={testId} title={title} className={className}>
+    <span data-testid={testId} title={title} role="img" aria-label={title} className={className}>
       {content}
+    </span>
+  )
+}
+
+/** The activity slot uses the native status. An activity timestamp is not a turn start. */
+function AgentActivitySlot({ agent }: { agent: ViewerAgent }) {
+  const label = sidebarDotLabel(agent.status, agent.statusNote)
+  return (
+    <span data-testid="pane-row-activity" className="ml-auto flex min-w-0 max-w-[46%] shrink-0 items-center justify-end gap-1 text-xs text-ink-muted" title={label}>
+      {agent.status === "idle" ? (
+        <RowAge at={agent.lastWriteAt || agent.modifiedAt} className="pane-activity-label" />
+      ) : (
+        <span className="pane-activity-label min-w-0 truncate">{label}</span>
+      )}
+      <SidebarDot status={agent.status} note={agent.statusNote} />
     </span>
   )
 }
@@ -223,94 +239,82 @@ function PaneRowBody({
   host: { glyph: HostGlyphName; label: string } | null
   expandable: boolean
   expanded: boolean
-  /** The nest's live and blocked activations — what the circle reports. */
   count: number
   onToggle: () => void
 }) {
   const { agent } = pane
+  // The projected claim/journal association wins over the launcher's assigned reference.
+  const issueRef = agent.issueNow?.ref || agent.issue || null
+  const issueTitle = agent.issueNow?.title?.trim() || null
+  const issueSource = agent.issueNow?.state === "claim" ? "Live claim" : agent.issueNow?.state === "journal" ? "Last journaled issue" : "Launcher assignment"
   return (
-    <>
-      <span className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)" }}>
-        {/* The pane row carries a host glyph only when it is the row that speaks for the window: a
-            single-pane window's stand-in row, or a pane in a window that mixes hosts (XTRM-1155). */}
-        <span className="flex min-w-0 items-center gap-1">
-          {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
-          {/* The launcher's `<repo>-xt-<provider>-` prefix repeats the session's repo and the provider on
-              the row's own line; the effective name is what is left (operator, 2026-12-15). The full name
-              stays in the tooltip. */}
-          <span
-            title={agent.name}
-            className={cn("min-w-0 truncate text-row text-read", selected ? "font-medium" : undefined)}
-          >
-            {displayAgentName(agent.name, agent.repo, agent.provider)}
-          </span>
-          {/* The issue id rides beside the name (operator, 2026-12-15): the row's own identifier, in a
-              grayscale RoleChip-shaped pill. Its title is the row's second line, below. */}
-          {agent.issueNow ? (
-            <span
-              data-testid="pane-row-issue-pill"
-              className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted"
-            >
-              {agent.issueNow.ref}
-            </span>
-          ) : null}
-          {/* The specialists' disclosure (design note §5.1): the same chevron the group rows use, right after
-              the name, because an activation is the one thing that genuinely runs in this pane. The row still
-              selects its scope; the chevron alone folds the nest (the arrow keys do too). */}
-          {expandable ? (
-            <span
-              aria-hidden
-              data-testid="specialists-disclosure"
-              className={cn("flex shrink-0 cursor-pointer items-center justify-center text-ink-faint", DISCLOSURE)}
-              onClick={(event) => {
-                event.stopPropagation()
-                onToggle()
-              }}
-            >
-              <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
-            </span>
-          ) : null}
+    <span
+      data-testid="pane-row-body"
+      className="flex min-w-0 flex-1 flex-col"
+      style={{ marginLeft: "var(--row-indent)", containerType: "inline-size", containerName: "agent-row" }}
+    >
+      <span data-testid="pane-row-identity" className="flex h-5 min-w-0 items-center gap-1">
+        {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
+        <span title={agent.name} className={cn("min-w-0 truncate text-row text-read", selected && "font-medium")}>
+          {displayAgentName(agent.name, agent.repo, agent.provider)}
         </span>
-        {/* Line 2 while Substrate knows the issue (operator, 2026-12-15): the title alone, at the session
-            name's own size and ink, truncated at the column edge — the dot column's left edge. The id is
-            the pill on line 1; the line stays until a newer issue replaces it. */}
-        {agent.issueNow?.title ? (
-          <span data-testid="pane-row-issue-title" className="min-w-0 truncate text-row text-read">
-            {agent.issueNow.title}
+        {expandable ? (
+          <span
+            aria-hidden
+            data-testid="specialists-disclosure"
+            className={cn("flex shrink-0 cursor-pointer items-center justify-center text-ink-faint", DISCLOSURE)}
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggle()
+            }}
+          >
+            <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
           </span>
         ) : null}
-        {/* Line 2, in the operator's order (XTRM-1048): the role, then the runtime, then the folder and
-            the repo. Spacing only, no separators; the state rides on the dot alone and is not written
-            here a second time. */}
-        <span data-testid="pane-row-line2" className="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">
-          <RoleLabel role={agent.role} />
-          <span className="shrink-0">{PROVIDER_LABEL[agent.provider]}</span>
+        <AgentActivitySlot agent={agent} />
+      </span>
+      {issueRef ? (
+        <span
+          data-testid="pane-row-issue-title"
+          title={issueTitle ?? issueRef + " — title unavailable"}
+          className="h-4 min-w-0 truncate text-xs text-read"
+        >
+          {issueTitle ?? "Issue title unavailable"}
+        </span>
+      ) : null}
+      {/* Keep the provider, issue and PR at the trailing edge. The PR is always last. */}
+      <span data-testid="pane-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
+        <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+          <span className="min-w-0 truncate" title={agent.role ?? undefined}><RoleLabel role={agent.role} /></span>
           {agent.repo ? (
-            <span className="flex min-w-0 items-center gap-0.5" title={agent.cwd}>
+            <span data-testid="pane-row-repo" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden" title={agent.cwd}>
               <Icon name="folder" size="micro" className="shrink-0" />
               <span className="min-w-0 truncate">{agent.repo}</span>
             </span>
           ) : null}
-          {agent.issueNow?.pr ? <PrBadge pr={agent.issueNow.pr} testId="pane-pr-pill" /> : null}
-          {/* How many activations the nest holds (design note §5.1): a circle no larger than the folder
-              icon beside it, so the dot keeps the column it shares with every other row. Only live and
-              blocked activations are rows, so the circle never counts finished work. */}
-          {expandable ? (
-            <span
-              data-testid="specialists-count"
-              title={`${count} specialist${count === 1 ? "" : "s"}`}
-              className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
-            >
-              {/* Twelve pixels is the folder icon's own size, so a two-digit count is set down to fit
-                  rather than widen the circle past it. */}
-              <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
-            </span>
-          ) : null}
-          <RowAge at={agent.lastWriteAt || agent.modifiedAt} className="ml-auto pl-2" />
         </span>
+        {expandable ? (
+          <span
+            data-testid="specialists-count"
+            title={`${count} specialist${count === 1 ? "" : "s"}`}
+            className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
+          >
+            <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
+          </span>
+        ) : null}
+        <ProviderGlyph provider={agent.provider} />
+        {issueRef ? (
+          <span
+            data-testid="pane-row-issue-pill"
+            title={`${issueRef} — ${issueSource}${issueTitle ? " · " + issueTitle : ""}`}
+            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-medium text-ink-muted"
+          >
+            {issueRef}
+          </span>
+        ) : null}
+        {agent.issueNow?.pr ? <PrBadge pr={agent.issueNow.pr} testId="pane-pr-pill" /> : null}
       </span>
-      <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
-    </>
+    </span>
   )
 }
 
@@ -362,8 +366,8 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
               <span className="min-w-0 truncate">{repo}</span>
             </span>
           ) : null}
-          {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
           <RowAge at={activation.lastActivityAt} className="ml-auto pl-2" />
+          {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
         </span>
       </span>
       <SidebarDot status={state.status} note={state.note} className="mt-[0.1875rem]" />
@@ -596,7 +600,7 @@ export function SessionTree({
         const hostWords = node.kind === "session" ? "" : windowRowHost || paneRowHost ? `, ${(windowRowHost ?? paneRowHost)!.label}` : ""
         const label =
           node.kind === "pane"
-            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${hostWords}`
+            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}${node.agent.issueNow?.ref || node.agent.issue ? `, ${node.agent.issueNow?.ref || node.agent.issue}${node.agent.issueNow?.title ? ` ${node.agent.issueNow.title}` : ""}` : ""}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${hostWords}`
             : node.kind === "session"
               ? `${node.name}, ${node.count} agents${!node.location.defaultSocket && node.location.tmuxServer ? `, socket ${node.location.tmuxServer}` : ""}`
               : `${node.name}, ${node.panes.length} agents${hostWords}`
