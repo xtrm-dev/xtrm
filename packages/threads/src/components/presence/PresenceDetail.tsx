@@ -1,4 +1,4 @@
-import { ArrowLeftIcon } from "lucide-react"
+import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { ActivityRow } from "@/components/ActivityDisclosure"
@@ -8,6 +8,7 @@ import { StatusDot, statusWord } from "@/components/StatusDot"
 import { clockWithSeconds } from "@/lib/format"
 import type { PresenceEntry } from "@/lib/presence"
 import { stepCount, toolCount } from "@/lib/thread"
+import { cn } from "@/lib/utils"
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -35,6 +36,9 @@ function shortPath(path: string, limit = 52): string {
  */
 export function PresenceDetail({
   entry,
+  compact = false,
+  showIdentity = true,
+  canGoBack = true,
   settled,
   session,
   host,
@@ -45,6 +49,9 @@ export function PresenceDetail({
   onKeyDown,
 }: {
   entry: PresenceEntry
+  compact?: boolean
+  showIdentity?: boolean
+  canGoBack?: boolean
   /** Set when the agent left presence while its detail was open: the turn settled or stopped. */
   settled: { at: number } | null
   session: string
@@ -58,12 +65,14 @@ export function PresenceDetail({
 }) {
   const { agent, turn } = entry
   const backRef = useRef<HTMLButtonElement>(null)
+  const messageRef = useRef<HTMLButtonElement>(null)
+  const [metadataOpen, setMetadataOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const followRef = useRef(true)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   useEffect(() => {
-    backRef.current?.focus()
+    (backRef.current ?? messageRef.current)?.focus()
   }, [entry.agentId])
 
   // The activity list follows the newest step unless the operator scrolled it up.
@@ -81,8 +90,8 @@ export function PresenceDetail({
 
   return (
     <div className="flex min-h-0 flex-col" onKeyDown={onKeyDown}>
-      <div className="flex items-center gap-2 px-1 pb-1">
-        <button
+      <div className="flex min-w-0 items-center gap-2 px-1 pb-1">
+        {canGoBack ? <button
           ref={backRef}
           type="button"
           onClick={onBack}
@@ -90,7 +99,8 @@ export function PresenceDetail({
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-hover hover:text-ink-muted focus-visible:bg-hover focus-visible:outline-none"
         >
           <ArrowLeftIcon className="size-4" />
-        </button>
+        </button> : null}
+        {showIdentity ? <>
         <span className="min-w-0 truncate text-xs font-medium text-ink" title={agent.name}>
           {agent.name}
         </span>
@@ -98,6 +108,14 @@ export function PresenceDetail({
         <span className="shrink-0 text-2xs text-ink-faint">
           {settled ? "settled" : statusWord(agent.status)}
         </span>
+        </> : null}
+        {compact ? (
+          <span className="min-w-0 truncate px-1 text-xs text-ink-muted tabular-nums">
+            {turn ? `${steps} ${steps === 1 ? "step" : "steps"} · ${tools} ${tools === 1 ? "tool" : "tools"}` : "No recorded activity"}
+            {failed ? <span className="text-danger">{` · ${failed} failed`}</span> : null}
+            {settled && entry.start ? ` · ${formatElapsed(settled.at - entry.start)}` : showIdentity && entry.start ? <> · <Elapsed start={entry.start} /></> : null}
+          </span>
+        ) : null}
         <span className="flex-1" />
         {settled ? (
           <button
@@ -110,6 +128,7 @@ export function PresenceDetail({
         ) : null}
         <button
           type="button"
+          ref={messageRef}
           onClick={onMessage}
           className="rounded-md px-2 py-1 text-2xs text-ink-muted hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:outline-none"
         >
@@ -124,8 +143,20 @@ export function PresenceDetail({
         </button>
       </div>
 
-      <div className="min-h-0 overflow-y-auto px-2 pb-1">
-        <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 py-1.5">
+      <div className={cn("min-h-0 px-2 pb-1", !compact && "overflow-y-auto")}>
+        {compact ? (
+          <button
+            type="button"
+            aria-expanded={metadataOpen}
+            onClick={() => setMetadataOpen((value) => !value)}
+            className="flex w-full items-center gap-1.5 rounded-sm px-0.5 py-1 text-left text-xs text-ink-muted hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
+          >
+            <ChevronRightIcon aria-hidden className={cn("size-3.5 transition-transform", metadataOpen && "rotate-90")} />
+            Agent details
+          </button>
+        ) : null}
+        {!compact || metadataOpen ? <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 py-1.5">
+          {compact ? <Row label="Agent">{agent.name}</Row> : null}
           <Row label="Status">
             {settled
               ? `settled${entry.start ? ` · ${formatElapsed(settled.at - entry.start)}` : ""}`
@@ -135,7 +166,7 @@ export function PresenceDetail({
             {entry.start ? (
               <>
                 started {clockWithSeconds(entry.start)}
-                {settled ? null : (
+                {settled || compact ? null : (
                   <>
                     {" · "}
                     <Elapsed start={entry.start} />
@@ -146,7 +177,7 @@ export function PresenceDetail({
               "Working…"
             )}
           </Row>
-          {turn ? (
+          {turn && !compact ? (
             <Row label="Steps">
               {`${steps} ${steps === 1 ? "step" : "steps"} · ${tools} ${tools === 1 ? "tool" : "tools"}`}
               {failed ? <span className="text-danger">{` · ${failed} failed`}</span> : null}
@@ -163,7 +194,7 @@ export function PresenceDetail({
               {shortPath(agent.cwd)}
             </span>
           </Row>
-        </dl>
+        </dl> : null}
 
         {entry.status === "attention" && !settled ? (
           <section aria-label="Pending request" className="mt-1 rounded-md bg-control px-2.5 py-2">
@@ -180,7 +211,7 @@ export function PresenceDetail({
 
         {turn && turn.activity.length ? (
           <div className="mt-2">
-            <div className="px-0.5 pb-1 text-2xs text-ink-faint">
+            <div className="px-0.5 pb-1 text-2xs text-ink-muted">
               Activity{running ? <span className="xtrm-shimmer"> · running</span> : null}
             </div>
             <div
