@@ -317,7 +317,7 @@ Verified (`TimelineWorkGroupRows.tsx:131-139,352-384,426-441`, `AgentElapsed.tsx
 - Compacting: label `Compacting for <timer>` with a `Minimize2Icon size-3` (`:426-441`).
 - No spinner, no dots, no pulsing avatar. The only continuous motion on screen is a text-sized light band, stepped and paused off-screen (§1.5).
 
-Port to our model (no shimmer needed to start): one 24px row under the last turn, `text-sm leading-relaxed text-ink-muted tabular`, text `Working for 1m 03s`, hairline `border-b border-border-muted` under it; then the live tool line with `viewer-fade` or a stepped sweep. Our current cue is `Working…` with `viewer-fade` at 1.8s ease-in-out (`ActivityDisclosure.tsx:154,186`, `styles.css:486-492`).
+Port to our model (no shimmer needed to start): one 24px row under the last turn, `text-sm leading-relaxed text-ink-muted tabular`, text `Working for 1m 03s`, hairline `border-b border-border-muted` under it; then the live tool line with `viewer-fade` or a stepped sweep. Our current cue is `Working…` with `viewer-fade` at 1.8s ease-in-out (`ActivityDisclosure.tsx:154,186`, `styles.css:491-497`).
 
 ### 3.6 Code blocks
 
@@ -374,7 +374,7 @@ Verified in `index.css:1895-2369`. Summary of the choices that give t3code its l
 - Files and paths render as inline chips (`.chat-markdown-file-link`), inline-block, icon at `0.2em` gap (`:2074-2101`).
 - Math, mermaid, images (inline-block, gallery) and "★ Insight" blocks are supported (`ChatMarkdown.tsx:2096-2101`, `index.css:2348-2360`).
 
-Our `.xtrm-prose` is 13px / 1.6rem (25.6px) with headings 1rem / 0.9rem / 0.8125rem, links underlined with a 35% decoration, blockquote with a control-coloured fill, tables zebra-striped with a filled header (`styles.css:246-396`).
+Our `.xtrm-prose` is 13px / 1.6rem (25.6px) with headings 1rem / 0.9rem / 0.8125rem, links underlined with a 35% decoration, blockquote with a control-coloured fill, tables zebra-striped with a filled header (`styles.css:246-401`).
 
 ## 4. Scroll, loading, empty states, motion
 

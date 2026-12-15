@@ -114,7 +114,7 @@ for state (§3.3).
 word (`STATUS_DOT`, `SIDEBAR_DOT`, `SIDEBAR_DOT_SHOWN`, `STATUS_WORD`, `sidebarDotLabel`), and
 `SidebarDot` draws it in a `size-3.5` slot for every sidebar row. The specialist row reuses that
 component and nothing else, so "equal treatment" (R2) is literal: same component, same table, same
-slot, same animation, same reduced-motion behaviour (`src/styles.css:706-740`).
+slot, same animation, same reduced-motion behaviour (`src/styles.css:711-745`).
 
 ## 3. The join, precisely
 
@@ -407,7 +407,7 @@ Measured from the row box (`T5`):
 
 The operator's ruling (2026-12-12): a specialist activation reads like an interactive `xt` session in the
 same sidebar, not as a smaller, quieter row. It therefore takes the pane row's anatomy — two lines,
-`ROW_TWO_LINE` (48 px, `rounded-lg`, `py-1.5`), the same `text-sm` name and the same dot column — and
+`ROW_TWO_LINE` (48 px, `rounded-lg`, `py-1.5`), the same `text-row` name (14 px / 19.6, the chat body's own scale) and the same dot column — and
 carries its own facts:
 
 ```
@@ -415,7 +415,7 @@ pr-reviewer  act:9a61d0c4                                   ●
 sonnet-4.5  📁 xtrm-xt-pi-7vsx
 ```
 
-- **Line 1**: the specialist at `text-sm` (the pane's own weight, `font-medium` while selected), then
+- **Line 1**: the specialist at `text-row` (the pane's own weight, `font-medium` while selected), then
   the **activation id** — `act:` plus eight hex characters, `shrink-0`, the whole id in its tooltip.
   The id is what tells two activations of one specialist apart (operator 2026-12-12); the work ref
   moved to the tooltip and the accessible label. It wears the **role's own size, weight and ink**
@@ -435,7 +435,7 @@ sonnet-4.5  📁 xtrm-xt-pi-7vsx
   it holds as a claim, else the one it last journaled. The **id** is a grayscale `RoleChip`-shaped pill
   (`h-4 rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted`) on **line 1**,
   after the name (after the activation id on a specialist row); the **title** is line 2, alone, at
-  `text-sm text-read` — the session name's own size, weight and ink — with `truncate`, so it ends with
+  `text-row text-read` — the session name's own size, weight and ink — with `truncate`, so it ends with
   `…` exactly where the content column stops (the dot column's left edge). No prefix word: a journal
   entry reads like a claim. The row is 68 px when the issue is present (48 px otherwise) and the
   model/folder line moves to third. Pane rows carry the same pair (`pane-row-issue-pill`,

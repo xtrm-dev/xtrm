@@ -78,7 +78,7 @@ The floor is `11px`: mermaid's own defaults put a git commit label and a gantt a
 
 ## Type
 
-Use Figtree Variable for interface and transcript prose and Geist Mono Variable for code, shortcuts, and aligned numeric data. Keep lengths in `rem` and unitless line heights where proportion matters. Table values are equivalent pixels at a 16px root. Current CSS exposes `text-2xs` 10/14, `text-xs` 11.52/16, `text-sm` 13/20 and `text-base` 14/22 (`src/styles.css:372-381`).
+Use Figtree Variable for interface and transcript prose and Geist Mono Variable for code, shortcuts, and aligned numeric data. Keep lengths in `rem` and unitless line heights where proportion matters. Table values are equivalent pixels at a 16px root. Current CSS exposes `text-2xs` 10/14, `text-xs` 11.52/16, `text-sm` 13/20 and `text-base` 14/22 (`src/styles.css:372-386`).
 
 | Interface role | Adoption target (size / line / weight) | First consumers |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ Use Figtree Variable for interface and transcript prose and Geist Mono Variable 
 | Dialog title | 18 / 24 / 600 | Close and launch overlays. |
 | Numeric metadata | 11 / 16 / 400 mono, tabular figures | Dense aligned numbers, time and keyboard hints. |
 
-Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.4` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:412-505`).
+Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.4` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:417-510`).
 
 ## Spacing, radii, and size
 

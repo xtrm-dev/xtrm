@@ -110,7 +110,7 @@ function GroupRow({
             #c8c8c8 under soft, so the tree follows the Colours setting the chat already follows. Level
             then reads from weight, indent and the chevron. */}
         <span
-          className={cn("min-w-0 truncate text-sm text-read", isSession ? "font-semibold" : "font-medium")}
+          className={cn("min-w-0 truncate text-row text-read", isSession ? "font-semibold" : "font-medium")}
           title={node.kind === "window" ? `window ${node.index}${host ? ` · ${host.label}` : ""}` : undefined}
         >
           {node.name}
@@ -183,7 +183,7 @@ function PaneRowBody({
               stays in the tooltip. */}
           <span
             title={agent.name}
-            className={cn("min-w-0 truncate text-sm text-read", selected ? "font-medium" : undefined)}
+            className={cn("min-w-0 truncate text-row text-read", selected ? "font-medium" : undefined)}
           >
             {displayAgentName(agent.name, agent.repo, agent.provider)}
           </span>
@@ -218,7 +218,7 @@ function PaneRowBody({
             name's own size and ink, truncated at the column edge — the dot column's left edge. The id is
             the pill on line 1; the line stays until a newer issue replaces it. */}
         {agent.issueNow?.title ? (
-          <span data-testid="pane-row-issue-title" className="min-w-0 truncate text-sm text-read">
+          <span data-testid="pane-row-issue-title" className="min-w-0 truncate text-row text-read">
             {agent.issueNow.title}
           </span>
         ) : null}
@@ -270,7 +270,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
     <>
       <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)" }}>
         <span className="flex min-w-0 items-center gap-1">
-          <span data-testid="specialist-name" className="min-w-0 truncate text-sm text-read">{activation.specialist}</span>
+          <span data-testid="specialist-name" className="min-w-0 truncate text-row text-read">{activation.specialist}</span>
           {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
               two activations of one specialist never read alike, and the id is the runtime's own. It
               wears the role's size, weight and ink (text-xs, semibold, ink), not a dimmer token. */}
@@ -291,7 +291,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
           ) : null}
         </span>
         {activation.issueNow?.title ? (
-          <span data-testid="specialist-row-issue-title" className="min-w-0 truncate text-sm text-read">
+          <span data-testid="specialist-row-issue-title" className="min-w-0 truncate text-row text-read">
             {activation.issueNow.title}
           </span>
         ) : null}

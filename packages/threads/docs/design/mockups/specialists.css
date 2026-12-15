@@ -4,7 +4,7 @@
    (ROW_BASE, ROW_ONE_LINE h-7 = 28px, ROW_TWO_LINE 48px, DISCLOSURE size-3.5 = 14px,
    INDENT_REM 0.5rem = 8px) and SessionTree.tsx (aria treeitem rows, `--row-indent` margin,
    label then chevron then right cluster). The child row is an agent row: the status dot comes
-   from src/lib/status-dot.ts (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN) and src/styles.css:706-740
+   from src/lib/status-dot.ts (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN) and src/styles.css:711-745
    (viewer-pulse 1.6s, viewer-fade 1.8s, both stopped by prefers-reduced-motion). The runtime's
    own strings (~/dev/specialists src/tools/specialist/specialist-display.ts) never reach a row
    after operator ruling R2; they stay in the header (T4). See docs/design/specialists.md §4. */
@@ -102,7 +102,7 @@ svg { display: block; }
 .row.p .rc { margin-top: 3px; }
 /* the status dot: StatusDot at size-1.5 (6px) inside the sidebar's size-3.5 (14px) slot.
    Colours and animations are SIDEBAR_DOT / viewer-pulse / viewer-fade from src/lib/status-dot.ts
-   and src/styles.css:706-740. An idle or waiting agent draws no dot; the slot stays empty. */
+   and src/styles.css:711-745. An idle or waiting agent draws no dot; the slot stays empty. */
 .dotslot { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .dot { width: 6px; height: 6px; border-radius: 99px; flex: none; }
 .dot.run, .dot.working { background: var(--x-accent); animation: sp-pulse 1.6s ease-in-out infinite; }

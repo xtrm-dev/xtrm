@@ -378,6 +378,11 @@
   --text-sm--line-height: 1.25rem;
   --text-base: 0.875rem;
   --text-base--line-height: 1.375rem;
+  /* The sidebar row's primary label — session, window and pane names, the issue title — reads at the
+     chat body's own size and line height (`.xtrm-prose`), one scale for a name and a message
+     (operator, 2026-12-15; t3code's sidebar row uses the same `text-sm` as its chat markdown). */
+  --text-row: 0.875rem;
+  --text-row--line-height: 1.4;
 }
 
 @layer base {

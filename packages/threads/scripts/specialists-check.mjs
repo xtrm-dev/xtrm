@@ -409,7 +409,8 @@ for (const [width, height] of [
     // on every row of it was repetition.
     check(`${tag} the row carries no role word`, !/Specialist/.test(lines.rowText), lines.rowText.slice(0, 60))
     check(`${tag} the specialist's name opens the row`, lines.rowText.startsWith(lines.name), `${lines.rowText.slice(0, 30)} / ${lines.name}`)
-    check(`${tag} the name is the pane row's text size`, lines.nameSize === "13px", lines.nameSize)
+    // The sidebar's primary label reads at the chat body's own size (operator, 2026-12-15; `text-row`).
+    check(`${tag} the name is the chat body's text size (14px)`, lines.nameSize === "14px", lines.nameSize)
     check(`${tag} the activation id follows the name`, lines.idLeft >= lines.nameLeft && /^act:[0-9a-f]{8}$/.test(lines.id), lines.id)
     check(`${tag} the activation id is set in mono`, /mono|Menlo|Consolas/i.test(lines.idFont), lines.idFont)
     // The id wears the role's own size, weight and ink, not a dimmer token of its own (operator, 2026-12-12).
