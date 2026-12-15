@@ -257,15 +257,16 @@ const TurnView = memo(function TurnView({
       <Message align="start" className="gap-3">
         <AgentMark name={name} role={agent?.role} />
         <MessageContent className="gap-1.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-xs font-medium text-ink">{name}</span>
-            <RoleChip role={agent?.role} />
-            <StatusDot status={turn.final ? status : "working"} />
-          </div>
-
-          {/* The whole response, tools included, in one bubble (operator, 2026-12-15): narration,
-              activity runs and the settled reply share one column and one left edge. */}
+          {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
+              name, role and dot lead it (as a peer message's do), then narration, activity runs and the
+              settled reply share one column and one left edge. */}
           <AgentBubble>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-xs font-medium text-ink">{name}</span>
+              <RoleChip role={agent?.role} />
+              <StatusDot status={turn.final ? status : "working"} />
+            </div>
+
             {blocks.map((block) =>
               block.kind === "prose" ? (
                 <Markdown key={block.key} text={block.text} />
