@@ -1098,3 +1098,97 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+
+/* Phase 02 — the footer stays outside the scroller but overlaps its viewport on roomy
+   desktop channels. One measured inset reserves the entire footer, including presence,
+   permission prompts and a growing editor. Existing scroll anchoring owns scrollTop. */
+[data-chat-canvas] {
+  --chat-composer-inset: 0px;
+}
+[data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 10;
+  pointer-events: none;
+  background: var(--x-canvas);
+}
+[data-chat-overlay-active="true"] .chat-composer-region > * {
+  position: relative;
+}
+[data-chat-overlay-active="true"] .chat-composer-region > .bg-canvas {
+  background: transparent;
+}
+[data-chat-overlay-active="true"] .chat-composer-region .xtrm-lane,
+[data-chat-overlay-active="true"] .chat-composer-region [data-testid="permission-card"] {
+  pointer-events: auto;
+}
+[data-chat-overlay-active="true"] .chat-presence-region .xtrm-lane {
+  pointer-events: none;
+}
+[data-chat-overlay-active="true"] .chat-presence-region [data-presence-line]:not([aria-disabled="true"]) {
+  pointer-events: auto;
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-viewport"] {
+  mask-image: none;
+  scroll-padding-bottom: calc(var(--chat-composer-inset) + 1rem);
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-content"] {
+  padding-bottom: calc(2rem + var(--chat-composer-inset));
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-button"] {
+  bottom: calc(var(--chat-composer-inset) + 1rem);
+  z-index: 5;
+}
+/* Do not soften the whole application: only the composer surface samples the transcript.
+   Keep the footer's metadata on a solid canvas at the bottom, and do not blur permission
+   prompts. Unsupported engines and reduced-transparency users retain opaque fills. */
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+    background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--x-canvas) 62%, transparent) 55%, var(--x-canvas) 92%);
+  }
+  [data-chat-overlay-active="true"] .chat-composer-region::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -1.5rem;
+    height: 1.5rem;
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--x-canvas) 20%, transparent));
+    pointer-events: none;
+  }
+  [data-chat-overlay-active="true"] .xtrm-composer-box {
+    background: color-mix(in srgb, var(--x-composer-fill) 88%, transparent);
+    -webkit-backdrop-filter: blur(12px) saturate(1.14);
+    backdrop-filter: blur(12px) saturate(1.14);
+  }
+  [data-theme="dark"] [data-chat-overlay-active="true"] .xtrm-composer-box {
+    -webkit-backdrop-filter: blur(16px) saturate(1.08);
+    backdrop-filter: blur(16px) saturate(1.08);
+  }
+  [data-chat-overlay-active="true"] .xtrm-composer-box:focus-within {
+    background: color-mix(in srgb, var(--x-composer-focus) 92%, transparent);
+  }
+  [data-chat-overlay-active="true"] .chat-presence-region [data-presence-line]:not([aria-disabled="true"]) {
+    background-color: color-mix(in srgb, var(--x-canvas) 92%, transparent);
+  }
+}
+[data-chat-overlay-active="true"] [data-testid="permission-card"] {
+  background: var(--x-raised);
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+    background: var(--x-canvas);
+  }
+  [data-chat-overlay-active="true"] .chat-composer-region::before { display: none; }
+  [data-chat-overlay-active="true"] .xtrm-composer-box {
+    background: var(--x-composer-fill);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  [data-chat-overlay-active="true"] .xtrm-composer-box:focus-within {
+    background: var(--x-composer-focus);
+  }
+  [data-chat-overlay-active="true"] .chat-presence-region [data-presence-line]:not([aria-disabled="true"]) {
+    background-color: var(--x-canvas);
+  }
+}

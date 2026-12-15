@@ -319,6 +319,89 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await settle(page)
 
+  // Phase 02: the measured footer reserves the actual overlay, not a guessed composer height.
+  const composer = page.locator("[data-composer-input]")
+  const geometry = () => page.evaluate(() => {
+    const canvas = document.querySelector("[data-chat-canvas]")
+    const footer = canvas.querySelector("[data-chat-composer-region]")
+    const viewport = canvas.querySelector('[data-slot="message-scroller-viewport"]')
+    const content = canvas.querySelector('[data-slot="message-scroller-content"]')
+    const rows = [...content.querySelectorAll(':scope > [data-message-id]')]
+    const last = rows.at(-1)?.getBoundingClientRect()
+    const endButton = canvas.querySelector('[data-slot="message-scroller-button"]')
+    const fr = footer.getBoundingClientRect()
+    const vr = viewport.getBoundingClientRect()
+    return {
+      active: canvas.dataset.chatOverlayActive === "true",
+      inset: parseFloat(getComputedStyle(canvas).getPropertyValue("--chat-composer-inset")),
+      footer: fr.height,
+      overlap: vr.bottom - fr.top,
+      distance: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      lastVisible: !last || last.bottom <= fr.top + 1,
+      buttonClear: endButton.getBoundingClientRect().bottom <= fr.top + 1,
+      padding: parseFloat(getComputedStyle(content).paddingBottom),
+    }
+  })
+  const atEndWithOverlay = () => page.waitForFunction(() => {
+    const c = document.querySelector("[data-chat-canvas]")
+    const v = c?.querySelector('[data-slot="message-scroller-viewport"]')
+    return c?.dataset.chatOverlayActive === "true" && v && v.scrollHeight - v.clientHeight - v.scrollTop <= 2
+  })
+  await atEndWithOverlay()
+  const overlayBefore = await geometry()
+  assert.ok(Math.abs(overlayBefore.inset - overlayBefore.footer) <= 1, "overlay inset matches the complete footer")
+  assert.ok(overlayBefore.overlap >= overlayBefore.footer - 1 && overlayBefore.lastVisible, "timeline flows under the footer; the last row remains visible")
+  const glass = await page.evaluate(() => {
+    const box = document.querySelector(".xtrm-composer-box")
+    const style = getComputedStyle(box)
+    return {
+      supported: CSS.supports("backdrop-filter", "blur(12px)") || CSS.supports("-webkit-backdrop-filter", "blur(12px)"),
+      reduced: matchMedia("(prefers-reduced-transparency: reduce)").matches,
+      filter: style.backdropFilter || style.webkitBackdropFilter || "none",
+      canvasFilter: getComputedStyle(document.querySelector("[data-chat-canvas]")).backdropFilter || "none",
+    }
+  })
+  assert.equal(glass.canvasFilter, "none", "the canvas is not blurred")
+  if (glass.supported && !glass.reduced) assert.match(glass.filter, /blur\(/, "only the composer surface receives backdrop blur")
+  else assert.equal(glass.filter, "none", "unsupported/reduced-transparency mode is opaque")
+  await composer.fill("Draft line one\nDraft line two\nDraft line three\nDraft line four")
+  await page.waitForFunction((initial) => parseFloat(getComputedStyle(document.querySelector("[data-chat-canvas]")).getPropertyValue("--chat-composer-inset")) > initial + 20, overlayBefore.inset)
+  await atEndWithOverlay()
+  const overlayGrown = await geometry()
+  assert.ok(overlayGrown.lastVisible && Math.abs(overlayGrown.inset - overlayGrown.footer) <= 1, "growing composer follows the end and reserves its measured height")
+  await page.evaluate(() => {
+    const v = document.querySelector('[data-slot="message-scroller-viewport"]')
+    v.scrollTop = Math.round(v.scrollHeight * 0.4)
+  })
+  await settle(page)
+  const readerAnchor = await page.evaluate(() => {
+    const v = document.querySelector('[data-slot="message-scroller-viewport"]')
+    const top = v.getBoundingClientRect().top
+    const row = [...v.querySelectorAll('[data-message-id]')].find((r) => r.getBoundingClientRect().bottom > top)
+    return { id: row.dataset.messageId, top: row.getBoundingClientRect().top - top }
+  })
+  await composer.fill("")
+  await page.waitForFunction((initial) => Math.abs(parseFloat(getComputedStyle(document.querySelector("[data-chat-canvas]")).getPropertyValue("--chat-composer-inset")) - initial) <= 1, overlayBefore.inset)
+  await settle(page)
+  const anchorDelta = await page.evaluate(({ id, top }) => {
+    const v = document.querySelector('[data-slot="message-scroller-viewport"]')
+    const row = [...v.querySelectorAll('[data-message-id]')].find((r) => r.dataset.messageId === id)
+    return row.getBoundingClientRect().top - v.getBoundingClientRect().top - top
+  }, readerAnchor)
+  assert.ok(Math.abs(anchorDelta) < 2, `composer resize moved a reader anchor by ${anchorDelta}px`)
+  assert.ok((await geometry()).buttonClear, "scroll-to-end button stays above the overlay")
+  await page.setViewportSize({ width: 1440, height: 500 })
+  await page.waitForFunction(() => document.querySelector("[data-chat-canvas]")?.dataset.chatOverlayActive === "false")
+  const compact = await geometry()
+  assert.equal(compact.inset, 0, "short viewport falls back to in-flow composer")
+  assert.ok(compact.overlap <= 1, "in-flow footer does not cover the viewport")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => document.querySelector("[data-chat-canvas]")?.dataset.chatOverlayActive === "false")
+  assert.ok((await geometry()).overlap <= 1, "narrow viewport keeps the in-flow composer")
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.waitForFunction(() => document.querySelector("[data-chat-canvas]")?.dataset.chatOverlayActive === "true")
+  await settle(page)
+
   // A remembered row that never appears must expire instead of searching forever.
   const channelKey = "s:xx:channel"
   await page.evaluate(() => {

@@ -2,6 +2,7 @@ import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffec
 
 import { ActivationView } from "@/components/ActivationView"
 import { ChannelView } from "@/components/ChannelView"
+import { ChatComposerLayout } from "@/components/ChatComposerLayout"
 import { Composer } from "@/components/Composer"
 import { PermissionCard } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
@@ -1182,7 +1183,56 @@ export default function App() {
           </button>
         </div>
       ) : (
-        <>
+        <ChatComposerLayout
+          overlayEnabled={view === "channel" && !readOnly}
+          footer={
+            <>
+              <div className="chat-presence-region shrink-0 bg-canvas px-3 pt-1 sm:px-12">
+                {/* One host reads exactly as it did before two hosts existed: the Place row names the host only
+                    when the branch is another machine (design 3.1, PR #551 review 9). */}
+                <PresenceLine
+                  entries={presence}
+                  session={scopedBranch?.session ?? sessionName ?? ""}
+                  host={placeHost(scopedBranch?.host, localHostId)}
+                  onMessage={messageAgent}
+                  onOpenPane={(agent) => select(scopeForAgent(agent))}
+                />
+              </div>
+
+              {awaiting ? (
+                <PermissionCard
+                  agent={awaiting}
+                  onAnswer={async (action) => {
+                    const answer = await answerPermission(awaiting.paneId, action)
+                    // A session poll is 10 s, so the card would sit answered-but-open for the rest of it.
+                    // Read once now, then a few more times while the pane settles (XTRM-1192).
+                    reloadSessions.current()
+                    const settle = answer.cleared ? 2 : 5
+                    for (let step = 1; step <= settle; step += 1) {
+                      window.setTimeout(() => reloadSessions.current(), 250 * step)
+                    }
+                  }}
+                />
+              ) : null}
+
+              {readOnly ? (
+                <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>
+              ) : <Composer
+                agents={agents}
+                target={target}
+                onTargetChange={(agent) => {
+                  setTargetPaneId(agent.id)
+                  setReplyPaneId(null)
+                }}
+                replyTo={replyBarAgent(replyPaneId, target)}
+                onClearReply={() => setReplyPaneId(null)}
+                onSend={handleSend}
+                onStop={handleStop}
+                disabled={!agents.length}
+              />}
+            </>
+          }
+        >
           <div className="min-h-0 flex-1">
             <MessageScrollerProvider threadKey={scrollerKey}>
               <MessageScrollerApi onReady={(api) => (sendScrollRef.current = api)} />
@@ -1255,51 +1305,7 @@ export default function App() {
               </MessageScroller>
             </MessageScrollerProvider>
           </div>
-
-          <div className="shrink-0 bg-canvas px-3 pt-1 sm:px-12">
-            {/* One host reads exactly as it did before two hosts existed: the Place row names the host only
-                when the branch is another machine (design 3.1, PR #551 review 9). */}
-            <PresenceLine
-              entries={presence}
-              session={scopedBranch?.session ?? sessionName ?? ""}
-              host={placeHost(scopedBranch?.host, localHostId)}
-              onMessage={messageAgent}
-              onOpenPane={(agent) => select(scopeForAgent(agent))}
-            />
-          </div>
-
-          {awaiting ? (
-            <PermissionCard
-              agent={awaiting}
-              onAnswer={async (action) => {
-                const answer = await answerPermission(awaiting.paneId, action)
-                // A session poll is 10 s, so the card would sit answered-but-open for the rest of it.
-                // Read once now, then a few more times while the pane settles (XTRM-1192).
-                reloadSessions.current()
-                const settle = answer.cleared ? 2 : 5
-                for (let step = 1; step <= settle; step += 1) {
-                  window.setTimeout(() => reloadSessions.current(), 250 * step)
-                }
-              }}
-            />
-          ) : null}
-
-          {readOnly ? (
-            <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>
-          ) : <Composer
-            agents={agents}
-            target={target}
-            onTargetChange={(agent) => {
-              setTargetPaneId(agent.id)
-              setReplyPaneId(null)
-            }}
-            replyTo={replyBarAgent(replyPaneId, target)}
-            onClearReply={() => setReplyPaneId(null)}
-            onSend={handleSend}
-            onStop={handleStop}
-            disabled={!agents.length}
-          />}
-        </>
+        </ChatComposerLayout>
       )}
     </ConsoleShell>
   )

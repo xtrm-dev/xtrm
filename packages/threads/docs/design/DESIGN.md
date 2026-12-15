@@ -1223,3 +1223,23 @@ Scope boundary: no composer overlay/scroll changes, no activation transcript mig
 no rich reference parsing, no inspector or backend changes. The rows browser gate now checks
 both footer content edges in light/dark at 390/1440. Phase 02 must reconcile the concurrent
 presence drop-up branch before modifying the composer layout.
+
+### 2026-12-16 — Composer overlay and scroll (phase 02)
+
+The normal writable Channel view uses a local composer overlay on desktop (minimum viewport
+768 × 540 CSS px), only while the whole footer fits within 55% of the chat canvas. The same
+DOM falls back to in-flow placement on narrow/short screens, read-only views, All events, and
+engines without ResizeObserver. The measured footer includes PresenceLine, PermissionCard,
+composer input and context strip. One ResizeObserver updates a CSS inset; the existing
+MessageScroller content observer continues to own end-follow, send intent and reader anchors.
+No scrollTop writer is added. Reserve the complete inset plus the existing 2rem end padding;
+position Scroll to end above the overlay. Disable the old bottom mask only in overlay mode.
+
+The composer surface retains its existing tokens, shape, input/send geometry and focus shadow.
+On supporting engines use 88% fill (92% focused), 12px light / 16px dark local backdrop blur,
+and a canvas gradient behind the footer. Opaque fallback for unsupported blur and reduced
+transparency; permission prompts retain an opaque plane. No global backdrop filter, new theme
+or settings key. Presence drop-up retains its existing portalled interaction and glass styling.
+Background jobs, specialist parity and rich references are outside this phase. The browser
+anchor gate measures actual overlay overlap/inset, end-follow with growing input, mid-thread
+anchor after shrink, scroll-to-end clearance and short-viewport fallback.

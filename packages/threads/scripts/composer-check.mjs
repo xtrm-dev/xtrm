@@ -125,7 +125,7 @@ const read = (page) =>
     const controls = document.querySelector("[data-composer-controls]")
     const attach = document.querySelector("[data-composer-attach-slot]")
     const send = controls?.querySelector("button")
-    const canvas = box?.closest(".bg-canvas")
+    const canvas = box?.closest("[data-chat-canvas]") ?? box?.closest(".bg-canvas")
     const rect = (node) => (node ? node.getBoundingClientRect() : null)
     const boxRect = rect(box)
     const underRect = rect(under)
