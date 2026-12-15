@@ -25,6 +25,7 @@ import {
 
 /** No nest opened explicitly: every nest follows its default (§5.1). */
 const NO_KEYS: ReadonlySet<string> = new Set()
+import { displayAgentName } from "@/lib/format"
 import { hostGlyph, hostLabel, windowHost, type HostGlyphName, type WindowHost } from "@/lib/host-glyph"
 import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import type { LaunchPlacement } from "@/shared/launch"
@@ -177,7 +178,15 @@ function PaneRowBody({
             single-pane window's stand-in row, or a pane in a window that mixes hosts (XTRM-1155). */}
         <span className="flex min-w-0 items-center gap-1">
           {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
-          <span className={cn("min-w-0 truncate text-sm text-read", selected ? "font-medium" : undefined)}>{agent.name}</span>
+          {/* The launcher's `<repo>-xt-<provider>-` prefix repeats the session's repo and the provider on
+              the row's own line; the effective name is what is left (operator, 2026-12-15). The full name
+              stays in the tooltip. */}
+          <span
+            title={agent.name}
+            className={cn("min-w-0 truncate text-sm text-read", selected ? "font-medium" : undefined)}
+          >
+            {displayAgentName(agent.name, agent.repo, agent.provider)}
+          </span>
           {/* The specialists' disclosure (design note §5.1): the same chevron the group rows use, right after
               the name, because an activation is the one thing that genuinely runs in this pane. The row still
               selects its scope; the chevron alone folds the nest (the arrow keys do too). */}
@@ -202,7 +211,7 @@ function PaneRowBody({
         {agent.issueNow ? (
           <span data-testid="pane-row-issue" className="flex min-w-0 items-center gap-1 text-sm text-read">
             {agent.issueNow.state === "journal" ? <span className="shrink-0 text-xs text-ink-faint">journaled</span> : null}
-            <span className="shrink-0 font-mono text-xs">{agent.issueNow.ref}</span>
+            <span className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted">{agent.issueNow.ref}</span>
             {agent.issueNow.title ? <span className="min-w-0 truncate">{agent.issueNow.title}</span> : null}
           </span>
         ) : null}
@@ -269,7 +278,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
         {activation.issueNow ? (
           <span data-testid="specialist-row-issue" className="flex min-w-0 items-center gap-1 text-sm text-read">
             {activation.issueNow.state === "journal" ? <span className="shrink-0 text-xs text-ink-faint">journaled</span> : null}
-            <span className="shrink-0 font-mono text-xs">{activation.issueNow.ref}</span>
+            <span className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted">{activation.issueNow.ref}</span>
             {activation.issueNow.title ? <span className="min-w-0 truncate">{activation.issueNow.title}</span> : null}
           </span>
         ) : null}

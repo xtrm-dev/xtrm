@@ -437,7 +437,13 @@ sonnet-4.5  📁 xtrm-xt-pi-7vsx
   session name's own size, weight and ink — with `truncate`, so it ends with `…` exactly where the
   content column stops — the dot column's left edge; the ref is mono `text-xs` and never truncates.
   The row is 68 px when the line is present (48 px otherwise) and the model/folder line moves to
-  third. Pane rows carry the same line (`pane-row-issue`). Data: `server/issue-presence.ts` —
+  third. Pane rows carry the same line (`pane-row-issue`); the ref sits in a `RoleChip`-shaped pill
+  (`h-4 rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted`), grayscale
+  and token-driven (operator, 2026-12-15).
+- **The pane name loses the launcher prefix** (`displayAgentName`, `src/lib/format.ts`): the
+  `<repo>-xt-<provider>-` prefix repeats the session's repo and the provider on the row's line, so the
+  row prints what is left (`market-data-xt-claude-MMD-6755-card-worker` → `MMD-6755-card-worker`) and
+  keeps the full name in the tooltip. Only an exact own repo + provider prefix is stripped. Data: `server/issue-presence.ts` —
   `sb journal feed` (latest entry per `participantId` and per `activationId`) and one cached
   `sb issue show` per candidate ref for the title and claim; a live claim (`expiresAt` in the
   future, not released) beats the journal entry, an expired one falls back to it, and an issue shown

@@ -106,3 +106,15 @@ test("an issue that was shown stays after its claim expires and nothing replaces
   overridePickerRun(null)
   resetIssuePresence()
 })
+
+test("displayAgentName strips only the launcher's own repo-provider prefix", async () => {
+  const { displayAgentName } = await import("../src/lib/format.ts")
+  assert.equal(displayAgentName("market-data-xt-claude-MMD-6755-card-worker", "market-data", "claude"), "MMD-6755-card-worker")
+  assert.equal(displayAgentName("core-xt-pi-7vsx", "core", "pi"), "7vsx")
+  assert.equal(displayAgentName("xtrm-xt-pi-mrdz", "xtrm", "pi"), "mrdz")
+  // Another repo or provider in the prefix is not this agent's; leave the name whole.
+  assert.equal(displayAgentName("platform-xt-claude-PROGRAM-4-beta-lead-2", "market-data", "claude"), "platform-xt-claude-PROGRAM-4-beta-lead-2")
+  assert.equal(displayAgentName("market-data-xt-pi-x", "market-data", "claude"), "market-data-xt-pi-x")
+  assert.equal(displayAgentName("market-data-xt-claude-", "market-data", "claude"), "market-data-xt-claude-")
+  assert.equal(displayAgentName("plain-name", null, "pi"), "plain-name")
+})

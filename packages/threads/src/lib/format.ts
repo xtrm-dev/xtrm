@@ -49,6 +49,17 @@ export function clockWithSeconds(at: number): string {
   })
 }
 
+/**
+ * The effective pane name. The launcher prefixes the name with facts the sidebar row already carries —
+ * `repo-xt-provider-` (the session's repo and the provider on the row's own line). Strip that prefix when
+ * it is exactly the agent's own repo and provider; anything else stays as it is.
+ */
+export function displayAgentName(name: string, repo?: string | null, provider?: string | null): string {
+  if (!repo || !provider) return name
+  const prefix = `${repo}-xt-${provider}-`
+  return name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : name
+}
+
 export function monogram(name: string): string {
   const parts = name.split(/[-_.\s]+/).filter(Boolean)
   const last = parts.length > 1 ? parts[parts.length - 1] : name
