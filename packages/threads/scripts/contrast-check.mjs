@@ -228,6 +228,23 @@ for (const [palette, theme, set] of sets) {
   }
 }
 
+// XTRM-1307: the PR state marks (t3code's pullRequestIcons tones: open emerald, draft zinc, closed red,
+// merged violet) are non-text glyphs on the sidebar row, so each is held to 3:1 against the sidebar and
+// its selected row in every palette.
+let prFailures = 0
+for (const [palette, theme, set] of sets) {
+  for (const name of ["sidebar", "selected"]) {
+    const bg = plane(set, name)
+    const rowSet = name === "selected" ? selected(set, palette, theme) : set
+    for (const token of ["pr-open", "pr-draft", "pr-closed", "pr-merged"]) {
+      const result = ratio(parse(value(rowSet, token), bg), bg)
+      const ok = result >= 3
+      if (!ok) prFailures += 1
+      console.log(`${ok ? "PASS" : "FAIL"} ${palette.padEnd(12)} ${theme.padEnd(5)} ${("pr mark " + token).padEnd(40)} on ${name.padEnd(14)} ${result.toFixed(2)}`)
+    }
+  }
+}
+
 // The operator's own bubble is one navy in every theme (operator, 2026-12-12), so its pair is a fixed
 // value, not a plane of the palette: white on #173e76 must clear prose's 7:1 without help.
 const OPERATOR_BUBBLE = [0x17, 0x3e, 0x76]
@@ -246,5 +263,8 @@ if (dotFailures) {
 if (iconFailures) {
   console.error(`${iconFailures} chrome mark(s) below 3:1`)
 }
-if (failures || dotFailures || iconFailures) process.exit(1)
+if (prFailures) {
+  console.error(`${prFailures} PR state mark(s) below 3:1`)
+}
+if (failures || dotFailures || iconFailures || prFailures) process.exit(1)
 console.log(`all transcript text roles >= 4.5:1 (Desktop dark muted text on a selected row reads in --x-ink-muted-selected), prose >= 7:1 on the canvas, and all sidebar status dots >= 3:1, and all chrome marks (icon-ink) >= 3:1, in all five palettes`)

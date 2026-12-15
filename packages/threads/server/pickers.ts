@@ -268,11 +268,34 @@ export interface IssueInfo {
 
 /** One linked PR: `stateSource` is `observed` once the reconciler read it from GitHub, else `assumed`. */
 export interface IssuePr {
+  repository: string
   number: number
   state: string | null
   stateSource: string | null
   mergedAt: number | null
   url: string | null
+}
+
+/** One PR's live state read from GitHub (`gh pr view`), or null when `gh` cannot answer. */
+export interface GhPrState {
+  state: "open" | "merged" | "closed"
+  draft: boolean
+  url: string | null
+}
+
+/**
+ * The PR's actual state from GitHub (t3code's model: what GitHub reports now, not Substrate's creation-time
+ * assumption). Cached 60 s; any failure returns null so the sidebar falls back to Substrate's own state.
+ */
+export function livePrState(repository: string, number: number): Promise<GhPrState | null> {
+  const repo = repository.trim()
+  if (!repo || !number) return Promise.resolve(null)
+  return cached(`pr:${repo}#${number}`, 60_000, async () => {
+    const raw = await run("gh", ["pr", "view", String(number), "--repo", repo, "--json", "state,isDraft,url"], SB_CWD)
+    const data = JSON.parse(raw) as { state?: string; isDraft?: boolean; url?: string }
+    const state: GhPrState["state"] = data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : "open"
+    return { state, draft: data.isDraft === true, url: typeof data.url === "string" ? data.url : null }
+  }).catch(() => null)
 }
 
 /**
@@ -288,6 +311,7 @@ export function issueInfo(ref: string): Promise<IssueInfo> {
       title: String(data.title ?? ""),
       pr: primaryPr
         ? {
+            repository: typeof primaryPr.repository === "string" ? primaryPr.repository : "",
             number: Number(primaryPr.number ?? 0) || 0,
             state: typeof primaryPr.state === "string" ? primaryPr.state : null,
             stateSource: typeof primaryPr.stateSource === "string" ? primaryPr.stateSource : null,

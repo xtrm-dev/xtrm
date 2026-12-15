@@ -15,9 +15,13 @@ function envelope(data: unknown): string {
   return JSON.stringify({ schema: "substrate-cli/v1", ok: true, data })
 }
 
-function stub(entries: Record<string, unknown>[], issues: Record<string, unknown>): void {
+function stub(entries: Record<string, unknown>[], issues: Record<string, unknown>, gh?: (args: string[]) => string): void {
   overridePickerRun(async (file, args) => {
     if (file === "git") return `${ROOT}/.git\n`
+    if (file === "gh") {
+      if (!gh) throw new Error("gh not stubbed")
+      return gh(args)
+    }
     assert.equal(file, "sb")
     const verb = args.slice(0, 2).join(" ")
     if (verb === "project list") return envelope([{ id: "prj_xtrm", prefix: "XTRM", name: "xtrm" }])
@@ -149,7 +153,30 @@ test("the primary PR rides the issue line: merged observed, open assumed, absent
   ] as never)
   await applyIssuePresence(sessions)
   const said = sessions[0]!.agents.map((agent) => agent.issueNow ?? null)
-  assert.deepEqual(said[0]!.pr, { number: 550, state: "merged", assumed: false, url: "https://example.test/pr/550" })
-  assert.deepEqual(said[1]!.pr, { number: 551, state: "open", assumed: true, url: null })
+  assert.deepEqual(said[0]!.pr, { repository: "xtrm-dev/xtrm", number: 550, state: "merged", draft: false, verified: true, url: "https://example.test/pr/550" })
+  assert.deepEqual(said[1]!.pr, { repository: "xtrm-dev/xtrm", number: 551, state: "open", draft: false, verified: false, url: null })
   assert.equal(said[2]!.pr, undefined)
+})
+
+test("an assumed PR is re-read from GitHub: its actual state and draft flag win", async () => {
+  const now = Date.now()
+  stub(
+    [{ issueRef: "XTRM-31", participantId: "h", activationId: null, createdAt: now - 1000 }],
+    {
+      "XTRM-31": {
+        title: "Draft PR issue",
+        claim: { holder: "h", activationId: null, expiresAt: now + 60_000, releasedAt: null },
+        primaryPr: { repository: "xtrm-dev/xtrm", number: 552, relation: "created_from", url: null, state: "open", stateSource: "assumed", title: null, mergedAt: null },
+      },
+    },
+    (args) => {
+      assert.deepEqual(args, ["pr", "view", "552", "--repo", "xtrm-dev/xtrm", "--json", "state,isDraft,url"])
+      return JSON.stringify({ state: "CLOSED", isDraft: true, url: "https://example.test/pr/552" })
+    },
+  )
+  resetIssuePresence()
+  const sessions = session([{ name: "a", holder: "h" }] as never)
+  await applyIssuePresence(sessions)
+  const said = sessions[0]!.agents.map((agent) => agent.issueNow ?? null)
+  assert.deepEqual(said[0]!.pr, { repository: "xtrm-dev/xtrm", number: 552, state: "closed", draft: true, verified: true, url: "https://example.test/pr/552" })
 })

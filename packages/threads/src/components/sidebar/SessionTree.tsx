@@ -48,6 +48,7 @@ import { DraftRow } from "./DraftRow"
 import { openMenuFromKeyboard } from "./menu-keys"
 import { MenuRow } from "./MenuRow"
 import { PlusAffordance } from "./PlusAffordance"
+import { RowAge } from "./RowAge"
 import { SidebarDot } from "./SidebarDot"
 
 const PROVIDER_LABEL = { pi: "Pi", claude: "Claude" } as const
@@ -136,6 +137,20 @@ function GroupRow({
           by tmux, and the count repeated what the rows under it already show. The slot stays so the
           row never shifts when the "+" appears. */}
       <span data-count-slot="" className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
+        {/* A collapsed group counts what it hides, as t3code's project folder does; the hover "+" takes
+            its place (the count goes invisible, not the width) while the row is hovered or focused. */}
+        {!row.expanded ? (
+          <span
+            data-testid="group-count"
+            title={isSession ? `${node.count} agent${node.count === 1 ? "" : "s"}` : `${node.panes.length} pane${node.panes.length === 1 ? "" : "s"}`}
+            className={cn(
+              "text-xs tabular text-ink-muted",
+              controlReady && node.location.localActions && "group-hover/row:invisible group-focus-visible/row:invisible",
+            )}
+          >
+            {isSession ? node.count : node.panes.length}
+          </span>
+        ) : null}
         {/* b: a session's "+" adds a window; a: a window's "+" adds a pane to it (design note §5.1). */}
         {controlReady && node.location.localActions ? <PlusAffordance
           label={plusLabel(isSession ? "session" : "window")}
@@ -152,13 +167,28 @@ function GroupRow({
   )
 }
 
-function PrPill({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: string }) {
-  const label = `PR #${pr.number}`
-  const stateWord =
-    pr.state === "merged" ? "merged" : pr.state === "closed" ? "closed" : pr.assumed ? "reported open (not yet verified)" : "open"
-  const className = cn(
-    "inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold",
-    pr.state === "merged" ? "text-success-ink" : pr.state === "closed" ? "text-ink" : "text-ink-muted",
+/**
+ * The PR badge (XTRM-1307, t3code's ThreadLinkBadge): GitHub's actual state as a coloured lucide glyph
+ * (`GitPullRequestArrow` open, `GitPullRequestDraft` draft, `GitPullRequestClosed` closed, `GitMerge`
+ * merged) followed by the number, in the state's own ink — no pill box, as t3code draws it. `verified`
+ * false means the badge still rests on Substrate's record, and the tooltip says so.
+ */
+const PR_STATE = {
+  open: { icon: "prOpen", tone: "text-pr-open", word: "Open" },
+  draft: { icon: "prDraft", tone: "text-pr-draft", word: "Draft" },
+  closed: { icon: "prClosed", tone: "text-pr-closed", word: "Closed" },
+  merged: { icon: "prMerged", tone: "text-pr-merged", word: "Merged" },
+} as const
+
+function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: string }) {
+  const state = PR_STATE[pr.state === "open" && pr.draft ? "draft" : pr.state]
+  const title = `PR #${pr.number} — ${state.word}${pr.verified ? "" : " (reported, not verified)"}`
+  const className = cn("inline-flex shrink-0 items-center gap-0.5 font-normal", state.tone)
+  const content = (
+    <>
+      <Icon name={state.icon} size="micro" className="shrink-0" />
+      <span className="truncate tabular">#{pr.number}</span>
+    </>
   )
   return pr.url ? (
     <a
@@ -166,15 +196,15 @@ function PrPill({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: strin
       href={pr.url}
       target="_blank"
       rel="noreferrer"
-      title={`${label} ${stateWord}`}
+      title={title}
       className={className}
       onClick={(event) => event.stopPropagation()}
     >
-      {label}
+      {content}
     </a>
   ) : (
-    <span data-testid={testId} title={`${label} ${stateWord}`} className={className}>
-      {label}
+    <span data-testid={testId} title={title} className={className}>
+      {content}
     </span>
   )
 }
@@ -261,7 +291,7 @@ function PaneRowBody({
               <span className="min-w-0 truncate">{agent.repo}</span>
             </span>
           ) : null}
-          {agent.issueNow?.pr ? <PrPill pr={agent.issueNow.pr} testId="pane-pr-pill" /> : null}
+          {agent.issueNow?.pr ? <PrBadge pr={agent.issueNow.pr} testId="pane-pr-pill" /> : null}
           {/* How many activations the nest holds (design note §5.1): a circle no larger than the folder
               icon beside it, so the dot keeps the column it shares with every other row. Only live and
               blocked activations are rows, so the circle never counts finished work. */}
@@ -276,6 +306,7 @@ function PaneRowBody({
               <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
             </span>
           ) : null}
+          <RowAge at={agent.lastWriteAt || agent.modifiedAt} className="ml-auto pl-2" />
         </span>
       </span>
       <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
@@ -331,7 +362,8 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
               <span className="min-w-0 truncate">{repo}</span>
             </span>
           ) : null}
-          {activation.issueNow?.pr ? <PrPill pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
+          {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
+          <RowAge at={activation.lastActivityAt} className="ml-auto pl-2" />
         </span>
       </span>
       <SidebarDot status={state.status} note={state.note} className="mt-[0.1875rem]" />

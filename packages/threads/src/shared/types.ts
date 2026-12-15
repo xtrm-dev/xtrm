@@ -17,8 +17,19 @@ export interface IssueNow {
   ref: string
   title: string
   state: "claim" | "journal"
-  /** The issue's primary linked PR (Substrate `primaryPr`), when one is linked. `assumed` = not yet read back from GitHub. */
-  pr?: { number: number; state: "open" | "merged" | "closed"; assumed: boolean; url: string | null } | null
+  /**
+   * The issue's primary linked PR (Substrate `primaryPr`), when one is linked. `state`/`draft`/`url` are
+   * GitHub's actual state (`gh pr view`) when the server could read it; `verified` is false while the badge
+   * still rests on Substrate's own record (created-time assumption, or an unread observed state).
+   */
+  pr?: {
+    repository: string
+    number: number
+    state: "open" | "merged" | "closed"
+    draft: boolean
+    verified: boolean
+    url: string | null
+  } | null
 }
 
 export interface ViewerAgent {

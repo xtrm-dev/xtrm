@@ -1,5 +1,5 @@
 import type { IssueNow, ViewerSession } from "../src/shared/types.ts"
-import { issueInfo, journalFeed, mainRootOf, projects, type FeedEntry, type IssueClaim, type IssueInfo, type IssuePr } from "./pickers.ts"
+import { issueInfo, journalFeed, livePrState, mainRootOf, projects, type FeedEntry, type GhPrState, type IssueClaim, type IssueInfo, type IssuePr } from "./pickers.ts"
 
 /**
  * The Substrate issue each live agent holds (a claim) or last journaled, for the sidebar's third line.
@@ -30,10 +30,11 @@ export function resetIssuePresence(): void {
   projectCache = { at: 0, id: null }
 }
 
-function prOf(pr: IssuePr | null): IssueNow["pr"] {
+function prOf(pr: IssuePr | null, live: GhPrState | null): IssueNow["pr"] {
   if (!pr || !pr.number) return null
+  if (live) return { repository: pr.repository, number: pr.number, state: live.state, draft: live.draft, verified: true, url: live.url ?? pr.url }
   const state = pr.mergedAt !== null || pr.state === "merged" ? "merged" : pr.state === "closed" ? "closed" : "open"
-  return { number: pr.number, state, assumed: pr.stateSource !== "observed", url: pr.url }
+  return { repository: pr.repository, number: pr.number, state, draft: false, verified: pr.stateSource === "observed", url: pr.url }
 }
 
 function live(claim: IssueClaim | null, now: number): claim is IssueClaim {
@@ -84,8 +85,19 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
       }
     }),
   )
+  // Substrate's own state is `observed` when its reconciler read GitHub; an `assumed` link (written "open"
+  // at PR creation) is read again from `gh` here, so the badge shows the PR's actual state now.
+  const lives = new Map<string, GhPrState | null>()
+  const prQueue = [...infos].flatMap(([ref, info]) => (info.pr && info.pr.number && info.pr.stateSource !== "observed" ? [{ ref, pr: info.pr }] : []))
+  await Promise.all(
+    Array.from({ length: Math.min(4, prQueue.length) }, async () => {
+      for (let job = prQueue.shift(); job !== undefined; job = prQueue.shift()) {
+        lives.set(job.ref, await livePrState(job.pr.repository, job.pr.number))
+      }
+    }),
+  )
   const titleOf = (ref: string) => infos.get(ref)?.title ?? ""
-  const prFor = (ref: string) => prOf(infos.get(ref)?.pr ?? null)
+  const prFor = (ref: string) => prOf(infos.get(ref)?.pr ?? null, lives.get(ref) ?? null)
 
   const now = Date.now()
   const claimByHolder = new Map<string, string>()

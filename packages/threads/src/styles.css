@@ -89,6 +89,12 @@
   --x-diff-del: #c42b2b;
   /* A caution line (XTRM-1172 close dialog, F10): the design note's mockup amber. */
   --x-note: #b45309;
+  /* PR state marks (XTRM-1307, after t3code's pullRequestIcons): open emerald, draft zinc, closed red,
+     merged violet. Icon-only marks on the sidebar rows; contrast-check holds each to 3:1 as a mark. */
+  --x-pr-open: #059669;
+  --x-pr-draft: #71717a;
+  --x-pr-closed: #dc2626;
+  --x-pr-merged: #7c3aed;
   /* NavRail geometry (§4.1). Geometry only: the rail's hairline is --x-border-muted and its active
      marker is --x-accent, so Restraint rule 4 (no new colour, no new tint) holds in both themes.
      The two lengths are rem on purpose: the row padding, the nav icon and the child row height are
@@ -180,6 +186,10 @@
   --x-diff-add: #5ccb8a;
   --x-diff-del: #f07171;
   --x-note: #fbbf24;
+  --x-pr-open: #6ee7b7;
+  --x-pr-draft: #a1a1aa;
+  --x-pr-closed: #fca5a5;
+  --x-pr-merged: #c4b5fd;
   --x-role-manager-ink: #6b9bff;
   --x-role-lead-ink: #5ccb8a;
   --x-shadow-float: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.08);
@@ -203,7 +213,7 @@
 
 /* Console palette (XTRM-1046). The console's region assignments (packages/xtrm-app/src/shell/AppShell.tsx:82
    canvas bg-surface, :93 sidebar bg-sidebar; src/agent/Composer.tsx:279 composer bg-surface with a border;
-   src/styles.css:318-319 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-125).
+   src/styles.css:352-353 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-143).
    Only the assignments and the dark sidebar differ from Threads; every other token already equals the console's. */
 :root[data-palette="console"] {
   --x-canvas: var(--x-surface);
@@ -331,6 +341,10 @@
   --color-diff-add: var(--x-diff-add);
   --color-diff-del: var(--x-diff-del);
   --color-note: var(--x-note);
+  --color-pr-open: var(--x-pr-open);
+  --color-pr-draft: var(--x-pr-draft);
+  --color-pr-closed: var(--x-pr-closed);
+  --color-pr-merged: var(--x-pr-merged);
 
   --radius-sm: 6px;
   --radius-md: 8px;
