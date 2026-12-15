@@ -24,6 +24,8 @@ import {
   defaultCommitMessage,
   editsBlocked,
   isKeptStatus,
+  NO_WORKTREE_CODE,
+  NO_WORKTREE_NOTICE,
   notPushedText,
   stoppedPaneNote,
   type KeptWorktreeStatus,
@@ -108,6 +110,8 @@ export function CloseThreadDialog({
   // the server's persisted record, although the pane itself now names the main checkout.
   const [kept, setKept] = useState<KeptWorktreeStatus | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // The pane runs in the main checkout: nothing to close, so this is a state and not a failed read.
+  const [noWorktree, setNoWorktree] = useState(false)
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const [blockers, setBlockers] = useState<{ detail: string; list: ReleaseBlocker[] } | null>(null)
@@ -134,7 +138,20 @@ export function CloseThreadDialog({
         setStatus(answer)
       }
       setLoadError(null)
+      setNoWorktree(false)
     } catch (caught) {
+      if (caught instanceof RequestError && caught.code === NO_WORKTREE_CODE) {
+        // Whatever an earlier read left is stale now: this pane has no linked worktree to act on.
+        setNoWorktree(true)
+        setLoadError(null)
+        setStatus(null)
+        setKept(null)
+        setStopped(false)
+        setFinish(null)
+        setBlockers(null)
+        return
+      }
+      setNoWorktree(false)
       setLoadError(caught instanceof Error ? caught.message : String(caught))
     }
   }, [paneId])
@@ -151,10 +168,10 @@ export function CloseThreadDialog({
 
   // The live state wins over the state the status read saw.
   const agentStatus = agent?.status ?? kept?.agentStatus ?? status?.agentStatus ?? "unknown"
-  const live = status ? { ...status, agentStatus } : null
+  const live = status && !noWorktree ? { ...status, agentStatus } : null
   const name = agent?.name ?? kept?.name ?? status?.name ?? paneId
   const editsOff = editsBlocked(agentStatus)
-  const closeOff = live ? closeBlocked(live) : "reading git state"
+  const closeOff = live ? closeBlocked(live) : noWorktree ? "no worktree to close" : "reading git state"
   const nothingToPush = live ? live.files.length === 0 && live.ahead === 0 : true
   const gone = !agent && !kept
 
@@ -253,14 +270,14 @@ export function CloseThreadDialog({
               <StatusDot status={agentStatus} decorative />
               <span className="text-xs">{gone ? "The pane is gone" : `Agent ${statusWord(agentStatus)}`}</span>
             </div>
-            {editsOff && !stopped ? (
+            {editsOff && !stopped && !noWorktree ? (
               <div role="note" data-close-note="" className="flex items-center gap-2 bg-note/8 px-4 py-2 text-xs text-note">
                 <Icon name="alert" size="micro" className="shrink-0" />
                 {editsOff}
               </div>
             ) : null}
 
-            {!kept ? (
+            {!kept && !noWorktree ? (
               <div className={SECTION} data-close-changes="">
                 <div className={SECTION_TITLE}>
                   <span>Changes</span>
@@ -292,7 +309,7 @@ export function CloseThreadDialog({
               </div>
             ) : null}
 
-            {!kept && hidden.length ? (
+            {!kept && !noWorktree && hidden.length ? (
               <div className={SECTION} data-close-hidden="">
                 <div className={SECTION_TITLE}>
                   <span>Hidden by git</span>
@@ -326,10 +343,16 @@ export function CloseThreadDialog({
               </div>
             ) : null}
 
-            {!kept ? (
+            {!kept && !noWorktree ? (
               <div className={SECTION} data-close-pushed="">
                 <div className={SECTION_TITLE}>Not pushed</div>
                 <div className="text-xs text-ink-muted">{live ? notPushedText(live) : "…"}</div>
+              </div>
+            ) : null}
+
+            {noWorktree && !kept ? (
+              <div className={SECTION} data-close-no-worktree="">
+                <div className="text-xs text-ink-muted">{NO_WORKTREE_NOTICE}</div>
               </div>
             ) : null}
 
@@ -381,7 +404,15 @@ export function CloseThreadDialog({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-muted px-4 py-3">
-            {stopped ? (
+            {noWorktree && !kept ? (
+              // The pane runs in the main checkout: no worktree means no action, only leaving the dialog.
+              <>
+                <span className="flex-1" />
+                <button type="button" data-close-done="" className={SECONDARY} disabled={Boolean(busy)} onClick={onDismiss}>
+                  Done
+                </button>
+              </>
+            ) : stopped ? (
               // Stopped, worktree kept: nothing to commit or discard any more; Done leaves the tree for later.
               <>
                 <span className="flex-1" />
