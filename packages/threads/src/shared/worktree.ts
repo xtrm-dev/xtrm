@@ -154,6 +154,15 @@ export function closeBlocked(status: Pick<WorktreeStatus, "files" | "ahead" | "a
   return null
 }
 
+/**
+ * The refusal code a status read answers for a pane that runs in the main checkout: there is no linked worktree to
+ * close, so the dialog shows that as a plain state, not as a failed read.
+ */
+export const NO_WORKTREE_CODE = "no_worktree"
+
+/** What the dialog says for such a pane. */
+export const NO_WORKTREE_NOTICE = "This thread runs in the main checkout, so there is no worktree to close."
+
 /** The Not pushed line (§5.4). */
 export function notPushedText(status: Pick<WorktreeStatus, "ahead" | "upstream">): string {
   const n = status.ahead

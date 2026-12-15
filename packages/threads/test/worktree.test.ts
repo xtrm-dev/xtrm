@@ -357,6 +357,8 @@ test("a pane whose worktree is a main checkout is refused for the read and every
   const read = await call("/api/worktree-status?paneId=%257", { method: "GET" })
   assert.equal(read.status, 409)
   assert.match(read.body.error, /works in the main checkout/)
+  // The code lets the dialog tell a pane with no worktree to close from a read that failed (XTRM-1301 follow-up).
+  assert.equal(read.body.code, "no_worktree")
   for (const body of [{ action: "close" }, { action: "commit-push", message: "m" }, { action: "discard", files: ["new.ts"] }]) {
     const answer = await call("/api/worktree-action", { body: { paneId: "%7", ...body } })
     assert.equal(answer.status, 409, JSON.stringify(body))

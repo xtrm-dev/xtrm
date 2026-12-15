@@ -64,7 +64,7 @@ import {
   unhidePlan,
 } from "./worktree.ts"
 import { dropKeptTree, keptTree, recordKeptTree, type KeptTree } from "./kept-trees.ts"
-import { closeBlocked, type KeptWorktreeStatus, type WorktreeActionAnswer, type WorktreeStatus } from "../src/shared/worktree.ts"
+import { closeBlocked, NO_WORKTREE_CODE, type KeptWorktreeStatus, type WorktreeActionAnswer, type WorktreeStatus } from "../src/shared/worktree.ts"
 
 /** Test seam: the close dialog's kept-tree records live in server/kept-trees.ts. */
 export { resetKeptTrees } from "./kept-trees.ts"
@@ -1559,7 +1559,7 @@ async function worktreeAgent(paneId: string, fresh: boolean): Promise<ViewerAgen
   // Git decides, not the path's spelling: a main checkout's git dir is its common dir (#534 review).
   const dirs = await worktreeGit(found.worktree, GIT_DIRS_ARGV, 10_000)
   if (dirs.exit !== 0) throw new ApiError(409, `${found.worktree} is not a git worktree any more`)
-  if (!isLinkedWorktree(dirs.stdout)) throw new ApiError(409, `the pane works in the main checkout ${found.worktree}; there is no worktree to close`)
+  if (!isLinkedWorktree(dirs.stdout)) throw new ApiError(409, `the pane works in the main checkout ${found.worktree}; there is no worktree to close`, { code: NO_WORKTREE_CODE })
   return found
 }
 
