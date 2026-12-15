@@ -28,7 +28,7 @@ import type { SpecialistEventRow } from "@/shared/specialist-events"
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
 import { turnBlocks } from "@/lib/fold"
 import { cn } from "@/lib/utils"
-import type { ViewerAgent, ViewerEvent } from "@/shared/types"
+import type { AgentStatus, ViewerAgent, ViewerEvent } from "@/shared/types"
 
 const DELIVERY_TITLE: Record<Delivery, string> = {
   queued: "Sending: the send request is in flight.",
@@ -134,10 +134,11 @@ function AgentBubble({ children }: { children: ReactNode }) {
   )
 }
 
-const UserMessage = memo(function UserMessage({
+export const UserMessage = memo(function UserMessage({
   event,
   agentName,
   agentLabel,
+  recordedInput = false,
   delivery,
   error,
   pinned,
@@ -148,6 +149,7 @@ const UserMessage = memo(function UserMessage({
   event: Pick<ViewerEvent, "text" | "at" | "summary">
   agentName: string
   agentLabel?: string
+  recordedInput?: boolean
   delivery?: Delivery
   error?: string
   pinned: boolean
@@ -176,6 +178,7 @@ const UserMessage = memo(function UserMessage({
                 joinsBelow && "rounded-br-sm",
               )}
             >
+              {recordedInput ? <div className="mb-1 text-xs font-medium text-white/90">Recorded input</div> : null}
               <div className={cn(folded && "xtrm-bubble-fold xtrm-fold-fade")}>
                 {body}
               </div>
@@ -226,10 +229,11 @@ const UserMessage = memo(function UserMessage({
   )
 })
 
-const TurnView = memo(function TurnView({
+export const TurnView = memo(function TurnView({
   turn,
   agent,
   agentLabel,
+  transcriptIdentity,
   session,
   pinned,
   onReply,
@@ -237,6 +241,7 @@ const TurnView = memo(function TurnView({
   turn: Turn
   agent: ViewerAgent | undefined
   agentLabel?: string
+  transcriptIdentity?: { name: string; role: string; status: AgentStatus; activationLabel: string }
   session: string
   pinned: boolean
   onReply?: (agent: ViewerAgent) => void
@@ -245,8 +250,9 @@ const TurnView = memo(function TurnView({
     const w = window as Window & { __turnRenders?: number }
     w.__turnRenders = (w.__turnRenders ?? 0) + 1
   }
-  const name = agent?.name ?? turn.agentName
-  const status = agent?.status ?? "unknown"
+  const name = transcriptIdentity?.name ?? agent?.name ?? turn.agentName
+  const role = transcriptIdentity?.role ?? agent?.role
+  const status = transcriptIdentity?.status ?? agent?.status ?? "unknown"
   const finalText = turn.final?.text?.trim() ?? ""
   const at = turn.final?.at ?? turn.start
   const blocks = turnBlocks(turn)
@@ -254,7 +260,7 @@ const TurnView = memo(function TurnView({
   return (
     <div className="viewer-turn group/row flex flex-col gap-4">
       <Message align="start" className="gap-3">
-        <AgentMark name={name} role={agent?.role} className="mt-2" />
+        <AgentMark name={name} role={role} className="mt-2" />
         <MessageContent>
           <TranscriptMessageColumn>
             {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
@@ -263,8 +269,9 @@ const TurnView = memo(function TurnView({
             <AgentBubble>
               <div className="flex min-w-0 items-center gap-2">
                 <span title={name} className="min-w-0 truncate text-xs font-medium text-ink">{agentLabel ?? name}</span>
-                <RoleChip role={agent?.role} />
-                <StatusDot status={turn.final ? status : "working"} />
+                <RoleChip role={role} />
+                {transcriptIdentity ? <span className="min-w-0 truncate font-mono text-2xs text-ink-muted" title={transcriptIdentity.activationLabel}>{transcriptIdentity.activationLabel}</span> : null}
+                <StatusDot status={transcriptIdentity ? status : turn.final ? status : "working"} pulse={!transcriptIdentity || turn.pending} />
               </div>
 
               {blocks.map((block) =>
@@ -278,19 +285,20 @@ const TurnView = memo(function TurnView({
                     session={session}
                     start={block.start}
                     end={block.end}
-                    pending={!turn.final}
+                    pending={turn.pending && !turn.final}
                   />
                 ),
               )}
 
-              {!turn.final && blocks.length === 0 ? (
+              {turn.pending && !turn.final && blocks.length === 0 ? (
                 <div className="flex items-center py-1 text-xs text-ink-muted">
                   <Shimmer>
-                    Working for <Elapsed start={turn.start} />
+                    {transcriptIdentity && status === "attention" ? "Needs a reply" : <>Working{turn.start > 0 ? <> for <Elapsed start={turn.start} /></> : "…"}</>}
                   </Shimmer>
                 </div>
               ) : null}
 
+              {transcriptIdentity && !turn.pending && !turn.final ? <div className="text-xs text-ink-muted">{turn.stopped ?? (turn.local ? "Recorded activity" : "No final reply recorded")}</div> : null}
               {turn.final ? (
                 finalText ? (
                   <Markdown text={finalText} />
@@ -304,7 +312,7 @@ const TurnView = memo(function TurnView({
               ) : null}
             </AgentBubble>
 
-            {turn.final ? (
+            {turn.final || (transcriptIdentity && !turn.pending) ? (
               <TranscriptMessageFooter
                 data-action-row="agent"
                 data-pinned={pinned ? "true" : undefined}

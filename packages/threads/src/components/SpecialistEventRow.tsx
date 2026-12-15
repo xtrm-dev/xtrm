@@ -88,7 +88,7 @@ function Body({ row }: { row: Row }) {
     <div
       data-specialist-bubble=""
       className={cn(
-        "w-fit max-w-[80%] min-w-0 rounded-lg border border-transparent px-3 py-2.5 text-[0.875rem] leading-relaxed wrap-break-word whitespace-pre-wrap",
+        "w-fit max-w-[80%] min-w-0 rounded-lg border border-transparent px-3 py-2.5 transcript-prose wrap-break-word whitespace-pre-wrap",
         row.verb === "failed" ? "bg-danger/10 text-danger" : "bg-inset/70 text-ink",
       )}
     >
@@ -110,8 +110,7 @@ function Meta({ row, opens, onActivate }: { row: Row; opens: boolean; onActivate
       {opens ? <Icon name="chevronRight" size="micro" className="shrink-0 text-ink-faint" /> : null}
     </>
   )
-  const className =
-    "xtrm-meta flex min-w-0 items-center gap-1.5 text-left text-xs tabular whitespace-nowrap text-ink-muted"
+  const className = cn("xtrm-meta flex min-w-0 items-center gap-1.5 text-left text-xs tabular whitespace-nowrap text-ink-muted", specialistEventBody(row) && "px-3")
   if (!onActivate) return <div data-specialist-meta="" className={className}>{content}</div>
   return (
     <button

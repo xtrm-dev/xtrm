@@ -7,6 +7,7 @@ import {
   presenceLine,
   shortName,
   splitPresence,
+  specialistPresence,
   type TimelineItem,
 } from "../src/lib/presence.ts"
 import { agentsInScope, type Scope } from "../src/lib/scope.ts"
@@ -308,4 +309,24 @@ test("current step is the newest activity; announcements fire on membership chan
   assert.equal(presenceAnnouncement([entry], [entry]), null)
   assert.equal(presenceAnnouncement([entry], [{ ...entry, status: "attention" }]), "agent1 needs you")
   assert.equal(presenceAnnouncement([entry], []), "agent1 finished")
+})
+
+
+test("specialist presence follows its dispatcher even when the dispatcher is waiting", () => {
+  const activation = (id: string, phase: import("../src/shared/specialists.ts").ActivationPhase): import("../src/shared/specialists.ts").SpecialistActivation => ({
+    id, specialist: "pr-reviewer", work: null, phase, dispatchedAt: s(1), lastActivityAt: s(5),
+    askedAt: phase === "needs_reply" ? s(5) : null, askKind: null, sessionFile: null, sessionId: null,
+    worktree: null, model: null, thinkingLevel: null, turns: 0, tokens: null, resultStatus: null, note: null,
+  })
+  const dispatcher = agent("%1", { name: "market-data-xt-claude-mrdz", repo: "market-data", status: "waiting",
+    specialists: [activation("act:12345678-a", "running"), activation("act:blocked", "needs_reply"), activation("act:done", "settled"), activation("act:failed", "failed"), activation("act:waiting", "waiting")] })
+  const second = agent("%2", { name: "other", specialists: [activation("act:12345678-a", "running")] })
+  const entries = specialistPresence([dispatcher, second], s(6))
+  assert.equal(entries.length, 3)
+  assert.equal(entries[0].status, "attention")
+  assert.equal(entries[1].name, "mrdz › pr-reviewer act:12345678")
+  assert.equal(entries[1].dispatcher, dispatcher)
+  assert.equal(entries[1].start, s(1))
+  assert.notEqual(entries[1].key, entries[2].key)
+  assert.equal(specialistPresence([], s(6)).length, 0)
 })

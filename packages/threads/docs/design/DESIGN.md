@@ -1243,3 +1243,25 @@ or settings key. Presence drop-up retains its existing portalled interaction and
 Background jobs, specialist parity and rich references are outside this phase. The browser
 anchor gate measures actual overlay overlap/inset, end-follow with growing input, mid-thread
 anchor after shrink, scroll-to-end clearance and short-viewport fallback.
+
+
+### 2026-12-16 — Specialist transcript parity and presence (phase 03)
+
+The dispatcher owns its activations through the same `ViewerAgent.specialists` relation
+used by SessionTree. A working or blocked activation participates in the existing presence
+drop-up and mobile sheet even if the dispatcher is waiting. The compact identity reads
+`dispatcher › specialist act:short-id`, with the full dispatcher/activation identity in the
+tooltip and instance-scoped key. Counts distinguish agents and specialists. Elapsed time
+for a specialist is since dispatch, not a fabricated turn-start. Settled, stopped, failed,
+uncertain and waiting activations are not counted as actively working. The native status
+and ask state remain authoritative. Clicking opens the existing activation view via
+`openActivation`; no additional poll per presence entry and no pane commands on a specialist.
+
+Activation Channel uses the normal UserMessage, TurnView, IntercomCard, Markdown, activity
+disclosure and MessageScroller. Recorded activation input is explicitly labeled, not
+asserted to be an operator message. All events retains the original event renderer for
+full-fidelity records. Activation detail expansion uses events in the activation payload,
+never the dispatcher's pane detail endpoint. Existing stop/retry/resume/reply authorization
+and transport remain unchanged; controls sit below the transcript. No general pane Composer,
+no inspector, no background task projection. Preserve saturated role badges and monograms.
+Lifecycle rows keep compact grouping and align prose/meta with the shared transcript inset.
