@@ -7,6 +7,7 @@ import { StatusDot } from "@/components/StatusDot"
 import { monogram } from "@/lib/format"
 import { currentStep, presenceAnnouncement, presenceLine, type PresenceEntry } from "@/lib/presence"
 import { cn } from "@/lib/utils"
+import { ExpandPopover } from "@/shell/expand-popover"
 import type { ViewerAgent } from "@/shared/types"
 
 /** Below the `sm` breakpoint the panel is a bottom sheet (§3.10). */
@@ -75,7 +76,6 @@ export function PresenceLine({
   const narrow = useNarrow()
   const panelId = useId()
   const lineRef = useRef<HTMLButtonElement>(null)
-  const rootRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef(new Map<string, HTMLButtonElement>())
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<View>({ kind: "list" })
@@ -134,7 +134,7 @@ export function PresenceLine({
   function openPanel() {
     if (!count) return
     setOpen(true)
-    setView({ kind: "list" })
+    setView(!narrow && count === 1 ? { kind: "detail", agentId: entries[0].agentId } : { kind: "list" })
     setFocusId(entries[0]?.agentId ?? null)
     if (narrow) {
       window.history.pushState({ presenceSheet: true }, "", window.location.href)
@@ -182,15 +182,13 @@ export function PresenceLine({
     }
   }
 
-  // A click outside the panel closes it (desktop; the sheet has its scrim).
+  // The desktop primitive owns outside dismissal; the mobile sheet retains its history entry.
+  const previousNarrow = useRef(narrow)
   useEffect(() => {
-    if (!open || narrow) return
-    const onDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) closePanel(false)
-    }
-    document.addEventListener("mousedown", onDown)
-    return () => document.removeEventListener("mousedown", onDown)
-  })
+    if (previousNarrow.current === narrow) return
+    previousNarrow.current = narrow
+    if (open) closePanel(false)
+  }, [narrow, open])
 
   // Nothing left to show: the panel closes, unless a detail is open on a turn that just settled.
   useEffect(() => {
@@ -199,9 +197,11 @@ export function PresenceLine({
 
   // Roving focus inside the list.
   useEffect(() => {
-    if (!open || view.kind !== "list" || !focusId) return
-    rowRefs.current.get(focusId)?.focus()
-  }, [open, view, focusId])
+    if (!open || view.kind !== "list") return
+    const next = entries.some((entry) => entry.agentId === focusId) ? focusId : entries[0]?.agentId ?? null
+    if (next !== focusId) setFocusId(next)
+    if (next) rowRefs.current.get(next)?.focus()
+  }, [open, view, focusId, entries.length])
 
   const detailEntry =
     view.kind === "detail"
@@ -228,7 +228,7 @@ export function PresenceLine({
     const target = event.target as HTMLElement
     const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA"
     if (event.key === "Escape") closePanel()
-    else if (!typing && (event.key === "ArrowLeft" || event.key === "Backspace")) backToList()
+    else if (!typing && (narrow || count > 1 || (detailSettled && count > 0)) && (event.key === "ArrowLeft" || event.key === "Backspace")) backToList()
     else return
     event.preventDefault()
   }
@@ -252,7 +252,7 @@ export function PresenceLine({
 
   const list = (
     <div role="listbox" aria-label="Running agents" onKeyDown={onListKey} className="flex flex-col">
-      <div className="flex items-center justify-between px-2 pt-0.5 pb-1">
+      {narrow ? <div className="flex items-center justify-between px-2 pt-0.5 pb-1">
         <span className="text-2xs text-ink-faint">
           Working · {count}
         </span>
@@ -263,8 +263,8 @@ export function PresenceLine({
         >
           Close
         </button>
-      </div>
-      <div className={cn("overflow-y-auto", narrow ? "max-h-[calc(75dvh-3rem)]" : "max-h-[calc(1.75rem+6*2rem)]")}>
+      </div> : null}
+      <div className={cn(narrow && "max-h-[calc(75dvh-3rem)] overflow-y-auto")}>
         {entries.map((entry) => {
           const step = entry.status === "quiet" ? null : currentStep(entry.turn)
           return (
@@ -321,7 +321,11 @@ export function PresenceLine({
   const body =
     view.kind === "detail" && detailEntry ? (
       <PresenceDetail
+        key={detailEntry.agentId}
         entry={detailEntry}
+        compact={!narrow}
+        showIdentity={narrow || count > 1 || Boolean(detailSettled && count > 0)}
+        canGoBack={narrow || count > 1 || Boolean(detailSettled && count > 0)}
         settled={detailSettled ? { at: settledAt.current.get(view.agentId) ?? Date.now() } : null}
         session={session}
         host={host}
@@ -335,79 +339,107 @@ export function PresenceLine({
       list
     )
 
-  return (
-    <div ref={rootRef} className="xtrm-lane relative mx-auto w-full">
-      {open && !narrow ? (
-        <div
-          id={panelId}
-          onKeyDown={onLayerKey}
-          className="absolute right-0 bottom-full left-0 z-30 mb-1 flex max-h-[60vh] flex-col rounded-lg bg-raised p-1 shadow-float"
-        >
-          {body}
-        </div>
-      ) : null}
-      {open && narrow ? (
-        <div className="fixed inset-0 z-40">
-          <div aria-hidden className="absolute inset-0 bg-deep/60" onClick={() => closePanel()} />
-          <div
-            id={panelId}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Running agents"
-            onKeyDown={onLayerKey}
-            className="absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col rounded-t-lg bg-raised p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shadow-float"
-          >
-            {body}
-          </div>
-        </div>
-      ) : null}
-
-      <button
-        ref={lineRef}
-        type="button"
-        data-presence-line=""
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        aria-disabled={!count || undefined}
-        tabIndex={count ? 0 : -1}
-        aria-label={count ? `${line.text}. Show running agents` : undefined}
-        onClick={() => (open ? closePanel() : openPanel())}
-        className={cn(
-          "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left sm:h-7",
-          count ? "hover:bg-hover focus-visible:bg-hover focus-visible:outline-none" : "pointer-events-none",
-        )}
-      >
-        {count ? (
-          <>
-            <StatusDot status={attention ? "attention" : entries[0].status === "quiet" && count === 1 ? "quiet" : "working"} />
-            <Marks entries={entries} />
-            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs whitespace-nowrap">
-              <span className="min-w-0 truncate text-ink-muted">
-                <span className="hidden sm:inline">{line.text}</span>
-                <span className="sm:hidden">{line.short}</span>
-              </span>
-              {line.step ? (
-                <span className="min-w-0 truncate text-ink-faint">
-                  <span aria-hidden>· </span>
-                  {line.step}
-                </span>
-              ) : null}
-              {line.since ? (
-                <span className="shrink-0 text-ink-faint">
-                  <span aria-hidden>· </span>
-                  <Elapsed start={line.since} />
-                </span>
-              ) : count === 1 && !line.step && entries[0].status !== "quiet" && !attention ? (
-                <span className="shrink-0 text-ink-faint">· Working…</span>
-              ) : null}
-            </span>
-            <ChevronUpIcon
-              aria-hidden
-              className={cn("size-3.5 shrink-0 text-ink-faint transition-transform", open && "rotate-180")}
-            />
-          </>
+  const showSettledSummary = open && !narrow && Boolean(detailSettled) && count === 0
+  const compactSummary = open && !narrow && (count > 1 || view.kind === "list" || Boolean(detailSettled && count > 0))
+  const needsAttention = entries.filter((entry) => entry.status === "attention").length
+  const quietCount = entries.filter((entry) => entry.status === "quiet").length
+  const workingCount = count - needsAttention - quietCount
+  const showSummary = count > 0 || showSettledSummary
+  const summary = showSummary ? (
+    <>
+      <StatusDot status={showSettledSummary ? "waiting" : attention ? "attention" : entries[0].status === "quiet" && count === 1 ? "quiet" : "working"} />
+      <Marks entries={showSettledSummary && detailEntry ? [detailEntry] : entries} />
+      <span className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-xs">
+        <span className="min-w-0 truncate text-ink-muted">
+          {showSettledSummary ? `${detailEntry?.name} settled` : compactSummary ? `${count} active ${count === 1 ? "agent" : "agents"}` : (
+            <>
+              <span className="hidden sm:inline">{line.text}</span>
+              <span className="sm:hidden">{line.short}</span>
+            </>
+          )}
+        </span>
+        {compactSummary ? (
+          <span className="min-w-0 truncate text-ink-muted">
+            · {[workingCount ? `${workingCount} working` : null, quietCount ? `${quietCount} quiet` : null, needsAttention ? `${needsAttention} needs attention` : null].filter(Boolean).join(" · ")}
+          </span>
+        ) : !open || narrow ? (
+          line.step ? (
+            <span className="min-w-0 truncate text-ink-faint"><span aria-hidden>· </span>{line.step}</span>
+          ) : null
         ) : null}
-      </button>
+        {line.since && !compactSummary ? (
+          <span className="shrink-0 text-ink-muted"><span aria-hidden>· </span><Elapsed start={line.since} /></span>
+        ) : (!open || narrow) && count === 1 && !line.step && entries[0].status !== "quiet" && !attention ? (
+          <span className="shrink-0 text-ink-faint">· Working…</span>
+        ) : null}
+      </span>
+      <ChevronUpIcon aria-hidden className={cn("size-3.5 shrink-0 text-ink-faint transition-transform", open && "rotate-180")} />
+    </>
+  ) : null
+  const triggerClassName = cn(
+    "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left sm:h-7",
+    showSummary ? "hover:bg-hover focus-visible:bg-hover focus-visible:outline-none" : "pointer-events-none",
+  )
+
+  return (
+    <div className="xtrm-lane relative mx-auto w-full">
+      {narrow ? (
+        <>
+          {open ? (
+            <div className="fixed inset-0 z-40">
+              <div aria-hidden className="absolute inset-0 bg-deep/60" onClick={() => closePanel()} />
+              <div
+                id={panelId}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Running agents"
+                onKeyDown={onLayerKey}
+                className="absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col rounded-t-lg bg-raised p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shadow-float"
+              >
+                {body}
+              </div>
+            </div>
+          ) : null}
+          <button
+            ref={lineRef}
+            type="button"
+            data-presence-line=""
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            aria-disabled={!count || undefined}
+            tabIndex={count ? 0 : -1}
+            aria-label={count ? `${line.text}. Show running agents` : undefined}
+            onClick={() => (open ? closePanel() : openPanel())}
+            className={triggerClassName}
+          >
+            {summary}
+          </button>
+        </>
+      ) : (
+        <ExpandPopover
+          side="top"
+          label={showSettledSummary ? "Settled agent activity" : count ? `${line.text}. ${open ? "Hide" : "Show"} running agents` : "No running agents"}
+          open={open}
+          onOpenChange={(next) => {
+            if (next) openPanel()
+            else closePanel(false)
+          }}
+          triggerRef={lineRef}
+          triggerProps={{
+            "data-presence-line": "",
+            "aria-disabled": !showSummary || undefined,
+            tabIndex: showSummary ? 0 : -1,
+          }}
+          manageFinalFocus
+          triggerClassName={triggerClassName}
+          popupClassName="presence-surface rounded-lg shadow-strip-open"
+          bodyClassName="p-1"
+          maxHeight={480}
+          row={summary}
+        >
+          <div data-presence-dropup="" onKeyDown={onLayerKey}>{body}</div>
+        </ExpandPopover>
+      )}
       <span className="sr-only" aria-live="polite">
         {announcement}
       </span>
