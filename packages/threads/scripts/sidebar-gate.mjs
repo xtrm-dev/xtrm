@@ -119,7 +119,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           nameSize: nameStyle ? parseFloat(nameStyle.fontSize) : null,
           prLast: !pr || metadata?.lastElementChild === pr,
           prRightGap: pr && metaBox ? Math.round((contentRight - pr.getBoundingClientRect().right) * 10) / 10 : null,
-          prNumber: prNumber ? { display: getComputedStyle(prNumber).display, text: (prNumber.textContent || "").trim() } : null,
+          prNumber: prNumber ? { display: getComputedStyle(prNumber).display, text: (prNumber.textContent || "").trim(), font: parseFloat(getComputedStyle(prNumber).fontSize) } : null,
           activityTop: !!activity && identity?.lastElementChild === activity,
           activityText: (activity?.textContent || "").trim(),
           activityHasAge: !!row.querySelector("[data-testid=row-age]"),
@@ -139,6 +139,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
             bg: issueStyle.backgroundColor,
             pad: issueStyle.paddingLeft,
             border: issueStyle.borderLeftWidth,
+            font: parseFloat(issueStyle.fontSize),
           } : null,
           hasIssueRef: !!issue,
           issueTitle: {
@@ -179,6 +180,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     })
     check(tag + " metadata uses the 10px icon-ink provider glyph before the role and the PR last", dots.length > 0 && dots.every((d) => d.provider === d.expectedProvider && d.providerTitle && d.providerSize?.every((x) => Math.abs(x - 10) < 0.6) && d.providerInk === d.wantProviderInk && (!d.roleLeft || (d.providerRight !== null && d.roleLeft - d.providerRight >= 0 && d.roleLeft - d.providerRight <= 6)) && d.prLast && (d.prRightGap === null || Math.abs(d.prRightGap) < 0.6) && (d.prNumber === null || d.prNumber.display !== "none") && !d.wordAtEnd), JSON.stringify(dots.slice(0, 2).map((d) => ({ p: d.provider, size: d.providerSize, ink: [d.providerInk, d.wantProviderInk], gap: d.prRightGap }))))
     check(tag + " at least one row proves a readable PR number last", dots.some((d) => d.prNumber && /^#\d+/.test(d.prNumber.text) && d.prLast), JSON.stringify(dots.filter((d) => d.prNumber).slice(0, 2).map((d) => d.prNumber)))
+    check(tag + " PR number and Substrate key share the metadata key size", dots.every((d) => !d.prNumber || !d.issueStyle || Math.abs(d.prNumber.font - d.issueStyle.font) < 0.05), JSON.stringify(dots.filter((d) => d.prNumber).map((d) => ({ pr: d.prNumber.font, issue: d.issueStyle?.font }))))
     check(tag + " the role and repository are separated by a muted middle dot, no folder glyph", dots.every((d) => d.hasSeparator === d.expectsSeparator && (!d.hasSeparator || (d.separatorText === "·" && d.separatorColor === d.wantSeparatorColor)) && !d.repoHasGraphic), JSON.stringify(dots.slice(0, 2).map((d) => ({ sep: d.separatorText, color: d.separatorColor, want: d.wantSeparatorColor, folder: d.repoHasGraphic }))))
     check(tag + " the agent name is medium and the role medium in its semantic ink", dots.every((d) => d.nameWeight === "500" && (d.roleWeight === null || d.roleWeight === "500") && (d.roleColor === null || d.roleColor === d.roleWantColor)), JSON.stringify(dots.slice(0, 3).map((d) => [d.nameWeight, d.roleWeight, d.roleColor, d.roleWantColor])))
     check(tag + " the status slot carries marks only, no status words or last-write age", dots.every((d) => d.activityText === "" && !d.activityHasAge), JSON.stringify([...new Set(dots.map((d) => d.activityText))].slice(0, 3)))

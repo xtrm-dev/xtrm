@@ -479,7 +479,8 @@ repository on that line; then the Substrate key, a plain compact monospaced mute
 or background), and finally the linked PR, right-aligned at the row's edge with its state-colored glyph
 and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
 not brand colors. A claim/journal association is not a lifecycle state. PR glyph color comes from the
-existing state tokens; the number uses readable muted ink. Existing PR links remain usable.
+existing state tokens; the number uses readable muted ink at `text-2xs`, matching the Substrate
+key so the two references share one size. Existing PR links remain usable.
 The indented row's own width controls truncation: the repository truncates in place; at the narrowest
 container (≤ 11rem) the issue reference yields so the provider, role, repository and the PR glyph with
 its number stay, with no horizontal overflow at 220, 264 or 360px sidebar widths. No
