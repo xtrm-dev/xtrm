@@ -1,4 +1,4 @@
-import type { AgentStatus } from "./types.ts"
+import type { AgentStatus, IssueNow } from "./types.ts"
 
 /**
  * Specialists in the sidebar (XTRM-1062, docs/design/specialists.md).
@@ -65,6 +65,8 @@ export interface SpecialistActivation {
    * (XTRM-1225 review 6140428814, major).
    */
   partial?: boolean
+  /** The Substrate issue this activation holds as a claim, or last journaled (XTRM-1301). */
+  issueNow?: IssueNow | null
   /** The settlement's status, when the activation settled: completed | failed | uncertain. */
   resultStatus: "completed" | "failed" | "uncertain" | null
   /** A one-line outcome or error the settlement carried, for the header. */

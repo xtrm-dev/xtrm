@@ -222,3 +222,66 @@ export async function topology(cwds: readonly string[] = []): Promise<Topology> 
   const repos = [...new Set(roots.filter((root): root is string => !!root))].sort()
   return { windows, roles, repos, errors }
 }
+
+// --- Issue presence on the sidebar rows (XTRM-1301 follow-up) -------------------------------------
+//
+// What an agent holds or last journaled: one journal feed read covers every participant, one issue list
+// read gives the titles, and a claim is one `issue show` per candidate ref (the CLI has no list-by-holder
+// verb). All three run through `sb`, which here is remote over ssh (~830 ms a call), so every read is cached
+// and the discovery pass reads only the last snapshot.
+
+/** The rows of `sb journal feed --json` the sidebar needs. */
+export interface FeedEntry {
+  issueRef: string
+  participantId: string | null
+  activationId: string | null
+  createdAt: number
+}
+
+export function journalFeed(project: string): Promise<FeedEntry[]> {
+  return cached(`feed:${project}`, 20_000, async () => {
+    const data = unwrap<{ entries?: Record<string, unknown>[] }>(
+      await run("sb", ["journal", "feed", "--project", project, "--limit", "400", "--json"], SB_CWD),
+    )
+    return (data.entries ?? []).map((entry) => ({
+      issueRef: String(entry.issueRef ?? ""),
+      participantId: typeof entry.participantId === "string" ? entry.participantId : null,
+      activationId: typeof entry.activationId === "string" ? entry.activationId : null,
+      createdAt: Number(entry.createdAt ?? 0),
+    }))
+  })
+}
+
+export interface IssueClaim {
+  holder: string
+  activationId: string | null
+  expiresAt: number | null
+  releasedAt: number | null
+}
+
+export interface IssueInfo {
+  title: string
+  claim: IssueClaim | null
+}
+
+/**
+ * One issue as `sb issue show --json` returns it: its title and its open claim. One call per candidate ref
+ * (`sb issue list` lists only the current project's issues and no claim at all). Cached 60 s.
+ */
+export function issueInfo(ref: string): Promise<IssueInfo> {
+  return cached(`issue:${ref}`, 60_000, async () => {
+    const data = unwrap<Record<string, unknown>>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD))
+    const claim = data.claim as Record<string, unknown> | null | undefined
+    return {
+      title: String(data.title ?? ""),
+      claim: claim
+        ? {
+            holder: String(claim.holder ?? ""),
+            activationId: typeof claim.activationId === "string" ? claim.activationId : null,
+            expiresAt: Number(claim.expiresAt ?? 0) || null,
+            releasedAt: Number(claim.releasedAt ?? 0) || null,
+          }
+        : null,
+    }
+  })
+}

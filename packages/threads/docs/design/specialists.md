@@ -431,6 +431,16 @@ sonnet-4.5  📁 xtrm-xt-pi-7vsx
   and the count circle (it has no children). Neither has a meaning here.
 - **The height is held at two lines** (`min-h-12`): the host may not report a model yet (a starting
   activation), and an empty second line would collapse the row to 32 px and make the list jump.
+- **Line 3, only when Substrate knows something about the row** (operator, 2026-12-15): the issue it
+  holds as a claim, else the one it last journaled. `XTRM-1301 <title>` with no separator dots; a
+  journal-only row prefixes `journaled` in `text-ink-faint`. The ref is mono `text-2xs` and never
+  truncates; the title is `text-xs text-ink-muted` with `truncate`, so it ends with `…` exactly where
+  the content column stops — the dot column's left edge. The row grows 48 → 64 px only when the line
+  is present; a row with nothing in Substrate keeps the two-line height. Pane rows carry the same
+  line (`pane-row-line3`). Data: `server/issue-presence.ts` — `sb journal feed` (latest entry per
+  `participantId` and per `activationId`) and one cached `sb issue show` per candidate ref for the
+  title and claim; a live claim (`expiresAt` in the future, not released) beats the journal entry,
+  an expired one falls back to it.
 - **Selection** is `bg-selected`, the same as a pane row, and opens the read-only activation (§5.6).
 - The mockup (`docs/design/mockups/specialists.{html,css,js}`) draws this row: `T2`, `T5`, `M1`.
 - The elbow (`.sp-row::before`) is unchanged; its corner starts at the first line's height.

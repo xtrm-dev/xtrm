@@ -12,6 +12,13 @@ export type AgentStatus = "working" | "attention" | "quiet" | "waiting" | "idle"
 
 export type AgentProvider = "pi" | "claude"
 
+/** What an agent holds or last touched in Substrate: a live claim first, else its last journal entry. */
+export interface IssueNow {
+  ref: string
+  title: string
+  state: "claim" | "journal"
+}
+
 export interface ViewerAgent {
   /** Legacy pane id used by single-server routes and event consumers. */
   id: string
@@ -42,6 +49,8 @@ export interface ViewerAgent {
   holder?: string | null
   /** @agent_issue: the issue the pane was launched for (XTRM-1181); null when unset. */
   issue?: string | null
+  /** The Substrate issue this pane holds as a claim, or last journaled (the sidebar's third line). */
+  issueNow?: IssueNow | null
   title: string
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */

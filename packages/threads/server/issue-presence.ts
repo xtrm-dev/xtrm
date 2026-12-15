@@ -1,0 +1,163 @@
+import type { IssueNow, ViewerSession } from "../src/shared/types.ts"
+import { issueInfo, journalFeed, mainRootOf, projects, type FeedEntry, type IssueClaim, type IssueInfo } from "./pickers.ts"
+
+/**
+ * The Substrate issue each live agent holds (a claim) or last journaled, for the sidebar's third line.
+ *
+ * `sb` is remote over ssh here (~830 ms a call), so this reads three cached bulk sources instead of asking
+ * per pane: one journal feed (which participant touched which issue), one issue list (ref → title), and —
+ * because the CLI has no list-by-holder verb — one `issue show` per candidate ref for the claim itself
+ * (`issue query` rows carry `claimState` without the holder). The snapshot is refreshed in the background
+ * on the discovery poll; the discovery pass only attaches the last one.
+ */
+
+const REFRESH_MS = 20_000
+const PROJECT_TTL_MS = 5 * 60_000
+
+type Presence = { byHolder: Map<string, IssueNow>; byActivation: Map<string, IssueNow> }
+
+let snapshot: { at: number; value: Presence | null } = { at: 0, value: null }
+let refreshing: Promise<void> | null = null
+let projectCache: { at: number; id: string | null } = { at: 0, id: null }
+
+/** Tests: forget the snapshot, the project lookup and the in-flight refresh. */
+export function resetIssuePresence(): void {
+  snapshot = { at: 0, value: null }
+  refreshing = null
+  projectCache = { at: 0, id: null }
+}
+
+function live(claim: IssueClaim | null, now: number): claim is IssueClaim {
+  if (!claim) return false
+  if (claim.releasedAt) return false
+  return claim.expiresAt === null || claim.expiresAt > now
+}
+
+async function projectFor(): Promise<string | null> {
+  if (Date.now() - projectCache.at < PROJECT_TTL_MS) return projectCache.id
+  const root = await mainRootOf(process.cwd()).catch(() => null)
+  const all = await projects().catch(() => [])
+  const hit = all.find((project) => root !== null && project.gitRoots.includes(root))
+  projectCache = { at: Date.now(), id: hit?.id ?? null }
+  return projectCache.id
+}
+
+function latest(entries: readonly FeedEntry[], key: (entry: FeedEntry) => string | null): Map<string, FeedEntry> {
+  const out = new Map<string, FeedEntry>()
+  for (const entry of entries) {
+    const k = key(entry)
+    if (!k || !entry.issueRef) continue
+    const held = out.get(k)
+    if (!held || entry.createdAt > held.createdAt) out.set(k, entry)
+  }
+  return out
+}
+
+async function load(extraRefs: readonly string[]): Promise<Presence> {
+  const empty: Presence = { byHolder: new Map(), byActivation: new Map() }
+  const projectId = await projectFor()
+  if (!projectId) return empty
+  const feed = await journalFeed(projectId)
+  const latestByHolder = latest(feed, (entry) => entry.participantId)
+  const latestByActivation = latest(feed, (entry) => entry.activationId)
+
+  const candidates = new Set<string>(extraRefs)
+  for (const entry of latestByHolder.values()) candidates.add(entry.issueRef)
+  for (const entry of latestByActivation.values()) candidates.add(entry.issueRef)
+  const infos = new Map<string, IssueInfo>()
+  // Each `issue show` is one ssh round trip through `sb`; four at a time keeps the server from refusing
+  // connections when many candidates appear at once (measured: a 30-wide burst returned empty titles).
+  const queue = [...candidates]
+  await Promise.all(
+    Array.from({ length: Math.min(4, queue.length) }, async () => {
+      for (let ref = queue.shift(); ref !== undefined; ref = queue.shift()) {
+        infos.set(ref, await issueInfo(ref).catch(() => ({ title: "", claim: null })))
+      }
+    }),
+  )
+  const titleOf = (ref: string) => infos.get(ref)?.title ?? ""
+
+  const now = Date.now()
+  const claimByHolder = new Map<string, string>()
+  const claimByActivation = new Map<string, string>()
+  for (const [ref, info] of infos) {
+    const claim: IssueClaim | null = info.claim
+    if (!live(claim, now)) continue
+    if (claim.holder) claimByHolder.set(claim.holder, ref)
+    if (claim.activationId) claimByActivation.set(claim.activationId, ref)
+  }
+
+  const byHolder = new Map<string, IssueNow>()
+  for (const holder of new Set([...latestByHolder.keys(), ...claimByHolder.keys()])) {
+    const claimRef = claimByHolder.get(holder)
+    const ref = claimRef ?? latestByHolder.get(holder)?.issueRef
+    if (!ref) continue
+    byHolder.set(holder, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal" })
+  }
+
+  const byActivation = new Map<string, IssueNow>()
+  for (const activation of new Set([...latestByActivation.keys(), ...claimByActivation.keys()])) {
+    const claimRef = claimByActivation.get(activation)
+    const ref = claimRef ?? latestByActivation.get(activation)?.issueRef
+    if (!ref) continue
+    byActivation.set(activation, { ref, title: titleOf(ref), state: claimRef ? "claim" : "journal" })
+  }
+
+  return { byHolder, byActivation }
+}
+
+function refresh(extraRefs: readonly string[]): Promise<void> {
+  if (!refreshing) {
+    refreshing = load(extraRefs)
+      .then((value) => {
+        snapshot = { at: Date.now(), value }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        refreshing = null
+      })
+  }
+  return refreshing
+}
+
+function attach(sessions: readonly ViewerSession[], presence: Presence): void {
+  for (const session of sessions) {
+    for (const agent of session.agents) {
+      if (agent.holder) {
+        const found = presence.byHolder.get(agent.holder)
+        if (found) agent.issueNow = found
+      }
+      for (const activation of agent.specialists ?? []) {
+        const found = presence.byActivation.get(activation.id)
+        if (found) activation.issueNow = found
+      }
+    }
+  }
+}
+
+/**
+ * Attach the presence snapshot to a discovery pass. The first pass waits for one load; later passes
+ * attach the last snapshot and refresh in the background when it has aged past REFRESH_MS, so a slow ssh
+ * read never delays the sessions payload.
+ */
+export async function applyIssuePresence(sessions: readonly ViewerSession[]): Promise<void> {
+  const extraRefs = [
+    ...new Set(
+      sessions.flatMap((session) =>
+        session.agents.map((agent) => agent.issue).filter((ref): ref is string => typeof ref === "string" && ref.length > 0),
+      ),
+    ),
+  ]
+  const fresh = snapshot.value !== null && Date.now() - snapshot.at < REFRESH_MS
+  if (fresh) {
+    attach(sessions, snapshot.value as Presence)
+    return
+  }
+  if (snapshot.value === null) {
+    await refresh(extraRefs)
+    if (snapshot.value) attach(sessions, snapshot.value)
+    return
+  }
+  void refresh(extraRefs)
+  attach(sessions, snapshot.value)
+}

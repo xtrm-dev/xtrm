@@ -23,6 +23,7 @@ import { repoNameOf } from "./repo.ts"
 import { timed } from "./transcripts.ts"
 import { bumpSpawn } from "./telemetry.ts"
 import { refreshSpecialists } from "./specialists.ts"
+import { applyIssuePresence } from "./issue-presence.ts"
 import { applyHostStatus, finalizeHostStatus } from "./specialists-control.ts"
 import { listOnce, statOnce, withStatPass } from "./stat-pass.ts"
 import { prunePaneReads, withPaneAttention } from "./attention.ts"
@@ -774,6 +775,8 @@ export async function discoverAsync(): Promise<Discovery> {
       if (agent.specialists) agent.specialists = finalizeHostStatus(agent.specialists)
     }
   }
+  // What each pane holds or last journaled in Substrate (the sidebar's third line): last snapshot only.
+  await applyIssuePresence(found.sessions).catch(() => undefined)
   return found
 }
 

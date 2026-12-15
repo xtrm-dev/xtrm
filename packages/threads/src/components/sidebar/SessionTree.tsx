@@ -222,6 +222,16 @@ function PaneRowBody({
             </span>
           ) : null}
         </span>
+        {/* Line 3, only when Substrate knows something about this pane: the issue it holds as a claim, else
+            the one it last journaled. The ref never truncates, the title does — `truncate` ends it at the
+            column edge, which is where the dot column begins. */}
+        {agent.issueNow ? (
+          <span data-testid="pane-row-line3" className="flex min-w-0 items-center gap-1 text-xs text-ink-muted">
+            {agent.issueNow.state === "journal" ? <span className="shrink-0 text-ink-faint">journaled</span> : null}
+            <span className="shrink-0 font-mono text-2xs">{agent.issueNow.ref}</span>
+            {agent.issueNow.title ? <span className="min-w-0 truncate">{agent.issueNow.title}</span> : null}
+          </span>
+        ) : null}
       </span>
       <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
     </>
@@ -264,6 +274,13 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
             </span>
           ) : null}
         </span>
+        {activation.issueNow ? (
+          <span data-testid="specialist-row-line3" className="flex min-w-0 items-center gap-1 text-xs text-ink-muted">
+            {activation.issueNow.state === "journal" ? <span className="shrink-0 text-ink-faint">journaled</span> : null}
+            <span className="shrink-0 font-mono text-2xs">{activation.issueNow.ref}</span>
+            {activation.issueNow.title ? <span className="min-w-0 truncate">{activation.issueNow.title}</span> : null}
+          </span>
+        ) : null}
       </span>
       <SidebarDot status={state.status} note={state.note} className="mt-[0.1875rem]" />
     </>
