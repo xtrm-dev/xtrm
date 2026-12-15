@@ -40,6 +40,7 @@ export function ExpandPopover({
   popupClassName,
   bodyClassName,
   maxHeight,
+  maxViewportFraction,
   triggerRef: externalTriggerRef,
   triggerProps,
   manageFinalFocus = false,
@@ -49,7 +50,7 @@ export function ExpandPopover({
   /** Accessible name for the trigger and for the dialog. */
   label: string;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, reason?: string) => void;
   /** Trigger content. Rendered in the trigger and again, verbatim, as the panel header. */
   row: ReactNode | ((state: { open: boolean }) => ReactNode);
   /** The trigger element's classes; the header copy reuses them so both boxes measure identically. */
@@ -67,6 +68,8 @@ export function ExpandPopover({
    * trigger, so a long list stays a short panel with one scroller (XTRM-1136).
    */
   maxHeight?: number;
+  /** Optional fraction of viewport height, recomputed on resize. */
+  maxViewportFraction?: number;
   /** Optional caller-owned trigger for focus restoration and semantic attributes. */
   triggerRef?: RefObject<HTMLButtonElement | null>;
   triggerProps?: Pick<ComponentPropsWithoutRef<"button">, "aria-disabled" | "tabIndex"> & {
@@ -99,7 +102,8 @@ export function ExpandPopover({
       const rect = trigger.getBoundingClientRect();
       const room = side === "top" ? rect.top : window.innerHeight - rect.bottom;
       const roomCap = Math.max(0, Math.floor(room - 8));
-      setCap(maxHeight === undefined ? roomCap : Math.min(roomCap, maxHeight));
+      const viewportCap = maxViewportFraction === undefined ? roomCap : Math.floor(window.innerHeight * maxViewportFraction);
+      setCap(Math.min(roomCap, maxHeight ?? roomCap, viewportCap));
     };
     measure();
     window.addEventListener("resize", measure);
@@ -108,7 +112,7 @@ export function ExpandPopover({
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [open, side, maxHeight]);
+  }, [open, side, maxHeight, maxViewportFraction]);
 
   const header = (
     <div
@@ -165,7 +169,7 @@ export function ExpandPopover({
   );
 
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root open={open} onOpenChange={(next, details) => onOpenChange(next, details.reason)}>
       <Popover.Trigger {...triggerProps} ref={triggerRef} aria-label={label} className={triggerClassName}>
         {content}
       </Popover.Trigger>
