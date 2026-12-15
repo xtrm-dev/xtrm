@@ -255,7 +255,7 @@ const TurnView = memo(function TurnView({
   return (
     <div className="viewer-turn group/row flex flex-col gap-4">
       <Message align="start" className="gap-3">
-        <AgentMark name={name} role={agent?.role} />
+        <AgentMark name={name} role={agent?.role} className="mt-2" />
         <MessageContent className="gap-1.5">
           {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
               name, role and dot lead it (as a peer message's do), then narration, activity runs and the
