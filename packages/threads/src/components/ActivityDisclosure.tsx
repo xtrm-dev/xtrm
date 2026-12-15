@@ -71,7 +71,7 @@ export function ActivityRow({
         onClick={onToggle}
         aria-expanded={expanded}
         aria-label={error ? `${item.label} (tool call failed)` : undefined}
-        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-sm transition-colors hover:bg-hover"
+        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-xs transition-colors hover:bg-hover"
       >
         <span
           className={cn(
@@ -158,7 +158,7 @@ function GroupRow({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-sm transition-colors hover:bg-hover"
+        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-xs transition-colors hover:bg-hover"
       >
         <span className="flex size-6 shrink-0 items-center justify-center text-ink-muted">
           <WrenchIcon className="size-3.5" />
@@ -256,7 +256,7 @@ export const ActivityRun = memo(function ActivityRun({
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="group/trace flex min-h-6 w-full items-center gap-1.5 rounded-sm px-0.5 text-left text-sm text-ink-muted tabular transition-colors hover:text-ink"
+        className="group/trace flex min-h-6 w-full items-center gap-1.5 rounded-sm px-0.5 text-left text-xs text-ink-muted tabular transition-colors hover:text-ink"
       >
         <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
         <span className="truncate">

@@ -128,7 +128,7 @@ function AgentBubble({ children }: { children: ReactNode }) {
   return (
     <div
       data-agent-bubble=""
-      className="w-fit max-w-[var(--x-agent-bubble-wide)] rounded-lg bg-[var(--x-agent-bubble)] px-3 py-3"
+      className="flex w-fit max-w-[var(--x-agent-bubble-wide)] flex-col gap-2 rounded-lg bg-[var(--x-agent-bubble)] px-3 py-3"
     >
       {children}
     </div>
@@ -255,7 +255,7 @@ const TurnView = memo(function TurnView({
   return (
     <div className="viewer-turn group/row flex flex-col gap-4">
       <Message align="start" className="gap-3">
-        <AgentMark name={name} />
+        <AgentMark name={name} role={agent?.role} />
         <MessageContent className="gap-1.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-xs font-medium text-ink">{name}</span>
@@ -263,45 +263,43 @@ const TurnView = memo(function TurnView({
             <StatusDot status={turn.final ? status : "working"} />
           </div>
 
-          {blocks.map((block) =>
-            block.kind === "prose" ? (
-              // Narration between tool calls, in the flow, as the agent wrote it (operator, 2026-11-30),
-              // now in the agent's own bubble (operator's experiment, 2026-12-12).
-              <AgentBubble key={block.key}>
-                <Markdown text={block.text} />
-              </AgentBubble>
-            ) : (
-              <ActivityRun
-                key={block.key}
-                turn={turn}
-                items={block.items}
-                session={session}
-                start={block.start}
-                end={block.end}
-                pending={!turn.final}
-              />
-            ),
-          )}
+          {/* The whole response, tools included, in one bubble (operator, 2026-12-15): narration,
+              activity runs and the settled reply share one column and one left edge. */}
+          <AgentBubble>
+            {blocks.map((block) =>
+              block.kind === "prose" ? (
+                <Markdown key={block.key} text={block.text} />
+              ) : (
+                <ActivityRun
+                  key={block.key}
+                  turn={turn}
+                  items={block.items}
+                  session={session}
+                  start={block.start}
+                  end={block.end}
+                  pending={!turn.final}
+                />
+              ),
+            )}
 
-          {!turn.final && blocks.length === 0 ? (
-            <div className="flex items-center py-1 text-xs text-ink-muted">
-              <span className="viewer-fade">Working…</span>
-            </div>
-          ) : null}
-
-          {turn.final ? (
-            finalText ? (
-              <AgentBubble>
-                <Markdown text={finalText} />
-              </AgentBubble>
-            ) : (
-              <div className="text-xs text-ink-muted">
-                {turn.final.stopReason === "error"
-                  ? "The turn ended with an error."
-                  : "The turn ended without a reply."}
+            {!turn.final && blocks.length === 0 ? (
+              <div className="flex items-center py-1 text-xs text-ink-muted">
+                <span className="viewer-fade">Working…</span>
               </div>
-            )
-          ) : null}
+            ) : null}
+
+            {turn.final ? (
+              finalText ? (
+                <Markdown text={finalText} />
+              ) : (
+                <div className="text-xs text-ink-muted">
+                  {turn.final.stopReason === "error"
+                    ? "The turn ended with an error."
+                    : "The turn ended without a reply."}
+                </div>
+              )
+            ) : null}
+          </AgentBubble>
 
           {turn.final ? (
             <div
