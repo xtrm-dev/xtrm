@@ -65,6 +65,36 @@ test("the status read lists untracked files one by one, and every git call reads
   assert.deepEqual(wt.gitArgv("/r/.xtrm/worktrees/a", ["add", "-A"]), ["--literal-pathspecs", "-C", "/r/.xtrm/worktrees/a", "add", "-A"])
 })
 
+test("parseHidden reads the index flags git hides a path behind: S is skip-worktree, a lowercase flag is assume-unchanged", () => {
+  assert.deepEqual(wt.parseHidden("S .specialists/user/x.json\0h local.cfg\0H tracked.ts\0M unmerged.ts\0"), [
+    { path: ".specialists/user/x.json", flag: "skip-worktree" },
+    { path: "local.cfg", flag: "assume-unchanged" },
+  ])
+  assert.deepEqual(wt.parseHidden(""), [])
+  assert.deepEqual([...wt.HIDDEN_ARGV], ["ls-files", "-v", "-z"])
+})
+
+test("unhide clears exactly the flags a fresh read found, one argv call per flag", () => {
+  const hidden = [
+    { path: ".specialists/user/x.json", flag: "skip-worktree" as const },
+    { path: "local.cfg", flag: "assume-unchanged" as const },
+  ]
+  assert.deepEqual(wt.unhideSteps(hidden, [".specialists/user/x.json", "local.cfg"]), {
+    ok: true,
+    steps: [
+      ["update-index", "--no-skip-worktree", "--", ".specialists/user/x.json"],
+      ["update-index", "--no-assume-unchanged", "--", "local.cfg"],
+    ],
+  })
+  assert.deepEqual(wt.unhideSteps(hidden, ["local.cfg"]), { ok: true, steps: [["update-index", "--no-assume-unchanged", "--", "local.cfg"]] })
+  // A path the fresh read did not find hidden was never hidden, and is refused like a stale discard.
+  assert.deepEqual(wt.unhideSteps(hidden, ["not-hidden.ts"]), { ok: false, code: 409, reason: "not-hidden.ts is not hidden in the worktree now; reopen the dialog" })
+  for (const plan of [wt.unhideSteps(hidden, hidden.map((e) => e.path))]) {
+    assert.ok(plan.ok)
+    for (const step of plan.steps) assert.ok(step.includes("--") && step.indexOf("--") < step.length - 1, "never a pathless call")
+  }
+})
+
 test("not pushed without an upstream: commits not on origin's default refs, else on no remote (release's rule)", () => {
   assert.deepEqual(wt.noUpstreamArgv(["refs/remotes/origin/HEAD", "refs/remotes/origin/main"]), ["rev-list", "--count", "HEAD", "--not", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
   assert.deepEqual(wt.noUpstreamArgv([]), ["rev-list", "--count", "HEAD", "--not", "--remotes"])
@@ -74,6 +104,7 @@ test("parseAction: pane id, action, message and files are validated; unknown key
   assert.deepEqual(wt.parseAction({ paneId: "%3", action: "close" }), { paneId: "%3", action: "close" })
   assert.deepEqual(wt.parseAction({ paneId: "%3", action: "commit-push", message: "  XTRM-1: x\n\nbody " }), { paneId: "%3", action: "commit-push", message: "XTRM-1: x\n\nbody" })
   assert.deepEqual(wt.parseAction({ paneId: "%3", action: "discard", files: ["a", "b c"] }), { paneId: "%3", action: "discard", files: ["a", "b c"] })
+  assert.deepEqual(wt.parseAction({ paneId: "%3", action: "unhide" }), { paneId: "%3", action: "unhide" })
   const refused: [unknown, RegExp][] = [
     [null, /invalid body/],
     [{ paneId: "3", action: "close" }, /pane id/],
@@ -91,6 +122,7 @@ test("parseAction: pane id, action, message and files are validated; unknown key
     [{ paneId: "%3", action: "discard", files: [""] }, /must be a path/],
     [{ paneId: "%3", action: "discard", files: ["a\u0000b"] }, /must be a path/],
     [{ paneId: "%3", action: "discard", files: ["a"], message: "m" }, /files only/],
+    [{ paneId: "%3", action: "unhide", files: ["a"] }, /unhide takes paneId only/],
   ]
   for (const [body, reason] of refused) {
     const result = wt.parseAction(body)
@@ -196,13 +228,14 @@ test("kill-pane only after a release that removed the tree, and only when the pa
   for (const action of ["refused", "checked", "nudged", "confirmed", "failed"]) assert.equal(wt.shouldKillPane({ ...released, action }, false, true), false, action)
 })
 
-test("the dialog's rules: edits off while working; close off while dirty, ahead or working; the Not pushed line", () => {
+test("the dialog's rules: edits off while working; close off while dirty, ahead, hidden or working; the Not pushed line", () => {
   assert.match(editsBlocked("working")!, /off while the agent works/)
   assert.equal(editsBlocked("idle"), null)
-  assert.equal(closeBlocked({ files: [], ahead: 0, agentStatus: "idle" }), null)
-  assert.equal(closeBlocked({ files: [{ path: "a", glyph: "M", tracked: true }], ahead: 0, agentStatus: "idle" }), "commit and push first")
-  assert.equal(closeBlocked({ files: [], ahead: 2, agentStatus: "waiting" }), "commit and push first")
-  assert.equal(closeBlocked({ files: [], ahead: 0, agentStatus: "working" }), "the agent is working")
+  assert.equal(closeBlocked({ files: [], hidden: [], ahead: 0, agentStatus: "idle" }), null)
+  assert.equal(closeBlocked({ files: [{ path: "a", glyph: "M", tracked: true }], hidden: [], ahead: 0, agentStatus: "idle" }), "commit and push first")
+  assert.equal(closeBlocked({ files: [], hidden: [], ahead: 2, agentStatus: "waiting" }), "commit and push first")
+  assert.equal(closeBlocked({ files: [], hidden: [{ path: ".specialists/user/x.json", flag: "skip-worktree" }], ahead: 0, agentStatus: "idle" }), "clear the paths git hides first")
+  assert.equal(closeBlocked({ files: [], hidden: [], ahead: 0, agentStatus: "working" }), "the agent is working")
   assert.equal(notPushedText({ ahead: 1, upstream: "origin/xt/a3" }), "1 commit ahead of origin/xt/a3")
   assert.equal(notPushedText({ ahead: 0, upstream: null }), "No upstream; nothing to push")
   assert.equal(notPushedText({ ahead: 3, upstream: null }), "3 commits not on origin · no upstream")
@@ -306,7 +339,7 @@ test("GET /api/worktree-status: git read only, with the files, the Not pushed co
   assert.equal(answer.body.files.length, 5)
   assert.equal(answer.body.agentStatus, "idle")
   assert.equal(answer.body.issue, "XTRM-1078")
-  assert.deepEqual(calls.filter((c) => c.kind === "git").map((c) => c.args[1]), ["status"])
+  assert.deepEqual(calls.filter((c) => c.kind === "git").map((c) => c.args[1]), ["status", "ls-files"])
   assert.equal(calls.some((c) => c.kind === "xt"), false, "never release --dry-run to read state")
   assert.equal((await call("/api/worktree-status?paneId=7", { method: "GET" })).status, 400)
   assert.equal((await call("/api/worktree-status?paneId=%259", { method: "GET" })).status, 404)
@@ -386,13 +419,14 @@ test("commit and push: a fresh status, then add, commit and push as separate arg
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   assert.equal(answer.body.status, "ok")
   const git = calls.filter((c) => c.kind === "git").map((c) => c.args)
-  assert.deepEqual(git.slice(0, 4), [
+  assert.deepEqual(git.slice(0, 5), [
     [GONE, ...wt.STATUS_ARGV],
+    [GONE, ...wt.HIDDEN_ARGV],
     [GONE, "add", "-A"],
     [GONE, "commit", "-m", "XTRM-1078: a3"],
     [GONE, "push", "-u", "origin", "xt/a3"],
   ])
-  assert.equal(git[4]![1], "status", "a fresh status follows")
+  assert.equal(git[5]![1], "status", "a fresh status follows")
   const line = lastAudit()
   assert.equal(line.route, "/api/worktree-action")
   assert.equal(JSON.stringify(line).includes("XTRM-1078: a3"), false, "the message text is not stored")
@@ -414,7 +448,8 @@ test("discard: only files in the fresh status; the argv names exactly those file
   const calls = record(gitDirty)
   const refused = await call("/api/worktree-action", { body: { paneId: "%7", action: "discard", files: ["new.ts", "not-a-change.ts"] } })
   assert.equal(refused.status, 409)
-  assert.equal(calls.filter((c) => c.kind === "git").length, 1, "only the status read ran")
+  const reads = calls.filter((c) => c.kind === "git").map((c) => c.args[1])
+  assert.deepEqual(reads, ["status", "ls-files"], "only the status reads ran, no write")
   const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "discard", files: ["new.ts", "scratch.png"] } })
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   const writes = calls.filter((c) => c.kind === "git" && (c.args[1] === "restore" || c.args[1] === "clean")).map((c) => c.args.slice(1))
@@ -422,6 +457,73 @@ test("discard: only files in the fresh status; the argv names exactly those file
     ["restore", "--staged", "--worktree", "--", "new.ts"],
     ["clean", "-f", "--", "scratch.png"],
   ])
+  restore()
+})
+
+test("release's scaffold exemption decides which hidden paths the dialog names, so Close thread is never refused on a tree release would remove", () => {
+  const tree = mkdtempSync(join(scratch, "exempt-"))
+  mkdirSync(join(tree, ".specialists"), { recursive: true })
+  symlinkSync("../../.specialists/user", join(tree, ".specialists", "user"))
+  for (const path of [".beads/issues.jsonl", ".xtrm/session-meta.json", ".claude/settings.local.json", ".pi/agent/state.json", "AGENTS.md", "CLAUDE.md", ".specialists/user/a.specialist.json"]) {
+    assert.equal(wt.releaseExemptsHidden(tree, path), true, path)
+  }
+  // A `.specialists` entry whose link is gone keeps its flag and is exactly what blocks a close.
+  assert.equal(wt.releaseExemptsHidden(tree, ".specialists/default/.serena/project.yml"), false)
+  assert.equal(wt.releaseExemptsHidden(tree, "src/x.ts"), false)
+  assert.equal(wt.releaseExemptsHidden(join(scratch, "absent"), ".specialists/user/a.json"), false)
+})
+
+const HIDDEN = "S .specialists/user/x.json\0h local.cfg\0S .xtrm/session-meta.json\0S .beads/issues.jsonl\0"
+
+test("GET /api/worktree-status reports the paths git hides, leaves out release's scaffolding, and Close thread is refused while a flag stands", async () => {
+  seedDiscovery(discoveryWith(agentOf("idle")))
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const calls = record((args) => (args[0] === "ls-files" ? { stdout: HIDDEN } : gitClean(args)))
+  const read = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+  assert.equal(read.status, 200, JSON.stringify(read.body))
+  assert.deepEqual(read.body.hidden, [
+    { path: ".specialists/user/x.json", flag: "skip-worktree" },
+    { path: "local.cfg", flag: "assume-unchanged" },
+  ])
+  const refused = await call("/api/worktree-action", { body: { paneId: "%7", action: "close" } })
+  assert.equal(refused.status, 409)
+  assert.equal(refused.body.error, "Close thread · clear the paths git hides first")
+  assert.equal(calls.some((c) => c.kind === "xt"), false, "release never runs on a tree git hides paths in")
+  restore()
+})
+
+test("unhide: the fresh read's own hidden paths, one update-index call per flag, then the status after", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  let cleared = false
+  const calls = record((args) => {
+    if (args[0] === "ls-files") return { stdout: cleared ? "" : HIDDEN }
+    if (args[0] === "update-index") {
+      cleared = true
+      return { stdout: "" }
+    }
+    return gitClean(args)
+  })
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "unhide" } })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.equal(answer.body.status, "ok")
+  assert.match(answer.body.summary, /^cleared 2 hidden paths/)
+  assert.deepEqual(answer.body.status_after.hidden, [])
+  const writes = calls.filter((c) => c.kind === "git" && c.args[1] === "update-index").map((c) => c.args.slice(1))
+  assert.deepEqual(writes, [
+    ["update-index", "--no-skip-worktree", "--", ".specialists/user/x.json"],
+    ["update-index", "--no-assume-unchanged", "--", "local.cfg"],
+  ])
+  assert.equal(lastAudit().outcome.reason_code, "unhide")
+  restore()
+})
+
+test("unhide: a tree with nothing hidden is refused before any git write", async () => {
+  overrideWriteDiscovery(async () => discoveryWith(agentOf("idle")))
+  const calls = record(gitClean)
+  const answer = await call("/api/worktree-action", { body: { paneId: "%7", action: "unhide" } })
+  assert.equal(answer.status, 409)
+  assert.match(answer.body.error, /no path hidden/)
+  assert.equal(calls.some((c) => c.kind === "git" && c.args[1] === "update-index"), false)
   restore()
 })
 
@@ -558,9 +660,33 @@ test("Retry close: a released retry keeps the pane when its new agent started wo
   restore()
 })
 
-test("Retry close drops the record (409 with the command) when the pane is gone, runs another process, or the tree is gone", async () => {
+test("Retry close keeps a gone pane's record, releases by path, and never closes a pane it cannot see", async () => {
+  const tree = keptTree()
+  let panes = "%7\t200\n"
+  const calls = record(gitClean, [{ stdout: stoppedFor(tree), exit: 1 }, { stdout: stoppedFor(tree), exit: 1 }, { stdout: releasedFor(tree), exit: 0, removes: tree }], () => panes)
+  await stopClose(tree)
+  panes = "%1\t5\n"
+  // The pane is gone: nothing to ask about a working agent, and nothing to close.
+  const stopped = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body))
+  assert.equal(stopped.body.status, "stopped")
+  assert.equal(calls.filter((c) => c.kind === "xt").length, 2, "the retry released by path")
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false, "no kill-pane for a pane that is gone")
+  // The record stays (pid null), so the obstacle can be cleared and the tree removed later.
+  const kept = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+  assert.equal(kept.status, 200, JSON.stringify(kept.body))
+  assert.equal(kept.body.stopped.paneGone, true)
+  assert.equal(kept.body.stopped.closesPane, false)
+  const done = await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })
+  assert.equal(done.body.status, "ok")
+  assert.match(done.body.summary, /pane left open: it is gone, so there was nothing to close/)
+  assert.equal(calls.some((c) => c.args[0] === "kill-pane"), false)
+  assert.match((await call("/api/worktree-action", { body: { paneId: "%7", action: "retry-close" } })).body.error, /no kept worktree/)
+  restore()
+})
+
+test("Retry close drops the record (409 with the command) when the pane runs another process or the tree is gone", async () => {
   for (const [label, panes, change] of [
-    ["pane gone", "%1\t5\n", ""],
     ["pid changed", "%7\t300\n", ""],
     ["tree gone", "%7\t200\n", "remove"],
     ["tree no longer a linked worktree", "%7\t200\n", "unlink"],
@@ -787,10 +913,9 @@ test("Retry close: a tmux or git error is unknown, not absence: 503 with the com
   restore()
 })
 
-test("the status read drops a kept record once the pane is gone, runs another process, or the tree is gone", async () => {
+test("the status read answers the kept state for a gone pane, and drops the record once the pane runs another process or the tree is gone", async () => {
   const file = process.env.PI_VIEWER_KEPT_TREES_FILE!
   for (const [label, panes, change] of [
-    ["pane gone", "%1\t5\n", ""],
     ["pid changed", "%7\t300\n", ""],
     ["tree gone", "%7\t200\n", "remove"],
   ] as const) {
@@ -807,6 +932,20 @@ test("the status read drops a kept record once the pane is gone, runs another pr
     assert.equal(JSON.parse(readFileSync(file, "utf8")).trees["%7"], undefined, `${label}: the record is dropped`)
     restore()
   }
+})
+
+test("the status read answers the stopped state for a record whose pane is gone, without a git read of the main checkout", async () => {
+  const tree = keptTree()
+  record(gitClean, { stdout: stoppedFor(tree), exit: 1 }, "%7\t200\n")
+  await stopClose(tree)
+  record(gitClean, undefined, "%1\t5\n")
+  const read = await call("/api/worktree-status?paneId=%257", { method: "GET" })
+  assert.equal(read.status, 200, JSON.stringify(read.body))
+  assert.equal(read.body.worktree, tree)
+  assert.equal(read.body.stopped.paneGone, true)
+  assert.equal(read.body.stopped.closesPane, false)
+  assert.equal(read.body.stopped.finish, `git -C ${MAIN} worktree remove ${tree}`)
+  restore()
 })
 
 test("close: refused, not-a-worktree and nudged (each exit 1) are answered verbatim as refusals; nothing is killed", async () => {

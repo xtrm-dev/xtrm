@@ -12,11 +12,17 @@
 //   discard:     `git restore --staged --worktree -- <tracked files>` and `git clean -f -- <untracked files>`,
 //                on exactly the listed files, each of which must be in a fresh status. Never a pathless
 //                restore and never `git clean -d`;
+//   unhide:      `git update-index --no-skip-worktree -- <paths>` and `--no-assume-unchanged -- <paths>`, one
+//                call per flag, on the paths the fresh `ls-files -v -z` read found hidden. Release refuses such a
+//                tree, and the hidden change is not in the status, so only clearing the flag can expose it;
 //   close:       `xt worktree release --pane <id> --confirmed-by pi-viewer:<operator>` (CORE-2830), then
 //                `kill-pane` only when release removed the tree and the pane still exists.
-import type { ReleaseBlocker, WorktreeAction, WorktreeActionRequest, WorktreeFile } from "../src/shared/worktree.ts"
+import { lstatSync } from "node:fs"
+import { join } from "node:path"
 
-export type { ReleaseBlocker, WorktreeAction, WorktreeActionRequest, WorktreeFile }
+import type { HiddenPath, ReleaseBlocker, WorktreeAction, WorktreeActionRequest, WorktreeFile } from "../src/shared/worktree.ts"
+
+export type { HiddenPath, ReleaseBlocker, WorktreeAction, WorktreeActionRequest, WorktreeFile }
 
 /** What `git status --porcelain=v2 --branch -z` says. */
 export interface GitStatus {
@@ -29,6 +35,12 @@ export interface GitStatus {
 
 /** The status read: untracked files one by one, so a discard can name each (never a directory). */
 export const STATUS_ARGV = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"] as const
+
+/**
+ * The index-flag read: paths git hides from its status (XTRM-1179 follow-up). `-z` keeps a path with a newline or a
+ * quote out of git's own quoting, the same reason the status read uses it.
+ */
+export const HIDDEN_ARGV = ["ls-files", "-v", "-z"] as const
 
 /** The prefix of every git call: the worktree, and pathspecs read literally. */
 export function gitArgv(worktree: string, args: readonly string[]): string[] {
@@ -85,6 +97,52 @@ export function parseStatus(text: string): GitStatus {
 }
 
 /**
+ * The paths an index flag hides from `git status`, from `git ls-files -v -z`. `S` is skip-worktree, a lowercase
+ * flag is assume-unchanged; every other flag (uppercase, or `M` for an unmerged entry) is an ordinary entry.
+ *
+ * `xt worktree release` refuses a tree that has one (`skip-worktree` blocker): the hidden difference is invisible
+ * to every reader, so a removal would destroy it unannounced. The launcher sets the flag on `.specialists` links
+ * it creates, and release exempts those while the link is still there; a worktree whose link went missing keeps
+ * the flag and stays uncloseable until the flag is cleared.
+ */
+export function parseHidden(text: string): HiddenPath[] {
+  const out: HiddenPath[] = []
+  for (const record of text.split("\0")) {
+    if (record.length < 3) continue
+    const flag = record[0] ?? ""
+    const path = record.slice(2)
+    if (flag === "S") out.push({ path, flag: "skip-worktree" })
+    else if (flag >= "a" && flag <= "z") out.push({ path, flag: "assume-unchanged" })
+  }
+  return out
+}
+
+/** Release's exemption for its own scaffolding (core `worktree-release.ts`): its runtime state, and the repo docs. */
+const SCAFFOLD_PREFIXES = [".beads/", ".xtrm/", ".claude/", ".pi/"]
+const SCAFFOLD_FILES = new Set(["AGENTS.md", "CLAUDE.md"])
+const SPECIALISTS_ENTRY = /^\.specialists\/([^/]+)/
+
+/**
+ * Whether `xt worktree release` exempts a path hidden by an index flag, so Close thread must not refuse a tree it
+ * would remove. Release exempts its own scaffolding: `.beads/`, `.xtrm/`, `.claude/`, `.pi/`, `AGENTS.md`,
+ * `CLAUDE.md`, and a `.specialists/<sub>` file while the worktree's `.specialists/<sub>` is the launcher's link.
+ * The link test here is the looser one, "a symlink at all": where the two disagree, release refuses a close the
+ * dialog offered and the refusal is shown verbatim, while the reverse would leave the dialog with no way forward.
+ * A `.specialists/<sub>` that is a real directory, or missing, is not exempt — the case this remediation exists for.
+ */
+export function releaseExemptsHidden(worktree: string, path: string): boolean {
+  if (SCAFFOLD_FILES.has(path)) return true
+  if (SCAFFOLD_PREFIXES.some((prefix) => path.startsWith(prefix))) return true
+  const entry = SPECIALISTS_ENTRY.exec(path)
+  if (!entry) return false
+  try {
+    return lstatSync(join(worktree, ".specialists", entry[1] ?? "")).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/**
  * The "not pushed" count without an upstream. `xt worktree release` passes a branch with no upstream when HEAD
  * is an ancestor of origin/HEAD, origin/main or origin/master, so the count is the commits not on those refs
  * (the ones that exist). With none of them, the commits on no remote ref at all.
@@ -130,7 +188,11 @@ export function parseAction(body: unknown): WorktreeActionRequest | string {
     if (!only([])) return `${b.action} takes paneId only`
     return { paneId: b.paneId, action: b.action }
   }
-  return "action must be commit-push, discard, close or retry-close"
+  if (b.action === "unhide") {
+    if (!only([])) return "unhide takes paneId only"
+    return { paneId: b.paneId, action: "unhide" }
+  }
+  return "action must be commit-push, discard, unhide, close or retry-close"
 }
 
 export type StepsPlan = { ok: true; steps: string[][] } | { ok: false; code: number; reason: string }
@@ -170,6 +232,38 @@ export function discardSteps(status: Pick<GitStatus, "files">, files: readonly s
   if (tracked.length) steps.push(["restore", "--staged", "--worktree", "--", ...tracked])
   if (untracked.length) steps.push(["clean", "-f", "--", ...untracked])
   return { ok: true, steps }
+}
+
+/**
+ * Clearing the index flags on exactly the listed paths, one argv call per flag. `update-index` keeps only the last
+ * mode flag it is given, so one call carrying both `--no-skip-worktree` and `--no-assume-unchanged` clears one of
+ * them and silently leaves the other (checked against git 2.47). Every path must still be hidden in the fresh read,
+ * as a discard's must still be a change.
+ */
+export function unhideSteps(hidden: readonly HiddenPath[], files: readonly string[]): StepsPlan {
+  const flags = new Map(hidden.map((entry) => [entry.path, entry.flag]))
+  const skip: string[] = []
+  const assume: string[] = []
+  for (const path of files) {
+    const flag = flags.get(path)
+    if (!flag) return { ok: false, code: 409, reason: `${path} is not hidden in the worktree now; reopen the dialog` }
+    if (flag === "skip-worktree") skip.push(path)
+    else assume.push(path)
+  }
+  const steps: string[][] = []
+  if (skip.length) steps.push(["update-index", "--no-skip-worktree", "--", ...skip])
+  if (assume.length) steps.push(["update-index", "--no-assume-unchanged", "--", ...assume])
+  return { ok: true, steps }
+}
+
+/**
+ * The unhide plan for a fresh status (XTRM-1179 follow-up): clear every flag the read found. The paths are the
+ * server's own, never the client's, exactly as Retry close takes its path from the record. A tree with nothing
+ * hidden has nothing to clear, and that is a refusal rather than an empty success.
+ */
+export function unhidePlan(status: { hidden: readonly HiddenPath[] }): StepsPlan {
+  if (!status.hidden.length) return { ok: false, code: 409, reason: "the worktree has no path hidden by skip-worktree or assume-unchanged; reopen the dialog" }
+  return unhideSteps(status.hidden, status.hidden.map((entry) => entry.path))
 }
 
 /**

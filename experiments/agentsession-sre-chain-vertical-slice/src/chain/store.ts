@@ -6,11 +6,13 @@
  * speaks: it derives the run directory's paths and forwards every read and
  * write to the substrate. It holds no state and no write machinery of its own.
  *
- * The directory still looks the same to readers that have not been re-pointed
- * yet (slice 03 owns them): `chain/run-state.json`,
- * `projections/chain-progress.json`, `evidence/index.jsonl` and
- * `channels/messages.jsonl` are mirrors the substrate writes on each commit.
- * Evidence bodies, channel cursors, forensics and outputs stay plain files.
+ * The directory still looks the same to a reader that wants files:
+ * `chain/run-state.json`, `projections/chain-progress.json`,
+ * `evidence/index.jsonl` and `channels/messages.jsonl` are mirrors the substrate writes on
+ * each commit, and `scripts/inspect.sh` reads them. Evidence bodies, channel cursors and
+ * outputs stay plain files. There is no activity log: per-step activity is Pi's own entries
+ * in `pi-agent/<execution-id>/`, and chain facts are entries in the chain-run conversation
+ * (ADR-010 §4).
  *
  *   <state-dir>/
  *     chains.sqlite                 <- the durable substrate (authoritative)
@@ -20,7 +22,6 @@
  *       channels/{messages.jsonl, cursors/<participant>.json}
  *       evidence/{index.jsonl, <evidence-id>.json}
  *       projections/chain-progress.json
- *       forensics/events.jsonl
  *       outputs/<participant>/
  *       pi-agent/<execution-id>/    <- one Pi transcript directory per attempt
  */
@@ -66,7 +67,7 @@ import type {
   ParticipantCursor,
   ResolvedChain,
   RunState,
-  RuntimeFact,
+  ChainFact,
   SchedulerIntent,
   StepConversationOwner,
 } from "./types.ts";
@@ -89,8 +90,6 @@ export interface Paths {
   evidenceIndex: string;
   projectionsDir: string;
   chainProgress: string;
-  forensicsDir: string;
-  forensicsEvents: string;
   outputsDir: string;
   piAgentDir: string;
   beadsDbDir: string;
@@ -115,8 +114,6 @@ export function paths(stateDir: string, chainRunId: string): Paths {
     evidenceIndex: path.join(root, "evidence", "index.jsonl"),
     projectionsDir: path.join(root, "projections"),
     chainProgress: path.join(root, "projections", "chain-progress.json"),
-    forensicsDir: path.join(root, "forensics"),
-    forensicsEvents: path.join(root, "forensics", "events.jsonl"),
     outputsDir: path.join(root, "outputs"),
     piAgentDir: path.join(root, "pi-agent"),
     beadsDbDir: path.join(root, "beads"),
@@ -130,7 +127,6 @@ export async function initRunDir(p: Paths): Promise<void> {
   await ensureDir(p.cursorsDir);
   await ensureDir(p.evidenceDir);
   await ensureDir(p.projectionsDir);
-  await ensureDir(p.forensicsDir);
   await ensureDir(p.outputsDir);
   await ensureDir(p.piAgentDir);
   await ensureDir(p.beadsDbDir);
@@ -274,14 +270,32 @@ export async function saveChainProgress(p: Paths, projection: unknown): Promise<
  * into the same session directory. A retried step gets a NEW execution id and
  * therefore a NEW directory.
  *
+ * The execution id is already the injective, filesystem-safe encoding of the
+ * participant and attempt (`executionId`), so this function does not sanitise
+ * again: a second substitution pass (`[^A-Za-z0-9] -> _`) would fold two ids
+ * that `executionId` separated back into one directory name, which is exactly
+ * the collision XTRM-1295 fixed there. The id is validated instead, so an id
+ * that is not a plain directory name fails closed with the id named rather
+ * than being rewritten into another attempt's directory.
+ *
  * A resume attempt does not create its session here: it opens the session file
  * recorded by the PREVIOUS attempt (`SessionManager.open`), so the earlier
  * conversation continues. This directory is then only the parent for new
- * branches of that session.
+ * branches of that session. An existing directory keeps the name it was
+ * created with, and a recorded file is opened by its recorded path, so no run
+ * that already recorded `last_pi_session_file` is invalidated by the encoding
+ * change.
  */
 export function piSessionDir(p: Paths, executionId: string): string {
-  const safe = executionId.replace(/[^a-zA-Z0-9._-]+/g, "_");
-  return path.join(p.piAgentDir, safe);
+  // Legacy ids used `[A-Za-z0-9-]` and new ids use `[a-z0-9_-]`; both are
+  // plain, path-safe directory names and are joined unchanged.
+  if (!/^[A-Za-z0-9._-]+$/.test(executionId) || executionId === "." || executionId === "..") {
+    throw new Error(
+      `execution id ${JSON.stringify(executionId)} is not a safe transcript directory name` +
+        " (expected letters, digits, '.', '_' or '-', and not '.' or '..')",
+    );
+  }
+  return path.join(p.piAgentDir, executionId);
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +362,6 @@ export async function listChainTasks(p: Paths): Promise<ChainTaskNode[]> {
 }
 
 /** A run's facts as entries of the chain-run conversation, oldest first. */
-export async function readChainFacts(p: Paths): Promise<RuntimeFact[]> {
+export async function readChainFacts(p: Paths): Promise<ChainFact[]> {
   return readChainFactsAt(p.stateDir, p.chainRunId);
 }

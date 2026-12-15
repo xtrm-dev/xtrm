@@ -210,8 +210,9 @@ describe("chain run task model (ADR-010 §2)", () => {
     // Same facts through the store surface.
     expect((await readFactsViaStore(p)).length).toBe(3);
 
-    // The forensics log is not involved in this read path.
-    expect(fs.existsSync(p.forensicsEvents)).toBe(false);
+    // No activity log exists for the run: per-step activity is Pi's own entries and the
+    // chain facts above are entries in the run conversation.
+    expect(fs.existsSync(path.join(p.root, "forensics"))).toBe(false);
   });
 
   test("the chain document is on the run task and survives a host restart identically", async () => {

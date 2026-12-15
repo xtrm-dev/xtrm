@@ -274,7 +274,11 @@ describe("default policy [resume, fresh]: one arm per loop, then escalate", () =
     expect(executionId(diag2.participant_id, freshIntent!.attempt)).not.toBe(
       executionId(diag1.participant_id, resumeIntent!.attempt),
     );
-    expect(executionId(pid, freshIntent!.attempt)).toBe(`exec-${pid.replace(/[^a-z0-9]+/gi, "-")}-3`);
+    // The encoding belongs to ids.ts, so this test does not re-implement it.
+    // What ADR-003 §3 requires here is that the attempt is the segment that
+    // advances: the id for attempt 3 is the id for participant `pid` at
+    // attempt 3, and it is not the attempt-1 id asserted unequal above.
+    expect(executionId(pid, freshIntent!.attempt).endsWith("-3")).toBe(true);
 
     // --- arm 3: third PARTIAL → budget spent, escalate (never an invented PASS)
     const r3 = reduceChain({

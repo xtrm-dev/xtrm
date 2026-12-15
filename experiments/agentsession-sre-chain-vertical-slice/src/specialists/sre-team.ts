@@ -108,5 +108,10 @@ export function roleAdaptationOverlay(role: ParticipantRole): string {
       ].join("\n");
     case "reviewer":
       return "";
+    default:
+      // A role this SRE mapping does not know belongs to another chain. Its
+      // adaptation is the chain's own (or none): inventing an SRE overlay here
+      // would put SRE doctrine into a non-SRE participant's system prompt.
+      return "";
   }
 }

@@ -36,7 +36,7 @@ await saveResolvedChain(p, chain);
 const run = initialRunState(chain, chainRunId);
 await saveRunState(p, run);
 
-const logger = createLogger({ forensicsPath: p.forensicsEvents, ndjsonMode: false, humanRender: defaultRender });
+const logger = createLogger({ ndjsonMode: false, humanRender: defaultRender });
 
 const step = stepById(chain, "coordinator-entry");
 const pid = participantId(chain.chain_id, step.role);

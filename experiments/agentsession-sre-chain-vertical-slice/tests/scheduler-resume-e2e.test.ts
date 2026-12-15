@@ -21,10 +21,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routeIntents, runToCompletion } from "../src/chain/scheduler.ts";
 import { reduceChain } from "../src/chain/reducer.ts";
-import { idempotencyKey, participantId } from "../src/util/ids.ts";
+import { executionId, idempotencyKey, participantId } from "../src/util/ids.ts";
 import { initialRunState } from "../src/chain/reducer.ts";
 import { newResolvedChain } from "../src/chain/topology.ts";
-import { initRunDir, loadRunState, paths, saveRunState } from "../src/chain/store.ts";
+import { initRunDir, loadRunState, paths, piSessionDir, saveRunState } from "../src/chain/store.ts";
 import { publishEvidence } from "../src/evidence/index.ts";
 import type { EvidenceEnvelope, ResolvedChain, RuntimeFact } from "../src/chain/types.ts";
 import type { DispatchArgs, DispatchResult } from "../src/agents/bridge.ts";
@@ -170,7 +170,7 @@ describe("runToCompletion executes the resume arm instead of dropping it", () =>
       expect(run.steps["diagnostician"]!.remediation_loops).toBe(2);
       expect(run.steps["diagnostician"]!.participant_id).toBe(`${CHAIN_ID}::sre-diagnostician`);
       expect(run.steps["diagnostician"]!.last_execution_id).toBe(
-        `exec-${`${CHAIN_ID}::sre-diagnostician`.replace(/[^a-z0-9]+/gi, "-")}-3`,
+        executionId(participantId(CHAIN_ID, "sre-diagnostician"), 3),
       );
       // the persisted session pointer advanced with each attempt
       expect(run.steps["diagnostician"]!.last_pi_session_file).toBe(
@@ -233,7 +233,16 @@ describe("runToCompletion executes the resume arm instead of dropping it", () =>
       expect(facts.some((f) => /failed step\(s\): diagnostician/.test(f.detail ?? ""))).toBe(true);
       expect(run.status).not.toBe("escalated");
       expect(run.steps["diagnostician"]!.status).toBe("failed");
-      expect(run.steps["diagnostician"]!.last_error).toContain("no recorded Pi session file");
+      const lastError = run.steps["diagnostician"]!.last_error ?? "";
+      expect(lastError).toContain("no recorded Pi session file");
+      // The text names the directory DERIVED AT THE CALL SITE from the state the
+      // scheduler dispatched with (#571's dispatchState) and the paths it holds
+      // (#572). A merge resolution that drops ctx.paths, or passes a state that
+      // lost last_execution_id, loses this clue and fails here.
+      expect(lastError).toContain("for step diagnostician attempt 2");
+      expect(lastError).toContain(
+        `no transcript exists in ${piSessionDir(p, run.steps["diagnostician"]!.last_execution_id!)}`,
+      );
       // the declaration was not silently downgraded to a fresh session
       const diagAttempts = calls.filter((c) => c.identity.step_id === "diagnostician").map((c) => c.identity.attempt);
       expect(diagAttempts).toEqual([1]);

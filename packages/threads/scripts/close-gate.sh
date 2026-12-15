@@ -9,8 +9,9 @@
 #      local bare origin; three pi agents launched with xt on that socket (cla, clb, clc), each in its own
 #      throwaway worktree of the scratch repo.
 #   2. vite preview on <port> with PI_VIEWER_TMUX_SOCKET=<private socket> and a private audit file.
-#   3. scripts/close-gate.mjs drives the dialog: dirty → commit and push → close (cla); dirty → discard → close
-#      (clb); a working agent turns the actions off, and a release refusal shows its blockers (clc).
+#   3. scripts/close-gate.mjs drives the dialog: dirty → commit and push → close (cla); dirty → discard → a path
+#      git hides behind skip-worktree, which refuses the close until the dialog clears it → close (clb); a working
+#      agent turns the actions off, and a release refusal shows its blockers (clc).
 #   4. Cleanup, always: stop the preview, `tmux -S <private> kill-server`, remove every worktree and xt/*
 #      branch the gate created in the scratch repo, then check that no process runs in them.
 set -uo pipefail

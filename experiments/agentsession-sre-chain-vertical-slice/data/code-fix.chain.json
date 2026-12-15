@@ -1,0 +1,170 @@
+{
+  "schema_version": "xtrm.chain-source.v1",
+  "source_kind": "json",
+  "source_id": "code-fix",
+  "name": "code-fix",
+  "version": "1.0.0",
+  "title": "Code-fix chain",
+  "description": "Second, non-SRE chain in the slice: a fix is implemented, verified and reviewed, and a declared remediation re-enters the executor. It exists to prove the runtime is generic (ADR-010 section 7, XTRM-1292).",
+  "provenance": {
+    "origin": "authored:xtrm-1292:second-non-sre-chain-acceptance",
+    "refs": [
+      "docs/runtime/adr/010-chain-run-record-pi-durable.md",
+      "docs/runtime/adr/001-chain-authoring-compilation.md"
+    ]
+  },
+  "topology": {
+    "entry_step": "intake",
+    "policy": {},
+    "steps": [
+      {
+        "step_id": "intake",
+        "class": "coordinator",
+        "title": "Accept the fix request",
+        "specialist": {
+          "name": "code-coordinator"
+        },
+        "depends_on": [],
+        "routes": [],
+        "result_requirements": {
+          "evidence_required": true,
+          "evidence_kinds": [
+            "coordinator.decision"
+          ]
+        }
+      },
+      {
+        "step_id": "implement",
+        "class": "step",
+        "title": "Implement the fix",
+        "specialist": {
+          "name": "code-fixer"
+        },
+        "depends_on": [
+          "intake"
+        ],
+        "routes": [],
+        "result_requirements": {
+          "evidence_required": true,
+          "evidence_kinds": [
+            "patch.diff"
+          ]
+        }
+      },
+      {
+        "step_id": "run-tests",
+        "class": "advisor",
+        "title": "Run the regression suite",
+        "specialist": {
+          "name": "test-runner"
+        },
+        "depends_on": [
+          "implement"
+        ],
+        "routes": [],
+        "result_requirements": {
+          "evidence_required": true,
+          "evidence_kinds": [
+            "test.report"
+          ]
+        }
+      },
+      {
+        "step_id": "typecheck",
+        "class": "advisor",
+        "title": "Typecheck the change",
+        "specialist": {
+          "name": "type-checker"
+        },
+        "depends_on": [
+          "implement"
+        ],
+        "routes": [],
+        "result_requirements": {
+          "evidence_required": true,
+          "evidence_kinds": [
+            "typecheck.report"
+          ]
+        }
+      },
+      {
+        "step_id": "review",
+        "class": "gate",
+        "title": "Review the change",
+        "specialist": {
+          "name": "code-reviewer"
+        },
+        "depends_on": [
+          "run-tests",
+          "typecheck"
+        ],
+        "routes": [
+          {
+            "gate": "review",
+            "verdict": "pass",
+            "target": "ship"
+          },
+          {
+            "gate": "review",
+            "verdict": "fail",
+            "target": "ship"
+          },
+          {
+            "gate": "review",
+            "verdict": "partial",
+            "target": "implement"
+          }
+        ],
+        "remediation": {
+          "back_to": "implement",
+          "max_iterations": 1,
+          "modes": [
+            "fresh"
+          ],
+          "on_exhausted": "fail"
+        },
+        "result_requirements": {
+          "evidence_required": true,
+          "evidence_kinds": [
+            "reviewer.verdict"
+          ]
+        }
+      },
+      {
+        "step_id": "ship",
+        "class": "coordinator",
+        "title": "Close the run",
+        "specialist": {
+          "name": "code-coordinator"
+        },
+        "depends_on": [
+          "review"
+        ],
+        "routes": [],
+        "result_requirements": {
+          "evidence_required": true,
+          "evidence_kinds": [
+            "coordinator.decision"
+          ]
+        }
+      }
+    ]
+  },
+  "source_metadata": {
+    "shape": [
+      "intake (coordinator) -> implement (step) -> [run-tests + typecheck] (advisors, parallel) -> review (gate) -> ship (coordinator)"
+    ],
+    "differs_from_sre_team": [
+      "roles are code_* participants, not SRE ones: coordinator, fixer, test runner, type checker, code reviewer",
+      "the gate depends on TWO parallel verifiers, not on a single diagnostician",
+      "the gate declares an unbounded-by-precedence partial route to the executor, and a bounded remediation loop of ONE fresh attempt back to the same executor; the SRE chain declares no partial route, a cap of 2 and modes [resume, fresh]",
+      "on_exhausted is fail, not escalate: an exhausted code fix closes fail, it does not ask the operator for a diagnosis",
+      "no diagnostician, explorer or observability position exists at all"
+    ],
+    "deviations": [
+      "D1: the gate's satisfaction kind is reviewer.verdict. That kind is the runtime's verdict ENVELOPE for a gate position (chain-source.ts DEFAULT_SATISFACTION_KINDS.gate, and the frozen reducer reads it to extract the bare PASS/PARTIAL/FAIL word). The chain authors it because the runtime capability to author an arbitrary verdict kind does not exist yet; recorded as finding F1, not worked around.",
+      "D2: model/fallback_model are runtime materialization bindings, not authored-form fields (ADR-001 section 2); resolveRuntimeChain() takes them as a binding.",
+      "D3: the terminal SRE triage bundle writer still runs for this chain at terminalization. It is a consumer outside the frozen generic layer and writes a report that shows the per-step evidence; replacing it with a chain-agnostic report is recorded as finding F3."
+    ]
+  }
+}

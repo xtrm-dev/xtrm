@@ -5,13 +5,23 @@
 
 import type { RemediationLoop, VerdictRoute } from "../chain-contracts/chain-source.ts";
 
-/** Stable role identity — used in system prompts, tool authority, kind allowlists. */
+/**
+ * Role identity — used in system prompts, tool authority and channel authority.
+ *
+ * A role is the participant a step binds at materialization time (its specialist,
+ * or its own step id for a deterministic executor), so the vocabulary belongs to
+ * the CHAIN, not to this runtime. The five SRE names below are the values the SRE
+ * chain uses; `(string & {})` admits any other chain's roles while keeping the
+ * literal hints. A closed union here would force every second chain to rename its
+ * participants to SRE ones — exactly the shape dependency ADR-010 §7 removes.
+ */
 export type ParticipantRole =
   | "chain-coordinator"
   | "explorer"
   | "observability-analyst"
   | "sre-diagnostician"
-  | "reviewer";
+  | "reviewer"
+  | (string & {});
 
 /** Runtime class — determines gate/advisor/step/coordinator semantics. */
 export type ParticipantClass = "coordinator" | "advisor" | "step" | "gate";
@@ -87,6 +97,38 @@ export interface BeadsMap {
   root_bead_id?: string;
 }
 
+/**
+ * Diffstat of the target repository as `git diff --stat` reported it at one
+ * step boundary. Naming the files is the point: a reviewer step can cite what
+ * it reviewed instead of asserting that something changed.
+ */
+export interface GitDiffstat {
+  /** Repo-relative paths git reported, in git's order. Rename arrows are kept. */
+  files: string[];
+  insertions: number;
+  deletions: number;
+}
+
+/**
+ * Read-only git observation of the target repository at one step boundary
+ * (ADR-010 §5).
+ *
+ * Evidence, never authority: an observation may move progress and evidence, it
+ * never decides a transition. The close arbiter stays real governance (checks
+ * green plus a declared PASS). The reducer never reads this shape; it is
+ * recorded by the host, persisted next to the step it describes, and handed to
+ * the next step and to the terminal report.
+ */
+export interface GitObservation {
+  head_sha: string;
+  branch: string;
+  /** `git status --porcelain=v2` reported at least one entry. */
+  dirty: boolean;
+  diffstat: GitDiffstat;
+  /** When the host took the observation. Provenance, never a scheduling input. */
+  observed_at: string;
+}
+
 /** Per-step execution attempt bookkeeping. */
 export interface StepExecutionState {
   step_id: string;
@@ -115,6 +157,12 @@ export interface StepExecutionState {
   remediation_loops: number; // for reviewer PARTIAL → diagnostician
   /** Receipt id emitted by the provenance emitter (opt-in, slice 3). */
   last_provenance_receipt_id?: string;
+  /**
+   * Read-only observation taken when this step last settled (ADR-010 §5).
+   * Absent when the step has not settled, or when the target tree was not
+   * observable (not a git checkout, git unavailable, a call failed).
+   */
+  last_git_observation?: GitObservation;
 }
 
 /** Chain-level status. */
@@ -220,13 +268,19 @@ export interface EvidenceEnvelope {
   producer_role: ParticipantRole;
   step_id: string;
   execution_id: string;
-  kind:
-    | "topology.map"
-    | "observability.snapshot"
-    | "diagnostician.report"
-    | "reviewer.verdict"
-    | "coordinator.decision"
-    | "sre_exec.result";
+  /**
+   * Evidence kind, authored by the declaring chain
+   * (`result_requirements.evidence_kinds`, ADR-010 §7).
+   *
+   * The chain contracts already treat a kind as an opaque authored string
+   * (`chain-source.ts` ResultRequirementsSchema), and satisfaction is read from
+   * the definition. A closed union here re-imposed the SRE vocabulary on every
+   * chain at the runtime boundary, so the field is a string. Two kinds remain
+   * meaningful to the frozen reducer: `reviewer.verdict` carries a gate's bare
+   * PASS/PARTIAL/FAIL, and `coordinator.decision` is the coordinator class
+   * default.
+   */
+  kind: string;
   summary: string; // one-line ≤300 chars
   schema_version: 1;
   body_ref: string; // relative path under evidence/
@@ -331,33 +385,72 @@ export interface AuthoritativeInputs {
 export interface ReduceOutput {
   newRunState: RunState;
   intents: SchedulerIntent[];
-  logs: RuntimeFact[];
+  logs: ChainFact[];
 }
 
-/** Structured runtime fact (§13 stdout is a rendering of these). */
-export interface RuntimeFact {
+/**
+ * The chain-fact vocabulary (ADR-010 §4).
+ *
+ * A chain fact is what XTRM knows and Pi does not: the run was created, a step became
+ * ready or was dispatched, an attempt settled, a verdict was recorded, a close was
+ * decided, an incident opened. Per-step activity is NOT a chain fact: Pi's own entries
+ * (`pi.user`, `pi.assistant`, `pi.tool-result`, `pi.compaction`) in the attempt's session
+ * file are that record, and XTRM never reshapes, caps or renames them.
+ *
+ * The kind union is closed on purpose: a kind that is not in it cannot be stored, so the
+ * second lossy vocabulary this replaced (an open `as any` kind the store could not name)
+ * cannot return.
+ */
+/**
+ * The closed vocabulary of chain facts: what XTRM knows and Pi does not (ADR-010 §4).
+ *
+ * A list, not only a type, because the boundary is enforced at runtime too:
+ * tests/chain-fact-vocabulary.test.ts reads the fact kinds the bridges emit and holds them
+ * to this list, so a `activation.*`-style second vocabulary cannot come back unnoticed.
+ */
+export const CHAIN_FACT_KINDS = [
+  "chain.ready",
+  "step.ready",
+  "step.start",
+  "step.done",
+  "step.failed",
+  "step.satisfied",
+  "reviewer.verdict",
+  "coordinator.action",
+  "escalation",
+  "message.rejected",
+  "chain.close",
+  "provenance.receipt",
+  "provenance.receipt.failed",
+  "report.log.written",
+  "report.log.failed",
+  "fact.warning",
+  "sre-triage.bundle.written",
+] as const;
+
+export type ChainFactKind = (typeof CHAIN_FACT_KINDS)[number];
+
+/** One chain fact: a standalone entry in the chain-run conversation (§2). */
+export interface ChainFact {
   ts: string;
   chain_id: string;
   participant_id?: string;
   role?: ParticipantRole | "runtime";
   step_id?: string;
-  kind:
-    | "chain.ready"
-    | "step.ready"
-    | "step.start"
-    | "step.done"
-    | "step.failed"
-    | "step.satisfied"
-    | "reviewer.verdict"
-    | "coordinator.action"
-    | "escalation"
-    | "message.rejected"
-    | "chain.close"
-    | "provenance.receipt"
-    | "provenance.receipt.failed";
+  kind: ChainFactKind;
   detail: string;
   meta?: Record<string, unknown>;
 }
+
+/**
+ * The name the pure reducer and the scheduler use for the same chain facts.
+ *
+ * Both modules are frozen for this slice (ADR-002 §4 owns the reducer; the scheduler is
+ * being merged on its own branch), so the alias keeps their imports compiling without a
+ * second vocabulary. New code writes `ChainFact`; a storage shape named `RuntimeFact` no
+ * longer exists.
+ */
+export type RuntimeFact = ChainFact;
 
 /** Participant identity assembled by host (spec §5). */
 export interface ParticipantIdentity {

@@ -197,6 +197,8 @@ export function CloseThreadDialog({
         if (!answer.status_after) void load()
         return
       }
+      // A commit, a push, a discard or a cleared flag answers the refusal that stood before it.
+      setBlockers(null)
       onNotice(`${name}: ${answer.summary}`)
       if (action === "commit-push") setMessage(null)
       onChanged()
@@ -224,6 +226,7 @@ export function CloseThreadDialog({
   }
 
   const files = live?.files ?? []
+  const hidden = live?.hidden ?? []
   const spinner = (action: WorktreeAction) => (busy === action ? <Icon name="loader" size="xs" className="animate-spin" /> : null)
 
   return (
@@ -289,6 +292,40 @@ export function CloseThreadDialog({
               </div>
             ) : null}
 
+            {!kept && hidden.length ? (
+              <div className={SECTION} data-close-hidden="">
+                <div className={SECTION_TITLE}>
+                  <span>Hidden by git</span>
+                  <span>{hidden.length} path{hidden.length === 1 ? "" : "s"}</span>
+                </div>
+                <div className="text-xs text-ink-muted">
+                  An index flag keeps these out of Changes, so Close thread refuses the tree. Clear the flags first; the changes they hide then show here to commit or discard.
+                </div>
+                <ul className="mt-1 max-h-32 overflow-y-auto">
+                  {hidden.map((entry) => (
+                    <li key={`${entry.flag}:${entry.path}`} data-hidden={entry.path} data-hidden-flag={entry.flag} className="flex h-6 min-w-0 items-center gap-2.5 text-xs">
+                      <span className="w-[1.125rem] shrink-0 font-mono font-semibold text-note" title={entry.flag}>
+                        {entry.flag === "skip-worktree" ? "S" : "h"}
+                      </span>
+                      <span className="truncate font-mono text-ink" title={entry.path}>
+                        {entry.path}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  data-close-unhide=""
+                  className={`${SECONDARY} mt-2`}
+                  disabled={Boolean(busy) || Boolean(editsOff) || gone}
+                  onClick={() => void run("unhide")}
+                >
+                  {spinner("unhide")}
+                  Clear hidden flags
+                </button>
+              </div>
+            ) : null}
+
             {!kept ? (
               <div className={SECTION} data-close-pushed="">
                 <div className={SECTION_TITLE}>Not pushed</div>
@@ -308,8 +345,8 @@ export function CloseThreadDialog({
                 <div className="font-mono text-xs break-words text-ink">{blockers.detail}</div>
                 {stopped && finish ? (
                   <div className="mt-2" data-close-finish="">
-                    <div className="text-xs text-ink-muted" data-close-closes-pane={closesPaneFlag(kept?.stopped.closesPane !== false)}>
-                      {stoppedPaneNote(kept?.stopped.closesPane !== false)}
+                    <div className="text-xs text-ink-muted" data-close-closes-pane={closesPaneFlag(kept?.stopped.closesPane !== false)} data-close-pane-gone={kept?.stopped.paneGone === true ? "" : undefined}>
+                      {stoppedPaneNote(kept?.stopped.closesPane !== false, kept?.stopped.paneGone === true)}
                     </div>
                     <div className="mt-1">
                       <CommandLine command={finish} onNotice={onNotice} />

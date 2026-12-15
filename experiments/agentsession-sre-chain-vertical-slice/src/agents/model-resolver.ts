@@ -28,8 +28,11 @@ function loadCatalog(): Catalog {
   return catalog!;
 }
 
+/** The generated catalog is keyed by a literal provider union; this resolver takes a runtime string. */
+const readBuiltin = getBuiltin as unknown as (provider: string, id: string) => { id?: string } | undefined;
+
 export function resolveModel(provider: string, id: string): any {
-  const builtin = getBuiltin(provider, id) as any;
+  const builtin = readBuiltin(provider, id);
   if (builtin && builtin.id) return builtin;
   const c = loadCatalog();
   const pb = c.providers?.[provider];
