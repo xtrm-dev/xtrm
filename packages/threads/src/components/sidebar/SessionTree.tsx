@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import { ShieldAlertIcon } from "lucide-react"
 
 import {
   flatten,
@@ -31,8 +32,8 @@ import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import type { LaunchPlacement } from "@/shared/launch"
 import { plusLabel, type MenuAction, type MenuTarget, type MovePlace } from "@/lib/menus"
 import type { Scope } from "@/lib/scope"
-import type { IssueNow, ViewerAgent } from "@/shared/types"
-import { sidebarDotLabel } from "@/lib/status-dot"
+import type { AgentStatus, IssueNow, ViewerAgent } from "@/shared/types"
+import { groupRollup, sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
 import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
@@ -79,9 +80,33 @@ export function RoleLabel({ role }: { role: string | null }) {
   const key = role?.trim().toLowerCase()
   if (!key) return null
   const label = key.charAt(0).toUpperCase() + key.slice(1)
-  if (key === "lead") return <span className="shrink-0 font-semibold text-role-lead-ink">{label}</span>
-  if (key === "manager" || key === "coordinator") return <span className="shrink-0 font-semibold text-role-manager-ink">{label}</span>
-  return <span className="shrink-0 font-semibold text-ink">{label}</span>
+  if (key === "lead") return <span data-testid="pane-role" className="shrink-0 font-semibold text-role-lead-ink">{label}</span>
+  if (key === "manager" || key === "coordinator") return <span data-testid="pane-role" className="shrink-0 font-semibold text-role-manager-ink">{label}</span>
+  return <span data-testid="pane-role" className="shrink-0 font-semibold text-ink">{label}</span>
+}
+
+/**
+ * A collapsed group's roll-up mark (XTRM-1307, after t3code's project-folder dot): the sidebar's own dot
+ * language — the shield for an ask, the danger dot for a failure, the pulsing accent dot for work in
+ * progress. Shown only while the group is collapsed; expanded rows carry each agent's own status slot.
+ */
+function GroupRollupDot({ status }: { status: AgentStatus }) {
+  const label = sidebarDotLabel(status)
+  return (
+    <span
+      data-testid="group-rollup-dot"
+      role="img"
+      aria-label={label}
+      title={label}
+      className="inline-flex size-3.5 shrink-0 items-center justify-center"
+    >
+      {status === "attention" ? (
+        <ShieldAlertIcon className="size-3 shrink-0 text-danger" aria-hidden />
+      ) : (
+        <span className={cn("inline-block size-1.5 shrink-0 rounded-full", status === "error" ? "bg-danger" : "bg-accent viewer-pulse")} />
+      )}
+    </span>
+  )
 }
 
 function GroupRow({
@@ -102,6 +127,15 @@ function GroupRow({
 }) {
   const isSession = node.kind === "session"
   const socketLabel = isSession && !node.location.defaultSocket ? node.location.tmuxServer?.split("/").at(-1) : undefined
+  const panes = isSession ? node.windows.flatMap((window) => window.panes) : node.panes
+  const rollup = row.expanded
+    ? null
+    : groupRollup(
+        panes.flatMap((pane): AgentStatus[] => [
+          pane.agent.status,
+          ...nestedActivations(pane.agent.specialists ?? []).map((activation) => activationStatus(activation).status),
+        ]),
+      )
   return (
     <>
       <span className="flex min-w-0 items-center gap-1" style={{ marginLeft: "var(--row-indent)" }}>
@@ -118,6 +152,7 @@ function GroupRow({
         {socketLabel ? (
           <span className="min-w-0 truncate text-xs text-ink-muted" title={node.location.tmuxServer}>{socketLabel}</span>
         ) : null}
+        {rollup ? <GroupRollupDot status={rollup} /> : null}
       </span>
       {/* The chevron sits right after the label, as in the Claude Code sidebar. The row selects its
           scope; the chevron alone expands and collapses (the arrow keys do too). */}

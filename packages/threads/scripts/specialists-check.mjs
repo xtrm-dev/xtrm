@@ -380,7 +380,7 @@ for (const [width, height] of [
       const name = row.querySelector('[data-testid="specialist-name"]')
       const id = row.querySelector('[data-testid="specialist-id"]')
       // The pane row's own role label: the size, weight and ink the activation id is measured against.
-      const paneRole = document.querySelector('[data-key="p:%31"] [data-testid="pane-row-line2"] span')
+      const paneRole = document.querySelector('[data-key="p:%31"] [data-testid="pane-role"]')
       const paneRoleStyle = getComputedStyle(paneRole)
       const line2 = row.querySelector('[data-testid="specialist-row-line2"]')
       return {

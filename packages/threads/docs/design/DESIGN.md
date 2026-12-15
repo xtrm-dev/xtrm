@@ -1155,6 +1155,13 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | 2026-12-01 | `needs you` leads with the permission card's shield in `danger`, not an accent dot: a worker waiting for approval must be unmistakable, and accent is also `working`'s hue. |
 | 2026-12-01 | The permission card shows its own progress: the answer route reads the cached discovery (a forced sweep only when the cache cannot answer) and reports `cleared`, the card spins on the pressed answer and says it is waiting until it goes, and a session poll no longer decides when an answer looks finished. |
 
+### 2026-12-15 — collapsed group roll-up
+
+A collapsed session or window header rolls its hidden rows' native state up beside the name, in the
+sidebar's dot language: shield for `attention`, danger dot for `error`, pulsing accent dot for
+`working` (priority attention > error > working; t3code's project-folder dot). Nested activations
+count alongside pane agents. The expanded row draws no roll-up, since each agent carries its own slot.
+
 ### 2026-12-15 — sidebar row composition refinement
 
 Operator approval: keep the Substrate title in the middle line; place the provider glyph before the

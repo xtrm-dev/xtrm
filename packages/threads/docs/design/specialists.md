@@ -464,7 +464,11 @@ sonnet-4.5  📁 xtrm-xt-pi-7vsx
   `lastWriteAt || modifiedAt` on a pane row, `lastActivityAt` on an activation row.
 - **A collapsed group counts what it hides** (XTRM-1307, t3code's project folder): a collapsed session
   row shows its agent count, a collapsed window row its pane count, in place of the hover `+` (the `+`
-  takes its width; the count goes invisible on hover/focus).
+  takes its width; the count goes invisible on hover/focus). Beside the name it also rolls its hidden
+  rows' state up in the sidebar's own dot language (`groupRollup` in `src/lib/status-dot.ts`,
+  `group-rollup-dot`): the shield for an ask (`attention`), the danger dot for a failure (`error`), the
+  pulsing accent dot for work in progress (`working`), in that priority (t3code's folder dot); idle,
+  waiting, quiet and unknown hidden rows draw nothing. Pane agents and their nested activations count.
 - **Selection** is `bg-selected`, the same as a pane row, and opens the read-only activation (§5.6).
 - The mockup (`docs/design/mockups/specialists.{html,css,js}`) draws this row: `T2`, `T5`, `M1`.
 - The elbow (`.sp-row::before`) is unchanged; its corner starts at the first line's height.
