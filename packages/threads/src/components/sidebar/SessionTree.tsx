@@ -33,7 +33,7 @@ import type { LaunchPlacement } from "@/shared/launch"
 import { plusLabel, type MenuAction, type MenuTarget, type MovePlace } from "@/lib/menus"
 import type { Scope } from "@/lib/scope"
 import type { AgentStatus, IssueNow, ViewerAgent } from "@/shared/types"
-import { groupRollup, sidebarDotLabel } from "@/lib/status-dot"
+import { SIDEBAR_DOT_SHOWN, groupRollup, sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
 import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
@@ -245,7 +245,12 @@ function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: stri
   )
 }
 
-/** The activity slot uses the native status. An activity timestamp is not a turn start. */
+/**
+ * The activity slot uses the native status. An activity timestamp is not a turn start.
+ * A state that draws no dot (idle, waiting) draws no empty slot either (operator, 2026-12-15): the
+ * slot is inline at the row's right edge, so a reserved 14px hole would leave the age or word floating
+ * off the edge. The state stays in the slot's title and the row's aria-label.
+ */
 function AgentActivitySlot({ agent }: { agent: ViewerAgent }) {
   const label = sidebarDotLabel(agent.status, agent.statusNote)
   return (
@@ -255,7 +260,7 @@ function AgentActivitySlot({ agent }: { agent: ViewerAgent }) {
       ) : (
         <span className="pane-activity-label min-w-0 truncate">{label}</span>
       )}
-      <SidebarDot status={agent.status} note={agent.statusNote} />
+      {SIDEBAR_DOT_SHOWN[agent.status] ? <SidebarDot status={agent.status} note={agent.statusNote} /> : null}
     </span>
   )
 }

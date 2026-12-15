@@ -53,8 +53,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     // The activity slot carries the state; metadata never repeats it. Every pane row's
     // dot is labelled and titled with the state word, the row's aria-label carries the same word, and
     // every dot holds 3:1 against the sidebar it sits on (the non-text minimum).
-    // XTRM-1058: an idle or waiting agent draws no dot at all; the row keeps the dot's 14px slot empty
-    // so nothing shifts, and its label still says the state.
+    // XTRM-1058: an idle or waiting agent draws no dot at all. In the activity slot it draws no empty
+    // slot either, so its age or state word ends at the row's right edge; the row label still says the state.
     const dots = await p.evaluate(() => {
       // Colours are read through a canvas: the used value of a Tailwind v4 token can be oklch(), and the
       // canvas resolves any CSS colour to sRGB bytes, which is what a screenshot would show.
@@ -105,6 +105,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           hasSlot: !!slot,
           slotBox: slot ? [slot.getBoundingClientRect().width, slot.getBoundingClientRect().height].map((v) => Math.round(v)) : null,
           rowH: Math.round(row.getBoundingClientRect().height * 10) / 10,
+          // Distance from the last visible activity element to the row's content edge (padding excluded).
+          activityRightGap: (() => {
+            if (!activity) return null
+            const visible = [...activity.children].filter((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).display !== "none")
+            const last = visible.at(-1)
+            if (!last) return null
+            const rowBox = row.getBoundingClientRect()
+            const contentRight = rowBox.right - parseFloat(getComputedStyle(row).paddingRight)
+            return Math.round((contentRight - last.getBoundingClientRect().right) * 10) / 10
+          })(),
         }
       })
     })
@@ -122,12 +132,14 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       needsYou.every((d) => d.mark === "shield") && withDot.filter((d) => d.mark === "shield").every((d) => d.label === "Needs you"),
       needsYou.length + " needs-you rows, marks " + JSON.stringify([...new Set(withDot.map((d) => d.mark))]),
     )
-    // XTRM-1058: idle and waiting bring no dot, and only those two; the slot stays so nothing shifts.
+    // XTRM-1058: idle and waiting bring no dot, and only those two; the inline activity slot draws no
+    // empty slot, so the age or state word ends at the row's right edge (operator, 2026-12-15).
     // The rule is read off the row label, not off the missing dot, so an idle row that wrongly drew a
     // dot still fails, and the count in the detail says whether this tree held an idle agent at all.
     const idleLike = dots.filter((d) => /, (Idle|Waiting)(?:,|$)/.test(d.rowLabel))
     check(tag + " every idle or waiting row draws no dot", idleLike.every((d) => !d.hasDot), idleLike.length + " idle rows " + JSON.stringify(idleLike.map((d) => d.rowLabel)))
-    check(tag + " a row without a dot keeps the dot's 14px slot empty", withoutDot.every((d) => d.hasSlot && d.slotBox[0] === 14 && d.slotBox[1] === 14), JSON.stringify(withoutDot.slice(0, 2).map((d) => d.slotBox)))
+    check(tag + " a row without a dot draws no slot and its label ends at the row's right edge", withoutDot.every((d) => !d.hasSlot && (d.activityRightGap === null || Math.abs(d.activityRightGap) < 0.6)), JSON.stringify(withoutDot.slice(0, 2).map((d) => ({ slot: d.slotBox, gap: d.activityRightGap }))))
+    check(tag + " every dotted row's mark ends at the row's right edge", withDot.every((d) => d.activityRightGap === null || Math.abs(d.activityRightGap) < 0.6), JSON.stringify(withDot.slice(0, 2).map((d) => d.activityRightGap)))
     check(tag + " an idle row still names its state in the aria-label", idleLike.every((d) => d.label === '' || /Idle|Waiting/.test(d.label)), JSON.stringify(idleLike.slice(0, 2).map((d) => d.rowLabel)))
     check(tag + " activity changes never alter the assigned/unassigned row height", dots.every((d) => Math.abs(d.rowH - (d.assigned ? 64 : 48)) < 0.6), JSON.stringify(dots.map((d) => d.rowH)))
     check(tag + " one-pane windows add no row (window rows have 2+ agents)", await p.evaluate(() => [...document.querySelectorAll('[role=treeitem][aria-level="2"][aria-expanded]')].every((e) => Number(/(\d+) agents/.exec(e.getAttribute("aria-label"))[1]) >= 2)))

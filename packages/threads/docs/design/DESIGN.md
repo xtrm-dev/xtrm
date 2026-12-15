@@ -392,9 +392,10 @@ Two differences between the surfaces are deliberate. The sidebar plane is small 
 the 3:1 non-text minimum against it, which `ink-faint` misses at 2.74:1 in light and 2.93:1 in the
 console dark plane, so the sidebar uses `ink-muted` (`npm run test:contrast`,
 `scripts/contrast-check.mjs`). And the sidebar draws nothing for `idle` and `waiting`: the absence of the
-dot is the state (operator ruling 2026-11-26, XTRM-1058). The row keeps an empty 14px slot so nothing
-shifts when the state changes, and its `aria-label` still carries the word
-(`SIDEBAR_DOT_SHOWN` `:60`, `src/components/sidebar/SidebarDot.tsx`).
+dot is the state (operator ruling 2026-11-26, XTRM-1058). A pane row's inline activity slot draws no
+empty slot for those two states (operator, 2026-12-15), so its age or state word ends at the row's right
+edge; a specialist row keeps the fixed 14px dot column and its empty slot. The `aria-label` still
+carries the word (`SIDEBAR_DOT_SHOWN` `:60`, `src/components/sidebar/SidebarDot.tsx`).
 
 The dot's label is `Working`, `Needs you`, `Quiet 16m`, `Waiting`, `Failed`, `Idle` or `Unknown`
 (`sidebarDotLabel`, `:85-90`). `Quiet` takes its age from the server's note, so the tooltip answers "for

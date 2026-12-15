@@ -301,7 +301,11 @@ for (const [width, height] of [
     const paneDot = await page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const dot = row.querySelector('[data-testid="sidebar-dot"], [data-testid="sidebar-dot-slot"]')
-      const box = dot.getBoundingClientRect()
+      // An idle pane row draws no dot and no empty slot in its inline activity slot (XTRM-1307): its
+      // dot column is the trailing 14px where the dot would sit, at the row's content edge.
+      const box = dot
+        ? dot.getBoundingClientRect()
+        : { left: row.querySelector('[data-testid="pane-row-activity"]').getBoundingClientRect().right - 14, width: 14 }
       return { center: box.left + box.width / 2, width: box.width }
     })
     const paneName = await page.evaluate(() => {
