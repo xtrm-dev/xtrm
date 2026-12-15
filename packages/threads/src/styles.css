@@ -42,9 +42,9 @@
   --x-segment: var(--x-surface); /* Mercury composes a selected segment as surface on a control track */
   --x-hover: rgb(15 15 20 / 0.045);
   --x-pressed: rgb(15 15 20 / 0.08);
-  /* The operator's own message bubble: one navy in every theme (operator, 2026-12-12), with its own ink.
-     Fixed on purpose, so it does not follow the palette or the theme; #173e76 under #ffffff measures 10.7:1. */
-  --x-operator-bubble: #173e76;
+  /* Operator message: desaturated navy with white ink in every theme. Role badges and monograms
+     retain their saturated role tokens; this refinement changes only the message surface. */
+  --x-operator-bubble: #263c59;
   --x-operator-ink: #ffffff;
   /* The agent's own words in a bubble (operator's experiment, 2026-12-12). A neutral grey per theme, chosen
      against every ink the prose can print — prose, muted meta, links, danger, code chips, table hairlines —
@@ -431,12 +431,12 @@
 /* Rendered markdown and the rich editor share one prose style (Supernova-restrained). */
 @layer components {
   .xtrm-prose {
-    /* Transcript prose owns its scale (console-ui-system §3.3): 0.875rem, ink at 90%. Line height
-       1.4 since 2026-11-27 (operator): denser lines, structure carried by the paragraph and item
-       gaps below. rem only, so it follows the operator's 12px root. Audit 7. */
+    /* Transcript prose owns its scale: 0.875rem, ink at 90%, line height 1.55.
+       Keep reading density separate from the compact sidebar and tool rows. All lengths are rem
+       so the operator’s root font preference remains effective. */
     color: color-mix(in oklab, var(--color-ink) 90%, transparent);
     font-size: 0.875rem;
-    line-height: 1.4;
+    line-height: 1.55;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
@@ -452,7 +452,7 @@
   .xtrm-prose pre,
   .xtrm-prose blockquote,
   .xtrm-prose table {
-    margin: 0 0 0.7rem;
+    margin: 0 0 0.625rem;
   }
   .xtrm-prose h1,
   .xtrm-prose h2,
@@ -486,8 +486,8 @@
   .xtrm-prose ol {
     list-style: decimal;
   }
-  .xtrm-prose li {
-    margin: 0.1rem 0;
+  .xtrm-prose li + li {
+    margin-top: 0.25rem;
   }
   .xtrm-prose li::marker {
     color: var(--color-ink-muted);
@@ -770,7 +770,7 @@
 /* Keep markdown tables from widening the thread column. */
 .xtrm-prose .md-table {
   overflow-x: auto;
-  margin: 0 0 0.7rem;
+  margin: 0 0 0.625rem;
 }
 .xtrm-prose .md-table > table {
   margin: 0;
@@ -1066,4 +1066,35 @@
 /* Lift the existing blue role ink on Desktop's dark selected wash, without a new palette. */
 :root[data-sidebar="desktop"][data-theme="dark"] [data-testid="sidebar"] [aria-selected="true"] .text-role-manager-ink {
   color: color-mix(in srgb, var(--x-role-manager-ink) 55%, var(--x-ink) 45%);
+}
+
+/* Phase 01: one width owner, one shared inset, no footer-induced bubble growth.
+   Short operator prompts reserve enough width for delivery and timestamp; long labels truncate.
+   Keep the existing scroller, composer placement and role colors unchanged. */
+.transcript-message-column {
+  --transcript-message-inset: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: fit-content;
+  min-width: min(12rem, var(--x-agent-bubble-wide));
+  max-width: var(--x-agent-bubble-wide);
+}
+.transcript-message-column[data-align="end"] {
+  align-self: flex-end;
+  max-width: 80%;
+  min-width: min(12rem, 80%);
+}
+.transcript-message-surface { padding-inline: var(--transcript-message-inset); }
+.transcript-message-footer {
+  width: 0;
+  min-width: 100%;
+  padding-inline: var(--transcript-message-inset);
+  min-height: 1rem;
+  box-sizing: border-box;
+}
+.transcript-prose {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }

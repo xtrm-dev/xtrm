@@ -12,12 +12,13 @@ import { Shimmer } from "@/components/Shimmer"
 import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
 import { StatusDot } from "@/components/StatusDot"
+import { TranscriptMessageColumn, TranscriptMessageFooter } from "@/components/TranscriptMessageColumn"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Message, MessageContent } from "@/components/ui/message"
 import { StoppedTurn } from "@/components/presence/StoppedTurn"
 import { MessageScrollerItem, useMessageScroller } from "@/components/ui/message-scroller"
 import { DELIVERY_WORD, deliveryOfOptimistic, deliveryOfUser, latestReplyAt, latestUserIds, type Delivery } from "@/lib/delivery"
-import { dayKey, dayLabel, fullDate, stamp } from "@/lib/format"
+import { dayKey, dayLabel, displayAgentName, fullDate, stamp } from "@/lib/format"
 import { Elapsed } from "@/lib/ticker"
 import { splitPresence } from "@/lib/presence"
 import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
@@ -87,9 +88,9 @@ function CopyButton({ text, label }: { text: string; label: string }) {
           // Clipboard access can be denied; the text stays selectable.
         }
       }}
-      className="shrink-0 rounded-sm p-0.5 text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+      className="inline-flex size-[1.125rem] shrink-0 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-hover hover:text-ink"
     >
-      <Icon name={copied ? "check" : "copy"} size="micro" />
+      <Icon name={copied ? "check" : "copy"} size="text" />
     </button>
   )
 }
@@ -113,24 +114,20 @@ export function ReplyButton({
       onClick={() => {
         if (agent) onReply(agent)
       }}
-      className="shrink-0 rounded-sm p-0.5 text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+      className="inline-flex size-[1.125rem] shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
     >
       <Icon name="reply" size="text" />
     </button>
   )
 }
 
-/**
- * The agent's own words in a bubble (operator's experiment, 2026-12-12): at most three quarters of the
- * lane, on a neutral grey the theme sets. It wraps prose only — narration and the reply — never a tool row,
- * which keeps its full-width card. The width is `w-fit` with the cap, so a short line stays a short bubble
- * and a long one stops 25 % short of the column instead of running under the dot column.
- */
+/** One neutral surface contains the sender, work runs, narration and settled reply.
+ * The column owns its width; the surface and footer share one content inset. */
 function AgentBubble({ children }: { children: ReactNode }) {
   return (
     <div
       data-agent-bubble=""
-      className="flex w-fit max-w-[var(--x-agent-bubble-wide)] flex-col gap-2 rounded-lg bg-[var(--x-agent-bubble)] px-3 py-3"
+      className="transcript-message-surface flex w-full min-w-0 flex-col gap-2 rounded-lg bg-[var(--x-agent-bubble)] py-3"
     >
       {children}
     </div>
@@ -140,6 +137,7 @@ function AgentBubble({ children }: { children: ReactNode }) {
 const UserMessage = memo(function UserMessage({
   event,
   agentName,
+  agentLabel,
   delivery,
   error,
   pinned,
@@ -149,6 +147,7 @@ const UserMessage = memo(function UserMessage({
 }: {
   event: Pick<ViewerEvent, "text" | "at" | "summary">
   agentName: string
+  agentLabel?: string
   delivery?: Delivery
   error?: string
   pinned: boolean
@@ -165,67 +164,63 @@ const UserMessage = memo(function UserMessage({
 
   return (
     <Message align="end" className="group/row">
-      <MessageContent className="items-end gap-1">
-        <Bubble variant="muted" align="end" className="max-w-[80%]">
-          <BubbleContent
-            data-fold-host="user"
-            className={cn(
-              // The Bubble's own `muted` variant paints the content with --x-muted; this bubble is one navy in
-              // every theme, so its fill and ink are marked important to win that variant's utility.
-              "rounded-lg border-0 bg-[var(--x-operator-bubble)]! px-3 py-3 text-[0.875rem] leading-[1.4] whitespace-pre-wrap text-[var(--x-operator-ink)]!",
-              joinsAbove && "rounded-tr-sm",
-              joinsBelow && "rounded-br-sm",
-            )}
-          >
-            <div className={cn(folded && "xtrm-bubble-fold xtrm-fold-fade")}>
-              {body}
+      <MessageContent className="items-end">
+        <TranscriptMessageColumn align="end">
+          <Bubble variant="muted" align="end" className="w-full max-w-full">
+            <BubbleContent
+              data-fold-host="user"
+              className={cn(
+                // The operator surface keeps its own contrasting ink in every theme.
+                "transcript-message-surface transcript-prose w-full rounded-lg border-0 bg-[var(--x-operator-bubble)]! py-3 whitespace-pre-wrap text-[var(--x-operator-ink)]!",
+                joinsAbove && "rounded-tr-sm",
+                joinsBelow && "rounded-br-sm",
+              )}
+            >
+              <div className={cn(folded && "xtrm-bubble-fold xtrm-fold-fade")}>
+                {body}
+              </div>
+              {tall ? (
+                // The fold control sits on the bubble's navy, so it takes the bubble's ink: --x-ink-muted is
+                // measured against the palette's surfaces, not this fixed fill.
+                <FoldToggle
+                  className="mt-2 text-white/90! hover:text-white!"
+                  expanded={expanded}
+                  onToggle={() => setExpanded((value) => !value)}
+                />
+              ) : null}
+            </BubbleContent>
+          </Bubble>
+          {/* One line at any width (XTRM-1047): time, recipient or delivery, Reply, Copy, right aligned. The fold
+              control lives inside the bubble (XTRM-1055). Labels truncate; nothing wraps. */}
+          <TranscriptMessageFooter data-action-row="user" className="justify-end gap-2">
+            {/* Metadata is visible at rest and truncates within the message column. */}
+            <div className="ml-auto flex min-w-0 items-center gap-1.5 tabular text-ink-muted">
+              <span className="min-w-0 truncate" title={fullDate(event.at)}>
+                {stamp(event.at)}
+              </span>
+              <span className="shrink-0 text-border-strong">·</span>
+              <span className="min-w-0 truncate" title={`To ${agentName}`}>to {agentLabel ?? agentName}</span>
+              {delivery ? <DeliveryMark delivery={delivery} error={error} /> : null}
             </div>
-            {tall ? (
-              // The fold control sits on the bubble's navy, so it takes the bubble's ink: --x-ink-muted is
-              // measured against the palette's surfaces, not this fixed fill.
-              <FoldToggle
-                className="mt-2 text-white/90! hover:text-white!"
-                expanded={expanded}
-                onToggle={() => setExpanded((value) => !value)}
-              />
+            {delivery === "failed" && onDismiss ? (
+              <button
+                type="button"
+                onClick={onDismiss}
+                className="shrink-0 text-xs text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+              >
+                dismiss
+              </button>
             ) : null}
-          </BubbleContent>
-        </Bubble>
-        {/* One line at any width (XTRM-1047): time, recipient or delivery, Reply, Copy, right aligned. The fold
-            control lives inside the bubble (XTRM-1055). Labels truncate; nothing wraps. */}
-        <div
-          data-action-row="user"
-          className="flex w-full min-w-0 items-center justify-end gap-2 text-xs whitespace-nowrap"
-        >
-          {/* Time, recipient and the delivery mark read as one line, visible at rest on every sent message,
-              as in a chat app (operator, 2026-11-26): a mark alone looked like a floating icon. Only Copy
-              reveals on hover. */}
-          <div className="ml-auto flex min-w-0 items-center gap-1.5 tabular text-ink-muted">
-            <span className="shrink-0" title={fullDate(event.at)}>
-              {stamp(event.at)}
-            </span>
-            <span className="shrink-0 text-border-strong">·</span>
-            <span className="min-w-0 truncate">to {agentName}</span>
-            {delivery ? <DeliveryMark delivery={delivery} error={error} /> : null}
-          </div>
-          {delivery === "failed" && onDismiss ? (
-            <button
-              type="button"
-              onClick={onDismiss}
-              className="shrink-0 text-xs text-ink-muted underline-offset-2 hover:text-ink hover:underline"
-            >
-              dismiss
-            </button>
-          ) : null}
-          {body ? (
-            <div
-              className="xtrm-meta flex shrink-0 items-center pr-1"
-              data-pinned={pinned || delivery === "failed" ? "true" : undefined}
-            >
-              <CopyButton text={body} label="Copy message" />
-            </div>
-          ) : null}
-        </div>
+            {body ? (
+              <div
+                className="xtrm-meta flex shrink-0 items-center"
+                data-pinned={pinned || delivery === "failed" ? "true" : undefined}
+              >
+                <CopyButton text={body} label="Copy message" />
+              </div>
+            ) : null}
+          </TranscriptMessageFooter>
+        </TranscriptMessageColumn>
       </MessageContent>
     </Message>
   )
@@ -234,12 +229,14 @@ const UserMessage = memo(function UserMessage({
 const TurnView = memo(function TurnView({
   turn,
   agent,
+  agentLabel,
   session,
   pinned,
   onReply,
 }: {
   turn: Turn
   agent: ViewerAgent | undefined
+  agentLabel?: string
   session: string
   pinned: boolean
   onReply?: (agent: ViewerAgent) => void
@@ -258,67 +255,68 @@ const TurnView = memo(function TurnView({
     <div className="viewer-turn group/row flex flex-col gap-4">
       <Message align="start" className="gap-3">
         <AgentMark name={name} role={agent?.role} className="mt-2" />
-        <MessageContent className="gap-1.5">
-          {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
-              name, role and dot lead it (as a peer message's do), then narration, activity runs and the
-              settled reply share one column and one left edge. */}
-          <AgentBubble>
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-xs font-semibold text-ink">{name}</span>
-              <RoleChip role={agent?.role} />
-              <StatusDot status={turn.final ? status : "working"} />
-            </div>
-
-            {blocks.map((block) =>
-              block.kind === "prose" ? (
-                <Markdown key={block.key} text={block.text} />
-              ) : (
-                <ActivityRun
-                  key={block.key}
-                  turn={turn}
-                  items={block.items}
-                  session={session}
-                  start={block.start}
-                  end={block.end}
-                  pending={!turn.final}
-                />
-              ),
-            )}
-
-            {!turn.final && blocks.length === 0 ? (
-              <div className="flex items-center py-1 text-xs text-ink-muted">
-                <Shimmer>
-                  Working for <Elapsed start={turn.start} />
-                </Shimmer>
+        <MessageContent>
+          <TranscriptMessageColumn>
+            {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
+                name, role and dot lead it (as a peer message's do), then narration, activity runs and the
+                settled reply share one column and one left edge. */}
+            <AgentBubble>
+              <div className="flex min-w-0 items-center gap-2">
+                <span title={name} className="min-w-0 truncate text-xs font-medium text-ink">{agentLabel ?? name}</span>
+                <RoleChip role={agent?.role} />
+                <StatusDot status={turn.final ? status : "working"} />
               </div>
-            ) : null}
+
+              {blocks.map((block) =>
+                block.kind === "prose" ? (
+                  <Markdown key={block.key} text={block.text} />
+                ) : (
+                  <ActivityRun
+                    key={block.key}
+                    turn={turn}
+                    items={block.items}
+                    session={session}
+                    start={block.start}
+                    end={block.end}
+                    pending={!turn.final}
+                  />
+                ),
+              )}
+
+              {!turn.final && blocks.length === 0 ? (
+                <div className="flex items-center py-1 text-xs text-ink-muted">
+                  <Shimmer>
+                    Working for <Elapsed start={turn.start} />
+                  </Shimmer>
+                </div>
+              ) : null}
+
+              {turn.final ? (
+                finalText ? (
+                  <Markdown text={finalText} />
+                ) : (
+                  <div className="text-xs text-ink-muted">
+                    {turn.final.stopReason === "error"
+                      ? "The turn ended with an error."
+                      : "The turn ended without a reply."}
+                  </div>
+                )
+              ) : null}
+            </AgentBubble>
 
             {turn.final ? (
-              finalText ? (
-                <Markdown text={finalText} />
-              ) : (
-                <div className="text-xs text-ink-muted">
-                  {turn.final.stopReason === "error"
-                    ? "The turn ended with an error."
-                    : "The turn ended without a reply."}
-                </div>
-              )
+              <TranscriptMessageFooter
+                data-action-row="agent"
+                data-pinned={pinned ? "true" : undefined}
+              >
+                <span className="min-w-0 truncate" title={fullDate(at)}>
+                  {stamp(at)}
+                </span>
+                {onReply ? <ReplyButton agent={agent} name={name} onReply={onReply} /> : null}
+                {finalText ? <CopyButton text={finalText} label="Copy reply" /> : null}
+              </TranscriptMessageFooter>
             ) : null}
-          </AgentBubble>
-
-          {turn.final ? (
-            <div
-              data-action-row="agent"
-              className="xtrm-meta flex min-w-0 items-center gap-1.5 text-xs tabular whitespace-nowrap text-ink-muted"
-              data-pinned={pinned ? "true" : undefined}
-            >
-              <span className="shrink-0" title={fullDate(at)}>
-                {stamp(at)}
-              </span>
-              {onReply ? <ReplyButton agent={agent} name={name} onReply={onReply} /> : null}
-              {finalText ? <CopyButton text={finalText} label="Copy reply" /> : null}
-            </div>
-          ) : null}
+          </TranscriptMessageColumn>
         </MessageContent>
       </Message>
     </div>
@@ -390,6 +388,14 @@ export function ChannelView({
   const items = useMemo(() => splitPresence(channel, agents).timeline, [channel, agents])
   const newest = useMemo(() => items.reduce((max, item) => Math.max(max, item.at), 0), [items])
   const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
+  // Display only the launcher prefix that is actually known. Keep full labels when short
+  // names collide inside this channel; routing, replies and delivery retain the real identity.
+  const agentLabels = useMemo(() => {
+    const labels = agents.map((agent) => [agent, displayAgentName(agent.name, agent.repo, agent.provider)] as const)
+    const counts = new Map<string, number>()
+    for (const [, label] of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
+    return new Map(labels.map(([agent, label]) => [agent.id, counts.get(label) === 1 ? label : agent.name]))
+  }, [agents])
   const latestUsers = useMemo(() => latestUserIds(channel), [channel])
   const replyTimes = useMemo(() => latestReplyAt(channel), [channel])
   const openActivation = useMemo(
@@ -486,7 +492,7 @@ export function ChannelView({
           <MessageScrollerItem
             key={item.id}
             messageId={item.id}
-            className={cn("flex flex-col gap-6", stacked && "-mt-4", isFresh(item.id) && "xtrm-fade-in")}
+            className={cn("flex flex-col gap-5", stacked && "-mt-3", isFresh(item.id) && "xtrm-fade-in")}
           >
             {divider ? <DayDivider at={item.at} /> : null}
             {index === dividerAt ? <NewDivider count={unread} /> : null}
@@ -494,6 +500,7 @@ export function ChannelView({
               <TurnView
                 turn={item.turn}
                 agent={byId.get(item.turn.agentId)}
+                agentLabel={agentLabels.get(item.turn.agentId)}
                 session={session}
                 pinned={pinned}
                 onReply={onReply}
@@ -504,6 +511,7 @@ export function ChannelView({
               <UserMessage
                 event={item.event}
                 agentName={byId.get(item.agentId)?.name ?? item.agentName}
+                agentLabel={agentLabels.get(item.agentId)}
                 delivery={deliveryOfUser(item, replyTimes)}
                 pinned={pinned || latestUsers.has(item.id)}
                 joinsAbove={joinsAbove}
@@ -519,6 +527,7 @@ export function ChannelView({
               <UserMessage
                 event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
                 agentName={item.message.agentName}
+                agentLabel={agentLabels.get(item.agentId)}
                 delivery={deliveryOfOptimistic(item.message.status)}
                 error={item.message.error}
                 pinned

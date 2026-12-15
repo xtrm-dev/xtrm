@@ -1191,7 +1191,7 @@ export default function App() {
                   <MessageScrollerContent
                     className={
                       view === "channel"
-                        ? "xtrm-lane-padded mx-auto w-full gap-6 px-3 pt-5 pb-8 sm:px-12"
+                        ? "xtrm-lane-padded mx-auto w-full gap-5 px-3 pt-5 pb-8 sm:px-12"
                         : "mx-auto w-full max-w-5xl gap-3 px-4 pt-0 pb-8 sm:px-5"
                     }
                   >

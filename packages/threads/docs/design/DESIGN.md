@@ -158,7 +158,7 @@ Every token below is declared in `src/styles.css:34-144` (light) and `:129-180` 
 | `--x-surface` | `#ffffff` | `#151515` | cards, composer, quiet panels |
 | `--x-raised` | `#ffffff` | `#1e1e1e` | popovers, presence panel |
 | `--x-control` | `#efeff1` | `#262626` | controls, code chips |
-| `--x-operator-bubble` | `#173e76` | `#173e76` | the operator's message bubble only (operator, 2026-12-12): one navy in every theme, with `--x-operator-ink` `#ffffff`; 10.7:1 |
+| `--x-operator-bubble` | `#263c59` | `#263c59` | operator message surface, desaturated navy in every theme with white operator ink; contrast checked by the existing gate |
 | `--x-agent-bubble` | `#ececef` | `#2a2a2a` | the agent's prose bubble (operator's experiment, 2026-12-12): a neutral grey per theme, held to 4.5:1 or better for every ink the prose can print; capped at `--x-agent-bubble-wide` `75%` of the content column. Dark is a plain grey on purpose: `#242426` read as the control plane, a blue-leaning neutral read as blue |
 | `--x-agent-code` | `#ffffff` | `#414141` | the inline code pill inside that bubble, the operator's value: a step off the bubble and lighter than it in dark (the code well `#151515` punched a hole), with a hairline, because a 1.2:1 step is thin on its own |
 | `--x-segment` | `--x-surface` | `--x-surface` | selected segment: surface on a control track, ringed in `--x-border-muted` (Mercury Library `.ml-seg`) |
@@ -296,7 +296,7 @@ it at these values.
 | `text-sm` | `0.8125rem` | `1.25rem` | 13 / 20 | control labels, buttons; the body default (`:324-325`) |
 | `text-base` | `0.875rem` | `1.375rem` | 14 / 22 | composer target row, chat-width values |
 | `text-row` | `0.875rem` | `1.4` | 14 / 19.6 | **sidebar row primary labels** — session, window, pane and specialist names — the chat body's own size and line height (operator, 2026-12-15; t3code's sidebar row uses its chat markdown's `text-sm`) |
-| prose | `0.875rem` / `1.4` | — | 14 / 19.6 | `xtrm-prose` body, operator bubble, intercom body (`:344-352`) |
+| prose | `0.875rem` / `1.55` | — | 14 / 21.7 | `xtrm-prose` body, operator bubble, intercom body; independent of the sidebar row scale |
 
 The composer's prompt is the one step above `text-base`: `0.9375rem` / `1.5rem` (15 / 24), set on the
 textarea (`src/components/Composer.tsx:237`). The under-row is one step down at `text-base` (14px), so
@@ -1201,3 +1201,25 @@ hierarchy (tmux session → window → pane → activation, never repository) an
 disclosure, keyboard, menu, host and launcher behavior remain. Later transcript and inspector
 convergence is not in this implementation. No lifecycle/attestation state or turn start is invented
 from the current sidebar payload.
+
+### 2026-12-15 — Chat optical refinement (phase 01)
+
+Operator decision: keep saturated role monograms and role chips, including their existing
+colors, role semantics and geometry. Do not flatten or desaturate them. Figtree and Geist
+Mono remain the canonical fonts. The multi-agent bubble remains, with one column for its
+identity, work log, content and footer. The footer shares the 0.75rem text inset and cannot
+widen the surface; short messages reserve a small minimum width for the visible actions and time.
+Use the existing agent display-name rule for visible identities (full name on hover, full
+routing and accessibility identity preserved); retain full names where short labels collide
+in the channel. The timestamp, reply/copy and delivery actions remain visible and one line.
+Prose uses 0.875rem / 1.55, paragraph gap 0.625rem, adjacent list item gap 0.25rem. The
+sidebar row scale is unchanged. Normal channel group gap is 1.25rem; specialist consecutive
+row separation remains 0.5rem. Operator bubble is desaturated navy #263c59, white ink.
+Composer target/model/effort use the existing metadata scale, not prose size. Input and send
+geometry are unchanged. Shared segmented track and thumb corners are refined without
+changing the 28/24px dimensions, focus behavior or palette contrast roles.
+
+Scope boundary: no composer overlay/scroll changes, no activation transcript migration,
+no rich reference parsing, no inspector or backend changes. The rows browser gate now checks
+both footer content edges in light/dark at 390/1440. Phase 02 must reconcile the concurrent
+presence drop-up branch before modifying the composer layout.

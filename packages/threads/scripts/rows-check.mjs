@@ -114,8 +114,15 @@ const measure = (page) =>
           return { text: node.textContent.trim().slice(0, 30), ratio: node.getBoundingClientRect().height / line }
         })
         .filter((leaf) => leaf.ratio >= 1.6)
+      const column = row.closest("[data-transcript-column]")
+      const surface = column?.querySelector(".transcript-message-surface")
+      const sb = surface?.getBoundingClientRect()
+      const ss = surface ? getComputedStyle(surface) : null
+      const edgeDelta = sb && ss ? [Math.abs(rect.left + parseFloat(box.paddingLeft) - (sb.left + parseFloat(ss.paddingLeft))), Math.abs(rect.right - parseFloat(box.paddingRight) - (sb.right - parseFloat(ss.paddingRight)))] : null
       out.push({
         kind: row.dataset.actionRow,
+        edgeDelta,
+        readingLeading: surface?.querySelector(".xtrm-prose") ? (() => { const p = getComputedStyle(surface.querySelector(".xtrm-prose")); return parseFloat(p.lineHeight) / parseFloat(p.fontSize) })() : row.dataset.actionRow === "user" && ss ? parseFloat(ss.lineHeight) / parseFloat(ss.fontSize) : null,
         height: content,
         tallest,
         spread: tops.length ? Math.max(...tops.map((r) => r.top + r.height / 2)) - Math.min(...tops.map((r) => r.top + r.height / 2)) : 0,
@@ -133,6 +140,8 @@ function assertOneLine(rows, label) {
   assert.ok(rows.length >= 6, `${label}: found ${rows.length} action rows`)
   for (const row of rows) {
     const tag = `${label} ${row.kind}`
+    if (row.kind === "user" || row.kind === "agent") assert.ok(row.edgeDelta?.every((d) => d <= 1), `${tag}: footer matches both text edges (${row.edgeDelta})`)
+    if (row.readingLeading !== null) assert.ok(Math.abs(row.readingLeading - 1.55) < 0.02, `${tag}: prose leading is 1.55 (${row.readingLeading})`)
     assert.ok(row.height <= row.tallest + 1.5, `${tag}: row height ${row.height} equals its tallest child ${row.tallest}`)
     assert.ok(row.spread <= 3, `${tag}: children share one line (centre spread ${row.spread})`)
     assert.deepEqual(row.tallLeaf, [], `${tag}: no text takes two lines`)
@@ -142,9 +151,9 @@ function assertOneLine(rows, label) {
 }
 
 try {
-  for (const [width, height] of [[390, 844], [1440, 900]]) {
-    const { context, page, errors } = await open(width, height, "light")
-    const label = String(width)
+  for (const [width, height, theme] of [[390, 844, "light"], [390, 844, "dark"], [1440, 900, "light"], [1440, 900, "dark"]]) {
+    const { context, page, errors } = await open(width, height, theme)
+    const label = `${width} ${theme}`
     const viewport = page.locator('[data-slot="message-scroller-viewport"]')
 
     // Scan the whole thread: scroll top to bottom so every row is in view, measuring at each step.

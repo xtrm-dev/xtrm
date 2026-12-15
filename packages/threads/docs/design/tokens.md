@@ -94,13 +94,13 @@ Use Figtree Variable for interface and transcript prose and Geist Mono Variable 
 | Dialog title | 18 / 24 / 600 | Close and launch overlays. |
 | Numeric metadata | 11 / 16 / 400 mono, tabular figures | Dense aligned numbers, time and keyboard hints. |
 
-Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.4` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:431-525`).
+Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.55` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:431-525`).
 
 ## Spacing, radii, and size
 
 Use the Mercury spacing steps of 2, 4, 6, 8, 12, 16, 20, 24 and 32px at the default root size. The roles are 2 for stacked rows and segmented track insets, 4 for chip groups and menu panel insets, 6 for compact detail gaps, 8 for icon-to-label spacing and compact gutters, 12 for pane and composer insets, 16 for primary gutters, and 20–32 for progressively larger groups and panels. Name the shared scale in the styling layer and use roles for geometry tied to a component family. Preserve wider transcript gutters and responsive lane limits as layout values. Allow measured exceptions for alignment and placement, such as the composer's unequal top and bottom padding. Keep single-pixel edges in CSS pixels.
 
-Use 4px for segment thumbs, key hints and pills, 6px for compact rows, buttons, chips and segmented tracks, 8px for search-style inputs and desktop popovers, and 10px for dialogs and drawers. Threads already declares the 6/8/10 steps in `src/styles.css:349-351`. Preserve the 10px composer and operator bubble radius from XTRM-1024. Use a round shape for dots and monograms when the shape conveys identity or state.
+Use 4px for key hints and pills, 6px for segment thumbs, compact rows, buttons and chips, 8px for segmented tracks, search-style inputs and desktop popovers, and 10px for dialogs and drawers. Threads already declares the 6/8/10 steps in `src/styles.css:349-351`. Preserve the 10px composer and operator bubble radius from XTRM-1024. Use a round shape for dots and monograms when the shape conveys identity or state.
 
 | Role | Current Threads | Adoption target |
 | --- | --- | --- |

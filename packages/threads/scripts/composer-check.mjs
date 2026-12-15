@@ -386,9 +386,9 @@ try {
       assert.ok(pi.selectorText?.includes(PI.name), `${label}: the selector names the target (${pi.selectorText})`)
       assert.equal(pi.model, "anthropic/claude-sonnet-4-5", `${label}: the model shows`)
       assert.equal(pi.effort, "high", `${label}: the effort shows as the bare level`)
-      assert.equal(pi.selectorSize, "14px", `${label}: the selector reads at 14px`)
-      assert.equal(pi.modelSize, "14px", `${label}: the model reads at 14px`)
-      assert.equal(pi.effortSize, "14px", `${label}: the effort reads at 14px`)
+      assert.ok(Math.abs(parseFloat(pi.selectorSize) - 11.52) < 0.1, `${label}: the selector uses the metadata scale (${pi.selectorSize})`)
+      assert.ok(Math.abs(parseFloat(pi.modelSize) - 11.52) < 0.1, `${label}: the model uses the metadata scale (${pi.modelSize})`)
+      assert.ok(Math.abs(parseFloat(pi.effortSize) - 11.52) < 0.1, `${label}: the effort uses the metadata scale (${pi.effortSize})`)
       // 6. The under-row's right edge meets the send button's right edge, not the box's outer edge.
       assert.ok(Math.abs(pi.underRight - (pi.boxRight - pi.sendRightInset)) <= 1, `${label}: the under-row ends at the send's right edge (${pi.underRight} vs ${Math.round((pi.boxRight - pi.sendRightInset) * 10) / 10})`)
       // The hint sits on the row's left edge, so it takes the same 12px inset the box gives its text.
