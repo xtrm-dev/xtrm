@@ -22,6 +22,7 @@ import {
   activationVerb,
   nestedActivations,
   shortActivationId,
+  type SpecialistActivation,
 } from "@/shared/specialists"
 
 /** No nest opened explicitly: every nest follows its default (§5.1). */
@@ -50,7 +51,7 @@ import { DraftRow } from "./DraftRow"
 import { openMenuFromKeyboard } from "./menu-keys"
 import { MenuRow } from "./MenuRow"
 import { PlusAffordance } from "./PlusAffordance"
-import { RowAge } from "./RowAge"
+import { RowElapsed } from "./RowElapsed"
 import { SidebarDot } from "./SidebarDot"
 
 /**
@@ -73,16 +74,17 @@ function HostGlyph({ glyph, label, className }: { glyph: HostGlyphName; label: s
 }
 
 /**
- * The role on line 2, bold for every role. Lead and Manager keep their role colours (the thread
- * view's pill colours); every other role is bold in the normal line ink (operator ruling, XTRM-1028).
+ * The role on the metadata line, medium for every role (operator, 2026-12-15; it was semibold). Lead
+ * and Manager keep their role colours (the thread view's pill colours); every other role is medium in
+ * the normal line ink (operator ruling, XTRM-1028).
  */
 export function RoleLabel({ role }: { role: string | null }) {
   const key = role?.trim().toLowerCase()
   if (!key) return null
   const label = key.charAt(0).toUpperCase() + key.slice(1)
-  if (key === "lead") return <span data-testid="pane-role" className="shrink-0 font-semibold text-role-lead-ink">{label}</span>
-  if (key === "manager" || key === "coordinator") return <span data-testid="pane-role" className="shrink-0 font-semibold text-role-manager-ink">{label}</span>
-  return <span data-testid="pane-role" className="shrink-0 font-semibold text-ink">{label}</span>
+  if (key === "lead") return <span data-testid="pane-role" className="shrink-0 font-medium text-role-lead-ink">{label}</span>
+  if (key === "manager" || key === "coordinator") return <span data-testid="pane-role" className="shrink-0 font-medium text-role-manager-ink">{label}</span>
+  return <span data-testid="pane-role" className="shrink-0 font-medium text-ink">{label}</span>
 }
 
 /**
@@ -246,20 +248,16 @@ function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: stri
 }
 
 /**
- * The activity slot uses the native status. An activity timestamp is not a turn start.
- * A state that draws no dot (idle, waiting) draws no empty slot either (operator, 2026-12-15): the
- * slot is inline at the row's right edge, so a reserved 14px hole would leave the age or word floating
- * off the edge. The state stays in the slot's title and the row's aria-label.
+ * The activity slot carries the state as the sidebar's compact mark (dot or shield) at the row's right
+ * edge. The state word lives in the mark's tooltip and the row's aria-label, not as text on the row
+ * (operator, 2026-12-15: the `Failed` and `Waiting` words were redundant). Idle and waiting draw no
+ * mark and no empty slot. The payload exposes no real turn start, so the row shows no elapsed duration:
+ * the last-write timestamp is never turned into one.
  */
 function AgentActivitySlot({ agent }: { agent: ViewerAgent }) {
   const label = sidebarDotLabel(agent.status, agent.statusNote)
   return (
-    <span data-testid="pane-row-activity" className="ml-auto flex min-w-0 max-w-[46%] shrink-0 items-center justify-end gap-1 text-xs text-ink-muted" title={label}>
-      {agent.status === "idle" ? (
-        <RowAge at={agent.lastWriteAt || agent.modifiedAt} className="pane-activity-label" />
-      ) : (
-        <span className="pane-activity-label min-w-0 truncate">{label}</span>
-      )}
+    <span data-testid="pane-row-activity" title={label} className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1 text-xs text-ink-muted">
       {SIDEBAR_DOT_SHOWN[agent.status] ? <SidebarDot status={agent.status} note={agent.statusNote} /> : null}
     </span>
   )
@@ -267,7 +265,6 @@ function AgentActivitySlot({ agent }: { agent: ViewerAgent }) {
 
 function PaneRowBody({
   pane,
-  selected,
   host,
   expandable,
   expanded,
@@ -275,7 +272,6 @@ function PaneRowBody({
   onToggle,
 }: {
   pane: PaneNode
-  selected: boolean
   host: { glyph: HostGlyphName; label: string } | null
   expandable: boolean
   expanded: boolean
@@ -295,7 +291,7 @@ function PaneRowBody({
     >
       <span data-testid="pane-row-identity" className="flex h-5 min-w-0 items-center gap-1">
         {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
-        <span title={agent.name} className={cn("min-w-0 truncate text-row text-read", selected && "font-medium")}>
+        <span title={agent.name} className="min-w-0 truncate text-row font-medium text-read">
           {displayAgentName(agent.name, agent.repo, agent.provider)}
         </span>
         {expandable ? (
@@ -313,23 +309,21 @@ function PaneRowBody({
         ) : null}
         <AgentActivitySlot agent={agent} />
       </span>
-      {issueRef ? (
-        <span
-          data-testid="pane-row-issue-title"
-          title={issueTitle ?? issueRef + " — title unavailable"}
-          className="h-4 min-w-0 truncate text-xs text-read"
-        >
-          {issueTitle ?? "Issue title unavailable"}
+      {issueTitle ? (
+        <span data-testid="pane-row-issue-title" title={issueTitle} className="h-4 min-w-0 truncate text-xs text-ink-muted">
+          {issueTitle}
         </span>
       ) : null}
-      {/* Keep the provider, issue and PR at the trailing edge. The PR is always last. */}
+      {/* Provider, role and repository lead; the issue reference and the PR sit at the trailing edge,
+          the PR always last. */}
       <span data-testid="pane-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
         <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-          <span className="min-w-0 truncate" title={agent.role ?? undefined}><RoleLabel role={agent.role} /></span>
+          <ProviderGlyph provider={agent.provider} />
+          <RoleLabel role={agent.role} />
+          {agent.role && agent.repo ? <span data-testid="pane-row-role-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
           {agent.repo ? (
-            <span data-testid="pane-row-repo" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden" title={agent.cwd}>
-              <Icon name="folder" size="micro" className="shrink-0" />
-              <span className="min-w-0 truncate">{agent.repo}</span>
+            <span data-testid="pane-row-repo" className="min-w-0 truncate" title={agent.cwd}>
+              {agent.repo}
             </span>
           ) : null}
         </span>
@@ -342,7 +336,6 @@ function PaneRowBody({
             <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
           </span>
         ) : null}
-        <ProviderGlyph provider={agent.provider} />
         {issueRef ? (
           <span
             data-testid="pane-row-issue-pill"
@@ -359,59 +352,78 @@ function PaneRowBody({
 }
 
 /**
- * A specialist activation in the pane row's own anatomy (§5.3, operator 2026-12-12): the specialist and its
- * activation id on the first line, the model and the repository on the second, and the dot in the pane's dot
- * column at the pane's offset. No role word: the row is a specialist's, and saying so on every row of the
- * nest is repetition the operator struck out. The id takes the role's own size, weight and ink instead of a
- * quieter token of its own.
+ * The activation's trailing status slot, matching the pane row's: its real elapsed duration (from the
+ * runtime's dispatch timestamp, never the last write) and the compact state mark at the row's right
+ * edge, in the pane's dot column. The state word stays in the mark's tooltip and the row's label.
+ */
+function SpecialistActivitySlot({ activation }: { activation: SpecialistActivation }) {
+  const state = activationStatus(activation)
+  return (
+    <span
+      data-testid="specialist-row-activity"
+      title={sidebarDotLabel(state.status, state.note)}
+      className="ml-auto flex min-w-0 max-w-[46%] shrink-0 items-center justify-end gap-1 text-xs text-ink-muted"
+    >
+      <RowElapsed activation={activation} />
+      {SIDEBAR_DOT_SHOWN[state.status] ? <SidebarDot status={state.status} note={state.note} /> : null}
+    </span>
+  )
+}
+
+/**
+ * A specialist activation in the pane row's own grammar (§5.3, operator 2026-12-12 and 2026-12-15): the
+ * specialist, its activation id and its status slot on the first line, the Substrate issue title when
+ * present on the second, and the model · repository with the issue reference and PR on the metadata
+ * line. No role word: the row is a specialist's, and saying so on every row of the nest is repetition.
+ * The id takes the role's own size, weight and ink instead of a quieter token of its own.
  */
 function SpecialistRowBody({ node }: { node: SpecialistNode }) {
   const { activation } = node
-  const state = activationStatus(activation)
   const repo = activationRepo(activation.worktree)
+  const issueTitle = activation.issueNow?.title?.trim() || null
   return (
-    <>
-      <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)" }}>
-        <span className="flex min-w-0 items-center gap-1">
-          <span data-testid="specialist-name" className="min-w-0 truncate text-row text-read">{activation.specialist}</span>
-          {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
-              two activations of one specialist never read alike, and the id is the runtime's own. It
-              wears the role's size, weight and ink (text-xs, semibold, ink), not a dimmer token. */}
-          <span
-            data-testid="specialist-id"
-            title={activation.id}
-            className="shrink-0 font-mono text-xs font-semibold text-ink"
-          >
-            {shortActivationId(activation.id)}
-          </span>
-          {activation.issueNow ? (
-            <span
-              data-testid="specialist-row-issue-pill"
-              className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold text-ink-muted"
-            >
-              {activation.issueNow.ref}
+    <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)", containerType: "inline-size", containerName: "agent-row" }}>
+      <span className="flex h-5 min-w-0 items-center gap-1">
+        <span data-testid="specialist-name" className="min-w-0 truncate text-row font-medium text-read">{activation.specialist}</span>
+        {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
+            two activations of one specialist never read alike, and the id is the runtime's own. It
+            wears the role's size, weight and ink (text-xs, medium, ink), not a dimmer token. */}
+        <span
+          data-testid="specialist-id"
+          title={activation.id}
+          className="shrink-0 font-mono text-xs font-medium text-ink"
+        >
+          {shortActivationId(activation.id)}
+        </span>
+        <SpecialistActivitySlot activation={activation} />
+      </span>
+      {issueTitle ? (
+        <span data-testid="specialist-row-issue-title" title={issueTitle} className="h-4 min-w-0 truncate text-xs text-ink-muted">
+          {issueTitle}
+        </span>
+      ) : null}
+      <span data-testid="specialist-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
+        <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+          {activation.model ? <span className="shrink-0">{activation.model}</span> : null}
+          {activation.model && repo ? <span data-testid="specialist-row-role-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {repo ? (
+            <span data-testid="pane-row-repo" className="min-w-0 truncate" title={activation.worktree ?? undefined}>
+              {repo}
             </span>
           ) : null}
         </span>
-        {activation.issueNow?.title ? (
-          <span data-testid="specialist-row-issue-title" className="min-w-0 truncate text-row text-read">
-            {activation.issueNow.title}
+        {activation.issueNow ? (
+          <span
+            data-testid="specialist-row-issue-pill"
+            title={activation.issueNow.ref}
+            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-medium text-ink-muted"
+          >
+            {activation.issueNow.ref}
           </span>
         ) : null}
-        <span data-testid="specialist-row-line2" className="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">
-          {activation.model ? <span className="shrink-0">{activation.model}</span> : null}
-          {repo ? (
-            <span className="flex min-w-0 items-center gap-0.5" title={activation.worktree ?? undefined}>
-              <Icon name="folder" size="micro" className="shrink-0" />
-              <span className="min-w-0 truncate">{repo}</span>
-            </span>
-          ) : null}
-          <RowAge at={activation.lastActivityAt} className="ml-auto pl-2" />
-          {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
-        </span>
+        {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
       </span>
-      <SidebarDot status={state.status} note={state.note} className="mt-[0.1875rem]" />
-    </>
+    </span>
   )
 }
 
@@ -610,7 +622,7 @@ export function SessionTree({
                 ROW_TWO_LINE,
                 // The host may not report a model yet (a starting activation), and an empty second line
                 // would collapse the row to 32 px: hold the two-line height so the list never jumps.
-                "min-h-12",
+                "min-h-11",
                 current && ROW_SELECTED,
                 row.index === row.siblings - 1 && "sp-last",
                 row.key === flashKey && "xtrm-row-flash",
@@ -676,7 +688,7 @@ export function SessionTree({
             aria-expanded={row.expandable ? row.expanded : undefined}
             aria-selected={selected}
             aria-label={label}
-            title={node.kind === "pane" ? `${node.agent.provider} · ${node.agent.windowName || `window ${node.agent.windowIndex}`} · ${node.agent.cwd}${paneRowHost ? ` · ${paneRowHost.label}` : ""}` : undefined}
+            title={node.kind === "pane" ? `${node.agent.provider} · ${node.agent.windowName || `window ${node.agent.windowIndex}`} · ${node.agent.cwd}${paneRowHost ? ` · ${paneRowHost.label}` : ""} · ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}` : undefined}
             tabIndex={row.key === tabbable ? 0 : -1}
             data-key={row.key}
             data-provider={node.kind === "pane" ? node.agent.provider : undefined}
@@ -707,7 +719,6 @@ export function SessionTree({
             {node.kind === "pane" ? (
               <PaneRowBody
                 pane={node}
-                selected={selected}
                 host={paneRowHost}
                 expandable={row.expandable}
                 expanded={row.expanded}

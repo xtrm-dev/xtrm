@@ -7,8 +7,8 @@
 // - the dispatcher row holds the disclosure chevron right after its name, folded by default, and the
 //   count of its rows as a circle on the second line after the folder metadata;
 // - the nest is open by default while a child is live, and the chevron folds and unfolds it;
-// - every child row is the pane row's two-line anatomy (48 px), at the dispatcher's text start plus
-//   one INDENT_REM (8 px): role label, name, activation id on line 1; model and repository on line 2;
+// - every child row is the pane row's two-line anatomy (44 px), at the dispatcher's text start plus
+//   one INDENT_REM (8 px): name, activation id and status slot on line 1; model and repository on line 2;
 // - the connector's vertical rides the dispatcher's text column and its 4 px arm keeps 4 px clear of
 //   the child's name (R7), with a 4 px rounded corner (R6);
 // - the child's dot sits in the pane's own dot column;
@@ -328,28 +328,28 @@ for (const [width, height] of [
     })
     check(`${tag} the chevron follows the name`, chevronAfterName >= 0 && chevronAfterName <= 12, `${chevronAfterName.toFixed(1)}px`)
 
-    // The count is a circle on the dispatcher's own second line, after the folder, no larger than the
-    // folder icon, so the dot keeps its column (operator ruling, 2026-11-29).
+    // The count is a circle on the dispatcher's own metadata line, after the repository, no larger than
+    // that line's text box, so the row keeps its rhythm (operator ruling, 2026-11-29; folder glyph removed 2026-12-15).
     const chip = await page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const box = row.querySelector('[data-testid="specialists-count"]').getBoundingClientRect()
-      const folder = row.querySelector('[data-testid="pane-row-line2"] svg').getBoundingClientRect()
+      const repo = row.querySelector('[data-testid="pane-row-line2"] [data-testid="pane-row-repo"]').getBoundingClientRect()
       const line2 = row.querySelector('[data-testid="pane-row-line2"]').getBoundingClientRect()
       const style = getComputedStyle(row.querySelector('[data-testid="specialists-count"]'))
       return {
         width: box.width,
         height: box.height,
-        afterFolder: box.left - folder.right,
+        afterRepo: box.left - repo.right,
         inLine2: box.top >= line2.top - 0.5 && box.bottom <= line2.bottom + 0.5,
         radius: style.borderTopLeftRadius,
         border: style.borderTopWidth,
-        folderSize: folder.width,
+        lineHeight: line2.height,
       }
     })
-    check(`${tag} the count sits on the dispatcher's second line`, chip.inLine2)
-    check(`${tag} the count follows the folder metadata`, chip.afterFolder >= -0.5, `${chip.afterFolder.toFixed(1)}px`)
+    check(`${tag} the count sits on the dispatcher's metadata line`, chip.inLine2)
+    check(`${tag} the count follows the repository metadata`, chip.afterRepo >= -0.5, `${chip.afterRepo.toFixed(1)}px`)
     check(`${tag} the count is a circle`, parseFloat(chip.radius) >= 6, chip.radius)
-    check(`${tag} the count circle is no larger than the folder icon`, chip.width <= chip.folderSize + 0.1 && chip.height <= chip.folderSize + 0.1, `${chip.width.toFixed(1)}/${chip.height.toFixed(1)} vs ${chip.folderSize}`)
+    check(`${tag} the count circle fits the metadata line`, chip.width <= chip.lineHeight + 0.6 && chip.height <= chip.lineHeight + 0.6, `${chip.width.toFixed(1)}/${chip.height.toFixed(1)} vs ${chip.lineHeight}`)
 
     // Folded by default: the dot and the count above carry the state (operator ruling, 2026-11-29).
     const rows = page.locator("[data-activation]")
@@ -357,10 +357,10 @@ for (const [width, height] of [
     await tap(page, disclosure, `${tag} open`)
     check(`${tag} the live and blocked children are drawn once opened`, (await rows.count()) === live.length, String(await rows.count()))
 
-    // The pane row's anatomy (operator, 2026-12-12): two lines, 48 px, one level below the dispatcher.
+    // The pane row's anatomy (operator, 2026-12-12; density 2026-12-15): two lines, 44 px, one level below the dispatcher.
     const heights = []
     for (let index = 0; index < live.length; index += 1) heights.push((await rows.nth(index).boundingBox()).height)
-    check(`${tag} every child row holds the pane row's 48px`, heights.every((value) => Math.abs(value - 48) < 0.6), JSON.stringify(heights))
+    check(`${tag} every child row holds the pane row's 44px`, heights.every((value) => Math.abs(value - 44) < 0.6), JSON.stringify(heights))
     check(`${tag} a child is one aria level below its dispatcher`, Number(await rows.first().getAttribute("aria-level")) === paneLevel + 1)
     check(`${tag} the child names the runtime's words`, /specialists (running|needs reply|blocked)/.test(await rows.first().getAttribute("aria-label")))
     check(`${tag} each child row carries its activation id`, (await rows.nth(0).getAttribute("data-activation")) === children[0].id)
@@ -376,17 +376,21 @@ for (const [width, height] of [
     check(`${tag} the connector is a 1px hairline`, first.border === "1px", first.border)
     check(`${tag} the continuation starts at the row's half height`, Math.abs(first.afterTop - 12) < 0.6, `${first.afterTop}px`)
 
-    // Line 1 reads role, name, activation id; line 2 reads model and repository (operator, 2026-12-12).
+    // Line 1 reads name, activation id and the status slot; line 2 reads model and repository.
     const lines = await page.evaluate(() => {
       const row = document.querySelector("[data-activation]")
       const box = (node) => node.getBoundingClientRect()
       const role = row.querySelector('[data-testid="specialist-role"]')
       const name = row.querySelector('[data-testid="specialist-name"]')
       const id = row.querySelector('[data-testid="specialist-id"]')
+      const activity = row.querySelector('[data-testid="specialist-row-activity"]')
+      const elapsed = activity?.querySelector('[data-testid="row-elapsed"]')
+      const mark = activity?.querySelector('[data-testid="sidebar-dot"]')
+      const meta = row.querySelector('[data-testid="specialist-row-line2"]')
+      const repo = meta?.querySelector('[data-testid="pane-row-repo"]')
       // The pane row's own role label: the size, weight and ink the activation id is measured against.
       const paneRole = document.querySelector('[data-key="p:%31"] [data-testid="pane-role"]')
       const paneRoleStyle = getComputedStyle(paneRole)
-      const line2 = row.querySelector('[data-testid="specialist-row-line2"]')
       return {
         role: role?.textContent?.trim() ?? "",
         roleLeft: role ? box(role).left : null,
@@ -399,14 +403,22 @@ for (const [width, height] of [
         idColor: getComputedStyle(id).color,
         name: name?.textContent?.trim() ?? "",
         nameLeft: box(name).left,
+        nameWeight: getComputedStyle(name).fontWeight,
         id: id?.textContent?.trim() ?? "",
         idLeft: box(id).left,
         idFont: getComputedStyle(id).fontFamily,
         idTitle: id.getAttribute("title"),
         nameSize: getComputedStyle(name).fontSize,
-        line2: line2?.textContent?.trim() ?? "",
-        line2Top: box(line2).top,
+        line2: meta?.textContent?.trim() ?? "",
+        line2Top: box(meta).top,
         nameBottom: box(name).bottom,
+        activityTop: !!activity && activity.parentElement === name.parentElement && activity === name.parentElement.lastElementChild,
+        elapsed: elapsed?.textContent?.trim() ?? null,
+        markLabel: mark?.getAttribute("aria-label") ?? null,
+        activityText: activity?.textContent?.trim() ?? "",
+        separator: !!meta?.querySelector('[data-testid="specialist-row-role-dot"]'),
+        repoGraphic: !!repo?.querySelector("svg"),
+        placeholder: row.textContent?.includes("Issue title unavailable") ?? false,
       }
     })
     // The row no longer names the role (operator, 2026-12-12): the nest is the specialist's, and the word
@@ -422,6 +434,11 @@ for (const [width, height] of [
     check(`${tag} the activation id is the role's weight`, lines.idWeight === lines.roleWeight, `${lines.idWeight} vs ${lines.roleWeight}`)
     check(`${tag} the activation id is the role's ink`, lines.idColor === lines.roleColor, `${lines.idColor} vs ${lines.roleColor}`)
     check(`${tag} the whole id is in the tooltip`, lines.idTitle === children[0].id, lines.idTitle ?? "null")
+    check(`${tag} the specialist name and activation id are medium`, lines.nameWeight === "500" && lines.idWeight === "500", `${lines.nameWeight} / ${lines.idWeight}`)
+    check(`${tag} the status slot is the trailing identity slot with a compact mark and tooltip`, lines.activityTop && lines.markLabel === "Needs you", `${lines.activityTop} / ${lines.markLabel}`)
+    check(`${tag} the status slot carries real elapsed duration, not a status word`, lines.elapsed !== null && /^\d+[smh]/.test(lines.elapsed) && lines.activityText === lines.elapsed, `${lines.elapsed} / ${lines.activityText}`)
+    check(`${tag} the metadata separates model and repository with a middle dot and no folder glyph`, lines.separator && !lines.repoGraphic, `${lines.separator} / ${lines.repoGraphic}`)
+    check(`${tag} no issue-title placeholder is drawn`, !lines.placeholder)
     check(
       `${tag} the second line carries the model and the repository`,
       lines.line2.includes("claude-sonnet-4-5") && lines.line2.includes("core-sp-executor-core-2829"),

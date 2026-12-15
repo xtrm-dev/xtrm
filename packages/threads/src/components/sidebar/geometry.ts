@@ -32,11 +32,11 @@ export const ROW_BASE =
 export const ROW_ONE_LINE = "h-7"
 
 /**
- * Pane rows use one 1.25rem identity/activity line, an optional 1rem assigned-issue title,
- * one 1rem metadata line and py-1.5. At a 16px root that is 48px unassigned, 64px assigned.
- * Specialists retain their existing content-sized rows. Groups stay one line.
+ * Pane and specialist rows use one 1.25rem identity/status line, an optional 1rem issue-title line,
+ * one 1rem metadata line and py-1. At a 16px root that is 44px without a title, 60px with one.
+ * Groups stay one line.
  */
-export const ROW_TWO_LINE = "items-start rounded-lg py-1.5"
+export const ROW_TWO_LINE = "items-start rounded-lg py-1"
 
 /** Selected row: the --x-selected fill alone (§3.1): the hover wash in Threads and Console, #454545 in Desktop. No accent marker: the operator asked for it removed. */
 export const ROW_SELECTED = "bg-selected text-ink"

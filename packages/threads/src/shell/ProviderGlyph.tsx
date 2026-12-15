@@ -17,7 +17,7 @@ export function ProviderGlyph({ provider }: { provider: AgentProvider }) {
       data-provider-glyph={provider}
       title={PROVIDER_LABEL[provider]}
       aria-hidden="true"
-      className="inline-flex size-3 shrink-0 items-center justify-center text-icon-ink"
+      className="inline-flex size-2.5 shrink-0 items-center justify-center text-icon-ink"
     >
       {provider === "pi" ? (
         <svg viewBox="165.29 165.29 469.43 469.43" className="size-full" fill="currentColor" aria-hidden="true">

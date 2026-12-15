@@ -295,7 +295,7 @@ it at these values.
 | `text-xs` | `0.72rem` | `1rem` | 11.52 / 16 | row meta (sidebar line 3, the issue pill is 10 px), tabs, menu captions |
 | `text-sm` | `0.8125rem` | `1.25rem` | 13 / 20 | control labels, buttons; the body default (`:324-325`) |
 | `text-base` | `0.875rem` | `1.375rem` | 14 / 22 | composer target row, chat-width values |
-| `text-row` | `0.875rem` | `1.4` | 14 / 19.6 | **sidebar row primary labels** — session, window, pane and specialist names and the issue title — the chat body's own size and line height (operator, 2026-12-15; t3code's sidebar row uses its chat markdown's `text-sm`) |
+| `text-row` | `0.875rem` | `1.4` | 14 / 19.6 | **sidebar row primary labels** — session, window, pane and specialist names — the chat body's own size and line height (operator, 2026-12-15; t3code's sidebar row uses its chat markdown's `text-sm`) |
 | prose | `0.875rem` / `1.4` | — | 14 / 19.6 | `xtrm-prose` body, operator bubble, intercom body (`:344-352`) |
 
 The composer's prompt is the one step above `text-base`: `0.9375rem` / `1.5rem` (15 / 24), set on the
@@ -319,7 +319,7 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer send button | `32px` hit area, `16px` bare glyph in the github tone (no fill, no box), `12px` above the box's bottom edge, centred on the text line | `src/components/Composer.tsx:308-319` |
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
-| sidebar row padding | `8px` horizontally on the tree, `6px` vertically on a pane row | `src/components/sidebar/geometry.ts` |
+| sidebar row padding | `8px` horizontally on the tree, `4px` vertically on a pane or specialist row | `src/components/sidebar/geometry.ts` |
 | thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:945-957` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
@@ -392,14 +392,16 @@ Two differences between the surfaces are deliberate. The sidebar plane is small 
 the 3:1 non-text minimum against it, which `ink-faint` misses at 2.74:1 in light and 2.93:1 in the
 console dark plane, so the sidebar uses `ink-muted` (`npm run test:contrast`,
 `scripts/contrast-check.mjs`). And the sidebar draws nothing for `idle` and `waiting`: the absence of the
-dot is the state (operator ruling 2026-11-26, XTRM-1058). A pane row's inline activity slot draws no
-empty slot for those two states (operator, 2026-12-15), so its age or state word ends at the row's right
-edge; a specialist row keeps the fixed 14px dot column and its empty slot. The `aria-label` still
-carries the word (`SIDEBAR_DOT_SHOWN` `:60`, `src/components/sidebar/SidebarDot.tsx`).
+dot is the state (operator ruling 2026-11-26, XTRM-1058). The pane and specialist rows' inline
+activity slot draws no empty slot for those two states (operator, 2026-12-15), and the row draws no
+status text: the mark is the state, and the word lives in the mark's tooltip, the slot's title and the
+row's `aria-label` (`SIDEBAR_DOT_SHOWN` `:60`, `src/components/sidebar/SidebarDot.tsx`).
 
 The dot's label is `Working`, `Needs you`, `Quiet 16m`, `Waiting`, `Failed`, `Idle` or `Unknown`
 (`sidebarDotLabel`, `:85-90`). `Quiet` takes its age from the server's note, so the tooltip answers "for
-how long" without opening the presence panel.
+how long" without opening the presence panel. The sidebar shows an elapsed duration only when the
+payload carries a real start — a specialist activation's `dispatchedAt` (`RowElapsed`, compact `42s` /
+`4m` / `1h05m`) — and never derives one from the transcript's last-write timestamp.
 
 ## 5. Layout
 
@@ -429,7 +431,7 @@ own `3rem` side padding, so its box is the lane plus `6rem` and its text column 
 | surface | height | source |
 |---|---|---|
 | sidebar session and window rows | `28px` | console `sidebar` density, console-ui-system.md §4.2 |
-| sidebar pane row | `48px` unassigned / `64px` assigned (`3rem` / `4rem`: identity, optional title, metadata, `py-1.5`) | `src/components/sidebar/geometry.ts:33-40` |
+| sidebar pane and specialist rows | `44px` without an issue title / `60px` with one (`2.75rem` / `3.75rem`: identity/status, optional title, metadata, `py-1`) | `src/components/sidebar/geometry.ts:33-40` |
 | presence agent rows | `32px`, `44px` on a narrow screen | console-ui-system.md §4.2.1; `src/components/presence/PresenceLine.tsx:283` |
 | thread tool-call, grouped tool-call and turn-fold lines | `24px` (`min-h-6`) | console-ui-system.md §4.2.1; `src/components/ActivityDisclosure.tsx:74`, `:161`, `:235` |
 | operator message meta line | one `text-xs` line (`16px` line height), never wraps | `src/components/ChannelView.tsx:167-190` |
@@ -460,23 +462,34 @@ row; and a per-agent status dot with the seven states of §4.6, `idle` and `wait
 
 Rows: a session or window row is one 28px line — name, chevron, and on hover the row's own `+`; a window
 with one pane has
-no row of its own. A pane row has a 20px identity/activity line, a 16px issue-title line when
-an issue reference is known, and a 16px metadata line. With 6px vertical insets this is 48px
-unassigned or 64px assigned at a 16px root. Line 1 keeps the host, agent name and specialist
-disclosure on the left; the native status mark and label or last-activity age are on the right.
-An activity timestamp is not an open-turn start. No working duration is inferred from it.
-Line 2 is the Substrate title in the reading role at text-xs; when only the reference is known,
-the row holds the line with an explicit unavailable-title fallback.
-The last line uses text-xs in ink-muted: role, repository, specialist count, a 12px neutral provider
-glyph, Substrate key and finally the linked PR. Pi and Claude use T3 Code's SVG geometry with
-Threads' icon-ink and currentColor, not brand colors. The issue key is plain compact monospaced
-text, not a pill. A claim/journal association is not a lifecycle state. PR glyph color comes from
-the existing state tokens; the number uses readable muted ink. Existing PR links remain usable.
-The indented row's own width controls truncation: repository yields first, then the PR number and
-activity label. No provider-specific breakpoint or extra backend lookup is introduced.
-Every role stays bold; the Lead and Manager retain their existing role colors, with a selected
+no row of its own. A pane row has a 20px identity/status line, a 16px issue-title line when a
+Substrate title is known, and a 16px metadata line. With 4px vertical insets this is 44px without a
+title or 60px with one at a 16px root. Line 1 keeps the host, the agent name in primary reading ink at
+medium weight and the specialist disclosure on the left; the native status mark sits on the right
+(operator, 2026-12-15). A state that draws no mark (idle, waiting) draws no empty slot or text either:
+the state word lives in the tooltip and the row's `aria-label`, not as `Failed`, `Waiting` or any other
+word on the row. An activity timestamp is not an open-turn start; no working duration is inferred from
+it. The payload exposes no real turn start for an agent row, so the pane row shows no duration.
+Line 2 is the Substrate title at text-xs in ink-muted, one truncated line; when the title is unavailable
+the line is omitted entirely (never a placeholder). A missing title never adds height.
+The last line uses text-xs in ink-muted: a 10px neutral provider glyph immediately before the role, the
+role at medium weight in its semantic role color, a muted middle dot, and the repository name
+truncating. The folder glyph is gone. The specialist count circle, when present, sits after the
+repository on that line; then the Substrate key, a plain compact monospaced muted-ink reference (no pill
+or background), and finally the linked PR, right-aligned at the row's edge with its state-colored glyph
+and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
+not brand colors. A claim/journal association is not a lifecycle state. PR glyph color comes from the
+existing state tokens; the number uses readable muted ink. Existing PR links remain usable.
+The indented row's own width controls truncation: the repository truncates in place; at the narrowest
+container (≤ 11rem) the issue reference yields so the provider, role, repository and the PR glyph with
+its number stay, with no horizontal overflow at 220, 264 or 360px sidebar widths. No
+provider-specific breakpoint or extra backend lookup is introduced.
+Every role is medium; the Lead and Manager retain their existing role colors, with a selected
 Desktop-dark Manager contrast lift. Specialist hierarchy, menus, launcher and host rules remain
-unchanged; their linked PR is also the last metadata element.
+unchanged. Specialist rows follow the same grammar where applicable: status mark and real elapsed
+duration (from `dispatchedAt`) on line 1, the issue title in the same text-xs ink-muted single line on
+line 2 when present, and model · repository with the plain issue reference and the PR last on the
+metadata line.
 
 The tree is keyboard operable with roving focus: one `treeitem` per row, Arrow keys move, and the row's
 accessible name includes the provider, associated issue when known, native state and host words.
@@ -1149,7 +1162,8 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | 2026-12-15 | The sidebar issue ref reads as a grayscale `bg-control` pill, and a pane name loses the launcher's `<repo>-xt-<provider>-` prefix already implied by the session and row metadata (`displayAgentName`). | XTRM-1301 |
 | 2026-12-15 | Sidebar primary labels (session, window, pane, specialist names and the issue title) move to `text-row` = the chat body's 0.875rem / 1.4, so a name and a message read at one scale; secondary lines stay `text-xs`. t3code's sidebar row uses its chat markdown's `text-sm` for the title and `text-xs` for the secondary labels. | XTRM-1301 |
 | 2026-12-15 | Advisor pass (XTRM-1307, t3code): inline-code chips lose vertical padding (crowding at 1.4 leading); the working dot pulses opacity-only stepped 2s and bare `Working…` becomes `Working for <elapsed>` under the shimmer; a linked PR shows as a state-inked pill on the sidebar metadata line from Substrate `primaryPr` at zero extra cost. Skipped on evidence: t3code colour ladder, provider brand icons (5–7 px illegible at the operator root), hover-revealed meta, 16 px bubbles. | XTRM-1307 |
-| 2026-12-15 | PR state comes from GitHub's actual state (`gh pr view` for Substrate's assumed links, observed as read) as t3code's coloured glyph + number badge (`--x-pr-open/draft/closed/merged` tokens, 3:1 mark gate); sidebar rows end with a compact self-ticking age and a collapsed group counts what it hides, matching t3code's `time` token and project-folder header. | XTRM-1307 |
+| 2026-12-15 | PR state comes from GitHub's actual state (`gh pr view` for Substrate's assumed links, observed as read) as t3code's coloured glyph + number badge (`--x-pr-open/draft/closed/merged` tokens, 3:1 mark gate); a collapsed group counts what it hides, matching t3code's project-folder header. | XTRM-1307 |
+| 2026-12-15 | Sidebar optical refinement: 10px icon-ink provider marks before a medium-weight role, middle-dot separated repository without folder glyph, text-xs ink-muted single-line issue title omitted when unavailable, plain mono issue reference, right-aligned PR last at 220/264/360px, marks-only status without `Failed`/`Waiting` words, real elapsed only (specialist `dispatchedAt`), 44/60px rows; specialist rows follow the same grammar. | XTRM-1307 |
 | 2026-11-30 | Permission prompts are answered in the viewer through a re-captured pane and a per-provider key map; no key is ever sent to a dialog that already closed. |
 | 2026-12-01 | The appearance settings move out of the top bar into the sidebar's bottom popover, in the console's SourceFooter shape: one row in, one shell out, a gear, the word Settings and the current value. |
 | 2026-11-30 | The permission card speaks danger, not accent: red mark and border, a 13px header line, the command on one line, 24px text answers, and the raw dialog behind a disclosure. |
@@ -1165,10 +1179,20 @@ count alongside pane agents. The expanded row draws no roll-up, since each agent
 
 ### 2026-12-15 — sidebar row composition refinement
 
-Operator approval: keep the Substrate title in the middle line; place the provider glyph before the
-issue and keep the PR last. Use the original T3 Code Pi and Claude marks at the micro (12px) step,
-without adding vertical height. The earlier issue-pill placement, trailing bottom-row age and
-provider-text-only rulings are superseded for agent rows by this composition. Keep PR verification
-provenance and the native status semantics. Later transcript and inspector convergence is not in
-this implementation. No lifecycle/attestation state or turn start is invented from the current
-sidebar payload.
+Operator refinement (2026-12-15, XTRM-1307): the row reads agent name and status, then the Substrate
+title, then provider, role · repository, issue, PR. The agent name keeps primary reading ink at medium
+weight; the title is text-xs ink-muted on one truncated line and is omitted when unavailable (never
+`Issue title unavailable`). The original T3 Code Pi and Claude marks shrink to 10px in icon-ink
+immediately before the role; the role drops from semibold to medium while keeping its semantic color;
+the folder glyph is removed and a muted middle dot separates role and repository; the issue reference
+is plain compact mono in muted ink with no pill or background; the PR is always the last metadata
+element, right-aligned with its state glyph and readable number. Status is compact marks only — the
+`Failed` and `Waiting` words are gone, with the state in tooltips and accessible labels — and elapsed
+duration appears only when a real start exists (specialist `dispatchedAt`), never derived from a
+last-write timestamp. Density tightens to py-1 (44/60px). Specialist rows follow the same grammar.
+The earlier 12px provider, issue-pill-on-line-1, unavailable-title fallback, trailing age and
+bold-role rulings are superseded. PR verification provenance, native status semantics, tree
+hierarchy (tmux session → window → pane → activation, never repository) and existing specialist
+disclosure, keyboard, menu, host and launcher behavior remain. Later transcript and inspector
+convergence is not in this implementation. No lifecycle/attestation state or turn start is invented
+from the current sidebar payload.

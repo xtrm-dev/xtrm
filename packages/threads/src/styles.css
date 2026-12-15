@@ -1018,18 +1018,10 @@
 }
 
 /* Session-row metadata responds to the actual indented content width, not the viewport/provider.
-   Repository text yields first; keep the provider and issue reference, then the PR state glyph.
-   Titles and tooltips retain the full identity. */
-@container agent-row (max-width: 13rem) {
-  [data-testid="pane-row-repo"] { display: none; }
-}
-@container agent-row (max-width: 12rem) {
-  [data-testid="pane-pr-pill"] [data-testid="pr-number"] { display: none; }
-  [data-testid="pane-row-issue-pill"] { max-width: 5.5rem; }
-}
-@container agent-row (max-width: 10.5rem) {
-  .pane-activity-label { display: none; }
-  [data-testid="pane-row-issue-pill"] { max-width: 4.5rem; }
+   The repository truncates in place and keeps its name; at the narrowest sidebars the issue
+   reference yields, so the provider, role, repository and the PR glyph with its number stay. */
+@container agent-row (max-width: 11rem) {
+  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"] { display: none; }
 }
 /* Lift the existing blue role ink on Desktop's dark selected wash, without a new palette. */
 :root[data-sidebar="desktop"][data-theme="dark"] [data-testid="sidebar"] [aria-selected="true"] .text-role-manager-ink {
