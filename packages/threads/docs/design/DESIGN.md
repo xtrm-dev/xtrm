@@ -747,13 +747,16 @@ seconds; an answer reads again immediately and a few more times while the pane s
 Purpose: what is running right now, above the composer, without a spinner in the thread
 (`docs/design/working-presence.md`).
 
-The collapsed line states `Working · N` with the agent monograms and their status dots
-(`src/components/presence/PresenceLine.tsx:254`), and expands into a listbox of agent rows (`:251`); the
-panel is the expanded form. States: empty (the line hides), one agent, several agents, attention (the dot
-flashes), quiet (static muted), narrow screen (44px rows). The line's text is derived by
-`presenceLine` and announced politely through `presenceAnnouncement` with `aria-live="polite"`
-(`src/components/presence/PresenceLine.tsx:407`). Monogram pills wear a 2px `ring-canvas`, so they read as
-cut-outs against any palette's canvas (`docs/design/palette-console.md`).
+The collapsed line presents active agents, their monograms, and status dots
+(`src/components/presence/PresenceLine.tsx`). On desktop, it expands upwards using
+`src/shell/expand-popover.tsx`: one agent opens activity directly, multiple agents open a list,
+and selecting an agent replaces the list with detail in the same shell. The summary remains
+the bottom edge of the surface. The raised palette plane supplies the glass fill and opaque
+fallback; backdrop blur is confined to the shell. The mobile bottom sheet is unchanged.
+The reserved line height remains even when empty. The summary derives from `presenceLine`
+and membership changes are announced through `presenceAnnouncement` with `aria-live="polite"`.
+Monogram pills wear a 2px `ring-canvas` (`docs/design/palette-console.md`).
+
 
 ### 6.10 Composer, target row and menus
 

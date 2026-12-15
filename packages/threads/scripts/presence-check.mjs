@@ -194,6 +194,31 @@ try {
       assert.equal(started.rows.at(-1)[0], "user:%2:0", `${label}: the prompt is the appended row`)
       if (width === 1440) assert.match(started.lineText, /agent2 is working ?· Read src\/lib\/thread\.ts ?· \d+s/)
 
+      // Desktop: one agent opens directly into activity. The shell shares the trigger's
+      // bounds, the composer does not move, and the blur belongs only to the shell.
+      if (width === 1440) {
+        const line = page.locator("[data-presence-line]")
+        const anchor = await line.boundingBox()
+        const composer = await page.locator("[data-composer-input]").boundingBox()
+        await line.click()
+        const dropup = page.locator("[data-presence-dropup]")
+        await dropup.getByText("Activity", { exact: false }).first().waitFor()
+        await page.waitForTimeout(250)
+        assert.equal(await dropup.getByRole("option").count(), 0, "single agent opens activity directly")
+        const shell = page.locator("[data-expand-popover-shell]").filter({ has: dropup })
+        const bounds = await shell.boundingBox()
+        assert.ok(Math.abs(bounds.x - anchor.x) < 2 && Math.abs(bounds.width - anchor.width) < 2, "drop-up matches line width")
+        assert.ok(Math.abs(bounds.y + bounds.height - anchor.y - anchor.height) < 2, "drop-up shares bottom edge")
+        assert.deepEqual(await page.locator("[data-composer-input]").boundingBox(), composer, "composer stays stationary")
+        assert.equal(await shell.evaluate((el) => getComputedStyle(el).backdropFilter), "blur(12px)")
+        assert.equal(await page.locator('[data-slot="message-scroller-viewport"]').evaluate((el) => getComputedStyle(el).filter), "none")
+        assert.equal(await dropup.getByText("Directory", { exact: true }).count(), 0, "metadata starts folded")
+        await dropup.getByRole("button", { name: "Agent details" }).click()
+        await dropup.getByText("Directory", { exact: true }).waitFor()
+        await dropup.getByRole("button", { name: "Agent details" }).click()
+        assertStable(started, await measure(page), `${label} open`)
+      }
+
       // Agent 2 settles: its turn is appended last; nothing above moves.
       set({
         events: [...state.events, reply(2, 2, now(), "Presence is built.")],
@@ -204,6 +229,11 @@ try {
         return rows[rows.length - 1]?.dataset.messageId?.startsWith("turn:%2")
       })
       await page.waitForTimeout(300)
+      if (width === 1440) {
+        await page.getByRole("button", { name: "Show reply", exact: true }).waitFor()
+        await page.locator("[data-presence-line]").click()
+        await page.locator("[data-presence-dropup]").waitFor({ state: "hidden" })
+      }
       const settled = await measure(page)
       assertStable(started, settled, `${label} settle`)
       assert.equal(settled.lineText, "", `${label}: the line is empty after the settle`)
@@ -228,6 +258,10 @@ try {
       await page.locator("[data-presence-line]").focus()
       await page.keyboard.press("Enter")
       await page.locator('[role="option"]').first().waitFor()
+      if (width === 1440) {
+        assert.equal(await page.locator("[data-presence-dropup]").getByRole("option").count(), 3)
+        assert.match((await measure(page)).lineText, /3 active agents/)
+      }
       const first = await page.evaluate(() => document.activeElement?.getAttribute("title"))
       assert.equal(first, "xtrm-xt-claude-agent3", `${label}: attention sorts first and takes focus`)
       await page.keyboard.press("ArrowDown")
