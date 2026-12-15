@@ -409,7 +409,7 @@ for (const [width, height] of [
       const turnContent = document.querySelector('.viewer-turn [data-slot="message-content"]')
       // The operator's own message is the reference bubble: the row must draw the same radius and text.
       const operator = document.querySelector('[data-slot="bubble-content"]')
-      // The operator bubble is one navy in every theme (operator, 2026-12-12): its fill and ink are fixed,
+      // The operator bubble is one desaturated navy in every theme: its fill and ink are fixed,
       // so the gate pins them rather than letting a theme token drift them back.
       const operatorFill = operator ? { bg: style(operator).backgroundColor, ink: style(operator).color } : null
       return {
@@ -512,8 +512,8 @@ for (const [width, height] of [
     check(`${tag}: one state mark, no delivery check or cross`, data.every((entry) => entry.notStateMarks === 0), data.map((entry) => entry.notStateMarks).join(","))
     check(`${tag}: only the ask and the failure carry a bubble`, bubbleRows.length === 2 && bubbleRows.every((entry) => entry.verb === "asked" || entry.verb === "failed"), `${bubbleRows.length} bubbles: ${bubbleRows.map((entry) => entry.verb).join(",")}`)
     check(
-      `${tag}: the operator bubble is #173e76 with white ink in this theme`,
-      sample.operatorFill?.bg === "rgb(23, 62, 118)" && sample.operatorFill?.ink === "rgb(255, 255, 255)",
+      `${tag}: the operator bubble is #263c59 with white ink in this theme`,
+      sample.operatorFill?.bg === "rgb(38, 60, 89)" && sample.operatorFill?.ink === "rgb(255, 255, 255)",
       JSON.stringify(sample.operatorFill),
     )
     check(

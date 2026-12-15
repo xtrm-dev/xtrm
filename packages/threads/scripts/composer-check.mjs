@@ -245,6 +245,9 @@ try {
         const url = new URL(route.request().url())
         const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
         if (url.pathname === "/api/sessions") return json({ sessions: [{ name: SESSION, agents, capturedAt: Date.now() }], capturedAt: Date.now() })
+        // Boot probes: no host stream, empty topology.
+        if (url.pathname === "/api/host") return json({})
+        if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
         if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
         const meta = { session: SESSION, version: "v1", agents, capturedAt: Date.now() }
         if (url.searchParams.get("meta") === "1") return json(meta)
@@ -488,6 +491,9 @@ for (const combo of COMBOS) {
       const url = new URL(route.request().url())
       const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
       if (url.pathname === "/api/sessions") return json({ sessions: [{ name: SESSION, agents, capturedAt: Date.now() }], capturedAt: Date.now() })
+      // Boot probes: no host stream, empty topology.
+      if (url.pathname === "/api/host") return json({})
+      if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
       if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
       const meta = { session: SESSION, version: "v1", agents, capturedAt: Date.now() }
       if (url.searchParams.get("meta") === "1") return json(meta)
