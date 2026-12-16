@@ -14,9 +14,11 @@ import { cn } from "@/lib/utils"
  */
 export function IntercomCard({
   event,
+  senderRole,
   className,
 }: {
   event: ViewerEvent
+  senderRole?: string | null
   className?: string
 }) {
   const meta = event.intercom
@@ -46,12 +48,12 @@ export function IntercomCard({
 
   return (
     <Message align="start" className={cn("gap-3", className)} data-slot="intercom-card">
-      <AgentMark name={meta.from} />
+      <AgentMark name={meta.from} role={senderRole} sender="bubble" />
       {/* The content lane owns the same width cap as an agent turn, after the mark and gap. */}
       <MessageContent className="items-start">
-        <div data-fold-host="intercom" className="w-fit min-w-0 max-w-[80%] rounded-lg bg-[var(--x-agent-bubble)] px-3 py-2.5">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="truncate text-xs font-medium text-ink">{meta.from}</span>
+        <div data-fold-host="intercom" className="w-fit min-w-0 max-w-[80%] rounded-lg bg-[var(--x-agent-bubble)] px-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span data-transcript-sender="" className="min-w-0 truncate text-xs font-medium text-ink">{meta.from}</span>
             <ArrowRightIcon className="size-3 shrink-0 self-center text-ink-muted" aria-hidden />
             <span className="truncate text-xs text-ink-muted">{meta.to}</span>
             {failed ? (

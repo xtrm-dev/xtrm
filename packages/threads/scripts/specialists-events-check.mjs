@@ -213,6 +213,7 @@ const agent = {
   title: "",
   cwd: "/home/u/corefix",
   repo: "xtrm",
+  githubRepo: "owner/repo",
   sessionFile: "/tmp/corefix.jsonl",
   sessionId: "s41",
   sessionName: "corefix",
@@ -250,9 +251,9 @@ const events = [
     at: NOW - 450_000,
     kind: "assistant",
     role: "assistant",
-    summary: "dispatched the review",
-    text: "dispatched the review",
-    parts: [{ type: "text", text: "dispatched the review" }],
+    summary: "dispatched the review: PR #41 #42 #43 #44 #45.\n\n@issue:DEMO-7.",
+    text: "dispatched the review: PR #41 #42 #43 #44 #45.\n\n@issue:DEMO-7.",
+    parts: [{ type: "text", text: "dispatched the review: PR #41 #42 #43 #44 #45.\n\n@issue:DEMO-7." }],
     onBranch: true,
   },
   {
@@ -361,6 +362,8 @@ async function open(width, height, theme) {
   }, theme)
   const page = await context.newPage()
   const errors = []
+  let releasePulls
+  const pullsReady = new Promise((resolve) => { releasePulls = resolve })
   page.on("console", (message) => message.type() === "error" && errors.push(message.text().slice(0, 200)))
   page.on("pageerror", (error) => errors.push(String(error)))
   // A failed resource arrives as a console line without its URL; report the URL instead, so a 404 is
@@ -382,6 +385,14 @@ async function open(width, height, theme) {
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
     // Protocol 0: the gate reads the polled API, not the host stream, so the mock stays a single request.
     if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
+    if (url.pathname === "/api/references/pr") {
+      await pullsReady
+      const ref = url.searchParams.get("ref")
+      const number = Number(ref.split("#").at(-1))
+      const state = { 41: "open", 42: "open", 43: "merged", 44: "closed" }[number]
+      return json({ pull: state ? { state, draft: number === 42, title: `PR ${number}`, url: `https://github.com/owner/repo/pull/${number}` } : null })
+    }
+    if (url.pathname === "/api/references/substrate") return json({ issue: { ref: "DEMO-7", locator: "DEMO-7", title: "Verify transcript previews", lifecycle: "open", readiness: "blocked", claim: "none", dispatchable: false, blockedBy: ["DEMO-6"], parentRef: "DEMO-1", kind: "task", priority: 1, scrutiny: "HIGH", revision: 3 } })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents, capturedAt: NOW }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -397,7 +408,7 @@ async function open(width, height, theme) {
     await page.waitForTimeout(250)
   }
   await page.waitForTimeout(300)
-  return { context, page, errors }
+  return { context, page, errors, releasePulls }
 }
 
 for (const [width, height] of [
@@ -406,12 +417,26 @@ for (const [width, height] of [
 ]) {
   for (const theme of ["dark", "light"]) {
     const tag = `${width}-${theme}`
-    const { context, page, errors } = await open(width, height, theme)
+    const { context, page, errors, releasePulls } = await open(width, height, theme)
     const rows = page.locator("[data-specialist-row]")
     const count = await rows.count()
     // Five single rows plus the folded one (its two rows are not rendered until it opens).
     check(`${tag}: five standalone rows and one folded row`, count === 5, `rows ${count}`)
     check(`${tag}: one folded row`, (await page.locator("[data-specialist-group]").count()) === 1)
+
+    const measurePulls = () => page.locator(".viewer-turn [data-pr-number]").evaluateAll((nodes) => nodes.map((node) => {
+      const r = node.getBoundingClientRect(), p = node.parentElement.getBoundingClientRect(), svg = node.querySelector("svg")
+      return { number: node.getAttribute("data-pr-number"), state: node.getAttribute("data-pr-state"), tag: node.tagName,
+        geometry: [r.x - p.x, r.y - p.y, r.width, r.height], icon: svg?.getAttribute("class") ?? "" }
+    }))
+    const before = await measurePulls()
+    check(`${tag}: pending bare references occupy neutral non-link slots`, before.length === 5 && before.every((row) => row.state === "unknown" && row.tag === "SPAN"), JSON.stringify(before))
+    releasePulls()
+    await Promise.all([["41", "open"], ["42", "draft"], ["43", "merged"], ["44", "closed"]].map(([number, state]) => page.waitForSelector(`[data-pr-number="${number}"][data-pr-state="${state}"]`)))
+    const after = await measurePulls()
+    check(`${tag}: delayed PR metadata does not change any reference geometry`, before.length === after.length && after.every((row, i) => row.number === before[i].number && row.geometry.every((v, j) => Math.abs(v - before[i].geometry[j]) <= 0.5)), JSON.stringify([before, after]))
+    const expectedPulls = [["open", "git-pull-request-arrow"], ["draft", "git-pull-request-draft"], ["merged", "git-merge"], ["closed", "git-pull-request-closed"]]
+    check(`${tag}: all four PR states change the glyph, and unresolved numbers never link`, expectedPulls.every(([state, icon], i) => after[i]?.state === state && after[i].tag === "A" && after[i].icon.includes(icon)) && after[4]?.tag === "SPAN", JSON.stringify(after))
 
     const sample = await page.evaluate(() => {
       const box = (element) => element.getBoundingClientRect()
@@ -435,17 +460,24 @@ for (const [width, height] of [
       const intercom = document.querySelector('[data-slot="intercom-card"]')
       const peerBubble = intercom?.querySelector('[data-fold-host="intercom"]')
       const peerMark = intercom?.querySelector('[data-slot="agent-mark"]')
+      const centre = (node) => node ? box(node).y + box(node).height / 2 : null
+      const diff = (mark, surface) => {
+        const sender = surface?.querySelector("[data-transcript-sender]")
+        return mark && sender ? centre(mark) - centre(sender) : null
+      }
+      const borderless = [...document.querySelectorAll('[data-slot="agent-mark"], [data-agent-bubble], [data-fold-host="intercom"], [data-specialist-bubble]')].every((node) => style(node).borderTopWidth === "0px" && style(node).boxShadow === "none" && style(node).outlineStyle === "none")
       const inlineCode = peerBubble?.querySelector(".xtrm-prose code:not(pre code)")
       const fencedCode = peerBubble?.querySelector("[data-code-frame]")
       return {
         agentFill: agentBubble ? style(agentBubble).backgroundColor : null,
         agentX: agentBubble ? box(agentBubble).x : null,
         agentMarkX: agentMark ? box(agentMark).x : null,
-        agentMarkTop: agentMark && agentBubble ? box(agentMark).top - box(agentBubble).top : null,
+        agentMarkOffset: diff(agentMark, agentBubble),
+        borderless,
         peerFill: peerBubble ? style(peerBubble).backgroundColor : null,
         peerX: peerBubble ? box(peerBubble).x : null,
         peerMarkX: peerMark ? box(peerMark).x : null,
-        peerMarkTop: peerMark && peerBubble ? box(peerMark).top - box(peerBubble).top : null,
+        peerMarkOffset: diff(peerMark, peerBubble),
         inlineFill: inlineCode ? style(inlineCode).backgroundColor : null,
         fencedFill: fencedCode ? style(fencedCode).backgroundColor : null,
         danger,
@@ -472,6 +504,7 @@ for (const [width, height] of [
             live: element.closest("[data-specialist-live]") !== null,
             tile: tile ? { x: box(tile).x, y: box(tile).y, w: box(tile).width, h: box(tile).height, radius: style(tile).borderRadius, text: tile.textContent?.trim() ?? "" } : null,
             tileText: tile?.textContent?.trim() ?? "",
+            senderOffset: diff(tile, header),
             header: header ? { y: box(header).y, font: style(header).fontSize, wrap: style(header).flexWrap, right: box(header).right, text: header.textContent?.replace(/\s+/g, " ").trim() ?? "" } : null,
             order: {
               role: indexOf((node) => node.matches("[data-specialist-role]")),
@@ -509,8 +542,9 @@ for (const [width, height] of [
 
     // Peer, specialist and agent messages use one neutral surface and one mark column.
     check(`${tag}: peer and specialist prose share the agent bubble's surface`, Boolean(sample.agentFill && sample.peerFill === sample.agentFill && bubbleRows.every((entry) => entry.bubble.bg === sample.agentFill)), JSON.stringify([sample.agentFill, sample.peerFill, ...bubbleRows.map((entry) => entry.bubble.bg)]))
-    check(`${tag}: the peer and agent marks align with the message top and share the same columns`, sample.agentMarkTop !== null && sample.peerMarkTop !== null && near(sample.agentMarkTop, 0) && near(sample.peerMarkTop, 0) && near(sample.agentMarkX, sample.peerMarkX) && near(sample.agentX, sample.peerX), JSON.stringify([sample.agentMarkTop, sample.peerMarkTop, sample.agentMarkX, sample.peerMarkX, sample.agentX, sample.peerX]))
-    check(`${tag}: specialist marks share the same column and align with their header top`, data.every((entry) => entry.tile && entry.header && near(entry.tile.x, sample.agentMarkX) && near(entry.tile.y, entry.header.y)), JSON.stringify(data.map((entry) => [entry.tile?.x, entry.tile?.y, entry.header?.y])))
+    check(`${tag}: peer and agent marks are centred on the sender text and share the same columns`, sample.agentMarkOffset !== null && sample.peerMarkOffset !== null && near(sample.agentMarkOffset, 0) && near(sample.peerMarkOffset, 0) && near(sample.agentMarkX, sample.peerMarkX) && near(sample.agentX, sample.peerX), JSON.stringify([sample.agentMarkOffset, sample.peerMarkOffset, sample.agentMarkX, sample.peerMarkX, sample.agentX, sample.peerX]))
+    check(`${tag}: specialist marks centre on the specialist sender text`, data.every((entry) => entry.tile && entry.senderOffset !== null && near(entry.tile.x, sample.agentMarkX) && near(entry.senderOffset, 0)), JSON.stringify(data.map((entry) => [entry.tile?.x, entry.senderOffset])))
+    check(`${tag}: transcript bubbles and marks are borderless and shadowless`, sample.borderless)
     if (theme === "dark") check(`${tag}: Markdown fenced and inline code both use #414141`, sample.inlineFill === "rgb(65, 65, 65)" && sample.fencedFill === sample.inlineFill, JSON.stringify([sample.inlineFill, sample.fencedFill]))
 
     // §7.0 #2 — the five slots.
@@ -604,6 +638,19 @@ for (const [width, height] of [
       `${tag}: rows are standalone, not inside a turn`,
       await page.evaluate(() => !document.querySelector(".viewer-turn [data-specialist-row], .viewer-turn [data-specialist-group]")),
     )
+
+    // Substrate hover exposes the same projected facts as the click-open popover.
+    const issue = page.locator('[data-reference="@issue:DEMO-7"]')
+    await issue.hover()
+    const preview = page.locator("[data-substrate-preview]:visible")
+    await preview.waitFor()
+    const previewText = await preview.innerText()
+    check(`${tag}: Substrate hover exposes real status and contract metadata`, ["Verify transcript previews", "Blocked", "P1", "HIGH", "rev 3", "DEMO-6", "DEMO-1"].every((part) => previewText.includes(part)), previewText)
+    await issue.click()
+    await page.waitForTimeout(150)
+    check(`${tag}: click preserves the Substrate detail popover`, await page.locator('[data-substrate-preview]:visible').count() === 1)
+    await page.keyboard.press("Escape")
+    await page.mouse.move(0, 0)
 
     // The fold opens in place: the group keeps the tile, the header and the act id, and its events
     // indent under that content as compact lines — no repeated headers, no repeated tiles.

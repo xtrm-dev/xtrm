@@ -14,6 +14,10 @@ export interface IssueRow {
   claim: string
   blockedBy: string[]
   parentRef: string | null
+  kind?: string
+  priority?: number
+  scrutiny?: string
+  revision?: number
 }
 
 export interface IssueProject {

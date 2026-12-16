@@ -8,11 +8,11 @@ import { createAppRouter } from "../app/router.tsx";
 import { fixturePulls } from "../adapters/github/fixture.ts";
 import { extractIssueKeys, filterPulls, parseProvenancePr, parsePullRef, pullUrl, resolvePullReference, sortPulls } from "./pr.ts";
 
-function renderAt(url: string) {
+function renderAt(url: string, github = fixtureAdapters.github) {
   const history = createMemoryHistory({ initialEntries: [url] });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const substrate = createFixtureSubstrate();
-  const router = createAppRouter({ adapters: { ...fixtureAdapters, substrate }, history, queryClient });
+  const router = createAppRouter({ adapters: { ...fixtureAdapters, substrate, github }, history, queryClient });
   render(<RouterProvider router={router} />);
   return { router };
 }
@@ -196,6 +196,32 @@ describe("Pull requests surface", () => {
     const el = await screen.findByTestId("inspector-drawer");
     expect(await within(el).findByText("feat(XTRM-301): rail keyboard model v2")).toBeTruthy();
     expect(search(router).inspect).toBe("pr:xtrm-dev/xtrm#212");
+  });
+
+  it("reserves the transcript PR glyph and number while its scoped lookup is pending", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const github = { ...fixtureAdapters.github, async getPull(repo: string, number: number) {
+      if (number === 211) await pending;
+      return fixtureAdapters.github.getPull(repo, number);
+    } };
+    try {
+      renderAt("/rep/xtrm-dev/xtrm/code/pulls?inspect=pr:Jaggerxtrm/console%23212", github);
+      const el = await screen.findByTestId("inspector-drawer");
+      const selector = '[data-pr-number="211"][data-pr-state="unknown"]';
+      await waitFor(() => expect(el.querySelector(selector)).not.toBeNull());
+      const neutral = el.querySelector<HTMLElement>(selector)!;
+      expect(neutral.tagName).toBe("SPAN");
+      expect(neutral.textContent).toBe("#211");
+      expect(neutral.querySelector("svg")).not.toBeNull();
+      const geometryClasses = [...neutral.classList];
+      release();
+      const resolved = await within(el).findByRole("link", { name: /Pull request Jaggerxtrm\/console#211/ });
+      expect(resolved.textContent).toBe(neutral.textContent);
+      expect(geometryClasses.every((name) => resolved.classList.contains(name))).toBe(true);
+      expect(resolved.getAttribute("data-pr-state")).not.toBe("unknown");
+      expect(resolved.querySelector("svg")?.getAttribute("width")).toBe(neutral.querySelector("svg")?.getAttribute("width"));
+    } finally { release(); }
   });
 
   it("scopes a bare #N inside the drawer to the drawer's repository, not the shell repository", async () => {

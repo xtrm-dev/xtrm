@@ -1171,6 +1171,21 @@
   min-width: min(12rem, 80%);
 }
 .transcript-message-surface { padding-inline: var(--transcript-message-inset); }
+/* Transcript marks align to the sender's 16px line, not to the bubble edge.
+   A 24px tile is centred on that line; lifecycle headers have their own 24px first line. */
+:root { --transcript-sender-inset: 0.75rem; }
+[data-agent-bubble], [data-fold-host="intercom"] {
+  padding-block: var(--transcript-sender-inset);
+}
+[data-slot="agent-mark"][data-sender-layout="bubble"] {
+  margin-block-start: calc(var(--transcript-sender-inset) - 0.25rem);
+}
+/* Passive message surfaces and marks never acquire a border, ring or shadow from chrome. */
+[data-agent-bubble], [data-fold-host="intercom"], [data-specialist-bubble], [data-slot="agent-mark"] {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
 .transcript-message-footer {
   width: 0;
   min-width: 100%;
@@ -1312,6 +1327,8 @@
   color: var(--color-ink); text-decoration: none; cursor: pointer;
 }
 .thread-reference:hover, .xtrm-prose a.thread-reference:hover { background: var(--color-hover); text-decoration: none; }
+.thread-pr-reference:not(a) { cursor: default; }
+.thread-pr-reference:not(a):hover { background: transparent; }
 .thread-reference:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 1px; }
 .thread-reference svg { align-self: center; flex-shrink: 0; }
 .thread-reference-key { font-family: var(--font-mono); flex-shrink: 0; }

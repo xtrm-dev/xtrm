@@ -85,6 +85,10 @@ export interface PickerIssue {
   claim: string
   blockedBy: string[]
   parentRef: string | null
+  kind?: string
+  priority?: number
+  scrutiny?: string
+  revision?: number
 }
 
 export function mapIssue(row: Record<string, any>): PickerIssue {
@@ -98,6 +102,10 @@ export function mapIssue(row: Record<string, any>): PickerIssue {
     claim: String(row.claimState ?? "none"),
     blockedBy: Array.isArray(row.blockedBy) ? row.blockedBy.map(String) : [],
     parentRef: typeof row.parentRef === "string" ? row.parentRef : null,
+    ...(typeof row.kind === "string" && row.kind ? { kind: row.kind } : {}),
+    ...(Number.isInteger(row.priority) && row.priority >= 0 && row.priority <= 4 ? { priority: row.priority } : {}),
+    ...(typeof row.scrutiny === "string" && row.scrutiny ? { scrutiny: row.scrutiny } : {}),
+    ...(Number.isInteger(row.revision) && row.revision >= 0 ? { revision: row.revision } : {}),
   }
 }
 
