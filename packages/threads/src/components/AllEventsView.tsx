@@ -1,3 +1,4 @@
+import { ReferenceScope } from "@/components/ReferenceScope"
 import { ChevronRightIcon } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"
 
@@ -211,7 +212,9 @@ export function AllEventsView({
                     </span>
                   </div>
                 ) : null}
-                <EventRow event={event} session={session} paired={paired.has(event.id)} />
+                <ReferenceScope repository={agents.find((agent) => agent.id === event.agentId)?.githubRepo}>
+                  <EventRow event={event} session={session} paired={paired.has(event.id)} />
+                </ReferenceScope>
               </Fragment>
             )
           })}

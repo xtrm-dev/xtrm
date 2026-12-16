@@ -1210,3 +1210,20 @@
     background-color: var(--x-canvas);
   }
 }
+
+/* Phase 04: one inline reference grammar. Keep glyphs semantic and text neutral;
+   no added line-box height, preserve the surrounding prose and wrap on narrow lanes. */
+.thread-reference, .xtrm-prose a.thread-reference {
+  display: inline-flex; align-items: baseline; gap: .25rem;
+  max-width: 100%; min-width: 0; vertical-align: baseline;
+  padding-inline: .25rem; border-radius: .25rem;
+  font-size: .75rem; line-height: 1.25rem;
+  color: var(--color-ink); text-decoration: none; cursor: pointer;
+}
+.thread-reference:hover, .xtrm-prose a.thread-reference:hover { background: var(--color-hover); text-decoration: none; }
+.thread-reference:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 1px; }
+.thread-reference svg { align-self: center; flex-shrink: 0; }
+.thread-reference-key { font-family: var(--font-mono); flex-shrink: 0; }
+.thread-reference-title, .thread-reference-repo { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-ink-muted); }
+.thread-reference-repo { font-family: var(--font-mono); flex-shrink: 4; }
+.thread-reference-title { max-width: 26ch; }

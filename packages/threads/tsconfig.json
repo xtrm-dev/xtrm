@@ -20,7 +20,8 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "vite": ["./node_modules/vite"]
     }
   },
   "include": ["src", "server", "test", "vite.config.ts"]

@@ -19,7 +19,7 @@ import {
   type ClaudePaneQuery,
   type ClaudeTranscript,
 } from "./claude.ts"
-import { repoNameOf } from "./repo.ts"
+import { githubRepoOf, repoNameOf } from "./repo.ts"
 import { timed } from "./transcripts.ts"
 import { bumpSpawn } from "./telemetry.ts"
 import { refreshSpecialists } from "./specialists.ts"
@@ -449,6 +449,7 @@ function resolveClaudePane(
     title: pane.title,
     cwd,
     repo: repoNameOf(cwd),
+    githubRepo: githubRepoOf(cwd),
     sessionFile: found.file,
     sessionId,
     sessionName: parsed?.sessionName ?? null,
@@ -553,6 +554,7 @@ function resolvePiPane(pane: TmuxPane, chosen: PiSelection, usedNames: Set<strin
     title: pane.title,
     cwd: chosen.cwd,
     repo: repoNameOf(chosen.cwd),
+    githubRepo: githubRepoOf(chosen.cwd),
     sessionFile: file,
     sessionId: file ? sessionIdFromFile(file) : null,
     sessionName: parsed?.sessionName ?? wanted,

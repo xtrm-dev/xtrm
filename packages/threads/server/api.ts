@@ -34,7 +34,9 @@ import { HostStreams, type StreamProjection } from "./host-stream.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchEnv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
 import { auditMoveArgv, landed, movePlan, PANE_FORMAT, parsePanes, runMove, type MoveRequest, type TmuxRun } from "./move.ts"
-import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, rootOfCommonDir, topology } from "./pickers.ts"
+import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, referenceIssue, referencePull, rootOfCommonDir, topology } from "./pickers.ts"
+import { githubRepoOf } from "./repo.ts"
+import { ISSUE, JIRA, pullTarget, REPO } from "../src/lib/reference-syntax.ts"
 import { TMUX_SOCKET, TMUX_SOCKETS, tmuxArgs } from "./tmux.ts"
 import {
   auditGitArgv,
@@ -72,6 +74,7 @@ export { resetKeptTrees } from "./kept-trees.ts"
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
 const permissionWrites = new Set<string>()
+let jiraReferenceMiddleware: ReturnType<typeof import("../../xtrm-app/server/jira-api.ts").createJiraMiddleware> | undefined
 
 /** The action deadline, overridable in tests only (`overrideActionTimeout`). */
 let actionTimeout = ACTION_TIMEOUT_MS
@@ -786,6 +789,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const payload: ActivationPayload = {
       paneId,
       activation: detail.activation,
+      githubRepo: detail.activation.worktree ? githubRepoOf(detail.activation.worktree) : null,
       dispatcher: { name: agent.name, provider: agent.provider, sessionId: agent.sessionId, sessionFile: agent.sessionFile },
       events: detail.file ? activationEvents(detail.file, detail.activation) : [],
       capturedAt: Date.now(),
@@ -1088,6 +1092,32 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!root) throw new ApiError(404, `${path} is not inside a git repository`)
     await sendJson(req, res, 200, { root })
     return true
+  }
+  // Reference reads share the same host guard and provider authorities as existing picker reads.
+  if (url.pathname.startsWith("/api/references/")) {
+    if (method !== "GET") throw new ApiError(405, "reference reads are read-only")
+    const ref = url.searchParams.get("ref") ?? ""
+    const repo = url.searchParams.get("repo") ?? ""
+    if (url.pathname === "/api/references/substrate") {
+      if (ref.length > 100 || !ISSUE.test(ref)) throw new ApiError(400, "invalid issue reference")
+      await sendJson(req, res, 200, { issue: await readSource(() => referenceIssue(ref.toUpperCase())) })
+      return true
+    }
+    if (url.pathname === "/api/references/pr") {
+      const target = pullTarget(ref, null)
+      if (!target) throw new ApiError(400, "invalid pull reference")
+      await sendJson(req, res, 200, { pull: await readSource(() => referencePull(target.repository, target.number)) })
+      return true
+    }
+    if (url.pathname === "/api/references/jira/issue") {
+      const key = url.searchParams.get("key") ?? ""
+      if (repo.length > 201 || !REPO.test(repo) || key.length > 100 || !JIRA.test(key)) throw new ApiError(400, "invalid Jira reference")
+      // Lazy host-only import: no Jira credentials or Console runtime in the client bundle.
+      jiraReferenceMiddleware ??= (await import("../../xtrm-app/server/jira-api.ts")).createJiraMiddleware({ prefix: "/api/references/jira" })
+      jiraReferenceMiddleware(req, res, () => { void sendJson(req, res, 404, { error: "unknown reference" }) })
+      return true
+    }
+    throw new ApiError(404, "unknown reference read")
   }
   if (url.pathname === "/api/projects" && method === "GET") {
     await sendJson(req, res, 200, { projects: await readSource(projects) })

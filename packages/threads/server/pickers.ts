@@ -77,6 +77,7 @@ export function projects(): Promise<PickerProject[]> {
 /** The projection fields the picker shows (`sb issue query --json`, verified 2026-11-28). */
 export interface PickerIssue {
   ref: string
+  locator?: string
   title: string
   lifecycle: string
   readiness: string
@@ -89,6 +90,7 @@ export interface PickerIssue {
 export function mapIssue(row: Record<string, any>): PickerIssue {
   return {
     ref: String(row.humanRef ?? row.locator ?? row.ref ?? ""),
+    ...(typeof row.locator === "string" ? { locator: row.locator } : {}),
     title: String(row.title ?? ""),
     lifecycle: String(row.lifecycleState ?? row.lifecycle ?? "open"),
     readiness: String(row.readinessState ?? row.readiness ?? ""),
@@ -329,4 +331,25 @@ export function issueInfo(ref: string): Promise<IssueInfo> {
         : null,
     }
   })
+}
+
+/** One shared read for all references to the same PR; no shell, arbitrary URL or guessed state. */
+export function referencePull(repository: string, number: number): Promise<{ state: GhPrState["state"]; draft: boolean; title: string; url: string } | null> {
+  return cached(`ref-pr:${repository}#${number}`, 60_000, async () => {
+    const data = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", repository, "--json", "state,isDraft,title,url"], SB_CWD)) as { state?: string; isDraft?: boolean; title?: string; url?: string }
+    const state = data.state === "OPEN" ? "open" : data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : null
+    if (!state || typeof data.title !== "string" || typeof data.url !== "string" ||
+        data.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}`) return null
+    return { state, draft: data.isDraft === true, title: data.title, url: data.url }
+  })
+}
+
+/** Only a successful board read proves absence for the subsequent Jira fallback. */
+export async function referenceIssue(ref: string): Promise<PickerIssue | null> {
+  const prefix = ref.slice(0, ref.indexOf("-"))
+  const matches = (await projects()).filter((p) => p.prefix.toUpperCase() === prefix.toUpperCase())
+  if (matches.length > 1) throw new Error("ambiguous Substrate project")
+  if (!matches.length) return null
+  const board = await issues(matches[0].id)
+  return board.find((row) => row.ref.toUpperCase() === ref || row.locator?.toUpperCase() === ref) ?? null
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react"
 
 import { TurnView, UserMessage } from "@/components/ChannelView"
 import { EventBody } from "@/components/EventDetail"
+import { ReferenceScope } from "@/components/ReferenceScope"
 import { IntercomCard } from "@/components/IntercomCard"
 import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller } from "@/components/ui/message-scroller"
 import { channelTimeline } from "@/lib/thread"
@@ -44,11 +45,13 @@ export function ActivationTranscript({ payload, raw, readKey }: { payload: Activ
         <MessageScroller>
           <MessageScrollerViewport>
             <MessageScrollerContent className="xtrm-lane-padded mx-auto w-full gap-5 px-3 pt-5 pb-8 sm:px-12">
+              <ReferenceScope repository={payload.githubRepo}>
               {payload.events.length ? <ActivationRows payload={payload} raw={raw} /> : (
                 <div className="py-16 text-center text-xs text-ink-muted">
                   {payload.activation.phase === "starting" ? "The activation has not written anything yet." : "No transcript entries to show."}
                 </div>
               )}
+              </ReferenceScope>
             </MessageScrollerContent>
           </MessageScrollerViewport>
           <MessageScrollerButton direction="end" />

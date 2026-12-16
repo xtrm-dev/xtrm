@@ -1315,3 +1315,21 @@ This ruling supersedes the earlier cached-discovery/one-line permission card geo
 hardcoded four-action set. Fresh discovery is intentional; measure approval latency in the
 live fixture before merge. The old prose-only question projection remains a fallback, not an
 authoritative response payload.
+
+
+### 2026-12-16 — Rich references (phase 04)
+
+Console and Threads share the pure reference syntax in xtrm-app/src/refs/reference-syntax.ts.
+Only Markdown prose is enriched; code, explicit Markdown link labels and the stored transcript
+remain unchanged. A bare PR number resolves in the verified origin repository of the message's
+agent, never the tmux session or composer target. Activation transcripts use their own worktree
+origin; missing/remote legacy origins leave bare PRs as prose. Canonical PRs and pasted GitHub
+pull URLs carry their own repository. Bare issue keys resolve Substrate first, then the
+repository-bound Jira bridge only after a successful absence read. Explicit provider namespaces
+never fall back. All unresolved or unavailable references preserve the original text.
+
+The read-only bridge uses existing host guards, sb board reads, gh PR state and the Console Jira
+middleware (same operator config and credentials). Client resolutions are deduplicated and bounded,
+with four concurrent reads and short cache lifetimes; server reads use existing picker caches.
+PRs and Jira open external browser links. Substrate opens a compact read-only detail popover until
+the canonical inspector lands in phase 05. No new inspector, composer mentions, writes or hook.

@@ -69,6 +69,8 @@ export interface ViewerAgent {
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */
   repo?: string
+  /** Verified GitHub origin, never inferred from the tmux or repository basename. */
+  githubRepo?: string | null
   /** Absent in older snapshots. */
   host?: string | null
   tmuxServer?: string
@@ -297,6 +299,8 @@ export interface ActivationPayload {
   /** The dispatcher pane the activation nests under. */
   paneId: string
   activation: SpecialistActivation
+  /** The activation's own worktree origin; never borrowed from its dispatcher. */
+  githubRepo?: string | null
   /** The dispatcher row the activation is nested under, as the tree already names it. */
   dispatcher: { name: string; provider: AgentProvider; sessionId: string | null; sessionFile: string | null }
   /** The activation's own transcript, normalized for the read-only view. */

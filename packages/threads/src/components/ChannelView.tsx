@@ -8,6 +8,7 @@ import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
+import { ReferenceScope } from "@/components/ReferenceScope"
 import { Shimmer } from "@/components/Shimmer"
 import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
@@ -496,6 +497,7 @@ export function ChannelView({
         const joinsAbove = isOperator(index - 1) && !divider
         const joinsBelow = isOperator(index + 1)
         const stacked = isSpecialist(index) && isSpecialist(index - 1) && !divider
+        const authorId = item.kind === "turn" ? item.turn.agentId : item.kind === "intercom" ? item.event.agentId : null
         return (
           <MessageScrollerItem
             key={item.id}
@@ -504,6 +506,7 @@ export function ChannelView({
           >
             {divider ? <DayDivider at={item.at} /> : null}
             {index === dividerAt ? <NewDivider count={unread} /> : null}
+            <ReferenceScope repository={authorId ? byId.get(authorId)?.githubRepo : null}>
             {item.kind === "turn" ? (
               <TurnView
                 turn={item.turn}
@@ -544,6 +547,7 @@ export function ChannelView({
                 onDismiss={() => onDismissOptimistic(item.message.id)}
               />
             )}
+            </ReferenceScope>
           </MessageScrollerItem>
         )
       })}
