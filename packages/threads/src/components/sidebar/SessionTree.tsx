@@ -300,21 +300,21 @@ function PaneRowBody({
               data-testid="specialists-count"
               aria-hidden
               title={`${count} specialist${count === 1 ? "" : "s"}`}
-              className="invisible w-[3ch] shrink-0 text-right text-2xs leading-none tabular text-ink-muted group-hover/row:visible group-focus-within/row:visible"
+              className="invisible w-[3.5ch] shrink-0 text-right text-2xs leading-none tabular text-ink-muted group-hover/row:visible group-focus-within/row:visible"
             >
               {count > 99 ? "99+" : count}
             </span>
-          <span
-            aria-hidden
-            data-testid="specialists-disclosure"
-            className={cn("flex shrink-0 cursor-pointer items-center justify-center text-ink-faint", DISCLOSURE)}
-            onClick={(event) => {
-              event.stopPropagation()
-              onToggle()
-            }}
-          >
-            <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
-          </span>
+            <span
+              aria-hidden
+              data-testid="specialists-disclosure"
+              className={cn("flex shrink-0 cursor-pointer items-center justify-center text-ink-faint", DISCLOSURE)}
+              onClick={(event) => {
+                event.stopPropagation()
+                onToggle()
+              }}
+            >
+              <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
+            </span>
           </span>
         ) : null}
         <AgentActivitySlot agent={agent} />
@@ -376,7 +376,7 @@ function SpecialistActivitySlot({ activation }: { activation: SpecialistActivati
  * specialist, its activation id and its status slot on the first line, the Substrate issue title when
  * present on the second, and the model · repository with the issue reference and PR on the metadata
  * line. No role word: the row is a specialist's, and saying so on every row of the nest is repetition.
- * The id takes the role's own size, weight and ink instead of a quieter token of its own.
+ * The id is secondary metadata: compact muted mono, with the full identifier in its tooltip.
  */
 function SpecialistRowBody({ node }: { node: SpecialistNode }) {
   const { activation } = node
@@ -388,7 +388,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
         <span data-testid="specialist-name" className="min-w-0 truncate text-row font-medium text-read">{activation.specialist}</span>
         {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
             two activations of one specialist never read alike, and the id is the runtime's own. It
-            wears the role's size, weight and ink (text-xs, medium, ink), not a dimmer token. */}
+            uses compact muted mono so the specialist name keeps priority. */}
         <span
           data-testid="specialist-id"
           title={activation.id}

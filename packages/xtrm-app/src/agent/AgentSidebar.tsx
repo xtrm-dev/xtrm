@@ -92,7 +92,7 @@ function SessionRow({ s, depth, selected, onOpen }: { s: AgentSessionSummary; de
       onActivate={onOpen}
       aria-label={`${s.name} · ${STATE_LABEL[state]}`}
       data-testid="session-row"
-      className={cx("h-full items-start gap-2 py-1.5", depth > 0 && "pl-6")}
+      className={cx("group/session h-full min-w-0 items-start gap-1.5 py-1.5", depth > 0 && "pl-6")}
     >
       {selected && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       {depth > 0 && <span aria-hidden className="absolute top-0 bottom-0 left-3.5 w-px bg-border-muted" />}
@@ -100,13 +100,13 @@ function SessionRow({ s, depth, selected, onOpen }: { s: AgentSessionSummary; de
         <StatusDot tone={STATE_TONE[state]} label={STATE_LABEL[state]} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className={cx("truncate text-sm", selected ? "text-ink" : s.state === "history" ? "text-ink-muted" : "text-ink")}>{s.name}</span>
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span title={s.name} className={cx("min-w-0 flex-1 truncate text-sm", selected ? "text-ink" : s.state === "history" ? "text-ink-muted" : "text-ink")}>{s.name}</span>
           {s.provider === "claude" && <span className="shrink-0 text-[0.65rem] text-ink-faint">claude</span>}
-          <span className="ml-auto shrink-0 text-[0.7rem] text-ink-faint tabular">{relativeTime(s.lastActivityAt)}</span>
+          <span className="invisible ml-auto max-w-[30%] shrink-0 truncate text-[0.7rem] text-ink-faint tabular group-hover/session:visible group-focus-within/session:visible" title={relativeTime(s.lastActivityAt)}>{relativeTime(s.lastActivityAt)}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-[0.7rem] text-ink-faint">
-          <span className="truncate">{meta.join(" · ") || STATE_LABEL[state]}</span>
+          <span className="min-w-0 flex-1 truncate" title={meta.join(" · ") || STATE_LABEL[state]}>{meta.join(" · ") || STATE_LABEL[state]}</span>
           {s.context && <ContextMeter context={s.context} className="ml-auto shrink-0" />}
         </span>
       </span>
@@ -277,7 +277,7 @@ export function AgentSidebar() {
           />
         </label>
       </div>
-      <div ref={scrollRef} className="thin-scrollbar min-h-36 flex-1 overflow-y-auto px-1" role="list" aria-label="Sessions">
+      <div ref={scrollRef} className="thin-scrollbar min-h-36 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-1" role="list" aria-label="Sessions">
         {sessions.isPending && <p className="px-3 py-2 text-xs text-ink-faint">Loading sessions…</p>}
         {sessions.data && items.length === 0 && <p className="px-3 py-2 text-xs text-ink-faint">{filter ? "No session matches the filter." : `No sessions in ${repo.name}.`}</p>}
         <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -287,8 +287,8 @@ export function AgentSidebar() {
               <div key={v.key} role="listitem" className="absolute inset-x-0" style={{ top: v.start, height: v.size }} data-group={item.type === "session" ? item.group : undefined}>
                 {item.type === "header" ? (
                   <div className="flex h-full items-end gap-1.5 px-2 pb-1 text-xs font-medium text-ink-faint">
-                    <span className="truncate">{item.label}</span>
-                    <span className="tabular">{item.count}</span>
+                    <span className="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
+                    <span className="shrink-0 tabular" title={`${item.count} sessions`}>{item.count > 99 ? "99+" : item.count}</span>
                   </div>
                 ) : (
                   <SessionRow s={item.session} depth={item.depth} selected={item.session.id === selectedId} onOpen={() => go(`/agent/${item.session.id}`)} />

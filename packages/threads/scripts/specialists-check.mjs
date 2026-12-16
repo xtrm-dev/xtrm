@@ -404,6 +404,7 @@ for (const [width, height] of [
         roleSize: paneRoleStyle.fontSize,
         roleWeight: paneRoleStyle.fontWeight,
         roleColor: paneRoleStyle.color,
+        mutedColor: getComputedStyle(row.querySelector('[data-testid="specialist-row-line2"]')).color,
         idSize: getComputedStyle(id).fontSize,
         idWeight: getComputedStyle(id).fontWeight,
         idColor: getComputedStyle(id).color,
@@ -435,10 +436,10 @@ for (const [width, height] of [
     check(`${tag} the name is the chat body's text size (14px)`, lines.nameSize === "14px", lines.nameSize)
     check(`${tag} the activation id follows the name`, lines.idLeft >= lines.nameLeft && /^act:[0-9a-f]{8}$/.test(lines.id), lines.id)
     check(`${tag} the activation id is set in mono`, /mono|Menlo|Consolas/i.test(lines.idFont), lines.idFont)
-    // The id wears the role's own size, weight and ink, not a dimmer token of its own (operator, 2026-12-12).
-    check(`${tag} the activation id is the role's size`, lines.idSize === lines.roleSize, `${lines.idSize} vs ${lines.roleSize}`)
+    // The activation id is subordinate to the name and uses the existing muted metadata ink.
+    check(`${tag} the activation id is smaller than the primary label`, parseFloat(lines.idSize) < parseFloat(lines.nameSize), `${lines.idSize} vs ${lines.nameSize}`)
     check(`${tag} the activation id is the role's weight`, lines.idWeight === lines.roleWeight, `${lines.idWeight} vs ${lines.roleWeight}`)
-    check(`${tag} the activation id is the role's ink`, lines.idColor === lines.roleColor, `${lines.idColor} vs ${lines.roleColor}`)
+    check(`${tag} the activation id uses muted metadata ink`, lines.idColor === lines.mutedColor, `${lines.idColor} vs ${lines.mutedColor}`)
     check(`${tag} the whole id is in the tooltip`, lines.idTitle === children[0].id, lines.idTitle ?? "null")
     check(`${tag} the specialist name and activation id are medium`, lines.nameWeight === "500" && lines.idWeight === "500", `${lines.nameWeight} / ${lines.idWeight}`)
     check(`${tag} the status slot is the trailing identity slot with a compact mark and tooltip`, lines.activityTop && lines.markLabel === "Needs you", `${lines.activityTop} / ${lines.markLabel}`)
