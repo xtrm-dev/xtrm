@@ -78,8 +78,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const nameStyle = name ? getComputedStyle(name) : null
         const role = metadata?.querySelector("[data-testid=pane-role]")
         const roleStyle = role ? getComputedStyle(role) : null
-        const roleText = role ? (role.textContent || "").trim() : ""
-        const roleToken = roleText === "Lead" ? "--color-role-lead-ink" : roleText === "Manager" || roleText === "Coordinator" ? "--color-role-manager-ink" : "--color-ink"
+        const roleToken = "--color-ink-muted"
         const repo = metadata?.querySelector("[data-testid=pane-row-repo]")
         const sep = metadata?.querySelector('[data-testid="pane-row-role-dot"]')
         const sepStyle = sep ? getComputedStyle(sep) : null
@@ -182,7 +181,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " at least one row proves a readable PR number last", dots.some((d) => d.prNumber && /^#\d+/.test(d.prNumber.text) && d.prLast), JSON.stringify(dots.filter((d) => d.prNumber).slice(0, 2).map((d) => d.prNumber)))
     check(tag + " PR number and Substrate key share the metadata key size", dots.every((d) => !d.prNumber || !d.issueStyle || Math.abs(d.prNumber.font - d.issueStyle.font) < 0.05), JSON.stringify(dots.filter((d) => d.prNumber).map((d) => ({ pr: d.prNumber.font, issue: d.issueStyle?.font }))))
     check(tag + " the role and repository are separated by a muted middle dot, no folder glyph", dots.every((d) => d.hasSeparator === d.expectsSeparator && (!d.hasSeparator || (d.separatorText === "·" && d.separatorColor === d.wantSeparatorColor)) && !d.repoHasGraphic), JSON.stringify(dots.slice(0, 2).map((d) => ({ sep: d.separatorText, color: d.separatorColor, want: d.wantSeparatorColor, folder: d.repoHasGraphic }))))
-    check(tag + " the agent name is medium and the role medium in its semantic ink", dots.every((d) => d.nameWeight === "500" && (d.roleWeight === null || d.roleWeight === "500") && (d.roleColor === null || d.roleColor === d.roleWantColor)), JSON.stringify(dots.slice(0, 3).map((d) => [d.nameWeight, d.roleWeight, d.roleColor, d.roleWantColor])))
+    check(tag + " the agent name and role use regular weight and the role uses neutral metadata ink", dots.every((d) => d.nameWeight === "400" && (d.roleWeight === null || d.roleWeight === "400") && (d.roleColor === null || d.roleColor === d.roleWantColor)), JSON.stringify(dots.slice(0, 3).map((d) => [d.nameWeight, d.roleWeight, d.roleColor, d.roleWantColor])))
     check(tag + " the status slot carries marks only, no status words or last-write age", dots.every((d) => d.activityText === "" && !d.activityHasAge), JSON.stringify([...new Set(dots.map((d) => d.activityText))].slice(0, 3)))
     const titled = dots.filter((d) => d.issueTitle.present)
     check(tag + " the issue title line is text-xs ink-muted and one truncated line", titled.length > 0 && titled.every((d) => d.issueTitle.font !== null && d.issueTitle.metaFont !== null && Math.abs(d.issueTitle.font - d.issueTitle.metaFont) < 0.05 && d.issueTitle.ink === d.issueTitle.wantInk && d.issueTitle.whiteSpace === "nowrap" && d.issueTitle.overflow === "hidden" && d.issueTitle.textOverflow === "ellipsis"), JSON.stringify(titled.slice(0, 2).map((d) => d.issueTitle)))
@@ -284,6 +283,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           host: glyph?.getAttribute("data-host") ?? null,
           ink: ink && base ? over(ink, base) : null,
           want: want && base ? over(want, base) : null,
+          nameWeight: name ? getComputedStyle(name).fontWeight : null,
           nameInk: nameInk && base ? over(nameInk, base) : null,
           wantName: wantName && base ? over(wantName, base) : null,
           contrast: ink && base ? ratio(over(ink, base), base) : null,
@@ -303,6 +303,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " a host glyph clears the 3:1 non-text minimum", marked.every((r) => r.contrast !== null && r.contrast >= 3), JSON.stringify(marked.slice(0, 3).map((r) => (r.contrast === null ? null : Number(r.contrast.toFixed(2))))))
     check(tag + " a host glyph fits inside the name's line", marked.every((r) => r.box && r.box[0] <= 16 && r.box[1] <= 16), JSON.stringify(marked.slice(0, 3).map((r) => r.box)))
     check(tag + " every sidebar name paints in its row's reading role", rgb.every((r) => same(r.nameInk, r.wantName)), JSON.stringify(rgb.slice(0, 2).map((r) => [r.nameInk, r.wantName])))
+    check(tag + " only the session name uses medium weight", rgb.every((r) => r.nameWeight === (r.level === "1" ? "500" : "400")), JSON.stringify(rgb.slice(0, 5).map((r) => [r.level, r.nameWeight])))
     check(tag + " every row with a host glyph names the host", marked.every((r) => /, (this machine|host \S+)$/.test(r.label)), JSON.stringify(marked.slice(0, 3).map((r) => r.label)))
     // The top bar is one row of the sidebar's table: 13px text in a 20px line box, every mark on the row's
     // centre line. The chrome buttons take the console's 16px glyph in a 28px box (operator, 2026-11-30); the
@@ -339,7 +340,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       return { h: +box.height.toFixed(1), svgs, crumbs, tabs, wsEntries }
     })
     // The sidebar's two action rows (operator, 2026-11-30): "+ New thread" and "Agent graph" are rows of
-    // their own under the header, in the console sidebar header's weight — not 20px affordances on the header.
+    // their own under the header, in regular reading weight — not 20px affordances on the header.
     const rows = await p.evaluate(() => {
       const read = (id) => {
         const el = document.querySelector(`[data-testid="${id}"]`)
@@ -380,7 +381,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     })
     const both = [rows.thread, rows.graph]
     check(tag + " the sidebar draws New thread and Agent graph as rows", both.every((r) => r && r.tag === "button"), JSON.stringify(rows))
-    check(tag + " each action row is a 28px row in the reading role", both.every((r) => r && r.h === 28 && r.font === "13px" && r.weight === "500" && r.ink === r.wantInk), JSON.stringify(both.map((r) => r && [r.h, r.font, r.weight, r.ink, r.wantInk])))
+    check(tag + " each action row is a 28px row in the reading role", both.every((r) => r && r.h === 28 && r.font === "13px" && r.weight === "400" && r.ink === r.wantInk), JSON.stringify(both.map((r) => r && [r.h, r.font, r.weight, r.ink, r.wantInk])))
     check(tag + " each action row leads with a 14px glyph", both.every((r) => r && r.glyph === 14), JSON.stringify(both.map((r) => r && r.glyph)))
     // Two rows above the Sessions header (operator ruling 2026-11-30), in reading order: New thread, then graph.
     check(tag + " both action rows sit above the Sessions header, which carries no button", both.every((r) => r && r.aboveHeader) && both.every((r) => r.headerHasButton === false), JSON.stringify(both.map((r) => r && [r.aboveHeader, r.headerHasButton])))

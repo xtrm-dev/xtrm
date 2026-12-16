@@ -61,7 +61,7 @@ export function CodeFrame({ text, language }: { text: string; language?: string 
   const [wrap, setWrap] = useState(false)
 
   return (
-    <div className="xtrm-code my-[0.7rem] overflow-hidden rounded-md leading-snug">
+    <div data-code-frame="" className="xtrm-code my-[0.7rem] overflow-hidden rounded-md leading-snug">
       <div
         data-action-row="code"
         className="flex items-center justify-between gap-2 pt-1 pr-1 pl-3 whitespace-nowrap select-none"

@@ -19,7 +19,7 @@ export function AgentMark({
 }: {
   name: string
   role?: string | null
-  /** The tile's top offset; a turn's tile sits on the sender line inside the bubble, not on a bare row. */
+  /** Optional layout override; the mark aligns to the top of its message row by default. */
   className?: string
 }) {
   const tone = roleTone(role)
@@ -28,7 +28,7 @@ export function AgentMark({
       data-slot="agent-mark"
       data-role-tone={tone}
       className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded-md text-2xs",
+        "flex size-6 shrink-0 self-start items-center justify-center rounded-md font-normal text-2xs",
         tone === "manager"
           ? "bg-role-manager text-white"
           : tone === "lead"
@@ -36,7 +36,7 @@ export function AgentMark({
             : tone === "worker"
               ? "bg-role-worker text-white"
               : "bg-control text-ink-muted",
-        className ?? "mt-0.5",
+        className,
       )}
     >
       {monogram(name)}

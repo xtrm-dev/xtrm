@@ -282,6 +282,24 @@ const events = [
     parts: [{ type: "text", text: "that one timed out; I will re-run on the host image" }],
     onBranch: true,
   },
+  {
+    id: "%41:4",
+    agentId: "%41",
+    agentName: "corefix",
+    seq: 4,
+    at: NOW - 10_000,
+    kind: "intercom",
+    summary: "Review result",
+    text: "Review result",
+    onBranch: true,
+    intercom: {
+      direction: "received",
+      from: "pr-reviewer",
+      to: "corefix",
+      delivery: "received",
+      body: "Review result: `pass`\n\n```json\n{\"status\":\"pass\"}\n```",
+    },
+  },
 ]
 
 const activation = {
@@ -412,7 +430,24 @@ for (const [width, height] of [
       // The operator bubble is one desaturated navy in every theme: its fill and ink are fixed,
       // so the gate pins them rather than letting a theme token drift them back.
       const operatorFill = operator ? { bg: style(operator).backgroundColor, ink: style(operator).color } : null
+      const agentBubble = document.querySelector("[data-agent-bubble]")
+      const agentMark = agentBubble?.closest('[data-slot="message"]')?.querySelector('[data-slot="agent-mark"]')
+      const intercom = document.querySelector('[data-slot="intercom-card"]')
+      const peerBubble = intercom?.querySelector('[data-fold-host="intercom"]')
+      const peerMark = intercom?.querySelector('[data-slot="agent-mark"]')
+      const inlineCode = peerBubble?.querySelector(".xtrm-prose code:not(pre code)")
+      const fencedCode = peerBubble?.querySelector("[data-code-frame]")
       return {
+        agentFill: agentBubble ? style(agentBubble).backgroundColor : null,
+        agentX: agentBubble ? box(agentBubble).x : null,
+        agentMarkX: agentMark ? box(agentMark).x : null,
+        agentMarkTop: agentMark && agentBubble ? box(agentMark).top - box(agentBubble).top : null,
+        peerFill: peerBubble ? style(peerBubble).backgroundColor : null,
+        peerX: peerBubble ? box(peerBubble).x : null,
+        peerMarkX: peerMark ? box(peerMark).x : null,
+        peerMarkTop: peerMark && peerBubble ? box(peerMark).top - box(peerBubble).top : null,
+        inlineFill: inlineCode ? style(inlineCode).backgroundColor : null,
+        fencedFill: fencedCode ? style(fencedCode).backgroundColor : null,
         danger,
         operatorBubble: operator ? { radius: style(operator).borderRadius, font: style(operator).fontSize } : null,
         operatorFill,
@@ -435,9 +470,9 @@ for (const [width, height] of [
             text: element.textContent?.replace(/\s+/g, " ").trim() ?? "",
             verb: element.closest("[data-specialist-verb]")?.getAttribute("data-specialist-verb") ?? "",
             live: element.closest("[data-specialist-live]") !== null,
-            tile: tile ? { w: box(tile).width, h: box(tile).height, radius: style(tile).borderRadius, text: tile.textContent?.trim() ?? "" } : null,
+            tile: tile ? { x: box(tile).x, y: box(tile).y, w: box(tile).width, h: box(tile).height, radius: style(tile).borderRadius, text: tile.textContent?.trim() ?? "" } : null,
             tileText: tile?.textContent?.trim() ?? "",
-            header: header ? { font: style(header).fontSize, wrap: style(header).flexWrap, right: box(header).right, text: header.textContent?.replace(/\s+/g, " ").trim() ?? "" } : null,
+            header: header ? { y: box(header).y, font: style(header).fontSize, wrap: style(header).flexWrap, right: box(header).right, text: header.textContent?.replace(/\s+/g, " ").trim() ?? "" } : null,
             order: {
               role: indexOf((node) => node.matches("[data-specialist-role]")),
               chip: indexOf((node) => node.matches("[data-specialist-name]")),
@@ -452,7 +487,7 @@ for (const [width, height] of [
             notStateMarks: element.querySelectorAll('[data-slot="delivery"], .lucide-circle-check, .lucide-circle-x').length,
             act: act ? { text: act.textContent?.trim() ?? "", font: style(act).fontSize, family: style(act).fontFamily } : null,
             bubble: bubble
-              ? { x: box(bubble).x, y: box(bubble).y, bottom: box(bubble).bottom, right: box(bubble).right, width: box(bubble).width, radius: style(bubble).borderRadius, font: style(bubble).fontSize, color: style(bubble).color }
+              ? { x: box(bubble).x, y: box(bubble).y, bottom: box(bubble).bottom, right: box(bubble).right, width: box(bubble).width, radius: style(bubble).borderRadius, font: style(bubble).fontSize, color: style(bubble).color, bg: style(bubble).backgroundColor }
               : null,
             meta: meta
               ? { x: box(meta).x, y: box(meta).y, right: box(meta).right, text: meta.textContent?.replace(/\s+/g, " ").trim() ?? "", chevron: Boolean(meta.querySelector("svg")), control: meta.tagName === "BUTTON" }
@@ -471,6 +506,12 @@ for (const [width, height] of [
     const failed = data.find((entry) => entry.verb === "failed")
     const stopped = data.find((entry) => entry.verb === "stopped")
     const live = data.find((entry) => entry.live)
+
+    // Peer, specialist and agent messages use one neutral surface and one mark column.
+    check(`${tag}: peer and specialist prose share the agent bubble's surface`, Boolean(sample.agentFill && sample.peerFill === sample.agentFill && bubbleRows.every((entry) => entry.bubble.bg === sample.agentFill)), JSON.stringify([sample.agentFill, sample.peerFill, ...bubbleRows.map((entry) => entry.bubble.bg)]))
+    check(`${tag}: the peer and agent marks align with the message top and share the same columns`, sample.agentMarkTop !== null && sample.peerMarkTop !== null && near(sample.agentMarkTop, 0) && near(sample.peerMarkTop, 0) && near(sample.agentMarkX, sample.peerMarkX) && near(sample.agentX, sample.peerX), JSON.stringify([sample.agentMarkTop, sample.peerMarkTop, sample.agentMarkX, sample.peerMarkX, sample.agentX, sample.peerX]))
+    check(`${tag}: specialist marks share the same column and align with their header top`, data.every((entry) => entry.tile && entry.header && near(entry.tile.x, sample.agentMarkX) && near(entry.tile.y, entry.header.y)), JSON.stringify(data.map((entry) => [entry.tile?.x, entry.tile?.y, entry.header?.y])))
+    if (theme === "dark") check(`${tag}: Markdown fenced and inline code both use #414141`, sample.inlineFill === "rgb(65, 65, 65)" && sample.fencedFill === sample.inlineFill, JSON.stringify([sample.inlineFill, sample.fencedFill]))
 
     // §7.0 #2 — the five slots.
     check(`${tag}: the tile is the 24 px agent mark`, data.every((entry) => entry.tile && near(entry.tile.w, 24) && near(entry.tile.h, 24)), JSON.stringify(data.map((entry) => entry.tile)))
@@ -512,8 +553,8 @@ for (const [width, height] of [
     check(`${tag}: one state mark, no delivery check or cross`, data.every((entry) => entry.notStateMarks === 0), data.map((entry) => entry.notStateMarks).join(","))
     check(`${tag}: only the ask and the failure carry a bubble`, bubbleRows.length === 2 && bubbleRows.every((entry) => entry.verb === "asked" || entry.verb === "failed"), `${bubbleRows.length} bubbles: ${bubbleRows.map((entry) => entry.verb).join(",")}`)
     check(
-      `${tag}: the operator bubble is #263c59 with white ink in this theme`,
-      sample.operatorFill?.bg === "rgb(38, 60, 89)" && sample.operatorFill?.ink === "rgb(255, 255, 255)",
+      `${tag}: the operator bubble keeps its theme's navy with white ink`,
+      sample.operatorFill?.bg === (theme === "dark" ? "rgb(23, 62, 118)" : "rgb(38, 60, 89)") && sample.operatorFill?.ink === "rgb(255, 255, 255)",
       JSON.stringify(sample.operatorFill),
     )
     check(

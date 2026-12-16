@@ -74,17 +74,14 @@ function HostGlyph({ glyph, label, className }: { glyph: HostGlyphName; label: s
 }
 
 /**
- * The role on the metadata line, medium for every role (operator, 2026-12-15; it was semibold). Lead
- * and Manager keep their role colours (the thread view's pill colours); every other role is medium in
- * the normal line ink (operator ruling, XTRM-1028).
+ * A role is secondary metadata in the sidebar. Role colour remains on transcript chips and marks;
+ * tree labels use the same neutral reading hierarchy as the chat.
  */
 export function RoleLabel({ role }: { role: string | null }) {
   const key = role?.trim().toLowerCase()
   if (!key) return null
   const label = key.charAt(0).toUpperCase() + key.slice(1)
-  if (key === "lead") return <span data-testid="pane-role" className="shrink-0 font-medium text-role-lead-ink">{label}</span>
-  if (key === "manager" || key === "coordinator") return <span data-testid="pane-role" className="shrink-0 font-medium text-role-manager-ink">{label}</span>
-  return <span data-testid="pane-role" className="shrink-0 font-medium text-ink">{label}</span>
+  return <span data-testid="pane-role" className="shrink-0 font-normal text-ink-muted">{label}</span>
 }
 
 /**
@@ -146,7 +143,7 @@ function GroupRow({
             #c8c8c8 under soft, so the tree follows the Colours setting the chat already follows. Level
             then reads from weight, indent and the chevron. */}
         <span
-          className={cn("min-w-0 truncate text-row text-read", isSession ? "font-semibold" : "font-medium")}
+          className={cn("min-w-0 truncate text-row text-read", isSession ? "font-medium" : "font-normal")}
           title={node.kind === "window" ? `${node.name} · window ${node.index}${host ? ` · ${host.label}` : ""}` : node.name}
         >
           {node.name}
@@ -291,7 +288,7 @@ function PaneRowBody({
     >
       <span data-testid="pane-row-identity" className="flex h-5 min-w-0 items-center gap-1">
         {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
-        <span title={agent.name} className="min-w-0 truncate text-row font-medium text-read">
+        <span title={agent.name} className="min-w-0 truncate text-row font-normal text-read">
           {displayAgentName(agent.name, agent.repo, agent.provider)}
         </span>
         {expandable ? (
@@ -341,7 +338,7 @@ function PaneRowBody({
           <span
             data-testid="pane-row-issue-pill"
             title={`${issueRef} — ${issueSource}${issueTitle ? " · " + issueTitle : ""}`}
-            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-medium text-ink-muted"
+            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-normal text-ink-muted"
           >
             {issueRef}
           </span>
@@ -385,14 +382,14 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
   return (
     <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)", containerType: "inline-size", containerName: "agent-row" }}>
       <span className="flex h-5 min-w-0 items-center gap-1">
-        <span data-testid="specialist-name" className="min-w-0 truncate text-row font-medium text-read">{activation.specialist}</span>
+        <span data-testid="specialist-name" className="min-w-0 truncate text-row font-normal text-read">{activation.specialist}</span>
         {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
             two activations of one specialist never read alike, and the id is the runtime's own. It
             uses compact muted mono so the specialist name keeps priority. */}
         <span
           data-testid="specialist-id"
           title={activation.id}
-          className="min-w-0 max-w-[40%] truncate font-mono text-2xs font-medium text-ink-muted"
+          className="min-w-0 max-w-[40%] truncate font-mono text-2xs font-normal text-ink-muted"
         >
           {shortActivationId(activation.id)}
         </span>
@@ -417,7 +414,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
           <span
             data-testid="specialist-row-issue-pill"
             title={activation.issueNow.ref}
-            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-medium text-ink-muted"
+            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-normal text-ink-muted"
           >
             {activation.issueNow.ref}
           </span>

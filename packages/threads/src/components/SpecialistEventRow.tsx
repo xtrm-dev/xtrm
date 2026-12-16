@@ -88,8 +88,8 @@ function Body({ row }: { row: Row }) {
     <div
       data-specialist-bubble=""
       className={cn(
-        "w-fit max-w-[80%] min-w-0 rounded-lg border border-transparent px-3 py-2.5 transcript-prose wrap-break-word whitespace-pre-wrap",
-        row.verb === "failed" ? "bg-danger/10 text-danger" : "bg-inset/70 text-ink",
+        "w-fit max-w-[80%] min-w-0 rounded-lg bg-[var(--x-agent-bubble)] px-3 py-2.5 transcript-prose wrap-break-word whitespace-pre-wrap",
+        row.verb === "failed" ? "text-danger" : "text-read",
       )}
     >
       <LineFold revision={row.id}>{text}</LineFold>

@@ -171,6 +171,23 @@ for (const [palette, theme, set] of sets) {
   if (prose < PROSE_MIN) failures += 1
   console.log(`${prose >= PROSE_MIN ? "PASS" : "FAIL"} ${palette.padEnd(12)} ${theme.padEnd(5)} thread prose (read) on canvas, minimum 7:1 ${prose.toFixed(2)}`)
 }
+// The Threads dark Markdown frame overrides its two local tokens, not the palette-wide code well.
+const fenced = tokens(block(':root[data-palette="threads"][data-theme="dark"] .xtrm-code[data-code-frame]'))
+for (const [palette, theme, set] of sets) {
+  if (!palette.startsWith("threads") || theme !== "dark") continue
+  const frame = { ...set, ...fenced }
+  const bg = parse(value(frame, "code"), [255, 255, 255])
+  const inline = parse(value(set, "agent-code"), [255, 255, 255])
+  const same = bg.every((channel, i) => channel === inline[i])
+  if (!same) failures += 1
+  console.log(`${same ? "PASS" : "FAIL"} ${palette} fenced and inline code share the same plane`)
+  for (const token of ["ink", "ink-muted"]) {
+    const result = ratio(parse(value(frame, token), bg), bg)
+    if (result < 4.5) failures += 1
+    console.log(`${result >= 4.5 ? "PASS" : "FAIL"} ${palette} fenced code ${token} ${result.toFixed(2)}`)
+  }
+}
+
 // XTRM-1307: the sidebar PR pill paints its state on bg-control (merged success-ink, closed full ink, open
 // ink-muted — the latter two already gated by their roles above), including on a selected row. Held to the
 // same 4.5:1 in every palette. (Closed as danger measured 4.20:1 on the Desktop selected row — measured, rejected.)

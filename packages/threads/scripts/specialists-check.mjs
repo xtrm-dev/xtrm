@@ -441,7 +441,7 @@ for (const [width, height] of [
     check(`${tag} the activation id is the role's weight`, lines.idWeight === lines.roleWeight, `${lines.idWeight} vs ${lines.roleWeight}`)
     check(`${tag} the activation id uses muted metadata ink`, lines.idColor === lines.mutedColor, `${lines.idColor} vs ${lines.mutedColor}`)
     check(`${tag} the whole id is in the tooltip`, lines.idTitle === children[0].id, lines.idTitle ?? "null")
-    check(`${tag} the specialist name and activation id are medium`, lines.nameWeight === "500" && lines.idWeight === "500", `${lines.nameWeight} / ${lines.idWeight}`)
+    check(`${tag} the specialist name and activation id use regular weight`, lines.nameWeight === "400" && lines.idWeight === "400", `${lines.nameWeight} / ${lines.idWeight}`)
     check(`${tag} the status slot is the trailing identity slot with a compact mark and tooltip`, lines.activityTop && lines.markLabel === "Needs you", `${lines.activityTop} / ${lines.markLabel}`)
     check(`${tag} the status slot carries real elapsed duration, not a status word`, lines.elapsed !== null && /^\d+[smh]/.test(lines.elapsed) && lines.activityText === lines.elapsed, `${lines.elapsed} / ${lines.activityText}`)
     check(`${tag} the metadata separates model and repository with a middle dot and no folder glyph`, lines.separator && !lines.repoGraphic, `${lines.separator} / ${lines.repoGraphic}`)

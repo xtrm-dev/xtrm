@@ -261,7 +261,7 @@ export const TurnView = memo(function TurnView({
   return (
     <div className="viewer-turn group/row flex flex-col gap-4">
       <Message align="start" className="gap-3">
-        <AgentMark name={name} role={role} className="mt-2" />
+        <AgentMark name={name} role={role} />
         <MessageContent>
           <TranscriptMessageColumn>
             {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's

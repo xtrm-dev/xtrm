@@ -137,7 +137,7 @@
      0 1px 2px layer read as a hairline under the box). */
   --x-composer-shadow: 0 6px 20px -10px rgb(15 15 20 / 0.12);
   --x-composer-shadow-focus: 0 8px 24px -10px rgb(15 15 20 / 0.16);
-  --x-inset: var(--x-surface); /* quiet panels inside the thread: activity detail, intercom card */
+  --x-inset: var(--x-surface); /* quiet activity detail panels inside the thread */
   --x-code: var(--x-surface); /* rendered code frame */
   --x-code-edge: var(--x-border-muted);
   /* Reading colour (XTRM-1051): thread prose and the operator's bubbles. Threads and Console read in
@@ -549,7 +549,7 @@
   /* Inside the agent's bubble the inline code chip needs a plane of its own: the bubble's grey sits within a
      couple of steps of --color-control, so the chip vanished (measured: #262626 chip on a #242426 bubble in
      dark, #efeff1 on #ececef in light). The code frame's plane is the one an inline chip already borrows. */
-  [data-agent-bubble] .xtrm-prose code {
+  :is([data-agent-bubble], [data-fold-host="intercom"]) .xtrm-prose code:not(pre code) {
     background: var(--x-agent-code);
     /* A chip a step off the bubble is thin (1.24:1 in dark); the hairline is what makes it a chip there. */
     border: 1px solid var(--x-border-muted);
@@ -881,6 +881,13 @@
   border: 1px solid var(--x-code-edge);
 }
 
+/* Threads dark fenced code shares the inline-code plane. Keep toolbar text readable on #414141;
+   scope this to Markdown fences, not tool output, diagrams or other chat palettes. */
+:root[data-palette="threads"][data-theme="dark"] .xtrm-code[data-code-frame] {
+  --x-code: var(--x-agent-code);
+  --x-ink-muted: #c8c8c8;
+}
+
 /* A drawn diagram (2026-12-04). The SVG is mermaid's own output, so the frame styles it from the
    outside: no intrinsic size fighting the lane (the render sets width/height attributes), a hairline
    box that scrolls at natural size, and a fit mode that scales the whole shape into the lane for a
@@ -1144,10 +1151,6 @@
   [data-testid="specialist-row-activity"] [data-testid="row-elapsed"] { display: none; }
   [data-testid="specialist-id"] { max-width: 30%; }
   [data-testid="specialist-model"] { max-width: 50%; }
-}
-/* Lift the existing blue role ink on Desktop's dark selected wash, without a new palette. */
-:root[data-sidebar="desktop"][data-theme="dark"] [data-testid="sidebar"] [aria-selected="true"] .text-role-manager-ink {
-  color: color-mix(in srgb, var(--x-role-manager-ink) 55%, var(--x-ink) 45%);
 }
 
 /* Phase 01: one width owner, one shared inset, no footer-induced bubble growth.
