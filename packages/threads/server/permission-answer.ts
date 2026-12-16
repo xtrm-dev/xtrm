@@ -37,7 +37,9 @@ export function claudeKeys(promptText: string): Record<PermissionAction, string 
 export function answerKeys(screen: string, provider: AgentProvider): Record<PermissionAction, string | null> | null {
   const prompt = detectPermissionPrompt(screen, provider)
   if (!prompt) return null
-  const keys = provider === "claude" ? claudeKeys(prompt.text) : { ...PI_KEYS }
+  const keys: Record<PermissionAction, string | null> = provider === "claude"
+    ? { allow: null, always: null, deny: null, stop: null, ...prompt.nativeKeys }
+    : { ...PI_KEYS }
   for (const action of PERMISSION_ACTIONS) if (!prompt.request.options.some((option) => option.action === action)) keys[action] = null
   return keys
 }

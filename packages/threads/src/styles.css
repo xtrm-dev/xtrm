@@ -1141,8 +1141,8 @@
   z-index: 5;
 }
 /* Do not soften the whole application: only the composer surface samples the transcript.
-   Keep the footer's metadata on a solid canvas at the bottom, and do not blur permission
-   prompts. Unsupported engines and reduced-transparency users retain opaque fills. */
+   Keep the footer's metadata on a solid canvas at the bottom, and give permission
+   prompts their own stronger glass plane below. Unsupported engines and reduced-transparency users retain opaque fills. */
 @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
   [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
     background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--x-canvas) 62%, transparent) 55%, var(--x-canvas) 92%);
@@ -1172,8 +1172,26 @@
     background-color: color-mix(in srgb, var(--x-canvas) 92%, transparent);
   }
 }
-[data-chat-overlay-active="true"] [data-testid="permission-card"] {
-  background: var(--x-raised);
+/* Requests share the composer lane but use a stronger, independently legible glass plane. */
+.operator-request-surface { background: var(--x-raised); }
+.operator-request-body { max-height: min(11rem, 26vh); }
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  [data-chat-overlay-active="true"] .operator-request-surface {
+    background: color-mix(in srgb, var(--x-raised) 94%, transparent);
+    -webkit-backdrop-filter: blur(12px) saturate(1.14);
+    backdrop-filter: blur(12px) saturate(1.14);
+  }
+  [data-theme="dark"] [data-chat-overlay-active="true"] .operator-request-surface {
+    -webkit-backdrop-filter: blur(16px) saturate(1.08);
+    backdrop-filter: blur(16px) saturate(1.08);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-chat-overlay-active="true"] .operator-request-surface {
+    background: var(--x-raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {

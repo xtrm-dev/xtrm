@@ -71,6 +71,7 @@ export { resetKeptTrees } from "./kept-trees.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
+const permissionWrites = new Set<string>()
 
 /** The action deadline, overridable in tests only (`overrideActionTimeout`). */
 let actionTimeout = ACTION_TIMEOUT_MS
@@ -1016,48 +1017,54 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const record = body as Record<string, unknown>
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
-    const started = Date.now()
-    // Bind approval to the observed dialog AND current pane instance. A stale UI is
-    // never allowed to answer a different command just because its dialog is open.
-    const session = (await writeDiscovery()).sessions.find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
-    if (!session) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
-    if (typeof record.generation !== "string" || !Number.isSafeInteger(record.panePid)) throw new ApiError(409, "Reload the thread to identify the current pane.")
-    requireWriteGeneration(record, session, paneId)
-    const agent = session.agents.find((entry) => entry.paneId === paneId)!
-    const screen = await capturePane(paneId)
-    const prompt = screen === null ? null : detectPermissionPrompt(screen, agent.provider)
-    if (!prompt) throw new ApiError(409, "no permission prompt is open on this pane")
-    if (record.requestId !== prompt.request.id) throw new ApiError(409, "The permission request changed. Review the current prompt.")
-    if (prompt.request.truncated && (record.action === "allow" || record.action === "always")) throw new ApiError(409, "The captured request is incomplete. Review and answer in the terminal.")
-    const plan = answerPlan([{ paneId, provider: agent.provider }], paneId, record.action, screen)
-    if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    if (permissionWrites.has(paneId)) throw new ApiError(409, "An answer is already being sent to this pane.")
+    permissionWrites.add(paneId)
     try {
-      await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      throw new ApiError(502, `tmux answer failed: ${message}`)
+      const started = Date.now()
+      // Bind approval to the observed dialog AND current pane instance. A stale UI is
+      // never allowed to answer a different command just because its dialog is open.
+      const session = (await writeDiscovery()).sessions.find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
+      if (!session) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
+      if (typeof record.generation !== "string" || !Number.isSafeInteger(record.panePid)) throw new ApiError(409, "Reload the thread to identify the current pane.")
+      requireWriteGeneration(record, session, paneId)
+      const agent = session.agents.find((entry) => entry.paneId === paneId)!
+      const screen = await capturePane(paneId)
+      const prompt = screen === null ? null : detectPermissionPrompt(screen, agent.provider)
+      if (!prompt) throw new ApiError(409, "no permission prompt is open on this pane")
+      if (record.requestId !== prompt.request.id) throw new ApiError(409, "The permission request changed. Review the current prompt.")
+      if (prompt.request.truncated && (record.action === "allow" || record.action === "always")) throw new ApiError(409, "The captured request is incomplete. Review and answer in the terminal.")
+      const plan = answerPlan([{ paneId, provider: agent.provider }], paneId, record.action, screen)
+      if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+      try {
+        await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new ApiError(502, `tmux answer failed: ${message}`)
+      }
+      // The key is one resolved character, never prompt text; the line records who answered what, where.
+      await audit({
+        at: new Date(started).toISOString(),
+        route: "/api/attention/answer",
+        argv: plan.argv,
+        cwd: null,
+        paneId: plan.paneId,
+        outcome: { status: "ok", reason_code: null, summary: `permission ${plan.action}`, exit: null },
+        ms: Date.now() - started,
+      })
+      // Read the screen again right away: `cleared` tells the card whether the dialog actually closed,
+      // so it can keep showing progress instead of vanishing into a stale poll (XTRM-1192).
+      const after = await capturePane(plan.paneId)
+      const cleared = after !== null && detectPermissionPrompt(after, agent.provider) === null
+      await sendJson(req, res, 200, {
+        ok: true,
+        paneId: plan.paneId,
+        action: plan.action,
+        at: Date.now(),
+        cleared,
+      })
+    } finally {
+      permissionWrites.delete(paneId)
     }
-    // The key is one resolved character, never prompt text; the line records who answered what, where.
-    await audit({
-      at: new Date(started).toISOString(),
-      route: "/api/attention/answer",
-      argv: plan.argv,
-      cwd: null,
-      paneId: plan.paneId,
-      outcome: { status: "ok", reason_code: null, summary: `permission ${plan.action}`, exit: null },
-      ms: Date.now() - started,
-    })
-    // Read the screen again right away: `cleared` tells the card whether the dialog actually closed,
-    // so it can keep showing progress instead of vanishing into a stale poll (XTRM-1192).
-    const after = await capturePane(plan.paneId)
-    const cleared = after !== null && detectPermissionPrompt(after, agent.provider) === null
-    await sendJson(req, res, 200, {
-      ok: true,
-      paneId: plan.paneId,
-      action: plan.action,
-      at: Date.now(),
-      cleared,
-    })
     return true
   }
 

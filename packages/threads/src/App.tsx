@@ -4,7 +4,7 @@ import { ActivationView } from "@/components/ActivationView"
 import { ChannelView } from "@/components/ChannelView"
 import { ChatComposerLayout } from "@/components/ChatComposerLayout"
 import { Composer } from "@/components/Composer"
-import { PermissionCard } from "@/components/PermissionCard"
+import { OperatorRequests } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
@@ -714,19 +714,13 @@ export default function App() {
   )
   const readOnly = target !== null && (!controlReady || !localKeys.has(paneOnServer(target, target.paneId)))
   const label = useMemo(() => describeScope(scope, agents), [scope, agents])
-  /**
-   * The prompt waiting for an answer: the selected agent's own, or the first one elsewhere in the
-   * fleet. A gated command blocks its agent, so it cannot be left to whoever happens to be selected
-   * (operator, 2026-11-30: it fired in the terminal and the card never appeared, because another
-   * agent was in view).
-   */
-  const awaiting = useMemo(
-    () =>
-      (readOnly ? null : (target && target.status === "attention" && target.statusDetail ? target : null) ??
-        localAgents.find((agent) => agent.status === "attention" && agent.statusDetail)) ??
-      null,
-    [target, localAgents, readOnly],
-  )
+  // Target first, then the current scope and locally writable fleet. Resolve against live
+  // discovery so a stale scope snapshot cannot authorize a different pane.
+  const requestAgents = useMemo(() => {
+    const live = new Map([...agents, ...localAgents].map((agent) => [agentInstanceKey(agent), agent]))
+    const candidates = [...(target ? [target] : []), ...agents, ...(!readOnly && controlReady ? localAgents : [])]
+    return [...new Set(candidates.map(agentInstanceKey))].map((key) => live.get(key)!).filter(Boolean)
+  }, [agents, localAgents, target, readOnly, controlReady])
   const trail = useMemo(() => scopeTrail(scope, agents), [scope, agents])
 
   // The running agents of the scope, shown by the presence line above the composer (XTRM-1035).
@@ -1199,21 +1193,20 @@ export default function App() {
                 />
               </div>
 
-              {awaiting ? (
-                <PermissionCard
-                  agent={awaiting}
-                  onAnswer={async (action) => {
-                    const answer = await answerPermission(awaiting.paneId, action)
-                    // A session poll is 10 s, so the card would sit answered-but-open for the rest of it.
-                    // Read once now, then a few more times while the pane settles (XTRM-1192).
-                    reloadSessions.current()
-                    const settle = answer.cleared ? 2 : 5
-                    for (let step = 1; step <= settle; step += 1) {
-                      window.setTimeout(() => reloadSessions.current(), 250 * step)
-                    }
-                  }}
-                />
-              ) : null}
+              <OperatorRequests
+                agents={requestAgents}
+                canAnswer={(agent) => !readOnly && controlReady && localKeys.has(paneOnServer(agent, agent.paneId)) && !!expectedPane(agent) && agent.operatorRequest?.kind === "permission"}
+                onOpen={(agent, activation) => activation ? openActivation(agent, activation.id) : select(scopeForAgent(agent))}
+                onAnswer={async (agent, action) => {
+                  const expected = expectedPane(agent)
+                  const request = agent.operatorRequest
+                  if (readOnly || !controlReady || !localKeys.has(paneOnServer(agent, agent.paneId)) || !expected || request?.kind !== "permission") throw new Error("This request is read-only or no longer verified.")
+                  const answer = await answerPermission(agent.paneId, action, request.id, expected)
+                  reloadSessions.current()
+                  const settle = answer.cleared ? 2 : 5
+                  for (let step = 1; step <= settle; step += 1) window.setTimeout(() => reloadSessions.current(), 250 * step)
+                }}
+              />
 
               {readOnly ? (
                 <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>

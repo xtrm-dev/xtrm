@@ -2,6 +2,7 @@ import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { ActivityRow } from "@/components/ActivityDisclosure"
+import { QuestionPreview } from "@/components/QuestionPreview"
 import { formatElapsed } from "@/lib/elapsed"
 import { Elapsed } from "@/lib/ticker"
 import { StatusDot, statusWord } from "@/components/StatusDot"
@@ -201,7 +202,9 @@ export function PresenceDetail({
             <div className="text-2xs text-ink-faint">
               Waiting for you{entry.note ? ` · ${entry.note}` : ""} · answer it in the agent's pane
             </div>
-            {entry.detail ? (
+            {agent.operatorRequest?.kind === "question" ? (
+              <div className="mt-2 max-h-40 overflow-auto"><QuestionPreview request={agent.operatorRequest} /></div>
+            ) : entry.detail ? (
               <pre className="mt-1.5 max-h-40 overflow-auto font-mono text-2xs whitespace-pre-wrap text-ink-muted">
                 {entry.detail}
               </pre>

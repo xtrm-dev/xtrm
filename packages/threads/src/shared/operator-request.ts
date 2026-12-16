@@ -71,7 +71,8 @@ export function claudePermissionChoices(text: string): Array<PermissionOption & 
     if (!m) continue
     const [, key, label] = m
     const action = /^no\b/i.test(label) ? "deny" :
-      /^yes\b/i.test(label) ? /don'?t ask again|always/i.test(label) ? "always" : "allow" : null
+      /^yes\b/i.test(label) && /don[’\']?t ask again|always|allow all .* (?:this|the) session/i.test(label) ? "always" :
+      /^yes\s*[.!]?$/i.test(label.trim()) ? "allow" : null
     if (action && !result.some((option) => option.action === action)) result.push({ action, key, label })
   }
   return result

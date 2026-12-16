@@ -345,6 +345,12 @@ try {
         `${label}: closing the panel kept the composer target`,
       )
 
+      // Native questions have their own read-only projection, not permission buttons.
+      set({ agents: [agent(1), agent(2, "working"), { ...agent(3, "attention", "question"), statusDetail: "Which base?", operatorRequest: { kind: "question", id: "toolu_fixture", questions: [{ header: "Base", question: "Which base?", multiSelect: false, options: [{ label: "main", description: "Default branch" }, { label: "stack", description: "Current stack" }] }] } }, agent(4, "working")] })
+      await page.getByTestId("operator-requests").getByTestId("question-preview").waitFor()
+      assert.equal(await page.getByTestId("operator-requests").locator("[data-permission-action]").count(), 0, "question never offers permission buttons")
+      assert.match(await page.getByTestId("question-preview").innerText(), /Default branch/)
+      assert.match(await page.getByTestId("question-preview").innerText(), /Single choice/)
       const final = await measure(page)
       assert.ok(final.overflow <= 0, `${label}: horizontal overflow ${final.overflow}px`)
       assert.deepEqual(errors, [], `${label}: console errors`)

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { claudePermissionChoices, piPermissionChoices, type PermissionOption, type PermissionRequest } from "../src/shared/operator-request.ts"
+import { claudePermissionChoices, piPermissionChoices, type PermissionAction, type PermissionOption, type PermissionRequest } from "../src/shared/operator-request.ts"
 
 import { agentInstanceKey, type AgentInstance } from "../src/shared/agent-key.ts"
 import type { AgentProvider, ViewerAgent } from "../src/shared/types.ts"
@@ -34,6 +34,8 @@ export interface PanePrompt {
   /** The prompt block as the operator sees it, without borders, capped. */
   text: string
   request: PermissionRequest
+  /** Server-only choice digits, obtained from the options after the question. */
+  nativeKeys?: Partial<Record<PermissionAction, string>>
 }
 
 const SCREEN_LINES = 60
@@ -66,14 +68,14 @@ function capText(lines: string[]): string {
   return text
 }
 
-function observedPrompt(tool: string, lines: string[], options: PermissionOption[], clipped = false): PanePrompt {
+function observedPrompt(tool: string, lines: string[], options: PermissionOption[], clipped = false, nativeKeys?: Partial<Record<PermissionAction, string>>): PanePrompt {
   const full = capText(lines)
   const truncated = clipped || full.length > TEXT_CAP || /(?:^|\n)\s*…\s*(?:\n|$)/.test(full)
   // Include all observed text (before the display cap) and actual options. Selection markers
   // may change the fingerprint; a fresh review is safer than accepting a different dialog.
-  const id = createHash("sha256").update(JSON.stringify([tool, full, options, truncated])).digest("hex")
+  const id = createHash("sha256").update(JSON.stringify([tool, full, options, truncated, nativeKeys])).digest("hex")
   return { tool, text: full.length > TEXT_CAP ? `${full.slice(0, TEXT_CAP)}\n…` : full,
-    request: { kind: "permission", id, tool, options, truncated } }
+    request: { kind: "permission", id, tool, options, truncated }, nativeKeys }
 }
 
 const CLAUDE_ASK = /^\s*Do you want to (?:proceed|make this edit|create|allow|run|fetch|use|overwrite|delete|write)\b.*\?\s*$/
@@ -121,7 +123,9 @@ function claudePrompt(lines: string[]): PanePrompt | null {
     }
     const block = lines.slice(start, end)
     const title = block.find((line) => line.trim() && !BORDER.test(line))?.trim() ?? "permission"
-    return observedPrompt(claudeTool(title), block, claudePermissionChoices(capText(options)).map(({ action, label }) => ({ action, label })), start === 0 || end === lines.length)
+    const choices = claudePermissionChoices(capText(lines.slice(index + 1, end)))
+    return observedPrompt(claudeTool(title), block, choices.map(({ action, label }) => ({ action, label })), end === lines.length,
+      Object.fromEntries(choices.map(({ action, key }) => [action, key])))
   }
   return null
 }
@@ -158,7 +162,7 @@ function piPrompt(lines: string[]): PanePrompt | null {
     while (start > 0 && index - start < PROMPT_WINDOW && !PI_TITLE.test(lines[start])) start -= 1
     // The opening rule may sit above the captured screen when the title is its first line.
     if (!PI_TITLE.test(lines[start]) || (start > 0 && !BORDER.test(lines[start - 1]))) return null
-    return observedPrompt("Bash", lines.slice(start, index + 1), piPermissionChoices(hint), start === 0 || clippedBottom)
+    return observedPrompt("Bash", lines.slice(start, index + 1), piPermissionChoices(hint), clippedBottom)
   }
   return null
 }
