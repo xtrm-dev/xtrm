@@ -21,7 +21,7 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "vite": ["./node_modules/vite"]
+      "vite": ["./node_modules/vite/dist/node/index.d.ts"]
     }
   },
   "include": ["src", "server", "test", "vite.config.ts"]
