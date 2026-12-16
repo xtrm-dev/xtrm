@@ -1100,13 +1100,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const repo = url.searchParams.get("repo") ?? ""
     if (url.pathname === "/api/references/substrate") {
       if (ref.length > 100 || !ISSUE.test(ref)) throw new ApiError(400, "invalid issue reference")
-      await sendJson(req, res, 200, { issue: await readSource(() => referenceIssue(ref.toUpperCase())) })
+      const issue = await referenceIssue(ref.toUpperCase()).catch(() => { throw new ApiError(502, "Substrate reference unavailable") })
+      await sendJson(req, res, 200, { issue })
       return true
     }
     if (url.pathname === "/api/references/pr") {
       const target = pullTarget(ref, null)
       if (!target) throw new ApiError(400, "invalid pull reference")
-      await sendJson(req, res, 200, { pull: await readSource(() => referencePull(target.repository, target.number)) })
+      // Source failures remain prose; do not expose CLI stderr or credential diagnostics.
+      await sendJson(req, res, 200, { pull: await referencePull(target.repository, target.number).catch(() => null) })
       return true
     }
     if (url.pathname === "/api/references/jira/issue") {

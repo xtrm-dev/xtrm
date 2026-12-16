@@ -25,7 +25,7 @@ function agent(index, name) {
   return {
     id: `%${index}`, paneId: `%${index}`, panePid: index, piPid: index, provider: "claude",
     tmuxSession: SESSION, windowIndex: 0, windowId: "@0", windowName: "w0", paneIndex: index,
-    name, title: "", cwd: `/home/u/agent${index}`,
+    name, title: "", cwd: `/home/u/agent${index}`, githubRepo: `example/agent${index}`,
     sessionFile: `/tmp/agent${index}.jsonl`, sessionId: `s${index}`, sessionName: `agent${index}`,
     model: "claude-opus-5-5", thinkingLevel: null, role: "worker", modifiedAt: Date.now(),
     lastWriteAt: Date.now(), eventCount: 0, status: "idle", statusNote: null, statusDetail: null,
@@ -41,7 +41,7 @@ function ev(index, name, seq, at, kind, extra = {}) {
 const agents = [agent(1, "agent-alpha"), agent(2, LONG_NAME)]
 const longUser = Array.from({ length: 60 }, (_, i) => `Line ${i}: ${"a long operator sentence with words ".repeat(1)}`).join("\n").padEnd(3000, "x")
 const longReply = [
-  "A long agent reply.",
+  "A long agent reply. See #42, #42, @issue:XTRM-17 and @jira:DEMO-23. Keep `#999` literal.",
   "",
   ...Array.from({ length: 6 }, (_, i) => `Paragraph ${i}. ${"The answer goes on and on. ".repeat(12)}`),
   "",
@@ -85,6 +85,13 @@ async function open(width, height, theme) {
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
     if (url.pathname === "/api/sessions") return json({ sessions: [{ name: SESSION, agents, capturedAt: Date.now() }], capturedAt: Date.now() })
     // Boot probes: no host stream, empty topology.
+    if (url.pathname === "/api/references/pr") {
+      const ref = url.searchParams.get("ref")
+      const repo = ref.split("#")[0]
+      return json({ pull: { title: `Verified ${repo}`, state: "merged", draft: false, url: `https://github.com/${repo}/pull/42` } })
+    }
+    if (url.pathname === "/api/references/substrate") return json({ issue: { ref: "XTRM-17", title: "Test transcript", lifecycle: "open", readiness: "ready", dispatchable: true, claim: "none", blockedBy: [], parentRef: null } })
+    if (url.pathname === "/api/references/jira/issue") return json({ issue: { key: "DEMO-23", summary: "Jira test", status: "Open", url: "https://example.atlassian.net/browse/DEMO-23" } })
     if (url.pathname === "/api/host") return json({})
     if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
@@ -170,6 +177,14 @@ try {
     await page.waitForTimeout(150)
     // Reveal the meta rows (they are quiet until hover) by forcing them on; layout is the same either way.
     await page.addStyleTag({ content: ".xtrm-meta{opacity:1!important}" })
+
+    // Same bare PR number in two agents resolves against each author, not the selected pane.
+    await page.locator('[data-reference="@pr:example/agent1#42"]').first().waitFor({ state: "attached" })
+    await page.locator('[data-reference="@pr:example/agent2#42"]').first().waitFor({ state: "attached" })
+    assert.equal(await page.locator('[data-reference="@pr:example/agent1#42"]').count(), 2)
+    assert.equal(await page.locator('[data-reference="@issue:XTRM-17"]').count(), 2)
+    assert.equal(await page.locator('[data-reference="@jira:DEMO-23"]').count(), 2)
+    assert.equal(await page.locator('code [data-reference]').count(), 0)
 
     // Folded (default): long user messages show the fold control.
     let rows = await measure(page)

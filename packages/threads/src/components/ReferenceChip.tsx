@@ -38,7 +38,7 @@ export function ReferenceChip({ reference, fallback }: { reference: ContextRefer
   if (value.kind === "jira") {
     return <a className="thread-reference" data-reference={`@jira:${value.key}`} href={value.url} target="_blank" rel="noreferrer noopener"
       title={[value.key, value.summary, value.status].filter(Boolean).join(" · ")} onClick={(event) => event.stopPropagation()}>
-      <span className="thread-reference-key">{value.key}</span><Icon name="external" size="micro" className="text-ink-muted" />
+      <span className="thread-reference-key">{value.key}</span><Icon name="open" size="micro" className="text-ink-muted" />
     </a>
   }
   const issue = value.issue

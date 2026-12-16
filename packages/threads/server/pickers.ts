@@ -127,9 +127,10 @@ export function issues(project: string): Promise<PickerIssue[]> {
       )
       out.push(...data.rows.map(mapIssue))
       cursor = data.nextCursor ?? data.cursor ?? null
-      if (!data.hasMore || !cursor) break
+      if (!data.hasMore) return out
+      if (!cursor) throw new Error("incomplete Substrate board")
     }
-    return out
+    throw new Error("Substrate board exceeded page limit")
   })
 }
 

@@ -29,7 +29,7 @@ function ActivationRows({ payload, raw }: { payload: ActivationPayload; raw: boo
       ) : item.kind === "user" ? (
         <UserMessage event={item.event} agentName={activation.specialist} recordedInput pinned joinsAbove={false} joinsBelow={false} />
       ) : item.kind === "intercom" ? (
-        <IntercomCard event={item.event} />
+        <ReferenceScope repository={item.event.intercom?.direction === "sent" ? payload.githubRepo : null}><IntercomCard event={item.event} /></ReferenceScope>
       ) : null}
     </MessageScrollerItem>
   ))

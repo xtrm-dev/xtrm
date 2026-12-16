@@ -497,7 +497,8 @@ export function ChannelView({
         const joinsAbove = isOperator(index - 1) && !divider
         const joinsBelow = isOperator(index + 1)
         const stacked = isSpecialist(index) && isSpecialist(index - 1) && !divider
-        const authorId = item.kind === "turn" ? item.turn.agentId : item.kind === "intercom" ? item.event.agentId : null
+        // Received intercom belongs to its sender, not the pane that recorded it.
+        const authorId = item.kind === "turn" ? item.turn.agentId : item.kind === "stopped" ? item.agentId : item.kind === "intercom" && item.event.intercom?.direction === "sent" ? item.event.agentId : null
         return (
           <MessageScrollerItem
             key={item.id}
@@ -507,46 +508,46 @@ export function ChannelView({
             {divider ? <DayDivider at={item.at} /> : null}
             {index === dividerAt ? <NewDivider count={unread} /> : null}
             <ReferenceScope repository={authorId ? byId.get(authorId)?.githubRepo : null}>
-            {item.kind === "turn" ? (
-              <TurnView
-                turn={item.turn}
-                agent={byId.get(item.turn.agentId)}
-                agentLabel={agentLabels.get(item.turn.agentId)}
-                session={session}
-                pinned={pinned}
-                onReply={onReply}
-              />
-            ) : item.kind === "stopped" ? (
-              <StoppedTurn item={item} agent={byId.get(item.agentId)} session={session} />
-            ) : item.kind === "user" ? (
-              <UserMessage
-                event={item.event}
-                agentName={byId.get(item.agentId)?.name ?? item.agentName}
-                agentLabel={agentLabels.get(item.agentId)}
-                delivery={deliveryOfUser(item, replyTimes)}
-                pinned={pinned || latestUsers.has(item.id)}
-                joinsAbove={joinsAbove}
-                joinsBelow={joinsBelow}
-              />
-            ) : item.kind === "intercom" ? (
-              <IntercomCard event={item.event} />
-            ) : item.kind === "specialist" ? (
-              <SpecialistEventLine row={item.row} onOpen={openActivation} />
-            ) : item.kind === "specialist-group" ? (
-              <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
-            ) : (
-              <UserMessage
-                event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
-                agentName={item.message.agentName}
-                agentLabel={agentLabels.get(item.agentId)}
-                delivery={deliveryOfOptimistic(item.message.status)}
-                error={item.message.error}
-                pinned
-                joinsAbove={joinsAbove}
-                joinsBelow={joinsBelow}
-                onDismiss={() => onDismissOptimistic(item.message.id)}
-              />
-            )}
+              {item.kind === "turn" ? (
+                <TurnView
+                  turn={item.turn}
+                  agent={byId.get(item.turn.agentId)}
+                  agentLabel={agentLabels.get(item.turn.agentId)}
+                  session={session}
+                  pinned={pinned}
+                  onReply={onReply}
+                />
+              ) : item.kind === "stopped" ? (
+                <StoppedTurn item={item} agent={byId.get(item.agentId)} session={session} />
+              ) : item.kind === "user" ? (
+                <UserMessage
+                  event={item.event}
+                  agentName={byId.get(item.agentId)?.name ?? item.agentName}
+                  agentLabel={agentLabels.get(item.agentId)}
+                  delivery={deliveryOfUser(item, replyTimes)}
+                  pinned={pinned || latestUsers.has(item.id)}
+                  joinsAbove={joinsAbove}
+                  joinsBelow={joinsBelow}
+                />
+              ) : item.kind === "intercom" ? (
+                <IntercomCard event={item.event} />
+              ) : item.kind === "specialist" ? (
+                <SpecialistEventLine row={item.row} onOpen={openActivation} />
+              ) : item.kind === "specialist-group" ? (
+                <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
+              ) : (
+                <UserMessage
+                  event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
+                  agentName={item.message.agentName}
+                  agentLabel={agentLabels.get(item.agentId)}
+                  delivery={deliveryOfOptimistic(item.message.status)}
+                  error={item.message.error}
+                  pinned
+                  joinsAbove={joinsAbove}
+                  joinsBelow={joinsBelow}
+                  onDismiss={() => onDismissOptimistic(item.message.id)}
+                />
+              )}
             </ReferenceScope>
           </MessageScrollerItem>
         )

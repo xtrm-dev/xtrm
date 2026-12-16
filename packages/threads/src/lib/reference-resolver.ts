@@ -52,7 +52,7 @@ export function resolveReference(reference: ContextReference, repository: string
     return cached(`pr:${canonical}`, async () => {
       const { pull } = await read("pr", { ref: canonical })
       return pull && ["open", "closed", "merged"].includes(pull.state) && typeof pull.title === "string" &&
-        pull.url === `https://github.com/${target.repository}/pull/${target.number}`
+        typeof pull.url === "string" && pull.url.toLowerCase() === `https://github.com/${target.repository}/pull/${target.number}`
         ? { kind: "pr", ...target, state: pull.state, draft: pull.draft === true, title: pull.title, url: pull.url } : null
     })
   }

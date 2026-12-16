@@ -212,7 +212,7 @@ export function AllEventsView({
                     </span>
                   </div>
                 ) : null}
-                <ReferenceScope repository={agents.find((agent) => agent.id === event.agentId)?.githubRepo}>
+                <ReferenceScope repository={event.kind === "intercom" && event.intercom?.direction !== "sent" ? null : agents.find((agent) => agent.id === event.agentId)?.githubRepo}>
                   <EventRow event={event} session={session} paired={paired.has(event.id)} />
                 </ReferenceScope>
               </Fragment>
