@@ -5,10 +5,11 @@ import { Elapsed } from "@/lib/ticker"
 import { PresenceDetail } from "@/components/presence/PresenceDetail"
 import { StatusDot } from "@/components/StatusDot"
 import { monogram } from "@/lib/format"
-import { currentStep, presenceAnnouncement, presenceLine, type PresenceEntry } from "@/lib/presence"
+import { currentStep, presenceAnnouncement, presenceLine, type PresenceEntry, type SpecialistPresenceEntry } from "@/lib/presence"
 import { cn } from "@/lib/utils"
 import { ExpandPopover } from "@/shell/expand-popover"
 import type { ViewerAgent } from "@/shared/types"
+import { shortActivationId } from "@/shared/specialists"
 
 /** Below the `sm` breakpoint the panel is a bottom sheet (§3.10). */
 function useNarrow(): boolean {
@@ -37,7 +38,7 @@ function Mark({ name, className }: { name: string; className?: string }) {
   )
 }
 
-function Marks({ entries }: { entries: PresenceEntry[] }) {
+function Marks({ entries }: { entries: { agentId: string; name: string }[] }) {
   const shown = entries.slice(0, 3)
   const more = entries.length - shown.length
   return (
@@ -61,12 +62,16 @@ type View = { kind: "list" } | { kind: "detail"; agentId: string }
  */
 export function PresenceLine({
   entries,
+  specialists,
+  onOpenActivation,
   session,
   host,
   onMessage,
   onOpenPane,
 }: {
   entries: PresenceEntry[]
+  specialists: SpecialistPresenceEntry[]
+  onOpenActivation: (agent: ViewerAgent, activationId: string) => void
   session: string
   /** The host this line describes; passed through to the detail's identity row. */
   host?: string
@@ -84,8 +89,17 @@ export function PresenceLine({
   const pushed = useRef(false)
 
   const line = useMemo(() => presenceLine(entries), [entries])
-  const count = entries.length
-  const attention = entries.some((entry) => entry.status === "attention")
+  const count = entries.length + specialists.length
+  const optionIds = [...entries.map((entry) => entry.agentId), ...specialists.map((entry) => entry.key)]
+  const attention = entries.some((entry) => entry.status === "attention") || specialists.some((entry) => entry.status === "attention")
+  const countsLabel = [entries.length ? `${entries.length} ${entries.length === 1 ? "agent" : "agents"}` : null,
+    specialists.length ? `${specialists.length} ${specialists.length === 1 ? "specialist" : "specialists"}` : null].filter(Boolean).join(" · ")
+  const singleSpecialist = count === 1 ? specialists[0] : undefined
+  const specialistSummary = singleSpecialist
+    ? `${singleSpecialist.name}${singleSpecialist.status === "attention" ? " · needs you" : singleSpecialist.status === "quiet" ? " · quiet" : ""}`
+    : `${countsLabel} active${attention ? " · needs attention" : ""}`
+  const summaryText = specialists.length ? specialistSummary : line.text
+  const marks = [...entries, ...specialists.map((entry) => ({ agentId: entry.key, name: entry.activation.specialist }))]
 
   // The last seen entry of each agent, so a detail stays readable after its turn settles.
   const lastSeen = useRef(new Map<string, PresenceEntry>())
@@ -102,6 +116,13 @@ export function PresenceLine({
     previous.current = entries
     if (words) setAnnouncement(words)
   }, [entries])
+  const previousSpecialists = useRef(new Map<string, string>())
+  useEffect(() => {
+    const next = new Map(specialists.map((entry) => [entry.key, entry.status]))
+    const words = specialists.filter((entry) => !previousSpecialists.current.has(entry.key) || (entry.status === "attention" && previousSpecialists.current.get(entry.key) !== "attention")).map((entry) => `${entry.name} ${entry.status === "attention" ? "needs you" : "active"}`)
+    previousSpecialists.current = next
+    if (words.length) setAnnouncement(words.join(", "))
+  }, [specialists])
 
   function closePanel(returnFocus = true) {
     setOpen(false)
@@ -134,8 +155,8 @@ export function PresenceLine({
   function openPanel() {
     if (!count) return
     setOpen(true)
-    setView(!narrow && count === 1 ? { kind: "detail", agentId: entries[0].agentId } : { kind: "list" })
-    setFocusId(entries[0]?.agentId ?? null)
+    setView(!narrow && count === 1 && entries[0] ? { kind: "detail", agentId: entries[0].agentId } : { kind: "list" })
+    setFocusId(optionIds[0] ?? null)
     if (narrow) {
       window.history.pushState({ presenceSheet: true }, "", window.location.href)
       pushed.current = true
@@ -196,13 +217,14 @@ export function PresenceLine({
   })
 
   // Roving focus inside the list; recover if the selected entry disappears during a poll.
-  const focusedEntryExists = entries.some((entry) => entry.agentId === focusId)
+  const focusedEntryExists = focusId !== null && optionIds.includes(focusId)
+  const firstOption = optionIds[0] ?? null
   useEffect(() => {
     if (!open || view.kind !== "list") return
-    const next = focusedEntryExists ? focusId : entries[0]?.agentId ?? null
+    const next = focusedEntryExists ? focusId : firstOption
     if (next !== focusId) setFocusId(next)
     if (next) rowRefs.current.get(next)?.focus()
-  }, [open, view, focusId, focusedEntryExists])
+  }, [open, view, focusId, focusedEntryExists, firstOption])
 
   const detailEntry =
     view.kind === "detail"
@@ -213,13 +235,18 @@ export function PresenceLine({
   if (detailSettled && !settledAt.current.has(view.agentId)) settledAt.current.set(view.agentId, Date.now())
 
   function onListKey(event: KeyboardEvent<HTMLDivElement>) {
-    const ids = entries.map((entry) => entry.agentId)
+    const ids = optionIds
+    if (!ids.length) return
     const at = Math.max(0, ids.indexOf(focusId ?? ""))
     if (event.key === "ArrowDown") setFocusId(ids[Math.min(ids.length - 1, at + 1)])
     else if (event.key === "ArrowUp") setFocusId(ids[Math.max(0, at - 1)])
     else if (event.key === "Home") setFocusId(ids[0])
     else if (event.key === "End") setFocusId(ids[ids.length - 1])
-    else if (event.key === "ArrowRight" && focusId) setView({ kind: "detail", agentId: focusId })
+    else if (event.key === "ArrowRight" && focusId) {
+      const specialist = specialists.find((entry) => entry.key === focusId)
+      if (specialist) closeThen(() => onOpenActivation(specialist.dispatcher, specialist.activation.id))
+      else setView({ kind: "detail", agentId: focusId })
+    }
     else if (event.key === "Escape") closePanel()
     else return
     event.preventDefault()
@@ -238,7 +265,7 @@ export function PresenceLine({
     const id = view.kind === "detail" ? view.agentId : null
     setView({ kind: "list" })
     if (id && entries.some((entry) => entry.agentId === id)) setFocusId(id)
-    else setFocusId(entries[0]?.agentId ?? null)
+    else setFocusId(optionIds[0] ?? null)
     if (!count) closePanel()
   }
 
@@ -315,6 +342,39 @@ export function PresenceLine({
             </button>
           )
         })}
+        {specialists.map((entry) => (
+          <button
+            key={entry.key}
+            ref={(node) => {
+              if (node) rowRefs.current.set(entry.key, node)
+              else rowRefs.current.delete(entry.key)
+            }}
+            type="button"
+            role="option"
+            aria-selected={entry.key === focusId}
+            tabIndex={entry.key === focusId ? 0 : -1}
+            data-presence-specialist=""
+            data-presence-activation-id={entry.activation.id}
+            aria-label={`${entry.dispatcher.name} › ${entry.activation.specialist} ${entry.activation.id} · ${entry.note}`}
+            title={`${entry.dispatcher.name} › ${entry.activation.specialist} ${entry.activation.id} · ${entry.note}`}
+            onFocus={() => setFocusId(entry.key)}
+            onClick={() => closeThen(() => onOpenActivation(entry.dispatcher, entry.activation.id))}
+            className={cn("presence-in flex w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover focus-visible:bg-pressed focus-visible:outline-none", narrow ? "min-h-11 py-1" : "h-8")}
+          >
+            <StatusDot status={entry.status} />
+            <Mark name={entry.activation.specialist} className="ring-0" />
+            <span className="flex min-w-0 flex-1 items-baseline gap-1">
+              <span className="min-w-0 truncate text-xs text-ink-muted">{entry.dispatcherLabel}</span>
+              <ChevronRightIcon aria-hidden className="size-3 shrink-0 self-center text-ink-faint" />
+              <span className="min-w-0 truncate text-xs font-medium text-ink">{entry.activation.specialist}</span>
+              <span className="shrink-0 font-mono text-2xs text-ink-muted">{shortActivationId(entry.activation.id)}</span>
+            </span>
+            <span className="shrink-0 text-2xs text-ink-muted tabular-nums">
+              {entry.status === "attention" ? "Needs you" : entry.status === "quiet" ? "Quiet" : entry.start ? <Elapsed start={entry.start} /> : "Active"}
+            </span>
+            <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-ink-faint" />
+          </button>
+        ))}
       </div>
     </div>
   )
@@ -342,35 +402,37 @@ export function PresenceLine({
 
   const showSettledSummary = open && !narrow && Boolean(detailSettled) && count === 0
   const compactSummary = open && !narrow && (count > 1 || view.kind === "list" || Boolean(detailSettled && count > 0))
-  const needsAttention = entries.filter((entry) => entry.status === "attention").length
-  const quietCount = entries.filter((entry) => entry.status === "quiet").length
+  const needsAttention = [...entries, ...specialists].filter((entry) => entry.status === "attention").length
+  const quietCount = [...entries, ...specialists].filter((entry) => entry.status === "quiet").length
   const workingCount = count - needsAttention - quietCount
   const showSummary = count > 0 || showSettledSummary
   const summary = showSummary ? (
     <>
-      <StatusDot status={showSettledSummary ? "waiting" : attention ? "attention" : entries[0].status === "quiet" && count === 1 ? "quiet" : "working"} />
-      <Marks entries={showSettledSummary && detailEntry ? [detailEntry] : entries} />
+      <StatusDot status={showSettledSummary ? "waiting" : attention ? "attention" : (entries[0]?.status ?? specialists[0]?.status) === "quiet" && count === 1 ? "quiet" : "working"} />
+      <Marks entries={showSettledSummary && detailEntry ? [detailEntry] : marks} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-xs">
         <span className="min-w-0 truncate text-ink-muted">
-          {showSettledSummary ? `${detailEntry?.name} settled` : compactSummary ? `${count} active ${count === 1 ? "agent" : "agents"}` : (
+          {showSettledSummary ? `${detailEntry?.name} settled` : compactSummary && !singleSpecialist ? specialists.length ? countsLabel : `${count} active ${count === 1 ? "agent" : "agents"}` : specialists.length ? specialistSummary : (
             <>
               <span className="hidden sm:inline">{line.text}</span>
               <span className="sm:hidden">{line.short}</span>
             </>
           )}
         </span>
-        {compactSummary ? (
+        {compactSummary && !singleSpecialist ? (
           <span className="min-w-0 truncate text-ink-muted">
             · {[workingCount ? `${workingCount} working` : null, quietCount ? `${quietCount} quiet` : null, needsAttention ? `${needsAttention} needs attention` : null].filter(Boolean).join(" · ")}
           </span>
-        ) : !open || narrow ? (
+        ) : (!open || narrow) && !specialists.length ? (
           line.step ? (
             <span className="min-w-0 truncate text-ink-faint"><span aria-hidden>· </span>{line.step}</span>
           ) : null
         ) : null}
-        {line.since && !compactSummary ? (
+        {singleSpecialist && singleSpecialist.status === "working" && singleSpecialist.start ? (
+          <span className="shrink-0 text-ink-muted"><span aria-hidden>· </span><Elapsed start={singleSpecialist.start} /></span>
+        ) : !specialists.length && line.since && !compactSummary ? (
           <span className="shrink-0 text-ink-muted"><span aria-hidden>· </span><Elapsed start={line.since} /></span>
-        ) : (!open || narrow) && count === 1 && !line.step && entries[0].status !== "quiet" && !attention ? (
+        ) : (!open || narrow) && count === 1 && !specialists.length && !line.step && entries[0]?.status !== "quiet" && !attention ? (
           <span className="shrink-0 text-ink-faint">· Working…</span>
         ) : null}
       </span>
@@ -409,7 +471,7 @@ export function PresenceLine({
             aria-controls={open ? panelId : undefined}
             aria-disabled={!count || undefined}
             tabIndex={count ? 0 : -1}
-            aria-label={count ? `${line.text}. Show running agents` : undefined}
+            aria-label={count ? `${summaryText}. Show running agents` : undefined}
             onClick={() => (open ? closePanel() : openPanel())}
             className={triggerClassName}
           >
@@ -419,7 +481,7 @@ export function PresenceLine({
       ) : (
         <ExpandPopover
           side="top"
-          label={showSettledSummary ? "Settled agent activity" : count ? `${line.text}. ${open ? "Hide" : "Show"} running agents` : "No running agents"}
+          label={showSettledSummary ? "Settled agent activity" : count ? `${summaryText}. ${open ? "Hide" : "Show"} running agents` : "No running agents"}
           open={open}
           onOpenChange={(next, reason) => {
             if (next) openPanel()

@@ -31,7 +31,8 @@ import type { LaunchPlacement } from "@/shared/launch"
 import type { ActivationMenuAction } from "@/lib/menus"
 
 import { matchEchoes, optimisticInScope, type OptimisticMessage } from "@/lib/optimistic"
-import { splitPresence } from "@/lib/presence"
+import { splitPresence, specialistPresence } from "@/lib/presence"
+import { displayAgentName } from "@/lib/format"
 import { replyBarAgent, replyIdFor } from "@/lib/reply"
 import { specialistRowsChanged, specialistTimeline } from "@/lib/specialist-events"
 import { channelTimeline } from "@/lib/thread"
@@ -178,7 +179,7 @@ export default function App() {
   const [closing, setClosing] = useState<string | null>(null)
   // The specialist activation the main pane shows read-only (XTRM-1062 §5.6), or null for the thread.
   const [activationView, setActivationView] = useState<{
-    paneId: string; id: string; key: string; readOnly: boolean; location?: ActivationLocation
+    paneId: string; id: string; key: string; readOnly: boolean; dispatcherLabel: string; location?: ActivationLocation
   } | null>(null)
   const [moveToast, setMoveToast] = useState<{ id: number; text: string; undo: MoveRequest } | null>(null)
   const [flashKey, setFlashKey] = useState<string | null>(null)
@@ -658,6 +659,7 @@ export default function App() {
     const localActions = localKeys.has(pane)
     setActivationView({
       paneId: agent.paneId, id, readOnly: !localActions,
+      dispatcherLabel: displayAgentName(agent.name, agent.repo, agent.provider),
       key: key ?? specialistRowKey({ host, tmuxServer, localActions }, agent.paneId, id),
       // The epoch travels with the location: the server compares it against the live pane and
       // refuses the request when a restart replaced the instance behind this row.
@@ -728,6 +730,7 @@ export default function App() {
     () => splitPresence(timeline, agents).presence,
     [timeline, agents],
   )
+  const specialistEntries = useMemo(() => specialistPresence(agents), [agents])
 
   function messageAgent(agent: ViewerAgent) {
     setTargetPaneId(agent.id)
@@ -1150,6 +1153,7 @@ export default function App() {
           key={JSON.stringify([activationView.key, activationView.location?.serverId])}
           paneId={activationView.paneId}
           activationId={activationView.id}
+          dispatcherLabel={activationView.dispatcherLabel}
           location={activationView.location}
           readOnly={activationView.readOnly || !controlReady}
           onBack={() => setActivationView(null)}
@@ -1186,6 +1190,8 @@ export default function App() {
                     when the branch is another machine (design 3.1, PR #551 review 9). */}
                 <PresenceLine
                   entries={presence}
+                  specialists={specialistEntries}
+                  onOpenActivation={openActivation}
                   session={scopedBranch?.session ?? sessionName ?? ""}
                   host={placeHost(scopedBranch?.host, localHostId)}
                   onMessage={messageAgent}

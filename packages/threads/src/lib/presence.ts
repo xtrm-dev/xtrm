@@ -2,6 +2,9 @@ import type { AgentStatus, ViewerAgent } from "@/shared/types"
 
 // Relative with the extension: the node test runner loads this module without the @ alias.
 import { compareChannelItems, type ChannelItem, type Turn } from "./thread.ts"
+import { displayAgentName } from "./format.ts"
+import { agentInstanceKey } from "../shared/agent-key.ts"
+import { activationBlocked, activationLive, activationStatus, orderActivations, shortActivationId, type SpecialistActivation } from "../shared/specialists.ts"
 
 /**
  * Working presence (XTRM-1035, design: docs/design/working-presence.md §3–§4).
@@ -255,4 +258,40 @@ export function presenceAnnouncement(previous: PresenceEntry[], next: PresenceEn
   }
   for (const entry of previous) if (!after.has(entry.agentId)) words.push(`${entry.name} finished`)
   return words.length ? words.join(", ") : null
+}
+
+
+/** An activation is owned by a dispatcher, not a second pane or a synthetic agent. */
+export interface SpecialistPresenceEntry {
+  key: string
+  dispatcher: ViewerAgent
+  activation: SpecialistActivation
+  dispatcherLabel: string
+  name: string
+  status: PresenceStatus
+  note: string
+  start: number | null
+}
+
+export function specialistPresence(agents: ViewerAgent[], now = Date.now()): SpecialistPresenceEntry[] {
+  const result = new Map<string, SpecialistPresenceEntry>()
+  // Same relation as the sidebar: the live pane's specialists array. Keep the parent
+  // instance and full activation ID in the key; equal short slugs are not identities.
+  for (const dispatcher of agents) {
+    for (const activation of orderActivations(dispatcher.specialists ?? [])) {
+      if (!activationLive(activation.phase) && !activationBlocked(activation.phase)) continue
+      const key = JSON.stringify(["specialist", agentInstanceKey(dispatcher), activation.id])
+      const state = activationStatus(activation, now)
+      const dispatcherLabel = displayAgentName(dispatcher.name, dispatcher.repo, dispatcher.provider)
+      const status = activationBlocked(activation.phase) ? "attention" : presenceStatus(state.status)
+      result.set(key, {
+        key, dispatcher, activation, dispatcherLabel,
+        name: `${dispatcherLabel} › ${activation.specialist} ${shortActivationId(activation.id)}`,
+        status,
+        note: state.note || activation.phase.replace(/_/g, " "),
+        start: activation.dispatchedAt > 0 ? activation.dispatchedAt : null,
+      })
+    }
+  }
+  return [...result.values()].sort((a, b) => Number(b.status === "attention") - Number(a.status === "attention"))
 }

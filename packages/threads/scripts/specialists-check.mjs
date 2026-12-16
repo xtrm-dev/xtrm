@@ -499,8 +499,13 @@ for (const [width, height] of [
       await page.keyboard.press("Escape")
       await page.waitForTimeout(300)
     }
+    await page.getByTestId("activation-head").waitFor({ state: "visible" })
     const head = await page.getByTestId("activation-head").innerText()
-    check(`${tag} Enter opens the activation`, head === "pr-reviewer:act:b6f7e7e6-a29", head)
+    check(`${tag} Enter opens the activation`, head === "pr-reviewer act:b6f7e7e6", head)
+    check(`${tag} the activation uses the shared transcript scroller`, (await page.getByTestId("activation-transcript").locator('[data-slot="message-scroller-viewport"]').count()) === 1)
+    await page.getByRole("tab", { name: "All events" }).click()
+    check(`${tag} raw activation records remain available`, (await page.getByTestId("activation-transcript").getAttribute("data-view")) === "events")
+    await page.getByRole("tab", { name: "Channel" }).click()
     // Actions (§9.1): the blocked child answers, and the row's own id travels with the verb.
     check(`${tag} the blocked activation shows its actions`, (await page.getByTestId("activation-actions").count()) === 1)
     const ask = await page.getByTestId("activation-ask").innerText().catch(() => "")
@@ -527,6 +532,18 @@ for (const [width, height] of [
     await back.evaluate((element) => element.click())
     await page.waitForTimeout(250)
     check(`${tag} Back returns to the thread`, (await page.getByTestId("activation-view").count()) === 0)
+    const presenceLine = page.locator("[data-presence-line]")
+    await presenceLine.waitFor({ state: "visible" })
+    check(`${tag} idle dispatcher still exposes two active specialists`, /2 specialists/.test(await presenceLine.innerText()))
+    await tap(page, presenceLine, `${tag} open specialist presence`)
+    const presenceRow = page.locator(`[data-presence-specialist][data-presence-activation-id="${children[0].id}"]`)
+    await presenceRow.waitFor({ state: "visible" })
+    check(`${tag} presence names dispatcher, specialist and short id`, /corefix.*pr-reviewer.*act:b6f7e7e6/.test((await presenceRow.innerText()).replace(/\s+/g, " ")))
+    await tap(page, presenceRow, `${tag} open activation from presence`)
+    await page.getByTestId("activation-head").waitFor({ state: "visible" })
+    check(`${tag} presence opens the same activation as the sidebar`, (await page.getByTestId("activation-view").getAttribute("data-activation")) === children[0].id)
+    await page.getByRole("button", { name: /Back/ }).click()
+    await page.waitForTimeout(250)
     if (narrow) {
       const reopen = page.getByRole("button", { name: "Open sidebar" })
       if (await reopen.count()) {
