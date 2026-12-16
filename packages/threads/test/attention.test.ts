@@ -621,6 +621,6 @@ test("permission request preserves the provider options and changes identity whe
   const prompt = detectPermissionPrompt(original, "claude")!
   assert.ok(prompt.request.options.some((option) => option.action === "allow"))
   assert.ok(!prompt.request.options.some((option) => option.action === "stop"))
-  const changed = detectPermissionPrompt(original.replace("npm test", "npm run build"), "claude")!
+  const changed = detectPermissionPrompt(original.replaceAll("npm test", "npm run build"), "claude")!
   assert.notEqual(changed.request.id, prompt.request.id)
 })
