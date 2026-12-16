@@ -334,10 +334,15 @@ test("the route: a malformed placement is refused before any tmux read (#530 rev
 test("the route: a pane target is checked against a fresh tmux read; a gone window is a 409 and starts nothing", async () => {
   const runs: string[][] = []
   const reads: string[][] = []
-  overrideLaunchRunner(async (argv) => (runs.push(argv), { stdout: OUTCOME, stderr: "", exit: 0 }))
+  // A failed outcome skips the fire-and-forget discovery refresh after a successful launch, so the
+  // tmux reads counted here are only the launch route's own fresh validation reads.
+  const failedOutcome = JSON.stringify({ schema_version: "xtrm.command-outcome.v1", status: "failed", summary: "forced failed for the read count" })
+  overrideLaunchRunner(async (argv) => (runs.push(argv), { stdout: failedOutcome, stderr: "", exit: 1 }))
   overridePickerRun(async (file, args) => {
     if (file === "git") return `${process.cwd()}/.git\n`
-    reads.push(args)
+    // Background discovery from earlier tests may ask the picker for projects/links; only the
+    // launch route's own tmux reads belong to this count.
+    if (file === "tmux") reads.push(args)
     return "xx\t1\tthreads\t@3\t2\n"
   })
   const gone = await call("/api/launch", { body: { ...base, cwd: process.cwd(), placement: { kind: "pane", session: "xx", window: 4 } }, headers: SAME_ORIGIN })

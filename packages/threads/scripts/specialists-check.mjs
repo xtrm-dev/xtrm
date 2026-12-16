@@ -5,9 +5,10 @@
 // must not appear), one pane none.
 // At 1440 and 390, in both themes, it proves:
 // - the dispatcher row holds the disclosure chevron right after its name, folded by default, and the
-//   count of its rows as a circle on the second line after the folder metadata;
+//   count of its rows as plain text before the chevron on hover or focus;
 // - the nest is open by default while a child is live, and the chevron folds and unfolds it;
-// - every child row is one line, 24 px, at the dispatcher's text start plus one INDENT_REM (8 px);
+// - every child row is the pane row's two-line anatomy (44 px), at the dispatcher's text start plus
+//   one INDENT_REM (8 px): name, activation id and status slot on line 1; model and repository on line 2;
 // - the connector's vertical rides the dispatcher's text column and its 4 px arm keeps 4 px clear of
 //   the child's name (R7), with a 4 px rounded corner (R6);
 // - the child's dot sits in the pane's own dot column;
@@ -164,6 +165,22 @@ const activationEvents = [
     parts: [{ type: "text", text: "reading the dispatcher transcripts" }],
     onBranch: true,
   },
+  {
+    id: "%31-e2",
+    agentId: "%31",
+    agentName: "executor",
+    seq: 2,
+    at: NOW - 87_000,
+    kind: "assistant",
+    role: "assistant",
+    summary: "read README",
+    parts: [
+      { type: "text", text: "Checking the files." },
+      { type: "tool-call", toolCallId: "tc1", toolName: "read", summary: "README.md" },
+    ],
+    stopReason: "toolUse",
+    onBranch: true,
+  },
 ]
 
 /**
@@ -204,7 +221,7 @@ async function elbow(page, selector) {
     const before = getComputedStyle(row, "::before")
     const after = getComputedStyle(row, "::after")
     const box = row.getBoundingClientRect()
-    const name = row.querySelector("span")
+    const name = row.querySelector('[data-testid="specialist-name"]') ?? row.querySelector("span")
     const dot = row.querySelector('[data-testid="sidebar-dot"], [data-testid="sidebar-dot-slot"]')
     return {
       left: parseFloat(before.left),
@@ -232,6 +249,11 @@ async function open(width, height, theme) {
   }, theme)
   const page = await context.newPage()
   const errors = []
+  // A refused request names its own URL: the console text alone says "404" and leaves the reader guessing
+  // which route the app asked for (the same rule the lifecycle gate follows).
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`)
+  })
   page.on("console", (message) => message.type() === "error" && errors.push(message.text().slice(0, 200)))
   page.on("pageerror", (error) => errors.push(String(error)))
   const actions = []
@@ -257,6 +279,9 @@ async function open(width, height, theme) {
       })
     }
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
+    // The shell asks which host it runs on; unmocked, this route 404s and the gate reads it as a console
+    // error (main rotted the same way before XTRM-1301 fixed the lifecycle gate).
+    if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents, capturedAt: NOW }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -292,7 +317,11 @@ for (const [width, height] of [
     const paneDot = await page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const dot = row.querySelector('[data-testid="sidebar-dot"], [data-testid="sidebar-dot-slot"]')
-      const box = dot.getBoundingClientRect()
+      // An idle pane row draws no dot and no empty slot in its inline activity slot (XTRM-1307): its
+      // dot column is the trailing 14px where the dot would sit, at the row's content edge.
+      const box = dot
+        ? dot.getBoundingClientRect()
+        : { left: row.querySelector('[data-testid="pane-row-activity"]').getBoundingClientRect().right - 14, width: 14 }
       return { center: box.left + box.width / 2, width: box.width }
     })
     const paneName = await page.evaluate(() => {
@@ -306,48 +335,38 @@ for (const [width, height] of [
     check(`${tag} the dispatcher row carries the disclosure`, (await disclosure.count()) === 1)
     // Only live and blocked activations keep a row (operator ruling): the settled fixture child does not.
     const live = children.filter((c) => c.phase !== "settled" && c.phase !== "stopped")
-    check(`${tag} the count is the live and blocked rows`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length), `${await pane.getByTestId("specialists-count").innerText()} vs ${live.length} of ${children.length}`)
-    const chevronAfterName = await page.evaluate(() => {
+    check(`${tag} the count is the live and blocked rows`, (await pane.getByTestId("specialists-count").textContent()).trim() === String(live.length), `${await pane.getByTestId("specialists-count").textContent()} vs ${live.length} of ${children.length}`)
+    const counter = pane.getByTestId("specialists-count")
+    const geometry = () => page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const name = row.querySelector("span.truncate").getBoundingClientRect()
+      const count = row.querySelector('[data-testid="specialists-count"]')
+      const box = count.getBoundingClientRect()
       const chevron = row.querySelector('[data-testid="specialists-disclosure"]').getBoundingClientRect()
-      return chevron.left - name.right
+      const line = row.querySelector('[data-testid="pane-row-identity"]').getBoundingClientRect()
+      const style = getComputedStyle(count)
+      return { afterName: box.left >= name.right - 0.6, beforeChevron: box.right <= chevron.left + 0.6, inLine: box.top >= line.top - 0.6 && box.bottom <= line.bottom + 0.6, border: style.borderTopWidth, visibility: style.visibility, x: chevron.x, nameWidth: name.width, gap: chevron.left - name.right, countWidth: box.width }
     })
-    check(`${tag} the chevron follows the name`, chevronAfterName >= 0 && chevronAfterName <= 12, `${chevronAfterName.toFixed(1)}px`)
-
-    // The count is a circle on the dispatcher's own second line, after the folder, no larger than the
-    // folder icon, so the dot keeps its column (operator ruling, 2026-11-29).
-    const chip = await page.evaluate(() => {
-      const row = document.querySelector('[data-key="p:%31"]')
-      const box = row.querySelector('[data-testid="specialists-count"]').getBoundingClientRect()
-      const folder = row.querySelector('[data-testid="pane-row-line2"] svg').getBoundingClientRect()
-      const line2 = row.querySelector('[data-testid="pane-row-line2"]').getBoundingClientRect()
-      const style = getComputedStyle(row.querySelector('[data-testid="specialists-count"]'))
-      return {
-        width: box.width,
-        height: box.height,
-        afterFolder: box.left - folder.right,
-        inLine2: box.top >= line2.top - 0.5 && box.bottom <= line2.bottom + 0.5,
-        radius: style.borderTopLeftRadius,
-        border: style.borderTopWidth,
-        folderSize: folder.width,
-      }
-    })
-    check(`${tag} the count sits on the dispatcher's second line`, chip.inLine2)
-    check(`${tag} the count follows the folder metadata`, chip.afterFolder >= -0.5, `${chip.afterFolder.toFixed(1)}px`)
-    check(`${tag} the count is a circle`, parseFloat(chip.radius) >= 6, chip.radius)
-    check(`${tag} the count circle is no larger than the folder icon`, chip.width <= chip.folderSize + 0.1 && chip.height <= chip.folderSize + 0.1, `${chip.width.toFixed(1)}/${chip.height.toFixed(1)} vs ${chip.folderSize}`)
-
-    // Folded by default: the dot and the count above carry the state (operator ruling, 2026-11-29).
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => document.activeElement?.blur())
+    const rest = await geometry()
+    check(`${tag} the plain count is hidden at rest and reserves no gap before the chevron`, rest.visibility === "hidden" && rest.afterName && rest.beforeChevron && rest.inLine && parseFloat(rest.border) === 0 && rest.gap <= 8 && rest.countWidth <= 0.6, JSON.stringify(rest))
+    await pane.hover()
+    const hovered = await geometry()
+    check(`${tag} hovering reveals the count between the name and the chevron`, hovered.visibility === "visible" && hovered.afterName && hovered.beforeChevron && hovered.countWidth > 4 && Math.abs(hovered.nameWidth - rest.nameWidth) < 0.6, JSON.stringify({ rest, hovered }))
+    await page.mouse.move(0, 0)
+    await pane.focus()
+    check(`${tag} keyboard focus also reveals the count`, await counter.evaluate((el) => getComputedStyle(el).visibility === "visible" && el.getBoundingClientRect().width > 4))
+    // Folded by default: the chevron carries the disclosure, with the count on hover or focus (operator ruling, 2026-11-29).
     const rows = page.locator("[data-activation]")
     check(`${tag} the nest starts folded`, (await rows.count()) === 0, String(await rows.count()))
     await tap(page, disclosure, `${tag} open`)
     check(`${tag} the live and blocked children are drawn once opened`, (await rows.count()) === live.length, String(await rows.count()))
 
-    // One line, 24 px, one level below the dispatcher.
+    // The pane row's anatomy (operator, 2026-12-12; density 2026-12-15): two lines, 44 px, one level below the dispatcher.
     const heights = []
     for (let index = 0; index < live.length; index += 1) heights.push((await rows.nth(index).boundingBox()).height)
-    check(`${tag} every child row is 24px tall`, heights.every((value) => Math.abs(value - 24) < 0.6), JSON.stringify(heights))
+    check(`${tag} every child row holds the pane row's 44px`, heights.every((value) => Math.abs(value - 44) < 0.6), JSON.stringify(heights))
     check(`${tag} a child is one aria level below its dispatcher`, Number(await rows.first().getAttribute("aria-level")) === paneLevel + 1)
     check(`${tag} the child names the runtime's words`, /specialists (running|needs reply|blocked)/.test(await rows.first().getAttribute("aria-label")))
     check(`${tag} each child row carries its activation id`, (await rows.nth(0).getAttribute("data-activation")) === children[0].id)
@@ -363,15 +382,76 @@ for (const [width, height] of [
     check(`${tag} the connector is a 1px hairline`, first.border === "1px", first.border)
     check(`${tag} the continuation starts at the row's half height`, Math.abs(first.afterTop - 12) < 0.6, `${first.afterTop}px`)
 
-    // The work ref sits immediately after the specialist's name (operator ruling, 2026-11-29).
-    const work = await page.evaluate(() => {
+    // Line 1 reads name, activation id and the status slot; line 2 reads model and repository.
+    const lines = await page.evaluate(() => {
       const row = document.querySelector("[data-activation]")
-      const name = row.querySelector("span.truncate").getBoundingClientRect()
-      const ref = row.querySelector('[data-testid="specialist-work"]').getBoundingClientRect()
-      return { gap: ref.left - name.right, text: row.querySelector('[data-testid="specialist-work"]').textContent }
+      const box = (node) => node.getBoundingClientRect()
+      const role = row.querySelector('[data-testid="specialist-role"]')
+      const name = row.querySelector('[data-testid="specialist-name"]')
+      const id = row.querySelector('[data-testid="specialist-id"]')
+      const activity = row.querySelector('[data-testid="specialist-row-activity"]')
+      const elapsed = activity?.querySelector('[data-testid="row-elapsed"]')
+      const mark = activity?.querySelector('[data-testid="sidebar-dot"]')
+      const meta = row.querySelector('[data-testid="specialist-row-line2"]')
+      const repo = meta?.querySelector('[data-testid="pane-row-repo"]')
+      // The pane row's own role label: the size, weight and ink the activation id is measured against.
+      const paneRole = document.querySelector('[data-key="p:%31"] [data-testid="pane-role"]')
+      const paneRoleStyle = getComputedStyle(paneRole)
+      return {
+        role: role?.textContent?.trim() ?? "",
+        roleLeft: role ? box(role).left : null,
+        rowText: row.textContent?.replace(/\s+/g, " ").trim() ?? "",
+        roleSize: paneRoleStyle.fontSize,
+        roleWeight: paneRoleStyle.fontWeight,
+        roleColor: paneRoleStyle.color,
+        mutedColor: getComputedStyle(row.querySelector('[data-testid="specialist-row-line2"]')).color,
+        idSize: getComputedStyle(id).fontSize,
+        idWeight: getComputedStyle(id).fontWeight,
+        idColor: getComputedStyle(id).color,
+        name: name?.textContent?.trim() ?? "",
+        nameLeft: box(name).left,
+        nameWeight: getComputedStyle(name).fontWeight,
+        id: id?.textContent?.trim() ?? "",
+        idLeft: box(id).left,
+        idFont: getComputedStyle(id).fontFamily,
+        idTitle: id.getAttribute("title"),
+        nameSize: getComputedStyle(name).fontSize,
+        line2: meta?.textContent?.trim() ?? "",
+        line2Top: box(meta).top,
+        nameBottom: box(name).bottom,
+        activityTop: !!activity && activity.parentElement === name.parentElement && activity === name.parentElement.lastElementChild,
+        elapsed: elapsed?.textContent?.trim() ?? null,
+        markLabel: mark?.getAttribute("aria-label") ?? null,
+        activityText: activity?.textContent?.trim() ?? "",
+        separator: !!meta?.querySelector('[data-testid="specialist-row-role-dot"]'),
+        repoGraphic: !!repo?.querySelector("svg"),
+        placeholder: row.textContent?.includes("Issue title unavailable") ?? false,
+      }
     })
-    check(`${tag} the issue key follows the specialist name`, work.gap >= -0.5 && work.gap <= 10, `${work.gap.toFixed(1)}px`)
-    check(`${tag} the issue key is the activation's work ref`, work.text.trim() === children[0].work, work.text)
+    // The row no longer names the role (operator, 2026-12-12): the nest is the specialist's, and the word
+    // on every row of it was repetition.
+    check(`${tag} the row carries no role word`, !/Specialist/.test(lines.rowText), lines.rowText.slice(0, 60))
+    check(`${tag} the specialist's name opens the row`, lines.rowText.startsWith(lines.name), `${lines.rowText.slice(0, 30)} / ${lines.name}`)
+    // The sidebar's primary label reads at the chat body's own size (operator, 2026-12-15; `text-row`).
+    check(`${tag} the name is the chat body's text size (14px)`, lines.nameSize === "14px", lines.nameSize)
+    check(`${tag} the activation id follows the name`, lines.idLeft >= lines.nameLeft && /^act:[0-9a-f]{8}$/.test(lines.id), lines.id)
+    check(`${tag} the activation id is set in mono`, /mono|Menlo|Consolas/i.test(lines.idFont), lines.idFont)
+    // The activation id is subordinate to the name and uses the existing muted metadata ink.
+    check(`${tag} the activation id is smaller than the primary label`, parseFloat(lines.idSize) < parseFloat(lines.nameSize), `${lines.idSize} vs ${lines.nameSize}`)
+    check(`${tag} the activation id is the role's weight`, lines.idWeight === lines.roleWeight, `${lines.idWeight} vs ${lines.roleWeight}`)
+    check(`${tag} the activation id uses muted metadata ink`, lines.idColor === lines.mutedColor, `${lines.idColor} vs ${lines.mutedColor}`)
+    check(`${tag} the whole id is in the tooltip`, lines.idTitle === children[0].id, lines.idTitle ?? "null")
+    check(`${tag} the specialist name and activation id use regular weight`, lines.nameWeight === "400" && lines.idWeight === "400", `${lines.nameWeight} / ${lines.idWeight}`)
+    check(`${tag} the status slot is the trailing identity slot with a compact mark and tooltip`, lines.activityTop && lines.markLabel === "Needs you", `${lines.activityTop} / ${lines.markLabel}`)
+    check(`${tag} the status slot carries real elapsed duration, not a status word`, lines.elapsed !== null && /^\d+[smh]/.test(lines.elapsed) && lines.activityText === lines.elapsed, `${lines.elapsed} / ${lines.activityText}`)
+    check(`${tag} the metadata separates model and repository with a middle dot and no folder glyph`, lines.separator && !lines.repoGraphic, `${lines.separator} / ${lines.repoGraphic}`)
+    check(`${tag} no issue-title placeholder is drawn`, !lines.placeholder)
+    check(
+      `${tag} the second line carries the model and the repository`,
+      lines.line2.includes("claude-sonnet-4-5") && lines.line2.includes("core-sp-executor-core-2829"),
+      lines.line2,
+    )
+    check(`${tag} the second line sits under the first`, lines.line2Top >= lines.nameBottom - 0.5, `${lines.line2Top} vs ${lines.nameBottom}`)
 
     // The dot column is the pane's own.
     check(`${tag} the child's dot sits in the pane's dot column`, Math.abs(first.dotCenter - paneDot.center) < 0.6, `${(first.dotCenter - paneDot.center).toFixed(1)}px`)
@@ -382,9 +462,37 @@ for (const [width, height] of [
     // Fold and unfold from the chevron.
     await tap(page, disclosure, `${tag} fold`)
     check(`${tag} the chevron folds the nest`, (await rows.count()) === 0, String(await rows.count()))
-    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length))
+    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").textContent()).trim() === String(live.length))
     await tap(page, disclosure, `${tag} unfold`)
     check(`${tag} the chevron unfolds it again`, (await rows.count()) === live.length, String(await rows.count()))
+
+    // The row menu (operator, 2026-12-12, §5.8): open, copy, the controls the state allows, Stop last.
+    const openRowMenu = async (index) => {
+      await rows.nth(index).click({ button: "right" })
+      await page.waitForSelector('[role="menuitem"]', { timeout: 10_000 })
+      return page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent?.trim() ?? ""))
+    }
+    const closeRowMenu = async () => {
+      await page.keyboard.press("Escape")
+      await page.waitForTimeout(200)
+    }
+    const blockedMenu = await openRowMenu(0)
+    check(`${tag} the row menu opens on an activation`, blockedMenu[0]?.startsWith("Open activation"), JSON.stringify(blockedMenu))
+    check(`${tag} the menu copies the whole activation id`, blockedMenu[1]?.includes(children[0].id), JSON.stringify(blockedMenu))
+    check(`${tag} a blocked row offers Reply to the ask`, blockedMenu.some((label) => label.startsWith("Reply to the ask")), JSON.stringify(blockedMenu))
+    check(`${tag} the danger item is Stop and it is last`, blockedMenu.at(-1)?.startsWith("Stop activation"), JSON.stringify(blockedMenu))
+    await closeRowMenu()
+    const runningMenu = await openRowMenu(1)
+    check(`${tag} a running row offers Stop alone`, runningMenu.some((label) => label.startsWith("Stop activation")) && !runningMenu.some((label) => label.startsWith("Reply to the ask")), JSON.stringify(runningMenu))
+    page.once("dialog", (dialog) => void dialog.accept())
+    await page.getByRole("menuitem", { name: /Stop activation/ }).click()
+    await page.waitForTimeout(300)
+    const menuStop = actions.at(-1)
+    check(
+      `${tag} the menu's Stop posts the stop verb for that activation`,
+      menuStop?.action === "stop" && menuStop?.activationId === children[1].id && menuStop?.reason === "stopped from the viewer",
+      JSON.stringify(menuStop),
+    )
 
     // Keyboard: from the dispatcher into the nest, Enter opens read-only, Back returns.
     await pane.focus()
@@ -398,8 +506,13 @@ for (const [width, height] of [
       await page.keyboard.press("Escape")
       await page.waitForTimeout(300)
     }
+    await page.getByTestId("activation-head").waitFor({ state: "visible" })
     const head = await page.getByTestId("activation-head").innerText()
-    check(`${tag} Enter opens the activation`, head === "pr-reviewer:act:b6f7e7e6-a29", head)
+    check(`${tag} Enter opens the activation`, head === "pr-reviewer act:b6f7e7e6", head)
+    check(`${tag} the activation uses the shared transcript scroller`, (await page.getByTestId("activation-transcript").locator('[data-slot="message-scroller-viewport"]').count()) === 1)
+    await page.getByTestId("activation-view").getByRole("tab", { name: "All events" }).click()
+    check(`${tag} raw activation records remain available`, (await page.getByTestId("activation-transcript").getAttribute("data-view")) === "events")
+    await page.getByTestId("activation-view").getByRole("tab", { name: "Channel" }).click()
     // Actions (§9.1): the blocked child answers, and the row's own id travels with the verb.
     check(`${tag} the blocked activation shows its actions`, (await page.getByTestId("activation-actions").count()) === 1)
     const ask = await page.getByTestId("activation-ask").innerText().catch(() => "")
@@ -426,6 +539,35 @@ for (const [width, height] of [
     await back.evaluate((element) => element.click())
     await page.waitForTimeout(250)
     check(`${tag} Back returns to the thread`, (await page.getByTestId("activation-view").count()) === 0)
+    const presenceLine = page.locator("[data-presence-line]")
+    await presenceLine.waitFor({ state: "visible" })
+    const presenceLineText = (await presenceLine.innerText()).replace(/\s+/g, " ")
+    check(
+      `${tag} idle dispatcher exposes the live specialist only, never the blocked escalation`,
+      /corefix.*executor.*act:9a61d0c4/.test(presenceLineText) && !/pr-reviewer|needs you|attention/i.test(presenceLineText),
+      presenceLineText,
+    )
+    await tap(page, presenceLine, `${tag} open specialist presence`)
+    check(
+      `${tag} a blocked specialist escalation never surfaces in the presence list`,
+      (await page.locator(`[data-presence-specialist][data-presence-activation-id="${children[0].id}"]`).count()) === 0,
+    )
+    const presenceRow = page.locator(`[data-presence-specialist][data-presence-activation-id="${children[1].id}"]`)
+    await presenceRow.waitFor({ state: "visible" })
+    check(`${tag} presence names dispatcher, specialist and short id`, /corefix.*executor.*act:9a61d0c4/.test((await presenceRow.innerText()).replace(/\s+/g, " ")))
+    await tap(page, presenceRow, `${tag} preview specialist activity in the popup`)
+    const specialistDetail = page.getByTestId("presence-specialist-detail")
+    await specialistDetail.waitFor({ state: "visible" })
+    const specialistActivity = page.getByTestId("presence-specialist-activity")
+    await specialistActivity.waitFor({ state: "visible" })
+    const activityText = (await specialistActivity.innerText()).replace(/\s+/g, " ")
+    check(`${tag} specialist popup previews its tools instead of opening the chat`, (await page.getByTestId("activation-view").count()) === 0 && /Read.*README\.md/.test(activityText), activityText.slice(0, 160))
+    await tap(page, page.getByTestId("presence-specialist-open"), `${tag} open activation explicitly from the preview`)
+    await page.getByTestId("activation-head").waitFor({ state: "visible" })
+    check(`${tag} the explicit preview action opens the same activation as the sidebar`, (await page.getByTestId("activation-view").getAttribute("data-activation")) === children[1].id)
+    await page.getByRole("button", { name: /Back/ }).click()
+    await page.waitForTimeout(250)
+    check(`${tag} a blocked specialist escalation is not an operator request above the composer`, (await page.getByTestId("operator-requests").count()) === 0)
     if (narrow) {
       const reopen = page.getByRole("button", { name: "Open sidebar" })
       if (await reopen.count()) {

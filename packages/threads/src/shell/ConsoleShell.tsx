@@ -47,7 +47,7 @@ export function ConsoleShell({ layout, sidebar, children }: { layout: Layout; si
           ) : null}
         </div>
       ) : (
-        <ResizableGroup className="h-dvh bg-canvas text-ink">
+        <ResizableGroup className={cn("h-dvh bg-canvas text-ink", open && "threads-shell-sidebar-open")}>
           <ResizablePanel
             data-testid="sidebar-panel"
             size={width}

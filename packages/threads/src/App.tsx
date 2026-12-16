@@ -2,8 +2,10 @@ import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffec
 
 import { ActivationView } from "@/components/ActivationView"
 import { ChannelView } from "@/components/ChannelView"
+import { ChatComposerLayout } from "@/components/ChatComposerLayout"
 import { Composer } from "@/components/Composer"
-import { PermissionCard } from "@/components/PermissionCard"
+import { ComposerDock, ComposerDockRegion } from "@/components/ComposerDock"
+import { OperatorRequests } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
@@ -23,13 +25,15 @@ import { reconnectDelay, STREAM_FALLBACK_MS, subscribeHost, supportsHostStream, 
 import { DetailIdentity } from "@/lib/details"
 import { placeHost } from "@/lib/host-glyph"
 import { agentInstanceKey, paneOnServer } from "@/shared/agent-key"
-import { answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
+import { activationAction, answerPermission, fetchSessions, fetchThread, invalidateDetails, moveThread, sendPrompt, stopAgent, type ActivationLocation, type LaunchAnswer } from "@/lib/api"
 import type { MoveAnswer, MoveRequest } from "@/shared/move"
 import { defaultPlacement, newDraft, PREFS_KEY, readPrefs, rememberLaunch, type Draft, type DraftPrefs } from "@/lib/draft"
 import type { LaunchPlacement } from "@/shared/launch"
+import type { ActivationMenuAction } from "@/lib/menus"
 
 import { matchEchoes, optimisticInScope, type OptimisticMessage } from "@/lib/optimistic"
-import { splitPresence } from "@/lib/presence"
+import { splitPresence, specialistPresence } from "@/lib/presence"
+import { displayAgentName } from "@/lib/format"
 import { replyBarAgent, replyIdFor } from "@/lib/reply"
 import { specialistRowsChanged, specialistTimeline } from "@/lib/specialist-events"
 import { channelTimeline } from "@/lib/thread"
@@ -176,7 +180,7 @@ export default function App() {
   const [closing, setClosing] = useState<string | null>(null)
   // The specialist activation the main pane shows read-only (XTRM-1062 §5.6), or null for the thread.
   const [activationView, setActivationView] = useState<{
-    paneId: string; id: string; key: string; readOnly: boolean; location?: ActivationLocation
+    paneId: string; id: string; key: string; readOnly: boolean; dispatcherLabel: string; location?: ActivationLocation
   } | null>(null)
   const [moveToast, setMoveToast] = useState<{ id: number; text: string; undo: MoveRequest } | null>(null)
   const [flashKey, setFlashKey] = useState<string | null>(null)
@@ -615,6 +619,38 @@ export default function App() {
   const localKeys = useMemo(() => new Set(localAgents.map((agent) => paneOnServer(agent, agent.paneId))), [localAgents])
   const controlReady = transport.writes
 
+  /**
+   * A specialist row's menu, executed against the runtime's own channel (§5.6). The host is the
+   * authority: every path re-reads discovery afterwards and never predicts the outcome. A timeout is
+   * reported as an unknown result because a queued mutation may still apply, and Stop asks first.
+   */
+  async function runActivationControl(action: ActivationMenuAction) {
+    if (action.kind === "activation-open") {
+      const agent = liveSessions.flatMap((entry) => entry.agents).find((candidate) => candidate.paneId === action.paneId)
+      if (agent) openActivation(agent, action.activationId, action.rowKey)
+      return
+    }
+    if (action.kind === "activation-stop") {
+      const confirmed = window.confirm(
+        `Stop ${action.specialist} ${action.activationId}? Its session is disposed and an open ask goes unanswered.`,
+      )
+      if (!confirmed) return
+    }
+    try {
+      const result = await activationAction(
+        action.paneId,
+        action.activationId,
+        action.kind === "activation-stop" ? "stop" : "retry",
+        action.kind === "activation-stop" ? { reason: "stopped from the viewer" } : {},
+      )
+      reloadSessions.current()
+      if (!result.ok) setNotice("The host did not answer in time. The outcome is unknown — it may still apply, so the row has been re-read.")
+      else setNotice(action.kind === "activation-stop" ? `Stopped ${action.activationId}` : `Retried ${action.activationId}`)
+    } catch (error) {
+      setNotice(`Activation ${action.kind === "activation-stop" ? "stop" : "retry"} failed: ${errorText(error)}`)
+    }
+  }
+
   function openActivation(agent: ViewerAgent, id: string, key?: string) {
     const pane = paneOnServer(agent, agent.paneId)
     const session = liveSessions.find((entry) => entry.name === agent.tmuxSession &&
@@ -624,6 +660,7 @@ export default function App() {
     const localActions = localKeys.has(pane)
     setActivationView({
       paneId: agent.paneId, id, readOnly: !localActions,
+      dispatcherLabel: displayAgentName(agent.name, agent.repo, agent.provider),
       key: key ?? specialistRowKey({ host, tmuxServer, localActions }, agent.paneId, id),
       // The epoch travels with the location: the server compares it against the live pane and
       // refuses the request when a restart replaced the instance behind this row.
@@ -680,19 +717,13 @@ export default function App() {
   )
   const readOnly = target !== null && (!controlReady || !localKeys.has(paneOnServer(target, target.paneId)))
   const label = useMemo(() => describeScope(scope, agents), [scope, agents])
-  /**
-   * The prompt waiting for an answer: the selected agent's own, or the first one elsewhere in the
-   * fleet. A gated command blocks its agent, so it cannot be left to whoever happens to be selected
-   * (operator, 2026-11-30: it fired in the terminal and the card never appeared, because another
-   * agent was in view).
-   */
-  const awaiting = useMemo(
-    () =>
-      (readOnly ? null : (target && target.status === "attention" && target.statusDetail ? target : null) ??
-        localAgents.find((agent) => agent.status === "attention" && agent.statusDetail)) ??
-      null,
-    [target, localAgents, readOnly],
-  )
+  // Target first, then the current scope and locally writable fleet. Resolve against live
+  // discovery so a stale scope snapshot cannot authorize a different pane.
+  const requestAgents = useMemo(() => {
+    const live = new Map([...agents, ...localAgents].map((agent) => [agentInstanceKey(agent), agent]))
+    const candidates = [...(target ? [target] : []), ...agents, ...(!readOnly && controlReady ? localAgents : [])]
+    return [...new Set(candidates.map(agentInstanceKey))].map((key) => live.get(key)!).filter(Boolean)
+  }, [agents, localAgents, target, readOnly, controlReady])
   const trail = useMemo(() => scopeTrail(scope, agents), [scope, agents])
 
   // The running agents of the scope, shown by the presence line above the composer (XTRM-1035).
@@ -700,6 +731,14 @@ export default function App() {
     () => splitPresence(timeline, agents).presence,
     [timeline, agents],
   )
+  const specialistEntries = useMemo(() => specialistPresence(agents), [agents])
+  const activationLocation = useMemo(() => scopedBranch ? {
+    session: scopedBranch.session,
+    host: scopedBranch.host,
+    tmuxServer: scopedBranch.tmuxServer,
+    serverId: scopedBranch.serverId,
+    generation: scopedBranch.generation,
+  } : undefined, [scopedBranch])
 
   function messageAgent(agent: ViewerAgent) {
     setTargetPaneId(agent.id)
@@ -951,6 +990,38 @@ export default function App() {
     await stopAgent(agent.paneId, expectedPane(agent))
   }
 
+  const presenceLine = (
+    /* One host reads exactly as it did before two hosts existed: the Place row names the host only
+        when the branch is another machine (design 3.1, PR #551 review 9). */
+    <PresenceLine
+      entries={presence}
+      specialists={specialistEntries}
+      location={activationLocation}
+      onOpenActivation={openActivation}
+      session={scopedBranch?.session ?? sessionName ?? ""}
+      host={placeHost(scopedBranch?.host, localHostId)}
+      onMessage={messageAgent}
+      onOpenPane={(agent) => select(scopeForAgent(agent))}
+    />
+  )
+
+  const operatorRequests = (
+    <OperatorRequests
+      agents={requestAgents}
+      canAnswer={(agent) => !readOnly && controlReady && localKeys.has(paneOnServer(agent, agent.paneId)) && !!expectedPane(agent) && agent.operatorRequest?.kind === "permission"}
+      onOpen={(agent) => select(scopeForAgent(agent))}
+      onAnswer={async (agent, action) => {
+        const expected = expectedPane(agent)
+        const request = agent.operatorRequest
+        if (readOnly || !controlReady || !localKeys.has(paneOnServer(agent, agent.paneId)) || !expected || request?.kind !== "permission") throw new Error("This request is read-only or no longer verified.")
+        const answer = await answerPermission(agent.paneId, action, request.id, expected)
+        reloadSessions.current()
+        const settle = answer.cleared ? 2 : 5
+        for (let step = 1; step <= settle; step += 1) window.setTimeout(() => reloadSessions.current(), 250 * step)
+      }}
+    />
+  )
+
   return (
     <ConsoleShell
       layout={shell}
@@ -967,6 +1038,7 @@ export default function App() {
           onCollapse={() => shell.setOpen(false)}
           activationKey={activationView?.key ?? null}
           onSelectActivation={openActivation}
+          onActivationControl={(action) => void runActivationControl(action)}
           onNewThread={controlReady ? openDraft : undefined}
           onMove={(request, to) => void runMove(request, to)}
           onCloseThread={setClosing}
@@ -1121,6 +1193,7 @@ export default function App() {
           key={JSON.stringify([activationView.key, activationView.location?.serverId])}
           paneId={activationView.paneId}
           activationId={activationView.id}
+          dispatcherLabel={activationView.dispatcherLabel}
           location={activationView.location}
           readOnly={activationView.readOnly || !controlReady}
           onBack={() => setActivationView(null)}
@@ -1148,7 +1221,40 @@ export default function App() {
           </button>
         </div>
       ) : (
-        <>
+        <ChatComposerLayout
+          overlayEnabled={view === "channel" && !readOnly}
+          footer={
+            readOnly ? (
+              <ComposerDockRegion>
+                <ComposerDock>
+                  {presenceLine}
+                  {operatorRequests}
+                </ComposerDock>
+                <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>
+              </ComposerDockRegion>
+            ) : (
+              <Composer
+                dockTop={
+                  <>
+                    {presenceLine}
+                    {operatorRequests}
+                  </>
+                }
+                agents={agents}
+                target={target}
+                onTargetChange={(agent) => {
+                  setTargetPaneId(agent.id)
+                  setReplyPaneId(null)
+                }}
+                replyTo={replyBarAgent(replyPaneId, target)}
+                onClearReply={() => setReplyPaneId(null)}
+                onSend={handleSend}
+                onStop={handleStop}
+                disabled={!agents.length}
+              />
+            )
+                    }
+        >
           <div className="min-h-0 flex-1">
             <MessageScrollerProvider threadKey={scrollerKey}>
               <MessageScrollerApi onReady={(api) => (sendScrollRef.current = api)} />
@@ -1157,7 +1263,7 @@ export default function App() {
                   <MessageScrollerContent
                     className={
                       view === "channel"
-                        ? "xtrm-lane-padded mx-auto w-full gap-6 px-3 pt-5 pb-8 sm:px-12"
+                        ? "xtrm-lane-padded mx-auto w-full gap-5 px-3 pt-5 pb-8 sm:px-12"
                         : "mx-auto w-full max-w-5xl gap-3 px-4 pt-0 pb-8 sm:px-5"
                     }
                   >
@@ -1221,51 +1327,7 @@ export default function App() {
               </MessageScroller>
             </MessageScrollerProvider>
           </div>
-
-          <div className="shrink-0 bg-canvas px-3 pt-1 sm:px-12">
-            {/* One host reads exactly as it did before two hosts existed: the Place row names the host only
-                when the branch is another machine (design 3.1, PR #551 review 9). */}
-            <PresenceLine
-              entries={presence}
-              session={scopedBranch?.session ?? sessionName ?? ""}
-              host={placeHost(scopedBranch?.host, localHostId)}
-              onMessage={messageAgent}
-              onOpenPane={(agent) => select(scopeForAgent(agent))}
-            />
-          </div>
-
-          {awaiting ? (
-            <PermissionCard
-              agent={awaiting}
-              onAnswer={async (action) => {
-                const answer = await answerPermission(awaiting.paneId, action)
-                // A session poll is 10 s, so the card would sit answered-but-open for the rest of it.
-                // Read once now, then a few more times while the pane settles (XTRM-1192).
-                reloadSessions.current()
-                const settle = answer.cleared ? 2 : 5
-                for (let step = 1; step <= settle; step += 1) {
-                  window.setTimeout(() => reloadSessions.current(), 250 * step)
-                }
-              }}
-            />
-          ) : null}
-
-          {readOnly ? (
-            <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>
-          ) : <Composer
-            agents={agents}
-            target={target}
-            onTargetChange={(agent) => {
-              setTargetPaneId(agent.id)
-              setReplyPaneId(null)
-            }}
-            replyTo={replyBarAgent(replyPaneId, target)}
-            onClearReply={() => setReplyPaneId(null)}
-            onSend={handleSend}
-            onStop={handleStop}
-            disabled={!agents.length}
-          />}
-        </>
+        </ChatComposerLayout>
       )}
     </ConsoleShell>
   )

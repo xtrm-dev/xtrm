@@ -40,6 +40,6 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
-  server: { host: "127.0.0.1", port: 5199, strictPort: true },
+  server: { host: "127.0.0.1", port: 5199, strictPort: true, fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), fileURLToPath(new URL("../xtrm-app/src/refs", import.meta.url))] } },
   preview: { host: "127.0.0.1", port: 5199, strictPort: true },
 })

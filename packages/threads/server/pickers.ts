@@ -77,6 +77,7 @@ export function projects(): Promise<PickerProject[]> {
 /** The projection fields the picker shows (`sb issue query --json`, verified 2026-11-28). */
 export interface PickerIssue {
   ref: string
+  locator?: string
   title: string
   lifecycle: string
   readiness: string
@@ -89,6 +90,7 @@ export interface PickerIssue {
 export function mapIssue(row: Record<string, any>): PickerIssue {
   return {
     ref: String(row.humanRef ?? row.locator ?? row.ref ?? ""),
+    ...(typeof row.locator === "string" ? { locator: row.locator } : {}),
     title: String(row.title ?? ""),
     lifecycle: String(row.lifecycleState ?? row.lifecycle ?? "open"),
     readiness: String(row.readinessState ?? row.readiness ?? ""),
@@ -125,9 +127,10 @@ export function issues(project: string): Promise<PickerIssue[]> {
       )
       out.push(...data.rows.map(mapIssue))
       cursor = data.nextCursor ?? data.cursor ?? null
-      if (!data.hasMore || !cursor) break
+      if (!data.hasMore) return out
+      if (!cursor) throw new Error("incomplete Substrate board")
     }
-    return out
+    throw new Error("Substrate board exceeded page limit")
   })
 }
 
@@ -221,4 +224,133 @@ export async function topology(cwds: readonly string[] = []): Promise<Topology> 
   const roots = await Promise.all([...new Set(cwds.filter((cwd) => cwd.startsWith("/")))].map(mainRootOf))
   const repos = [...new Set(roots.filter((root): root is string => !!root))].sort()
   return { windows, roles, repos, errors }
+}
+
+// --- Issue presence on the sidebar rows (XTRM-1301 follow-up) -------------------------------------
+//
+// What an agent holds or last journaled: one journal feed read covers every participant, one issue list
+// read gives the titles, and a claim is one `issue show` per candidate ref (the CLI has no list-by-holder
+// verb). All three run through `sb`, which here is remote over ssh (~830 ms a call), so every read is cached
+// and the discovery pass reads only the last snapshot.
+
+/** The rows of `sb journal feed --json` the sidebar needs. */
+export interface FeedEntry {
+  issueRef: string
+  participantId: string | null
+  activationId: string | null
+  createdAt: number
+}
+
+export function journalFeed(project: string): Promise<FeedEntry[]> {
+  return cached(`feed:${project}`, 20_000, async () => {
+    const data = unwrap<{ entries?: Record<string, unknown>[] }>(
+      await run("sb", ["journal", "feed", "--project", project, "--limit", "400", "--json"], SB_CWD),
+    )
+    return (data.entries ?? []).map((entry) => ({
+      issueRef: String(entry.issueRef ?? ""),
+      participantId: typeof entry.participantId === "string" ? entry.participantId : null,
+      activationId: typeof entry.activationId === "string" ? entry.activationId : null,
+      createdAt: Number(entry.createdAt ?? 0),
+    }))
+  })
+}
+
+export interface IssueClaim {
+  holder: string
+  activationId: string | null
+  expiresAt: number | null
+  releasedAt: number | null
+}
+
+export interface IssueInfo {
+  title: string
+  claim: IssueClaim | null
+  /** The issue's primary linked PR as `sb issue show` reports it (`primaryPr`), or null when none is linked. */
+  pr: IssuePr | null
+}
+
+/** One linked PR: `stateSource` is `observed` once the reconciler read it from GitHub, else `assumed`. */
+export interface IssuePr {
+  repository: string
+  number: number
+  state: string | null
+  stateSource: string | null
+  mergedAt: number | null
+  url: string | null
+}
+
+/** One PR's live state read from GitHub (`gh pr view`), or null when `gh` cannot answer. */
+export interface GhPrState {
+  state: "open" | "merged" | "closed"
+  draft: boolean
+  url: string | null
+}
+
+/**
+ * The PR's actual state from GitHub (t3code's model: what GitHub reports now, not Substrate's creation-time
+ * assumption). Cached 60 s; any failure returns null so the sidebar falls back to Substrate's own state.
+ */
+export function livePrState(repository: string, number: number): Promise<GhPrState | null> {
+  const repo = repository.trim()
+  if (!repo || !number) return Promise.resolve(null)
+  return cached(`pr:${repo}#${number}`, 60_000, async () => {
+    const raw = await run("gh", ["pr", "view", String(number), "--repo", repo, "--json", "state,isDraft,url"], SB_CWD)
+    const data = JSON.parse(raw) as { state?: string; isDraft?: boolean; url?: string }
+    const state: GhPrState["state"] = data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : "open"
+    return { state, draft: data.isDraft === true, url: typeof data.url === "string" ? data.url : null }
+  }).catch(() => null)
+}
+
+/**
+ * One issue as `sb issue show --json` returns it: its title and its open claim. One call per candidate ref
+ * (`sb issue list` lists only the current project's issues and no claim at all). Cached 60 s.
+ */
+export function issueInfo(ref: string): Promise<IssueInfo> {
+  return cached(`issue:${ref}`, 60_000, async () => {
+    const data = unwrap<Record<string, unknown>>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD))
+    const claim = data.claim as Record<string, unknown> | null | undefined
+    const primaryPr = data.primaryPr as Record<string, unknown> | null | undefined
+    return {
+      title: String(data.title ?? ""),
+      pr: primaryPr
+        ? {
+            repository: typeof primaryPr.repository === "string" ? primaryPr.repository : "",
+            number: Number(primaryPr.number ?? 0) || 0,
+            state: typeof primaryPr.state === "string" ? primaryPr.state : null,
+            stateSource: typeof primaryPr.stateSource === "string" ? primaryPr.stateSource : null,
+            mergedAt: typeof primaryPr.mergedAt === "number" ? primaryPr.mergedAt : null,
+            url: typeof primaryPr.url === "string" ? primaryPr.url : null,
+          }
+        : null,
+      claim: claim
+        ? {
+            holder: String(claim.holder ?? ""),
+            activationId: typeof claim.activationId === "string" ? claim.activationId : null,
+            expiresAt: Number(claim.expiresAt ?? 0) || null,
+            releasedAt: Number(claim.releasedAt ?? 0) || null,
+          }
+        : null,
+    }
+  })
+}
+
+/** One shared read for all references to the same PR; no shell, arbitrary URL or guessed state. */
+export function referencePull(repository: string, number: number): Promise<{ state: GhPrState["state"]; draft: boolean; title: string; url: string; author: string | null; headBranch: string | null; baseBranch: string | null } | null> {
+  return cached(`ref-pr:${repository}#${number}`, 60_000, async () => {
+    const data = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", repository, "--json", "state,isDraft,title,url,author,headRefName,baseRefName"], SB_CWD)) as { state?: string; isDraft?: boolean; title?: string; url?: string; author?: { login?: string }; headRefName?: string; baseRefName?: string }
+    const state = data.state === "OPEN" ? "open" : data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : null
+    if (!state || typeof data.title !== "string" || typeof data.url !== "string" ||
+        data.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}`) return null
+    return { state, draft: data.isDraft === true, title: data.title, url: data.url, author: data.author?.login ?? null, headBranch: data.headRefName ?? null, baseBranch: data.baseRefName ?? null }
+  })
+}
+
+/** Only a successful board read proves absence for the subsequent Jira fallback. */
+export async function referenceIssue(ref: string): Promise<PickerIssue | null> {
+  const prefix = ref.slice(0, ref.indexOf("-"))
+  const matches = (await projects()).filter((p) => p.prefix.toUpperCase() === prefix.toUpperCase())
+  if (matches.length > 1) throw new Error("ambiguous Substrate project")
+  if (!matches.length) return null
+  const board = await issues(matches[0].id)
+  return board.find((row) => row.ref.toUpperCase() === ref || row.locator?.toUpperCase() === ref) ?? null
 }

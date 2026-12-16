@@ -1,4 +1,4 @@
-import type { AgentStatus } from "./types.ts"
+import type { AgentStatus, IssueNow } from "./types.ts"
 
 /**
  * Specialists in the sidebar (XTRM-1062, docs/design/specialists.md).
@@ -65,10 +65,39 @@ export interface SpecialistActivation {
    * (XTRM-1225 review 6140428814, major).
    */
   partial?: boolean
+  /** The Substrate issue this activation holds as a claim, or last journaled (XTRM-1301). */
+  issueNow?: IssueNow | null
   /** The settlement's status, when the activation settled: completed | failed | uncertain. */
   resultStatus: "completed" | "failed" | "uncertain" | null
   /** A one-line outcome or error the settlement carried, for the header. */
   note: string | null
+}
+
+/** A live phase: the activation is doing work right now (the activation view's own predicate). */
+export function activationLive(phase: ActivationPhase): boolean {
+  return phase === "starting" || phase === "running" || phase === "stopping"
+}
+
+/** A blocked phase: the activation waits for an answer (the activation view's own predicate). */
+export function activationBlocked(phase: ActivationPhase): boolean {
+  return phase === "needs_reply" || phase === "escalated"
+}
+
+/** The activation's repository: the worktree's last path segment, or null when the host named none. */
+export function activationRepo(worktree: string | null): string | null {
+  const path = worktree?.replace(/\/+$/, "").trim()
+  if (!path) return null
+  const at = path.lastIndexOf("/")
+  return path.slice(at + 1) || null
+}
+
+/**
+ * `act:9a61d0c4` — the identity a row prints. The full id stays in the tooltip and the accessible
+ * label, exactly as `shortActivationId` in `specialist-events.ts` does for a lifecycle row.
+ */
+export function shortActivationId(id: string): string {
+  const hex = id.startsWith("act:") ? id.slice(4) : id
+  return `act:${hex.slice(0, 8)}`
 }
 
 /** The runtime's idle threshold, in seconds (specialist-display.ts:51-55). */

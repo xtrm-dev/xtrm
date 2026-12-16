@@ -64,6 +64,9 @@ try {
       sends.push(JSON.parse(route.request().postData() ?? "{}"))
       return json({ ok: true, at: Date.now() })
     }
+    // Boot probes: no host stream, empty topology.
+    if (url.pathname === "/api/host") return json({})
+    if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents, capturedAt: Date.now() }
     if (url.searchParams.get("meta") === "1") return json(meta)

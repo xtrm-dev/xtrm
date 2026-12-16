@@ -27,6 +27,19 @@ function sameDay(a: Date, b: Date): boolean {
   )
 }
 
+/** Compact sidebar age, t3code's compactSidebarTimeLabel shape: `now`, `5m`, `2h`, `3d`, else `Dec 3`. */
+export function relativeAge(at: number, now = Date.now()): string {
+  if (!at) return ""
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000)
+  if (minutes < 1) return "now"
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days}d`
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
 export function duration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0s"
   const seconds = Math.round(ms / 1000)
@@ -47,6 +60,17 @@ export function clockWithSeconds(at: number): string {
     second: "2-digit",
     hour12: false,
   })
+}
+
+/**
+ * The effective pane name. The launcher prefixes the name with facts the sidebar row already carries —
+ * `repo-xt-provider-` (the session's repo and the provider on the row's own line). Strip that prefix when
+ * it is exactly the agent's own repo and provider; anything else stays as it is.
+ */
+export function displayAgentName(name: string, repo?: string | null, provider?: string | null): string {
+  if (!repo || !provider) return name
+  const prefix = `${repo}-xt-${provider}-`
+  return name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : name
 }
 
 export function monogram(name: string): string {

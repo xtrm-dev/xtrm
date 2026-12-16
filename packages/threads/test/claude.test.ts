@@ -16,7 +16,7 @@ import {
 } from "../server/claude.ts"
 import { lastWriteAt } from "../server/session.ts"
 import { applyIntercomResults } from "../server/intercom.ts"
-import { channelTurns } from "../src/lib/thread.ts"
+import { channelTimeline, channelTurns, dedupeIntercoms } from "../src/lib/thread.ts"
 import type { ViewerEvent } from "../src/shared/types.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -257,6 +257,164 @@ test("bulk strings keep the session.ts caps", () => {
   assert.ok((events[1].parts?.[0].input ?? "").length < 2_100)
   assert.ok((events[2].output ?? "").length < 6_100 && events[2].truncated)
   assert.ok((events[0].raw ?? "").length < 6_100)
+})
+
+test("a compact boundary is a compaction event with its metadata, not a meta row", () => {
+  const file = join(SCRATCH, "compact-boundary.jsonl")
+  writeFileSync(
+    file,
+    `${JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "cb1",
+      timestamp: "2026-12-12T13:00:00.000Z",
+      content: "Conversation compacted",
+      level: "info",
+      logicalParentUuid: "lp",
+      compactMetadata: { trigger: "auto", preTokens: 252021, postTokens: 24663, cumulativeDroppedTokens: 227358 },
+    })}\n`,
+  )
+  const event = eventsOf(file).find((candidate) => candidate.kind === "compaction")
+  assert.ok(event, "compaction event present")
+  assert.equal(event?.effect, "compact")
+  assert.match(event?.summary ?? "", /context compacted/)
+  assert.match(event?.text ?? "", /252021/)
+  assert.match(event?.text ?? "", /trigger: auto/)
+})
+
+test("assistant string content becomes a text part; an empty string is ignored", () => {
+  const file = join(SCRATCH, "assistant-string.jsonl")
+  const record = (id: string, content: string) =>
+    `${JSON.stringify({ type: "assistant", uuid: `u-${id}`, timestamp: "2026-12-12T13:00:00.000Z", message: { id, role: "assistant", stop_reason: "end_turn", content } })}\n`
+  writeFileSync(file, record("m1", "plain words") + record("m2", "   "))
+  const events = eventsOf(file)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, "assistant")
+  assert.equal(events[0].text, "plain words")
+})
+
+test("a wake notification is a visible notice that opens a turn; an interrupt stays an abort", () => {
+  const file = join(SCRATCH, "wake.jsonl")
+  const line = (uuid: string, content: string, at: string) =>
+    `${JSON.stringify({ type: "user", uuid, timestamp: at, message: { role: "user", content } })}\n`
+  writeFileSync(
+    file,
+    line("w1", "<task-notification>build finished</task-notification>", "2026-12-12T13:00:00.000Z") +
+      line("i1", "[Request interrupted by user]", "2026-12-12T13:00:01.000Z"),
+  )
+  const events = eventsOf(file)
+  const wake = events.find((event) => event.kind === "notice")
+  assert.ok(wake, "the wake is a notice")
+  assert.equal(wake?.effect, "open")
+  assert.match(wake?.text ?? "", /build finished/)
+  const interrupt = events.find((event) => event.effect === "abort")
+  assert.ok(interrupt, "the interrupt keeps abort")
+  const notice = channelTurns(events)
+    .flatMap((turn) => turn.activity)
+    .find((item) => item.kind === "notice")
+  assert.ok(notice, "the Channel gets a notice activity item")
+})
+
+test("a tool_result made of tool_reference blocks renders readable text", () => {
+  const file = join(SCRATCH, "tool-reference.jsonl")
+  writeFileSync(
+    file,
+    `${JSON.stringify({
+      type: "user",
+      uuid: "r1",
+      timestamp: "2026-12-12T13:00:00.000Z",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "tool_reference", tool_name: "WebSearch" }] }],
+      },
+    })}\n`,
+  )
+  const result = eventsOf(file).find((event) => event.kind === "tool-result")
+  assert.match(result?.output ?? "", /WebSearch/)
+})
+
+test("toolUseResult is attached as capped detailText on the result event", () => {
+  const file = join(SCRATCH, "tool-use-result.jsonl")
+  const record = (payload: unknown) =>
+    `${JSON.stringify({
+      type: "user",
+      uuid: "r1",
+      timestamp: "2026-12-12T13:00:00.000Z",
+      toolUseResult: payload,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+    })}\n`
+  writeFileSync(file, record({ file: { filePath: "/x/y.ts", content: "hello" } }))
+  const event = eventsOf(file).find((candidate) => candidate.kind === "tool-result")
+  assert.match(event?.detailText ?? "", /\/x\/y\.ts/)
+  assert.match(event?.detailText ?? "", /hello/)
+
+  const big = join(SCRATCH, "tool-use-result-big.jsonl")
+  writeFileSync(big, record({ blob: "z".repeat(20_000) }))
+  const capped = eventsOf(big).find((candidate) => candidate.kind === "tool-result")
+  assert.ok((capped?.detailText ?? "").length < 6_100 && capped?.detailText?.includes("truncated"))
+})
+
+test("meaningful attachment types carry their body; other types stay one line", () => {
+  const file = join(SCRATCH, "attachment-bodies.jsonl")
+  let n = 0
+  const record = (attachment: Record<string, unknown>) =>
+    `${JSON.stringify({ type: "attachment", uuid: `a-${(n += 1)}`, timestamp: "2026-12-12T13:00:00.000Z", attachment })}\n`
+  writeFileSync(
+    file,
+    record({ type: "hook_additional_context", content: ["first context line"] }) +
+      record({ type: "compact_file_reference", displayPath: "docs/plan.md", filename: "/abs/docs/plan.md" }) +
+      record({ type: "edited_text_file", filename: "/abs/edited.ts", snippet: "const x = 1" }) +
+      record({ type: "file", filename: "/abs/scratch.py", content: { type: "text", file: { filePath: "/abs/scratch.py", content: "print(1)" } } }) +
+      record({ type: "hook_success", hookName: "SessionStart" }),
+  )
+  const events = eventsOf(file)
+  const withText = (needle: string) => events.find((event) => (event.text ?? "").includes(needle))
+  assert.ok(withText("first context line"))
+  assert.ok(withText("docs/plan.md"))
+  assert.match(withText("const x = 1")?.text ?? "", /edited\.ts/)
+  assert.match(withText("print(1)")?.text ?? "", /scratch\.py/)
+  const quiet = events.find((event) => event.summary === "attachment · hook_success")
+  assert.equal(quiet?.text, undefined)
+  assert.ok(events.every((event) => (event.text ?? "").length <= 6_000))
+})
+
+test("system subtypes show their structured fields in the meta text", () => {
+  const file = join(SCRATCH, "system-fields.jsonl")
+  let n = 0
+  const record = (fields: Record<string, unknown>) =>
+    `${JSON.stringify({ type: "system", uuid: `s-${(n += 1)}`, timestamp: "2026-12-12T13:00:00.000Z", ...fields })}\n`
+  writeFileSync(
+    file,
+    record({ subtype: "turn_duration", durationMs: 1500, messageCount: 7 }) +
+      record({ subtype: "stop_hook_summary", hookCount: 2, hookErrors: ["boom"], hookAdditionalContext: ["ctx line"], preventedContinuation: true }) +
+      record({ subtype: "scheduled_task_fire", taskId: "t1", cron: "*/5 * * * *", prompt: "check the board" }) +
+      record({ subtype: "away_summary", content: "you asked for a sync", slug: "sync-plan" }),
+  )
+  const events = eventsOf(file)
+  const textOf = (needle: string) => events.find((event) => (event.text ?? "").includes(needle))?.text ?? ""
+  assert.match(textOf("1500 ms"), /messages: 7/)
+  assert.match(textOf("boom"), /prevented continuation: yes/)
+  assert.match(textOf("check the board"), /cron: \*\/5/)
+  assert.match(textOf("you asked for a sync"), /slug: sync-plan/)
+})
+
+test("pr-link and ai-title become meaningful meta rows; an unknown type keeps the bare default", () => {
+  const file = join(SCRATCH, "meta-rows.jsonl")
+  writeFileSync(
+    file,
+    `${JSON.stringify({ type: "pr-link", prNumber: 1044, prUrl: "https://github.com/xtrm-dev/core/pull/1044", prRepository: "xtrm-dev/core", timestamp: "2026-12-12T13:00:00.000Z" })}\n` +
+      `${JSON.stringify({ type: "ai-title", aiTitle: "Outeredge MCP test", timestamp: "2026-12-12T13:00:01.000Z" })}\n` +
+      `${JSON.stringify({ type: "mystery-record", timestamp: "2026-12-12T13:00:02.000Z" })}\n`,
+  )
+  const events = eventsOf(file)
+  const pr = events.find((event) => event.summary.includes("pull/1044"))
+  assert.match(pr?.summary ?? "", /#1044/)
+  assert.match(pr?.summary ?? "", /xtrm-dev\/core/)
+  assert.equal(pr?.effect, "none")
+  const title = events.find((event) => event.summary.includes("Outeredge MCP test"))
+  assert.ok(title)
+  assert.equal(title?.effect, "none")
+  assert.ok(events.find((event) => event.summary === "mystery-record"))
 })
 
 // ---------------------------------------------------------------------------
@@ -576,4 +734,53 @@ test("Claude SendMessage results mark a failed card and confirm a delivered one"
   const delivered = cards.find((event) => event.intercom?.toolCallId === "toolu_ok")
   assert.equal(delivered?.intercom?.failed, false)
   assert.equal(delivered?.intercom?.delivery, "delivered")
+})
+
+test("teammate and subagent envelopes are peer cards in the Channel, never operator bubbles", () => {
+  const file = join(SCRATCH, "teammate.jsonl")
+  const line = (uuid: string, content: string, extra: Record<string, unknown> = {}) =>
+    `${JSON.stringify({ type: "user", uuid, timestamp: "2026-12-15T23:00:00.000Z", message: { role: "user", content }, ...extra })}\n`
+  const note =
+    "\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf."
+  writeFileSync(
+    file,
+    line(
+      "t1",
+      'Another Claude session sent a message:\n<teammate-message teammate_id="qm-batch-a" color="blue" summary="Clock ruling">\nThe ruling.\n</teammate-message>' +
+        note,
+    ) +
+      line(
+        "t2",
+        'Another Claude session sent a message:\n<teammate-message teammate_id="qm-batch-a" color="blue">\n' +
+          '{"type":"idle_notification","from":"qm-batch-a","idleReason":"available","result":"Ruling sent."}' +
+          "\n</teammate-message>" +
+          note,
+      ) +
+      line(
+        "t3",
+        'Another Claude session sent a message: <agent-message from="a440b158e852b0b21">\n' +
+          "[Subagent hand-back] The report follows:\n  ## Report\n  body\n</agent-message>\n\n" +
+          'That "other Claude session" is an agent working inside this same session.',
+        { isMeta: true },
+      ) +
+      line(
+        "t4",
+        '<teammate-message teammate_id="team-lead" summary="Task">\nDo the thing.\n</teammate-message>',
+      ) +
+      line("t5", "operator says hi"),
+  )
+  const events = eventsOf(file)
+  const cards = dedupeIntercoms(events).filter((event) => event.kind === "intercom")
+  assert.equal(cards.length, 4)
+  assert.equal(
+    events.some((event) => event.kind === "user" && /teammate-message|idle_notification|Subagent hand-back/.test(event.text ?? "")),
+    false,
+  )
+  assert.equal(events.find((event) => event.kind === "user")?.text, "operator says hi")
+  const idle = cards.find((event) => event.intercom?.body === "Ruling sent.")
+  assert.equal(idle?.intercom?.from, "qm-batch-a")
+  assert.equal(idle?.intercom?.direction, "received")
+  const handback = cards.find((event) => event.intercom?.from === "a440b158e852b0b21")
+  assert.match(handback?.intercom?.body ?? "", /^## Report/)
+  assert.equal(channelTimeline(events).filter((item) => item.kind === "intercom").length, 4)
 })

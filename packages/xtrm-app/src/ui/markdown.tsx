@@ -117,8 +117,10 @@ export const Markdown = memo(function Markdown({
             const reference = referenceFromHref(href);
             if (reference) {
               const text = String(children);
-              return <ReferenceChip reference={reference} fallback={text} unresolved={text.startsWith("@") ? undefined : text} />;
+              return <ReferenceChip reference={reference} compactPr fallback={text} unresolved={text.startsWith("@") ? undefined : text} />;
             }
+            const pull = href && /^https:\/\/github\.com\/([A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)\/pull\/([1-9]\d*)\/?$/.exec(href);
+            if (pull && String(children) === href) return <ReferenceChip compactPr reference={{ kind: "pr", ref: `${pull[1]}#${pull[2]}` }} fallback={href} />;
             return <a {...props} href={href} target="_blank" rel="noreferrer">{children}</a>;
           },
           // A `<picture>` carries the light `src` plus a dark `<source>`; pick one by app theme instead

@@ -49,7 +49,7 @@ t3code defines semantic tokens on `:root` (`index.css:1146-1262`) and passes mos
 | Inline code fill | `color-mix(foreground 10%, transparent)` | | | `index.css:2196` | `--x-control` |
 | Skeleton | `bg-muted-foreground/15` | | | `ui/skeleton.tsx:5` | `--x-pressed` |
 
-**Surface ladder.** Dark: true black canvas (`#000`), raised surfaces about `#111`, user bubble about `#1e1e1e` (`index.css:1222-1225`, comment: "Borders and hover states provide separation without milky gray fills"). Light: near-white canvas, white cards, grey user bubble. Our dark ladder is `#0d0d0d / #151515 / #1e1e1e / #262626` (`styles.css:82-86`): the bubble level is the same as t3code (`#1e1e1e`).
+**Surface ladder.** Dark: true black canvas (`#000`), raised surfaces about `#111`, user bubble about `#1e1e1e` (`index.css:1222-1225`, comment: "Borders and hover states provide separation without milky gray fills"). Light: near-white canvas, white cards, grey user bubble. Our dark ladder is `#0d0d0d / #151515 / #1e1e1e / #262626` (`styles.css:99-103`): the bubble level is the same as t3code (`#1e1e1e`).
 
 ### 1.2 Font families
 
@@ -198,7 +198,7 @@ Method: relative luminance from the inferred sRGB hex values in §1.1; ratio = (
 | muted-foreground on code frame | `#a1a1a1` | `#090909` | 7.71 | pass |
 | sidebar secondary-label `#8f8f8f` on `#000` | `#8f8f8f` | `#000000` | 6.49 | pass |
 
-**Our tokens** (`styles.css:82-117`, same method)
+**Our tokens** (`styles.css:99-134`, same method)
 
 | Pair | Foreground | Background | Ratio | Result |
 |---|---|---|---|---|
@@ -317,7 +317,7 @@ Verified (`TimelineWorkGroupRows.tsx:131-139,352-384,426-441`, `AgentElapsed.tsx
 - Compacting: label `Compacting for <timer>` with a `Minimize2Icon size-3` (`:426-441`).
 - No spinner, no dots, no pulsing avatar. The only continuous motion on screen is a text-sized light band, stepped and paused off-screen (§1.5).
 
-Port to our model (no shimmer needed to start): one 24px row under the last turn, `text-sm leading-relaxed text-ink-muted tabular`, text `Working for 1m 03s`, hairline `border-b border-border-muted` under it; then the live tool line with `viewer-fade` or a stepped sweep. Our current cue is `Working…` with `viewer-fade` at 1.8s ease-in-out (`ActivityDisclosure.tsx:154,186`, `styles.css:470-476`).
+Port to our model (no shimmer needed to start): one 24px row under the last turn, `text-sm leading-relaxed text-ink-muted tabular`, text `Working for 1m 03s`, hairline `border-b border-border-muted` under it; then the live tool line with `viewer-fade` or a stepped sweep. Our current cue is `Working…` with `viewer-fade` at 1.8s ease-in-out (`ActivityDisclosure.tsx:154,186`, `styles.css:505-511`).
 
 ### 3.6 Code blocks
 
@@ -374,7 +374,7 @@ Verified in `index.css:1895-2369`. Summary of the choices that give t3code its l
 - Files and paths render as inline chips (`.chat-markdown-file-link`), inline-block, icon at `0.2em` gap (`:2074-2101`).
 - Math, mermaid, images (inline-block, gallery) and "★ Insight" blocks are supported (`ChatMarkdown.tsx:2096-2101`, `index.css:2348-2360`).
 
-Our `.xtrm-prose` is 13px / 1.6rem (25.6px) with headings 1rem / 0.9rem / 0.8125rem, links underlined with a 35% decoration, blockquote with a control-coloured fill, tables zebra-striped with a filled header (`styles.css:230-380`).
+Our `.xtrm-prose` is 13px / 1.6rem (25.6px) with headings 1rem / 0.9rem / 0.8125rem, links underlined with a 35% decoration, blockquote with a control-coloured fill, tables zebra-striped with a filled header (`styles.css:256-415`).
 
 ## 4. Scroll, loading, empty states, motion
 

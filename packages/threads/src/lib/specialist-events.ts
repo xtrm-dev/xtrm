@@ -1,5 +1,6 @@
 // Relative with the extension: the node tests load this module without the @ alias.
 import { compareChannelItems, type ChannelItem } from "./thread.ts"
+import type { TimelineItem } from "./presence.ts"
 import { sameActivation, type SpecialistEventRow } from "../shared/specialist-events.ts"
 
 /**
@@ -33,24 +34,29 @@ function rowItem(row: SpecialistEventRow): ChannelItem {
   }
 }
 
-function turnStart(item: ChannelItem): number | null {
-  if (item.kind !== "turn") return null
-  return item.turn.start
+function wakingRows(item: TimelineItem): SpecialistEventRow[] {
+  if (item.kind === "specialist") return item.row.waking ? [item.row] : []
+  if (item.kind === "specialist-group") return item.rows.filter((row) => row.waking)
+  return []
 }
 
 /** Lift a waking row directly above the turn it woke; a row with no matching turn keeps its time. */
-function wakePlacement(items: ChannelItem[]): ChannelItem[] {
+export function wakePlacement(items: ChannelItem[]): ChannelItem[]
+export function wakePlacement(items: TimelineItem[]): TimelineItem[]
+export function wakePlacement(items: TimelineItem[]): TimelineItem[] {
   const out = [...items]
   for (const item of items) {
-    if (item.kind !== "specialist" || !item.row.waking) continue
-    let target: ChannelItem | null = null
+    const rows = wakingRows(item)
+    if (rows.length === 0) continue
+    const wake = rows[0]
+    let target: TimelineItem | null = null
     let best = Number.POSITIVE_INFINITY
     for (const candidate of out) {
-      const start = turnStart(candidate)
-      if (start === null || candidate.agentId !== item.agentId) continue
+      if (candidate.kind !== "turn" || candidate.agentId !== item.agentId) continue
+      const start = candidate.turn.start
       // The row belongs above a turn that started after it, never above one that was already over.
-      if (start < item.at - WAKE_BACK_MS) continue
-      const forward = start - item.at
+      if (start < wake.at - WAKE_BACK_MS) continue
+      const forward = start - wake.at
       if (forward > WAKE_WINDOW_MS) continue
       if (Math.abs(forward) < best) {
         best = Math.abs(forward)

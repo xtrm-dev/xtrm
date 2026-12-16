@@ -415,7 +415,7 @@ interface JoinState {
   reason: JiraBindingsReason | null;
 }
 
-export function jiraApi(opts: JiraApiOptions = {}): Plugin {
+export function createJiraMiddleware(opts: JiraApiOptions = {}): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
   const prefix = opts.prefix ?? PREFIX;
   const configPath = opts.configPath ?? defaultConfigPath();
   const config = loadPmConfig(configPath);
@@ -618,6 +618,11 @@ export function jiraApi(opts: JiraApiOptions = {}): Plugin {
     });
   };
 
+  return serve;
+}
+
+export function jiraApi(opts: JiraApiOptions = {}): Plugin {
+  const serve = createJiraMiddleware(opts);
   return {
     name: "xtrm-jira",
     configureServer: (server) => void server.middlewares.use(serve),

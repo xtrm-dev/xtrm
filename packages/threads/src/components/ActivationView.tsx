@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
-import { EventBody } from "@/components/EventDetail"
+import { ActivationTranscript } from "@/components/ActivationTranscript"
+import { Icon } from "@/shell/icon"
+import { SEGMENTED_TRACK, segmentedItem } from "@/shell/segmented"
 import { activationAction, fetchActivation, RequestError, type ActivationLocation } from "@/lib/api"
 import {
   activationId,
-  activationMarker,
   activationMetrics,
   activationVerb,
+  activationStatus,
+  shortActivationId,
   type SpecialistActivation,
 } from "@/shared/specialists"
-import type { ActivationPayload, ViewerEvent } from "@/shared/types"
+import type { ActivationPayload } from "@/shared/types"
+import { StatusDot } from "@/components/StatusDot"
 
 /** States that are still moving, so the transcript can grow under the operator. */
 function livePhase(activation: SpecialistActivation): boolean {
@@ -22,13 +26,14 @@ function blockedPhase(activation: SpecialistActivation): boolean {
 }
 
 /**
- * One specialist activation, read-only (design note §5.6): the header carries the runtime's own words —
- * marker, identity, verb, work, metrics, model — and the body is the activation's own Pi transcript, the
- * same entries the thread view renders. The viewer never replies, steers or stops an activation (§9).
+ * One specialist activation with its own transcript and native state. Channel shares the
+ * pane transcript's presentation, not its send endpoint. Only the existing activation
+ * actions are available, subject to the connection's read-only policy and runtime state.
  */
-export function ActivationView({ paneId, activationId: id, location, readOnly = false, onBack }: {
+export function ActivationView({ paneId, activationId: id, dispatcherLabel, location, readOnly = false, onBack }: {
   paneId: string
   activationId: string
+  dispatcherLabel: string
   location?: ActivationLocation
   readOnly?: boolean
   onBack: () => void
@@ -39,7 +44,7 @@ export function ActivationView({ paneId, activationId: id, location, readOnly = 
   const [actionError, setActionError] = useState<string | null>(null)
   const [answer, setAnswer] = useState("")
   const [prompt, setPrompt] = useState("")
-  const scroller = useRef<HTMLDivElement | null>(null)
+  const [raw, setRaw] = useState(false)
 
   const load = useCallback(
     async (live: () => boolean) => {
@@ -49,7 +54,7 @@ export function ActivationView({ paneId, activationId: id, location, readOnly = 
         setPayload(next)
         setError(null)
         // A live activation is polled while it moves; a settled or failed one is read once.
-        return livePhase(next.activation)
+        return livePhase(next.activation) || blockedPhase(next.activation)
       } catch (cause) {
         if (live()) setError(cause instanceof Error ? cause.message : String(cause))
         return false
@@ -74,7 +79,6 @@ export function ActivationView({ paneId, activationId: id, location, readOnly = 
   }, [load])
 
   const activation = payload?.activation ?? null
-  const events: ViewerEvent[] = payload?.events ?? []
 
   const reload = useCallback(async () => {
     try {
@@ -123,7 +127,7 @@ export function ActivationView({ paneId, activationId: id, location, readOnly = 
 
   return (
     <div data-testid="activation-view" data-activation={id} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 sm:px-5">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-3 py-2 sm:px-5">
         <button
           type="button"
           onClick={onBack}
@@ -135,22 +139,22 @@ export function ActivationView({ paneId, activationId: id, location, readOnly = 
         </button>
         {activation ? (
           <>
-            <span aria-hidden className="shrink-0 font-mono text-xs text-ink-muted">
-              {activationMarker(activation)}
-            </span>
-            <span className="min-w-0 truncate text-xs text-read" data-testid="activation-head">
-              {activationId(activation)}
+            <StatusDot status={blockedPhase(activation) ? "attention" : activationStatus(activation).status} label={activationVerb(activation)} pulse={livePhase(activation)} />
+            <span className="min-w-0 max-w-[25%] truncate text-xs text-ink-muted" title={payload?.dispatcher.name}>{dispatcherLabel}</span>
+            <Icon name="chevronRight" size="micro" className="shrink-0 text-ink-muted" />
+            <span className="min-w-0 truncate text-xs font-medium text-read" data-testid="activation-head" title={[activationId(activation), activation.work, activation.worktree, activation.sessionId].filter(Boolean).join(" · ")}>
+              {activation.specialist} <span className="font-mono font-normal text-ink-muted">{shortActivationId(activation.id)}</span>
             </span>
             <span className="shrink-0 text-xs text-ink-muted">{activationVerb(activation)}</span>
             <span
-              className="shrink-0 text-2xs text-ink-muted tabular"
+              className="hidden shrink-0 text-2xs text-ink-muted tabular sm:inline"
               title={activation.partial
                 ? "Counts cover the end of the transcript this row keeps, so they are lower bounds. Opening the activation reads the whole file."
                 : undefined}
             >
               {activationMetrics(activation)}
             </span>
-            <span className="ml-auto flex min-w-0 shrink items-center gap-1.5 truncate text-2xs text-ink-muted">
+            <span className="ml-auto hidden min-w-0 shrink items-center gap-1.5 truncate text-2xs text-ink-muted sm:flex">
               {activation.model ? <span className="truncate">{activation.model}</span> : null}
               {activation.thinkingLevel ? <span className="shrink-0">{activation.thinkingLevel}</span> : null}
             </span>
@@ -158,136 +162,120 @@ export function ActivationView({ paneId, activationId: id, location, readOnly = 
         ) : (
           <span className="text-xs text-ink-muted">{error ?? "Reading the activation…"}</span>
         )}
+        <div className={`${SEGMENTED_TRACK} ml-auto shrink-0`} role="tablist" aria-label="Activation view">
+          <button type="button" role="tab" aria-selected={!raw} className={segmentedItem(!raw)} onClick={() => setRaw(false)}>Channel</button>
+          <button type="button" role="tab" aria-selected={raw} className={segmentedItem(raw)} onClick={() => setRaw(true)}>All events</button>
+        </div>
       </div>
 
+      {payload ? <ActivationTranscript payload={payload} raw={raw} readKey={JSON.stringify([location?.host, location?.serverId, location?.generation, paneId, id])} /> : (
+        <div className="min-h-0 flex-1 py-16 text-center text-xs text-ink-muted">{error ?? "Reading the activation…"}</div>
+      )}
+      {payload && error ? <p role="status" className="px-3 py-1 text-xs text-danger">{error}</p> : null}
       {activation && readOnly ? (
-        <p data-testid="activation-readonly" className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-muted sm:px-5">
+        <p data-testid="activation-readonly" className="shrink-0 border-t border-line px-3 py-2 text-xs text-ink-muted sm:px-5">
           This connection is read-only.
         </p>
       ) : activation ? (
-        <div className="shrink-0 border-b border-line px-3 py-2 sm:px-5" data-testid="activation-actions">
-          {canReply && !canAnswer ? (
-            <p className="text-xs text-ink-muted" data-testid="activation-ask-readonly">
-              {activation.askBody ?? "This activation waits for an answer."} Answering needs the runtime's
-              control channel.
-            </p>
-          ) : null}
-          {canAnswer ? (
-            <div className="flex flex-col gap-1.5">
-              {activation.askBody ? (
-                <p className="whitespace-pre-wrap text-xs text-ink" data-testid="activation-ask">
-                  {activation.askBody}
-                </p>
-              ) : null}
-              <div className="flex items-end gap-1.5">
-                <label className="min-w-0 flex-1">
-                  <span className="sr-only">Reply to the activation</span>
-                  <textarea
-                    value={answer}
-                    onChange={(event) => setAnswer(event.target.value)}
-                    rows={2}
-                    placeholder={activation.askKind === "escalation" ? "Answer the escalation" : "Answer the question"}
-                    className="w-full resize-y rounded-md border border-line bg-input px-2 py-1 text-xs text-ink outline-none focus-visible:border-ink-muted"
-                    data-testid="activation-answer"
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={busy !== null || answer.trim() === "" || !activation.askMessageId}
-                  onClick={() => void run("reply", { messageId: activation.askMessageId ?? "", body: answer })}
-                  className="shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover disabled:opacity-50"
-                  data-testid="activation-send"
-                >
-                  {busy === "reply" ? "Sending…" : "Send"}
-                </button>
+        <div className="shrink-0 border-t border-line px-3 py-2 sm:px-12" data-testid="activation-actions">
+          <div className="xtrm-lane mx-auto w-full">
+            {canReply && !canAnswer ? (
+              <p className="text-xs text-ink-muted" data-testid="activation-ask-readonly">
+                {activation.askBody ?? "This activation waits for an answer."} Answering needs the runtime's
+                control channel.
+              </p>
+            ) : null}
+            {canAnswer ? (
+              <div className="flex flex-col gap-1.5">
+                {activation.askBody ? (
+                  <p className="whitespace-pre-wrap text-xs text-ink" data-testid="activation-ask">
+                    {activation.askBody}
+                  </p>
+                ) : null}
+                <div className="flex items-end gap-1.5">
+                  <label className="min-w-0 flex-1">
+                    <span className="sr-only">Reply to the activation</span>
+                    <textarea
+                      value={answer}
+                      onChange={(event) => setAnswer(event.target.value)}
+                      rows={2}
+                      placeholder={activation.askKind === "escalation" ? "Answer the escalation" : "Answer the question"}
+                      className="w-full resize-y rounded-md border border-line bg-input px-2 py-1 text-xs text-ink outline-none focus-visible:border-ink-muted"
+                      data-testid="activation-answer"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy !== null || answer.trim() === "" || !activation.askMessageId}
+                    onClick={() => void run("reply", { messageId: activation.askMessageId ?? "", body: answer })}
+                    className="shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover disabled:opacity-50"
+                    data-testid="activation-send"
+                  >
+                    {busy === "reply" ? "Sending…" : "Send"}
+                  </button>
+                </div>
               </div>
-            </div>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
-            {canResume ? (
-              <>
-                <label className="min-w-0 flex-1">
-                  <span className="sr-only">Instruction for the resumed activation</span>
-                  <input
-                    value={prompt}
-                    onChange={(event) => setPrompt(event.target.value)}
-                    placeholder="What should it do next?"
-                    className="w-full rounded-md border border-line bg-input px-2 py-1 text-xs text-ink outline-none focus-visible:border-ink-muted"
-                    data-testid="activation-prompt"
-                  />
-                </label>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+              {canResume ? (
+                <>
+                  <label className="min-w-0 flex-1">
+                    <span className="sr-only">Instruction for the resumed activation</span>
+                    <input
+                      value={prompt}
+                      onChange={(event) => setPrompt(event.target.value)}
+                      placeholder="What should it do next?"
+                      className="w-full rounded-md border border-line bg-input px-2 py-1 text-xs text-ink outline-none focus-visible:border-ink-muted"
+                      data-testid="activation-prompt"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy !== null || prompt.trim() === ""}
+                    onClick={() => void run("resume", { prompt })}
+                    className="shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover disabled:opacity-50"
+                    data-testid="activation-resume"
+                  >
+                    {busy === "resume" ? "Resuming…" : "Resume"}
+                  </button>
+                </>
+              ) : null}
+              {canRetry ? (
                 <button
                   type="button"
-                  disabled={busy !== null || prompt.trim() === ""}
-                  onClick={() => void run("resume", { prompt })}
+                  disabled={busy !== null}
+                  onClick={() => void run("retry")}
                   className="shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover disabled:opacity-50"
-                  data-testid="activation-resume"
+                  data-testid="activation-retry"
                 >
-                  {busy === "resume" ? "Resuming…" : "Resume"}
+                  {busy === "retry" ? "Retrying…" : "Retry"}
                 </button>
-              </>
-            ) : null}
-            {canRetry ? (
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void run("retry")}
-                className="shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover disabled:opacity-50"
-                data-testid="activation-retry"
-              >
-                {busy === "retry" ? "Retrying…" : "Retry"}
-              </button>
-            ) : null}
-            {canStop ? (
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => {
-                  if (window.confirm(`Stop ${activation.specialist} ${activation.id}? Its session is disposed and an open ask goes unanswered.`)) {
-                    void run("stop", { reason: "stopped from the viewer" })
-                  }
-                }}
-                className="ml-auto shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-50"
-                data-testid="activation-stop"
-              >
-                {busy === "stop" ? "Stopping…" : "Stop"}
-              </button>
+              ) : null}
+              {canStop ? (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    if (window.confirm(`Stop ${activation.specialist} ${activation.id}? Its session is disposed and an open ask goes unanswered.`)) {
+                      void run("stop", { reason: "stopped from the viewer" })
+                    }
+                  }}
+                  className="ml-auto shrink-0 rounded-md border border-line px-2 py-1 text-xs text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-50"
+                  data-testid="activation-stop"
+                >
+                  {busy === "stop" ? "Stopping…" : "Stop"}
+                </button>
+              ) : null}
+            </div>
+            {actionError ? (
+              <p className="pt-1 text-2xs text-danger" role="status" data-testid="activation-action-error">
+                {actionError}
+              </p>
             ) : null}
           </div>
-          {actionError ? (
-            <p className="pt-1 text-2xs text-danger" role="status" data-testid="activation-action-error">
-              {actionError}
-            </p>
-          ) : null}
         </div>
       ) : null}
 
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl px-4 py-5">
-          {activation && payload ? (
-            <div className="mb-4 text-2xs text-ink-muted">
-              Dispatched by {payload.dispatcher.name}
-              {activation.worktree ? ` · ${activation.worktree}` : ""}
-              {activation.sessionId ? ` · ${activation.sessionId.slice(0, 8)}` : ""}
-            </div>
-          ) : null}
-          {events.length ? (
-            <div className="flex flex-col gap-3">
-              {events.map((event) => (
-                <EventBody key={`${event.seq}:${event.kind}`} event={event} />
-              ))}
-            </div>
-          ) : activation ? (
-            <div className="py-16 text-center text-xs text-ink-muted">
-              {activation.phase === "starting" ? "The activation has not written anything yet." : "No transcript entries to show."}
-            </div>
-          ) : error ? (
-            <div className="py-16 text-center text-xs text-danger" role="status">
-              {error}
-            </div>
-          ) : null}
-        </div>
-      </div>
     </div>
   )
 }

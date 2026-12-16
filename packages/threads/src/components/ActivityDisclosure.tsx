@@ -16,6 +16,7 @@ import { useDetail } from "@/lib/details"
 import { clock, duration } from "@/lib/format"
 import { groupActivity, type FoldLine } from "@/lib/fold"
 import type { ActivityItem, Turn } from "@/lib/thread"
+import { Elapsed } from "@/lib/ticker"
 import { cn } from "@/lib/utils"
 
 function pretty(value: string | undefined): string {
@@ -54,12 +55,17 @@ export function ActivityRow({
   const event = useDetail(session, turn.agentId, item.event.seq, expanded && !item.call && !item.result, item.event.chunkEnd)
   const Icon = iconFor(item)
 
-  const callPart = call.event?.parts?.find((part) => part.toolCallId === item.toolCallId)
+  // Activation transcripts already contain their own events. An empty session disables pane-detail
+  // fetches; never resolve a specialist sequence against the dispatcher transcript.
+  const callEvent = call.event ?? (!session ? item.call : undefined)
+  const resultEvent = result.event ?? (!session ? item.result : undefined)
+  const detailEvent = event.event ?? (!session ? item.event : undefined)
+  const callPart = callEvent?.parts?.find((part) => part.toolCallId === item.toolCallId)
   const thought =
     item.kind === "thinking"
-      ? (event.event?.parts?.[item.partIndex ?? -1]?.text ?? item.thought)
+      ? (detailEvent?.parts?.[item.partIndex ?? -1]?.text ?? item.thought)
       : undefined
-  const output = result.event?.output ?? event.event?.output
+  const output = resultEvent?.output ?? detailEvent?.output
   const error = item.isError
   // The active call of a running turn: a tool or command with no result yet.
   const live = turn.pending && !item.result && (item.kind === "tool" || item.kind === "bash")
@@ -71,7 +77,7 @@ export function ActivityRow({
         onClick={onToggle}
         aria-expanded={expanded}
         aria-label={error ? `${item.label} (tool call failed)` : undefined}
-        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-sm transition-colors hover:bg-hover"
+        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-xs transition-colors hover:bg-hover"
       >
         <span
           className={cn(
@@ -107,7 +113,7 @@ export function ActivityRow({
 
           {item.kind === "notice" || item.kind === "compaction" ? (
             <div className="scrollbar-thin max-h-80 overflow-auto whitespace-pre-wrap text-xs text-ink-muted">
-              {event.event?.text ?? item.summary}
+              {detailEvent?.text ?? item.summary}
             </div>
           ) : null}
 
@@ -127,7 +133,7 @@ export function ActivityRow({
           {item.kind === "bash" ? (
             <>
               {event.loading ? <div className="text-2xs text-ink-muted">Loading…</div> : null}
-              {event.event?.input ? <CodeBlock text={event.event.input} /> : null}
+              {detailEvent?.input ? <CodeBlock text={detailEvent.input} /> : null}
               {output ? <CodeBlock text={output} tone={error ? "error" : "default"} /> : null}
             </>
           ) : null}
@@ -158,7 +164,7 @@ function GroupRow({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-sm transition-colors hover:bg-hover"
+        className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm px-0.5 text-left text-xs transition-colors hover:bg-hover"
       >
         <span className="flex size-6 shrink-0 items-center justify-center text-ink-muted">
           <WrenchIcon className="size-3.5" />
@@ -221,7 +227,9 @@ export const ActivityRun = memo(function ActivityRun({
     if (!isPending) return null
     return (
       <div className="mt-0.5 flex items-center py-1 text-xs text-ink-muted">
-        <span className="viewer-fade text-ink-muted">Working…</span>
+        <Shimmer>
+          Working for <Elapsed start={turn.start} />
+        </Shimmer>
       </div>
     )
   }
@@ -256,7 +264,7 @@ export const ActivityRun = memo(function ActivityRun({
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="group/trace flex min-h-6 w-full items-center gap-1.5 rounded-sm px-0.5 text-left text-sm text-ink-muted tabular transition-colors hover:text-ink"
+        className="group/trace flex min-h-6 w-full items-center gap-1.5 rounded-sm px-0.5 text-left text-xs text-ink-muted tabular transition-colors hover:text-ink"
       >
         <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
         <span className="truncate">

@@ -524,6 +524,56 @@ function assistantBlock(state: ClaudeState, block: unknown): Raw | null {
   return null
 }
 
+/**
+ * A tool_result may carry structured blocks instead of text. A tool_reference names another
+ * tool; keeping only text/image would render the whole result empty, so it becomes a readable
+ * line (XTRM-1318).
+ */
+function toolResultContent(content: unknown): unknown {
+  if (!Array.isArray(content)) return content
+  return content.map((block) => {
+    if (isRecord(block) && block.type === "tool_reference") {
+      const name = asString(block.tool_name) ?? asString(block.name) ?? asString(block.id)
+      return { type: "text", text: `[tool reference: ${name ?? "unknown tool"}]` }
+    }
+    return block
+  })
+}
+
+/** A payload as readable text: strings verbatim, everything else as pretty JSON. */
+function payloadText(value: unknown): string {
+  if (typeof value === "string") return value
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
+/** Content that may be a string or a list of blocks, joined without JSON quoting. */
+function contentLines(value: unknown): string {
+  if (Array.isArray(value)) return value.map((item) => (typeof item === "string" ? item : payloadText(item))).join("\n\n")
+  return payloadText(value)
+}
+
+/** Readable `label: value` lines, skipping empty fields; arrays are listed one item per line. */
+function lines(pairs: [string, unknown][]): string {
+  const out: string[] = []
+  for (const [label, value] of pairs) {
+    if (value === undefined || value === null || value === "") continue
+    if (Array.isArray(value)) {
+      if (!value.length) continue
+      out.push(`${label}:`)
+      for (const item of value) out.push(`  ${typeof item === "string" ? item : payloadText(item)}`)
+    } else if (typeof value === "object") {
+      out.push(`${label}: ${payloadText(value)}`)
+    } else {
+      out.push(`${label}: ${String(value)}`)
+    }
+  }
+  return out.join("\n")
+}
+
 function newAssistantEntry(record: Raw, message: Raw, stopReason: string | undefined): Raw {
   return {
     type: "message",
@@ -542,7 +592,9 @@ function newAssistantEntry(record: Raw, message: Raw, stopReason: string | undef
  */
 function ingestAssistant(state: ClaudeState, record: Raw, sidechain: boolean): void {
   const message = isRecord(record.message) ? record.message : null
-  if (!message || !Array.isArray(message.content)) return
+  if (!message) return
+  const stringContent = typeof message.content === "string" ? message.content : null
+  if (stringContent === null && !Array.isArray(message.content)) return
   const messageId = asString(message.id)
   const stopReason = stopReasonOf(record, message)
   const model = asString(message.model)
@@ -557,8 +609,15 @@ function ingestAssistant(state: ClaudeState, record: Raw, sidechain: boolean): v
     if (index >= 0) state.versions[index] += 1
   }
 
-  const blocks = message.content.map((block) => assistantBlock(state, block)).filter((block): block is Raw => block !== null)
+  // A plain-string message is one text block (XTRM-1316).
+  const blocks: Raw[] = Array.isArray(message.content)
+    ? message.content.map((block) => assistantBlock(state, block)).filter((block): block is Raw => block !== null)
+    : stringContent?.trim()
+      ? [{ type: "text", text: stringContent }]
+      : []
   if (!blocks.length) {
+    // An empty string says nothing at all; do not invent an entry for it.
+    if (stringContent !== null) return
     // Nothing visible (redacted thinking): keep the message known so a later block can join it.
     if (messageId !== undefined && !state.openEntry.has(messageId)) {
       const entry = newAssistantEntry(record, message, stopReason)
@@ -586,7 +645,7 @@ function ingestAssistant(state: ClaudeState, record: Raw, sidechain: boolean): v
   }
 }
 
-const ENVELOPE = /^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b/
+const ENVELOPE = /^\s*(?:Another Claude session sent a message:\s*)?<(?:cross-session-message|teammate-message|agent-message)\b/
 /** Output of a local slash command (`/model`): proof that the command ran without the model. */
 const LOCAL_OUTPUT = /^\s*<local-command-(?:stdout|stderr)\b/
 /** Claude writes this note just before a command it runs itself (`/compact`, `/model`, `/cd`). */
@@ -639,7 +698,7 @@ function queuedText(value: string): string {
 function operatorQueuedText(text: string): boolean {
   const body = text.trim()
   if (!body) return false
-  return !/^(?:<(?:task-notification|system-reminder|cross-session-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
+  return !/^(?:<(?:task-notification|system-reminder|cross-session-message|teammate-message|agent-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
 }
 
 function queueEntryId(at: unknown, text: string): string {
@@ -813,11 +872,13 @@ function ingestUser(state: ClaudeState, record: Raw, sidechain: boolean): void {
       id: uuid ? (results.length > 1 ? `${uuid}:r${index}` : uuid) : undefined,
       parentId: asString(record.parentUuid),
       timestamp: record.timestamp,
+      // The structured result beside the plain block is shown on expand (XTRM-1319).
+      ...(record.toolUseResult === undefined ? {} : { _toolUseResult: record.toolUseResult }),
       message: {
         role: "toolResult",
         toolCallId: toolUseId,
         toolName: (toolUseId ? state.toolNames.get(toolUseId) : undefined) ?? "tool",
-        content: block.content,
+        content: toolResultContent(block.content),
         isError: block.is_error === true,
       },
     }
@@ -828,15 +889,146 @@ function ingestUser(state: ClaudeState, record: Raw, sidechain: boolean): void {
   if (rest.trim()) ingestUserText(state, record, rest, sidechain, results.length ? ":t" : "")
 }
 
+/** Attachment types whose payload is worth showing on expand (XTRM-1320). */
+const ATTACHMENT_BODY_TYPES = new Set([
+  "hook_additional_context",
+  "compact_file_reference",
+  "edited_text_file",
+  "invoked_skills",
+  "file",
+  "task_status",
+  "goal_status",
+])
+
+function attachmentText(attachment: Raw): string {
+  switch (asString(attachment.type)) {
+    case "hook_additional_context":
+      return contentLines(attachment.content)
+    case "compact_file_reference":
+      return asString(attachment.displayPath) ?? asString(attachment.filename) ?? payloadText(attachment)
+    case "edited_text_file": {
+      const filename = asString(attachment.filename) ?? "?"
+      const snippet = asString(attachment.snippet) ?? ""
+      return snippet ? `${filename}\n${snippet}` : filename
+    }
+    case "invoked_skills": {
+      const skills = Array.isArray(attachment.skills) ? attachment.skills : []
+      return skills
+        .map((skill) => {
+          if (!isRecord(skill)) return payloadText(skill)
+          const name = asString(skill.name) ?? "?"
+          const path = asString(skill.path)
+          const content = asString(skill.content) ?? ""
+          return `${name}${path ? ` (${path})` : ""}${content ? `\n${content}` : ""}`
+        })
+        .join("\n\n")
+    }
+    case "file": {
+      const filename = asString(attachment.filename) ?? "?"
+      const content = isRecord(attachment.content) ? attachment.content : null
+      const file = content && isRecord(content.file) ? content.file : null
+      const body = file ? asString(file.content) : undefined
+      return body ? `${filename}\n${body}` : filename
+    }
+    case "task_status":
+      return lines([
+        ["task", [asString(attachment.taskId), asString(attachment.taskType), asString(attachment.status)].filter(Boolean).join(" · ")],
+        ["description", attachment.description],
+        ["delta", attachment.deltaSummary],
+        ["output", attachment.outputFilePath],
+        ["command", isRecord(attachment.shell) ? attachment.shell.command : undefined],
+      ])
+    case "goal_status":
+      return lines([
+        ["goal", attachment.met === true ? "met" : "not met"],
+        ["condition", attachment.condition],
+      ])
+    default:
+      return payloadText(attachment)
+  }
+}
+
+function compactBoundaryText(record: Raw): string {
+  const meta = isRecord(record.compactMetadata) ? record.compactMetadata : null
+  const detail = lines([
+    ["trigger", meta?.trigger],
+    ["pre tokens", meta?.preTokens],
+    ["post tokens", meta?.postTokens],
+    ["dropped tokens", meta?.cumulativeDroppedTokens],
+    ["level", record.level],
+    ["tool limits", record.toolLimits],
+  ])
+  const head = asString(record.content) ?? "Conversation compacted"
+  return detail ? `${head}\n${detail}` : head
+}
+
+/** The structured fields a system subtype carries; undefined keeps the current one-line row. */
+function systemText(record: Raw, subtype: string): string | undefined {
+  switch (subtype) {
+    case "turn_duration":
+      return lines([
+        ["duration", typeof record.durationMs === "number" ? `${record.durationMs} ms` : undefined],
+        ["messages", record.messageCount],
+        ["pending background agents", record.pendingBackgroundAgentCount],
+      ])
+    case "stop_hook_summary":
+      return lines([
+        ["hooks", record.hookCount],
+        ["prevented continuation", record.preventedContinuation === true ? "yes" : undefined],
+        ["stop reason", record.stopReason],
+        ["hook errors", record.hookErrors],
+        ["hook context", record.hookAdditionalContext],
+      ])
+    case "scheduled_task_fire":
+      return lines([
+        ["task", record.taskId],
+        ["cron", record.cron],
+        ["prompt", record.prompt],
+      ])
+    case "away_summary":
+      return lines([
+        ["summary", record.content],
+        ["slug", record.slug],
+      ])
+    case "informational":
+      return lines([
+        ["info", record.content],
+        ["tag", record.tag],
+        ["level", record.level],
+      ])
+    case "local_command":
+      return lines([
+        ["command", record.content],
+        ["run", record.commandRun],
+        ["display only", record.isDisplayOnly === true ? "yes" : undefined],
+      ])
+    default:
+      return undefined
+  }
+}
+
 function ingestSystem(state: ClaudeState, record: Raw, sidechain: boolean): void {
   const subtype = asString(record.subtype) ?? "event"
+  const id = asString(record.uuid)
+  const timestamp = record.timestamp
+  if (subtype === "compact_boundary") {
+    // A changed context window, not a bookkeeping line: the turn state model resumes on it.
+    addEntry(state, { type: "compaction", id, timestamp, summary: compactBoundaryText(record) }, record, sidechain)
+    return
+  }
   const duration = typeof record.durationMs === "number" ? ` · ${Math.round(record.durationMs / 100) / 10}s` : ""
   const hooks = typeof record.hookCount === "number" ? ` · ${record.hookCount} hooks` : ""
   const text = asString(record.content) ?? asString(record.message)
   const tail = text ? ` · ${firstLine(text, 120)}` : ""
+  const body = systemText(record, subtype) || undefined
   addEntry(
     state,
-    { ...eventEntry("system", `system · ${subtype}${duration}${hooks}${tail}`, text), id: asString(record.uuid), timestamp: record.timestamp },
+    {
+      ...eventEntry("system", `system · ${subtype}${duration}${hooks}${tail}`, body ?? text),
+      id,
+      timestamp,
+      _textCap: body ? RAW_CAP : undefined,
+    },
     record,
     sidechain,
   )
@@ -890,7 +1082,14 @@ function ingest(state: ClaudeState, record: Raw): void {
         }
         return
       }
-      addEntry(state, { ...eventEntry("attachment", `attachment · ${attachment ?? "?"}`), ...stamped }, record, sidechain)
+      const body =
+        attachmentRecord && attachment && ATTACHMENT_BODY_TYPES.has(attachment) ? attachmentText(attachmentRecord) : undefined
+      addEntry(
+        state,
+        { ...eventEntry("attachment", `attachment · ${attachment ?? "?"}`, body), ...stamped, _textCap: body ? RAW_CAP : undefined },
+        record,
+        sidechain,
+      )
       return
     }
     case "queue-operation": {
@@ -938,6 +1137,19 @@ function ingest(state: ClaudeState, record: Raw): void {
     case "summary": {
       const summary = asString(record.summary) ?? ""
       addEntry(state, { ...eventEntry("summary", `summary · ${firstLine(summary)}`, summary), ...stamped }, record, sidechain)
+      return
+    }
+    case "pr-link": {
+      const repo = asString(record.prRepository)
+      const number = typeof record.prNumber === "number" ? `#${record.prNumber}` : undefined
+      const url = asString(record.prUrl)
+      const summary = ["PR", number, repo ? `(${repo})` : undefined, url].filter(Boolean).join(" ")
+      addEntry(state, { ...eventEntry("pr-link", summary || "PR link"), ...stamped }, record, sidechain)
+      return
+    }
+    case "ai-title": {
+      const title = asString(record.aiTitle)
+      addEntry(state, { ...eventEntry("ai-title", title ? `session title · ${title}` : "session title"), ...stamped }, record, sidechain)
       return
     }
     default:
@@ -1017,14 +1229,20 @@ export function normalizeClaudeEvent(
     event.queued = undefined
   }
   if (entry.type === "claude-event") {
-    event.kind = "meta"
+    // A wake is a real notice in the Channel; other bookkeeping rows stay meta (XTRM-1317).
+    event.kind = entry._wake === true ? "notice" : "meta"
     event.summary = typeof entry._summary === "string" ? entry._summary : event.summary
     event.detail = typeof entry._label === "string" ? entry._label : event.detail
     if (typeof entry._text === "string" && entry._text) {
-      const capped = cap(entry._text, 2_000)
+      const limit = typeof entry._textCap === "number" ? entry._textCap : 2_000
+      const capped = cap(entry._text, limit)
       event.text = capped.text
       event.truncated = capped.truncated || undefined
     }
+  }
+  // The structured result Claude records beside the plain tool_result block (XTRM-1319).
+  if (event.kind === "tool-result" && entry._toolUseResult !== undefined) {
+    event.detailText = cap(payloadText(entry._toolUseResult), RAW_CAP).text
   }
   const sources = options.raw === false ? undefined : detailSources.get(entry)
   if (sources?.length) {

@@ -103,3 +103,18 @@ export function sidebarDotLabel(status: AgentStatus, note?: string | null): stri
   const age = note?.replace(/^no output for /, "").trim()
   return age ? `Quiet ${age}` : "Quiet"
 }
+
+/**
+ * A collapsed group's roll-up (XTRM-1307, after t3code's folder dot): what its hidden rows need, in
+ * priority order — an ask (attention) before a failure, a failure before work in progress. An idle,
+ * waiting, quiet or unknown hidden row draws nothing.
+ */
+export function groupRollup(statuses: Iterable<AgentStatus>): AgentStatus | null {
+  let out: AgentStatus | null = null
+  for (const status of statuses) {
+    if (status === "attention") return "attention"
+    if (status === "error") out = "error"
+    else if (status === "working" && out === null) out = "working"
+  }
+  return out
+}

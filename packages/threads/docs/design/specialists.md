@@ -114,7 +114,7 @@ for state (§3.3).
 word (`STATUS_DOT`, `SIDEBAR_DOT`, `SIDEBAR_DOT_SHOWN`, `STATUS_WORD`, `sidebarDotLabel`), and
 `SidebarDot` draws it in a `size-3.5` slot for every sidebar row. The specialist row reuses that
 component and nothing else, so "equal treatment" (R2) is literal: same component, same table, same
-slot, same animation, same reduced-motion behaviour (`src/styles.css:636-670`).
+slot, same animation, same reduced-motion behaviour (`src/styles.css:726-760`).
 
 ## 3. The join, precisely
 
@@ -345,13 +345,12 @@ selects. The chevron points right while the nest is folded.
 **The count moved off the right cluster.** The operator: "the count of the specialists shoud go in
 the second line of the dispatcher row, after the folder metadata, possibly inside of a circle with
 the number inside, making sure the circle is no bigger than the folder icon." So: a `12px` circle
-(`size-3`, 1 px `--x-border`, the number at 9 px tabular, 8 px above nine) at the end of the row's
-second line, after `folder + repo`. `12px` is the folder icon's own size (`Icon size="micro"`,
-`src/shell/icon.tsx:55`), so the circle adds nothing to the row's height and nothing to the right
-cluster. The right cluster now ends where it always did: the `14px` dot slot (`size-3.5`). That is
-why the pane's dot and every child's dot share one x column again — the earlier count span pushed
-the pane's dot left of the column the agent rows use (measured before the change: pane dot centre
-238 → 245 with the count, child dot centre 245).
+(`size-3`, 1 px `--x-border`, the number at 9 px tabular, 8 px above nine) on the dispatcher's metadata
+line, after the repository (the folder glyph was removed on 2026-12-15). The metadata line is 16px, so
+the circle fits its line height and adds nothing to the row's height. The right cluster ends at the
+`14px` dot slot (`size-3.5`). That is why the pane's dot and every child's dot share one x column
+again — the earlier count span pushed the pane's dot left of the column the agent rows use (measured
+before the change: pane dot centre 238 → 245 with the count, child dot centre 245).
 
 **The count is the unfinished work, and nothing else is a row.** The operator found the first
 version misleading on the live preview: `corefix` showed `14` while every one of the fourteen had
@@ -403,34 +402,92 @@ Measured from the row box (`T5`):
   own text column, never a fixed inset.
 - `--row-indent: (level − 1) × 8 px` (`INDENT_REM = 0.5`, `src/components/sidebar/geometry.ts`).
 
-### 5.3 Child row content (R1, R2, R5)
+### 5.3 Child row content (R1, R2, R5) — revised 2026-12-12
 
-One line, 24 px, `gap 6px`, text 12/16:
+The operator's ruling (2026-12-12, refined 2026-12-15): a specialist activation reads like an
+interactive `xt` session in the same sidebar, not as a smaller, quieter row. It therefore takes the
+pane row's grammar — two lines when no issue title is present, three with one (`ROW_TWO_LINE`, 44 px or
+60 px, `rounded-lg`, `py-1`), the same `text-row` name (14 px / 19.6, medium) and the same dot column —
+and carries its own facts:
 
 ```
-[specialist name, truncating]            [work ref]   [dot slot 14px]
+pr-reviewer  act:9a61d0c4                         4m  ⚑
+claude-sonnet-4-5 · core-sp-executor-core-2829   XTRM-1190  #2277
 ```
 
-- The name truncates; the work ref sits **immediately after it** (operator, 2026-11-29: "the issue key
-  should go just next of the specialist name"), `flex: none`, 6 px gap, so two rows of the same
-  specialist stay apart by the ref that follows the name instead of a column at the far right.
-- The dot is `SidebarDot` — the same component as an agent row — with `status` from §4.3 and the
-  quiet note carrying `no output for Ns` so the label reads `Quiet 42s` like any other row.
-- No marker, no verb, no metrics, no id on the row (§4.4). The tooltip carries
-  `specialist · work · verb metrics · act:<id>`; the accessible label carries the same wording
-  plus the dot's word; both are the runtime's strings, never invented.
-- Selection: `bg-selected`, same as a pane row; a selected child replaces the main pane with the
-  read-only transcript (`T4`).
+- **Line 1**: the specialist at `text-row` in medium weight, then the **activation id** — `act:` plus
+  eight hex characters, `shrink-0`, the whole id in its tooltip. The id is what tells two activations
+  of one specialist apart (operator 2026-12-12); the work ref moved to the tooltip and the accessible
+  label. It wears the **role's own size, weight and ink** (`text-xs font-medium text-ink`, in mono)
+  rather than a quieter token of its own, and the row carries **no role word** — the nest is the
+  specialist's, and repeating `Specialist` on every row of it was noise (operator, 2026-12-12). The
+  **status slot** (`specialist-row-activity`) is the trailing identity slot: the activation's real
+  elapsed duration (`RowElapsed`, compact `42s` / `4m` / `1h05m`, from `dispatchedAt` to settlement or
+  now, never the last-write timestamp) followed by the compact status mark at the row's right edge, in the pane's dot column.
+  The status word is only in the mark's tooltip and the row's label. No metrics as status words.
+- **Line 2 (optional)**: the Substrate **title**, alone at `text-xs text-ink-muted` with `truncate`,
+  one line, omitted entirely when unavailable (operator, 2026-12-15). Never a placeholder.
+- **Metadata line** (`specialist-row-line2`): the model (`activation.model`, `text-xs text-ink-muted`),
+  a muted middle dot, and the worktree's last segment (no folder glyph), truncating. No age: the row's
+  tooltip still carries the runtime's verb, metrics, turns and spend (§4.4). At the trailing edge the
+  Substrate key as plain monospaced `text-2xs font-medium text-ink-muted` text (no pill or background),
+  then the linked PR last and right-aligned.
+- **The mark** is `SidebarDot` fed by `activationStatus`, inside the status slot at the row's right
+  edge, in the pane's dot column, so a child's dot and its dispatcher's sit on one vertical line. A
+  state that draws no mark (idle/waiting) draws no empty slot either.
+- **Not carried**: the host glyph (an activation has no host of its own — it runs in its dispatcher's)
+  and the count circle (it has no children). Neither has a meaning here.
+- **The height is held at two lines** (`min-h-11`, 44 px): the host may not report a model yet (a
+  starting activation), and an empty line would collapse the row and make the list jump.
+- **Issue presence while Substrate knows something about the row** (operator, 2026-12-15, refined
+  2026-12-15): the issue it holds as a claim, else the one it last journaled. The **id** is plain
+  monospaced text in the muted ink on the metadata line before the PR (`specialist-row-issue-pill`),
+  no pill or background; the **title** is the optional middle line at `text-xs text-ink-muted` with
+  `truncate`. Rows without a title are 44 px; with one, 60 px. Pane rows carry the same pair
+  (`pane-row-issue-pill`, `pane-row-issue-title`).
+- **The pane name loses the launcher prefix** (`displayAgentName`, `src/lib/format.ts`): the
+  `<repo>-xt-<provider>-` prefix repeats the session's repo and the provider on the row's line, so the
+  row prints what is left (`market-data-xt-claude-MMD-6755-card-worker` → `MMD-6755-card-worker`) and
+  keeps the full name in the tooltip. Only an exact own repo + provider prefix is stripped. Data: `server/issue-presence.ts` —
+  `sb journal feed` (latest entry per `participantId` and per `activationId`) and one cached
+  `sb issue show` per candidate ref for the title and claim; a live claim (`expiresAt` in the
+  future, not released) beats the journal entry, an expired one falls back to it, and an issue shown
+  once stays (sticky) until a newer claim or journal entry replaces it — a claim that expires with
+  nothing after it no longer empties the line.
+- **The issue's PR badge** (XTRM-1307, after t3code's `ThreadLinkBadge` and `pullRequestIcons`): when
+  Substrate links a PR to the shown issue, t3code's glyph-and-number mark rides the metadata line after
+  the repo and before the specialist count (`pane-pr-pill` / `specialist-pr-pill`): the state icon
+  (`GitPullRequestArrow` open, `GitPullRequestDraft` draft, `GitPullRequestClosed` closed, `GitMerge`
+  merged, `size-[0.75rem]`) followed by `#N`, in the state's own ink — `text-pr-open` (emerald),
+  `text-pr-draft` (zinc), `text-pr-closed` (red), `text-pr-merged` (violet), the `--x-pr-*` tokens held
+  to 3:1 as marks by `contrast-check.mjs`. No pill box. The state is GitHub's actual one: an `observed`
+  Substrate state is used as read, an `assumed` one is re-read from `gh pr view` (60 s cache, fail-open
+  to Substrate's record); while the badge still rests on Substrate's creation-time record its tooltip
+  says `reported, not verified`. Link when the PR carries a URL; absence renders nothing.
+- **No last-write age** (operator, 2026-12-15): the row shows no age derived from `lastWriteAt` or
+  `lastActivityAt`; an elapsed duration is shown only when a real start exists — a specialist
+  activation's `dispatchedAt` (`RowElapsed`, ticking each second) — and pane rows show none because the
+  sidebar payload exposes no turn start.
+- **A collapsed group counts what it hides** (XTRM-1307, t3code's project folder): a collapsed session
+  row shows its agent count, a collapsed window row its pane count, in place of the hover `+` (the `+`
+  takes its width; the count goes invisible on hover/focus). Beside the name it also rolls its hidden
+  rows' state up in the sidebar's own dot language (`groupRollup` in `src/lib/status-dot.ts`,
+  `group-rollup-dot`): the shield for an ask (`attention`), the danger dot for a failure (`error`), the
+  pulsing accent dot for work in progress (`working`), in that priority (t3code's folder dot); idle,
+  waiting, quiet and unknown hidden rows draw nothing. Pane agents and their nested activations count.
+- **Selection** is `bg-selected`, the same as a pane row, and opens the read-only activation (§5.6).
+- The mockup (`docs/design/mockups/specialists.{html,css,js}`) draws this row: `T2`, `T5`, `M1`.
+- The elbow (`.sp-row::before`) is unchanged; its corner starts at the first line's height.
 
 ### 5.4 Many activations, `T3`
 
 Nine children under one dispatcher, opened by hand, in the plugin's own order (`orderedOf`, `register.tsx`):
 blocked first, then live, then the rest. Every state that can reach a row is visible at once:
-`attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), `error` (failed). Nine
-rows fit at 1440×820 without scrolling; the pane keeps its 48 px height and its count.
+`attention` (blocked), `working` (running, starting), `quiet` (silent 42 s), `error` (failed).
 
-Long lists do not get a new container: the tree scrolls, the chevron folds the block, and the
-count circle on the row above is the number of children. The mockup shows the density rather than a special case.
+At the pane row's density the block is 432 px rather than 216 px. Nine children plus two panes still
+fit a 1440×820 pane; a longer list scrolls the tree, the chevron folds the block, and the count circle
+on the dispatcher is the number of children. No new container, no special case.
 
 ### 5.5 Keyboard and screen reader
 
@@ -472,6 +529,35 @@ box that could never send. Resume and Stop still work there, because they name t
 390 px: the sidebar is the screen. The nest, the elbow, the 24 px rows and the dot are unchanged;
 the name truncates and the work ref keeps its column. Selecting a child replaces the tree with the
 transcript and a back control. The dot's animations already respect `prefers-reduced-motion`.
+
+### 5.8 The activation's row menu (operator, 2026-12-12)
+
+A child row opens the same Base UI menu as a pane row (right-click, long press, `Shift+F10`), and its
+items act through the runtime's control channel (§9.1), never through a guess:
+
+| Item | Offered when | Effect |
+|---|---|---|
+| Open activation | always | the read-only activation in the main pane |
+| Copy activation id | always | the whole `act:` id |
+| Reply to the ask… | blocked, with an ask id | opens the activation, where the reply box lives |
+| Resume… | `settled`, `stopped`, `waiting` | opens the activation, where the prompt lives |
+| Retry activation | `failed` | `retry` on the host |
+| Stop activation… | live or blocked | `stop` with the reason `stopped from the viewer`, after a confirmation; the danger item, last |
+
+- Reply and Resume need text, so they open the activation instead of asking in a 264 px menu; the menu
+  never hosts an input.
+- Every action posts to `/api/activation/action` and re-reads discovery; a timeout is reported as an
+  unknown outcome (it may still apply), never as a refusal.
+- No menu where the row is not local (`localActions` false) or the transport has no writes — the same
+  rule every other row menu follows.
+- A blocked row read from transcripts alone carries no ask id, so it offers Stop and not Reply
+  (§9.1, the `%31` case).
+
+`npm run test:specialists` asserts the row and the menu at 1440 and 390 in both themes (208 checks):
+the two-line anatomy, no role word, the name then the id, the id at the role's size, weight and ink, the
+model and the repository on line 2, the dot in the pane's column, and — on the mocked host — that the
+menu opens, copies the whole id, offers Reply with an ask, offers Stop last, and that Stop posts `stop`
+with the viewer's reason for that activation.
 
 ## 6. Cost on the 10 s poll
 
@@ -582,10 +668,10 @@ calls (21 today), and every settled file is stat-only afterwards.
   disappears (§3.8, §5.1).
 - **R8** the operator's row ruling on the preview (2026-11-29): every nest is **folded by default**
   (the earlier rule that opened a nest while a child was live is withdrawn); the count moves from
-  the right cluster to a `12px` circle at the end of the row's second line, after the folder
-  metadata, no larger than the folder icon; the pane's status dot therefore sits in the same column
-  as every agent row's dot again; the work ref sits immediately after the specialist's name instead
-  of at the right edge (§5.1, §5.3, `T1`, `T2`).
+  the right cluster to a `12px` circle on the dispatcher's metadata line, after the repository (the
+  folder glyph was removed 2026-12-15), fitting the line height; the pane's status dot therefore sits
+  in the same column as every agent row's dot again; the work ref sits on the metadata line before the
+  PR (moved off line 1 on 2026-12-15) (§5.1, §5.3, `T1`, `T2`).
 
 ### 8.2 Open
 

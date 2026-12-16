@@ -1,10 +1,12 @@
 import { ChevronDownIcon, CornerDownLeftIcon, LoaderCircleIcon, SquareIcon, XIcon } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+
+import { ComposerDock } from "@/components/ComposerDock"
 
 import { StatusDot, statusWord } from "@/components/StatusDot"
 import { composerMeta } from "@/lib/composer-meta"
 import { ContextRing } from "@/components/ContextRing"
-import { monogram } from "@/lib/format"
+import { displayAgentName, monogram } from "@/lib/format"
 import { escapeClearsReply } from "@/lib/reply"
 import type { ViewerAgent } from "@/shared/types"
 import { cn } from "@/lib/utils"
@@ -32,6 +34,7 @@ export function Composer({
   disabled,
   replyTo = null,
   onClearReply,
+  dockTop,
 }: {
   agents: ViewerAgent[]
   target: ViewerAgent | null
@@ -43,6 +46,8 @@ export function Composer({
   /** The agent a Reply click aimed the composer at: shows the "Replying to" bar (XTRM-1045). */
   replyTo?: ViewerAgent | null
   onClearReply?: () => void
+  /** Presence, operator requests and any other dock content above the input. */
+  dockTop?: ReactNode
 }) {
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
@@ -59,6 +64,7 @@ export function Composer({
   const rootRef = useRef<HTMLDivElement>(null)
   // The under-row carries the two fields the presence detail shows, and omits a missing one.
   const meta = composerMeta(target)
+  const targetLabel = target ? displayAgentName(target.name, target.repo, target.provider) : null
   // Stop is offered only while the target is actually working, the same signal the presence line reads:
   // sending Escape to an idle pane would type into a prompt nobody asked to interrupt (XTRM-1088).
   const working = Boolean(target && target.status === "working" && onStop)
@@ -155,39 +161,41 @@ export function Composer({
   }
 
   return (
-    <div className="shrink-0 bg-canvas px-3 pt-2 pb-4 sm:px-12">
+    <div data-composer-dock-region="" className="composer-region shrink-0 bg-canvas px-3 pb-4 sm:px-12">
       <div ref={rootRef} className="xtrm-lane relative mx-auto w-full">
-        {menu === "mention" && matches.length ? (
+        <ComposerDock disabled={disabled}>
+          {dockTop}
           <div
-            data-composer-menu=""
-            className="absolute right-2 bottom-full left-2 z-20 mb-2 max-h-60 overflow-y-auto rounded-lg bg-raised p-1 shadow-float sm:right-auto sm:w-80">
-            <div className="px-2 py-1 text-2xs text-ink-muted">Send to agent</div>
-            {matches.map((agent, position) => (
-              <button
-                key={agent.id}
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => insertMention(agent)}
-                onMouseEnter={() => setIndex(position)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
-                  position === index ? "bg-pressed" : "hover:bg-hover",
-                )}
-              >
-                <StatusDot status={agent.status} />
-                <span className="min-w-0 flex-1 truncate text-xs text-ink">{agent.name}</span>
-                <span className="text-2xs text-ink-muted">{statusWord(agent.status)}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
+            className={cn(
+              "xtrm-composer-box relative flex flex-col",
+              disabled && "opacity-60",
+            )}
+          >
+            {menu === "mention" && matches.length ? (
+              <div
+                data-composer-menu=""
+                className="absolute right-2 bottom-full left-2 z-20 mb-2 max-h-60 overflow-y-auto rounded-lg bg-raised p-1 shadow-float sm:right-auto sm:w-80">
+                <div className="px-2 py-1 text-2xs text-ink-muted">Send to agent</div>
+                {matches.map((agent, position) => (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertMention(agent)}
+                    onMouseEnter={() => setIndex(position)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
+                      position === index ? "bg-pressed" : "hover:bg-hover",
+                    )}
+                  >
+                    <StatusDot status={agent.status} />
+                    <span className="min-w-0 flex-1 truncate text-xs text-ink">{agent.name}</span>
+                    <span className="text-2xs text-ink-muted">{statusWord(agent.status)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
-        <div
-          className={cn(
-            "xtrm-composer-box relative flex flex-col rounded-lg",
-            disabled && "opacity-60",
-          )}
-        >
           {replyTo ? (
             <div
               data-reply-bar=""
@@ -200,7 +208,7 @@ export function Composer({
                 {monogram(replyTo.name)}
               </span>
               <span className="min-w-0 flex-1 truncate">
-                Replying to <span className="font-medium text-ink">{replyTo.name}</span>
+                Replying to <span className="font-medium text-ink" title={replyTo.name}>{displayAgentName(replyTo.name, replyTo.repo, replyTo.provider)}</span>
               </span>
               <button
                 type="button"
@@ -232,7 +240,7 @@ export function Composer({
             // keeps the one-line box at 56px.
             rows={1}
             disabled={disabled || !target}
-            placeholder={target ? `Message ${target.name}…` : "No agent pane available"}
+            placeholder={targetLabel ? `Message ${targetLabel}…` : "No agent pane available"}
             onChange={(event) => {
               setText(event.target.value)
               requestAnimationFrame(syncMention)
@@ -319,7 +327,8 @@ export function Composer({
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ComposerDock>
 
         {/* The agent selector lives under the box, as in Claude Desktop (XTRM-1054): right-aligned on
             one line, the target, its model and its bare effort, muted at the 13px step against the
@@ -368,11 +377,12 @@ export function Composer({
               onClick={() => setMenu((value) => (value === "to" ? "none" : "to"))}
               aria-expanded={menu === "to"}
               aria-label={`Target: ${target ? [target.name, meta.label].filter(Boolean).join(", ") : "no agent"}`}
-              className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md text-base text-ink-muted transition-colors hover:text-ink"
+              title={target?.name}
+              className="flex min-w-0 shrink items-center gap-1.5 rounded-md text-xs text-ink-muted transition-colors hover:text-ink"
             >
               <StatusDot status={target?.status ?? "unknown"} decorative />
               {target ? (
-                <span className="max-w-44 truncate">{target.name}</span>
+                <span className="min-w-0 max-w-44 truncate">{targetLabel}</span>
               ) : (
                 <span>no agent</span>
               )}
@@ -385,7 +395,7 @@ export function Composer({
                 <span
                   data-composer-target-model=""
                   title={meta.label ?? meta.model}
-                  className="min-w-0 max-w-56 truncate text-base text-ink-muted"
+                  className="min-w-0 max-w-56 truncate text-xs text-ink-muted"
                 >
                   {meta.model}
                 </span>
@@ -395,7 +405,7 @@ export function Composer({
               <span
                 data-composer-target-effort=""
                 title={`thinking ${meta.effort}`}
-                className="shrink-0 text-base text-ink-muted"
+                className="shrink-0 text-xs text-ink-muted"
               >
                 {meta.effort}
               </span>

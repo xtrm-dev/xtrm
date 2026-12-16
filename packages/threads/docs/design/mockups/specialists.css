@@ -4,7 +4,7 @@
    (ROW_BASE, ROW_ONE_LINE h-7 = 28px, ROW_TWO_LINE 48px, DISCLOSURE size-3.5 = 14px,
    INDENT_REM 0.5rem = 8px) and SessionTree.tsx (aria treeitem rows, `--row-indent` margin,
    label then chevron then right cluster). The child row is an agent row: the status dot comes
-   from src/lib/status-dot.ts (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN) and src/styles.css:636-670
+   from src/lib/status-dot.ts (SIDEBAR_DOT, SIDEBAR_DOT_SHOWN) and src/styles.css:726-760
    (viewer-pulse 1.6s, viewer-fade 1.8s, both stopped by prefers-reduced-motion). The runtime's
    own strings (~/dev/specialists src/tools/specialist/specialist-display.ts) never reach a row
    after operator ruling R2; they stay in the header (T4). See docs/design/specialists.md §4. */
@@ -102,7 +102,7 @@ svg { display: block; }
 .row.p .rc { margin-top: 3px; }
 /* the status dot: StatusDot at size-1.5 (6px) inside the sidebar's size-3.5 (14px) slot.
    Colours and animations are SIDEBAR_DOT / viewer-pulse / viewer-fade from src/lib/status-dot.ts
-   and src/styles.css:636-670. An idle or waiting agent draws no dot; the slot stays empty. */
+   and src/styles.css:726-760. An idle or waiting agent draws no dot; the slot stays empty. */
 .dotslot { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .dot { width: 6px; height: 6px; border-radius: 99px; flex: none; }
 .dot.run, .dot.working { background: var(--x-accent); animation: sp-pulse 1.6s ease-in-out infinite; }
@@ -125,10 +125,9 @@ svg { display: block; }
    own column. Each child attaches with its own rounded elbow (4px), not one bracket. */
 .spblock { position: relative; }
 .sprow {
-  position: relative; display: flex; align-items: center; gap: 6px;
-  height: 24px; border-radius: 6px; padding-right: 8px;
-  padding-left: calc(var(--sp-line, 24px) + 8px);
-  font-size: 0.72rem; line-height: 1rem;
+  position: relative; display: flex; align-items: flex-start; gap: 6px;
+  min-height: 48px; border-radius: 10px; padding: 6px 8px 6px calc(var(--sp-line, 24px) + 8px);
+  font-size: 0.8rem; line-height: 1.25rem;
 }
 .sprow.sel { background: var(--x-selected); }
 .sprow.hov { background: var(--x-hover); }
@@ -150,9 +149,15 @@ svg { display: block; }
 .mark.blk { color: var(--x-accent-ink); }
 .mark.err { color: var(--x-danger); }
 .mark.ok, .mark.idle, .mark.stop { color: var(--x-ink-faint); }
-/* the child row is drawn like an agent row: name at the text column, work ref, the dot slot */
+/* the child row is an agent row (operator, 2026-12-12): role label, name, activation id on line 1;
+   model and repository on line 2; the dot slot in the same column and at the same offset as a pane. */
+.sprow .body { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
+.sprow .l1 { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sprow .l2 { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.72rem; line-height: 1rem; color: var(--x-ink-muted); }
 .sprow .nm2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--x-ink); }
-.sprow .work { flex: none; color: var(--x-ink-faint); }
+.sprow .actid { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 600; color: var(--x-ink); }
+.sprow .repo { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sprow .rc { padding-top: 3px; }
 
 /* main pane */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--x-deep); position: relative; }

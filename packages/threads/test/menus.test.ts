@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
 import { LONG_PRESS_MS, menuFor, plusLabel, type MenuEntry, type MenuItem } from "../src/lib/menus.ts"
+import type { ActivationPhase } from "../src/shared/specialists.ts"
 
 const items = (entries: MenuEntry[]) => entries.filter((e): e is MenuItem => e.type === "item")
 const labels = (entries: MenuEntry[]) => entries.map((e) => (e.type === "separator" ? "--" : e.label))
@@ -169,4 +170,43 @@ test("the viewer's long press before the chunk equals Base UI's own after it (pi
   const match = /LONG_PRESS_DELAY = (\d+)/.exec(trigger)
   assert.ok(match, "Base UI's ContextMenuTrigger no longer declares LONG_PRESS_DELAY: re-check the long press")
   assert.equal(Number(match[1]), LONG_PRESS_MS)
+})
+
+const activation = (phase: ActivationPhase, askMessageId: string | null = null) => ({
+  kind: "specialist" as const,
+  paneId: "%16",
+  rowKey: "a:%16:act:9a61d0c4",
+  activationId: "act:9a61d0c4-77a1-4f1e-9a1f-1c2b3d4e5f60",
+  specialist: "pr-reviewer",
+  phase,
+  askMessageId,
+})
+
+test("specialist row: open, copy the id, then the controls the state allows", () => {
+  // A live activation can stop and nothing else; the id is copied whole.
+  const live = menuFor(activation("running"))
+  assert.deepEqual(labels(live), ["Open activation", "Copy activation id", "--", "Stop activation…"])
+  assert.deepEqual(items(live).map((item) => item.action.kind), ["activation-open", "copy", "activation-stop"])
+  assert.equal(items(live)[2]!.danger, true, "stop is the danger item, last")
+
+  // A failed one retries; it cannot be stopped, because it is not running.
+  const failed = menuFor(activation("failed"))
+  assert.deepEqual(labels(failed), ["Open activation", "Copy activation id", "--", "Retry activation"])
+  assert.equal(items(failed)[2]!.disabled, undefined)
+
+  // Settled and waiting resume, both inside the activation where the prompt lives.
+  for (const phase of ["settled", "stopped", "waiting"] as const) {
+    const menu = menuFor(activation(phase))
+    assert.deepEqual(labels(menu), ["Open activation", "Copy activation id", "--", "Resume…"], phase)
+    assert.equal(items(menu)[2]!.action.kind, "activation-open")
+  }
+})
+
+test("specialist row: a blocked activation offers Reply only when the ask id is known, and always Stop", () => {
+  const blocked = menuFor(activation("needs_reply", "msg-1"))
+  assert.deepEqual(labels(blocked), ["Open activation", "Copy activation id", "--", "Reply to the ask…", "--", "Stop activation…"])
+  assert.equal(items(blocked)[2]!.action.kind, "activation-open")
+  // Without the ask id the box could not send: the item is not offered at all.
+  const noAsk = menuFor(activation("needs_reply", null))
+  assert.deepEqual(labels(noAsk), ["Open activation", "Copy activation id", "--", "Stop activation…"])
 })

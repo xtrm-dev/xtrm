@@ -199,16 +199,19 @@ describe("Pull requests surface", () => {
   });
 
   it("scopes a bare #N inside the drawer to the drawer's repository, not the shell repository", async () => {
-    renderAt("/rep/xtrm-dev/xtrm/code/pulls?inspect=pr:Jaggerxtrm/console%23212");
+    const { router } = renderAt("/rep/xtrm-dev/xtrm/code/pulls?inspect=pr:Jaggerxtrm/console%23212");
     const el = await screen.findByTestId("inspector-drawer");
     // The fixture body of PR 212 mentions #211. The shell route is xtrm-dev/xtrm, so a chip
     // resolved against the shell would carry that repository and this assertion would fail.
-    const chip = await within(el).findByRole("button", { name: /#211/ });
+    const chip = await within(el).findByRole("link", { name: /Pull request Jaggerxtrm\/console#211/ });
     expect(chip.getAttribute("data-reference")).toBe("@pr:Jaggerxtrm/console#211");
-    // The title renders inline, not only in the accessible name.
-    expect(within(chip).getByText("fix(XTRM-305): silence virtual-bead spam")).toBeTruthy();
-    expect(within(el).getByRole("link", { name: /Open Jaggerxtrm\/console#211 on GitHub/ }).getAttribute("href"))
-      .toBe("https://github.com/Jaggerxtrm/console/pull/211");
+    // The transcript chip stays compact; metadata and inspection live in the preview/accessible name.
+    expect(chip.textContent).toContain("#211");
+    expect(chip.getAttribute("aria-label")).toContain("fix(XTRM-305): silence virtual-bead spam");
+    expect(chip.getAttribute("href")).toBe("https://github.com/Jaggerxtrm/console/pull/211");
+    // Alt+Enter preserves inspection from the compact transcript chip.
+    fireEvent.click(chip, { altKey: true });
+    await waitFor(() => expect(search(router).inspect).toBe("pr:Jaggerxtrm/console#211"));
   });
 });
 

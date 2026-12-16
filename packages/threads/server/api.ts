@@ -34,7 +34,9 @@ import { HostStreams, type StreamProjection } from "./host-stream.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchEnv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
 import { auditMoveArgv, landed, movePlan, PANE_FORMAT, parsePanes, runMove, type MoveRequest, type TmuxRun } from "./move.ts"
-import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, rootOfCommonDir, topology } from "./pickers.ts"
+import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, referenceIssue, referencePull, rootOfCommonDir, topology } from "./pickers.ts"
+import { githubRepoOf } from "./repo.ts"
+import { ISSUE, JIRA, pullTarget, REPO } from "../src/lib/reference-syntax.ts"
 import { TMUX_SOCKET, TMUX_SOCKETS, tmuxArgs } from "./tmux.ts"
 import {
   auditGitArgv,
@@ -71,6 +73,8 @@ export { resetKeptTrees } from "./kept-trees.ts"
 
 const MAX_TEXT = 20_000
 const MAX_BODY = 64 * 1024
+const permissionWrites = new Set<string>()
+let jiraReferenceMiddleware: ReturnType<typeof import("../../xtrm-app/server/jira-api.ts").createJiraMiddleware> | undefined
 
 /** The action deadline, overridable in tests only (`overrideActionTimeout`). */
 let actionTimeout = ACTION_TIMEOUT_MS
@@ -248,7 +252,11 @@ function lite(event: ViewerEvent, scope: "branch" | "all"): ViewerEvent {
     case "user":
       return { ...base, text: event.text }
     case "intercom":
-      return { ...base, intercom: event.intercom }
+      return {
+        ...base,
+        intercom: event.intercom,
+        ...(event.intercoms?.length ? { intercoms: event.intercoms } : {}),
+      }
     case "assistant": {
       const intercoms = scope === "branch" && event.intercoms ? { intercoms: event.intercoms } : {}
       if (isFinal(event)) {
@@ -781,6 +789,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const payload: ActivationPayload = {
       paneId,
       activation: detail.activation,
+      githubRepo: detail.activation.worktree ? githubRepoOf(detail.activation.worktree) : null,
       dispatcher: { name: agent.name, provider: agent.provider, sessionId: agent.sessionId, sessionFile: agent.sessionFile },
       events: detail.file ? activationEvents(detail.file, detail.activation) : [],
       capturedAt: Date.now(),
@@ -1016,54 +1025,59 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const record = body as Record<string, unknown>
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
-    const started = Date.now()
-    const cached = (await currentDiscovery()).sessions.filter(isDefaultSocket).flatMap((session) => session.agents)
-    const screen = await capturePane(paneId)
-    const planOn = (agents: ViewerAgent[]) =>
-      answerPlan(
-        agents.map((agent) => ({ paneId: agent.paneId, provider: agent.provider })),
-        paneId,
-        record.action,
-        screen,
-      )
-    let agents = cached
-    let plan = planOn(agents)
-    // The cached discovery is one poll old at worst, which is the latency this route used to spend on
-    // tmux plus ps. It is still only a cache: when it cannot answer — a pane it has never seen, or a
-    // provider that does not match the dialog on screen — read the fleet once and ask again.
-    if (!plan.ok) {
-      agents = (await writeDiscovery()).sessions.flatMap((session) => session.agents)
-      plan = planOn(agents)
-    }
-    if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+    if (permissionWrites.has(paneId)) throw new ApiError(409, "An answer is already being sent to this pane.")
+    permissionWrites.add(paneId)
     try {
-      await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      throw new ApiError(502, `tmux answer failed: ${message}`)
+      const started = Date.now()
+      // Bind approval to the observed dialog AND current pane instance. A stale UI is
+      // never allowed to answer a different command just because its dialog is open. The cached
+      // snapshot answers the common case; a forced refresh is kept for a pane it has never seen.
+      const cached = await currentDiscovery()
+      const cachedSession = cached.stale
+        ? undefined
+        : cached.sessions.filter(isDefaultSocket).find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
+      const session = cachedSession ?? (await writeDiscovery()).sessions.find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
+      if (!session) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
+      if (typeof record.generation !== "string" || !Number.isSafeInteger(record.panePid)) throw new ApiError(409, "Reload the thread to identify the current pane.")
+      requireWriteGeneration(record, session, paneId)
+      const agent = session.agents.find((entry) => entry.paneId === paneId)!
+      const screen = await capturePane(paneId)
+      const prompt = screen === null ? null : detectPermissionPrompt(screen, agent.provider)
+      if (!prompt) throw new ApiError(409, "no permission prompt is open on this pane")
+      if (record.requestId !== prompt.request.id) throw new ApiError(409, "The permission request changed. Review the current prompt.")
+      if (prompt.request.truncated && (record.action === "allow" || record.action === "always")) throw new ApiError(409, "The captured request is incomplete. Review and answer in the terminal.")
+      const plan = answerPlan([{ paneId, provider: agent.provider }], paneId, record.action, screen)
+      if (!plan.ok) throw new ApiError(plan.code, plan.reason)
+      try {
+        await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new ApiError(502, `tmux answer failed: ${message}`)
+      }
+      // The key is one resolved character, never prompt text; the line records who answered what, where.
+      await audit({
+        at: new Date(started).toISOString(),
+        route: "/api/attention/answer",
+        argv: plan.argv,
+        cwd: null,
+        paneId: plan.paneId,
+        outcome: { status: "ok", reason_code: null, summary: `permission ${plan.action}`, exit: null },
+        ms: Date.now() - started,
+      })
+      // Read the screen again right away: `cleared` tells the card whether the dialog actually closed,
+      // so it can keep showing progress instead of vanishing into a stale poll (XTRM-1192).
+      const after = await capturePane(plan.paneId)
+      const cleared = after !== null && detectPermissionPrompt(after, agent.provider) === null
+      await sendJson(req, res, 200, {
+        ok: true,
+        paneId: plan.paneId,
+        action: plan.action,
+        at: Date.now(),
+        cleared,
+      })
+    } finally {
+      permissionWrites.delete(paneId)
     }
-    // The key is one resolved character, never prompt text; the line records who answered what, where.
-    await audit({
-      at: new Date(started).toISOString(),
-      route: "/api/attention/answer",
-      argv: plan.argv,
-      cwd: null,
-      paneId: plan.paneId,
-      outcome: { status: "ok", reason_code: null, summary: `permission ${plan.action}`, exit: null },
-      ms: Date.now() - started,
-    })
-    // Read the screen again right away: `cleared` tells the card whether the dialog actually closed,
-    // so it can keep showing progress instead of vanishing into a stale poll (XTRM-1192).
-    const provider = agents.find((agent) => agent.paneId === plan.paneId)?.provider ?? null
-    const after = await capturePane(plan.paneId)
-    const cleared = after === null || provider === null || detectPermissionPrompt(after, provider) === null
-    await sendJson(req, res, 200, {
-      ok: true,
-      paneId: plan.paneId,
-      action: plan.action,
-      at: Date.now(),
-      cleared,
-    })
     return true
   }
 
@@ -1083,6 +1097,34 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (!root) throw new ApiError(404, `${path} is not inside a git repository`)
     await sendJson(req, res, 200, { root })
     return true
+  }
+  // Reference reads share the same host guard and provider authorities as existing picker reads.
+  if (url.pathname.startsWith("/api/references/")) {
+    if (method !== "GET") throw new ApiError(405, "reference reads are read-only")
+    const ref = url.searchParams.get("ref") ?? ""
+    const repo = url.searchParams.get("repo") ?? ""
+    if (url.pathname === "/api/references/substrate") {
+      if (ref.length > 100 || !ISSUE.test(ref)) throw new ApiError(400, "invalid issue reference")
+      const issue = await referenceIssue(ref.toUpperCase()).catch(() => { throw new ApiError(502, "Substrate reference unavailable") })
+      await sendJson(req, res, 200, { issue })
+      return true
+    }
+    if (url.pathname === "/api/references/pr") {
+      const target = pullTarget(ref, null)
+      if (!target) throw new ApiError(400, "invalid pull reference")
+      // Source failures remain prose; do not expose CLI stderr or credential diagnostics.
+      await sendJson(req, res, 200, { pull: await referencePull(target.repository, target.number).catch(() => null) })
+      return true
+    }
+    if (url.pathname === "/api/references/jira/issue") {
+      const key = url.searchParams.get("key") ?? ""
+      if (repo.length > 201 || !REPO.test(repo) || key.length > 100 || !JIRA.test(key)) throw new ApiError(400, "invalid Jira reference")
+      // Lazy host-only import: no Jira credentials or Console runtime in the client bundle.
+      jiraReferenceMiddleware ??= (await import("../../xtrm-app/server/jira-api.ts")).createJiraMiddleware({ prefix: "/api/references/jira" })
+      jiraReferenceMiddleware(req, res, () => { void sendJson(req, res, 404, { error: "unknown reference" }) })
+      return true
+    }
+    throw new ApiError(404, "unknown reference read")
   }
   if (url.pathname === "/api/projects" && method === "GET") {
     await sendJson(req, res, 200, { projects: await readSource(projects) })

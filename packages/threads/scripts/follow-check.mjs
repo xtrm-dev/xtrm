@@ -111,6 +111,9 @@ await page.route("**/api/**", async (route) => {
     echoed = true
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) })
   }
+  // Boot probes: no host stream, empty topology.
+  if (url.pathname === "/api/host") return route.fulfill({ status: 200, contentType: "application/json", body: "{}" })
+  if (url.pathname === "/api/topology") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ windows: [], roles: [], repos: [], errors: [] }) })
   if (url.pathname !== "/api/thread") {
     return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
   }

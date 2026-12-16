@@ -42,6 +42,17 @@
   --x-segment: var(--x-surface); /* Mercury composes a selected segment as surface on a control track */
   --x-hover: rgb(15 15 20 / 0.045);
   --x-pressed: rgb(15 15 20 / 0.08);
+  /* Operator message: desaturated navy with white ink in every theme. Role badges and monograms
+     retain their saturated role tokens; this refinement changes only the message surface. */
+  --x-operator-bubble: #263c59;
+  --x-operator-ink: #ffffff;
+  /* The agent's own words in a bubble (operator's experiment, 2026-12-12). A neutral grey per theme, chosen
+     against every ink the prose can print — prose, muted meta, links, danger, code chips, table hairlines —
+     not against the canvas alone; `node scripts/contrast-check.mjs` holds it to the same 4.5/7 floors. */
+  --x-agent-bubble: #ececef;
+  /* The inline code chip inside that bubble: the code frame's plane in light (white, a step off the grey). */
+  --x-agent-code: #ffffff;
+  --x-agent-bubble-wide: 80%;
   --x-ink: #18181b;
   --x-ink-muted: #5f5f68;
   --x-ink-faint: #94949c;
@@ -78,6 +89,12 @@
   --x-diff-del: #c42b2b;
   /* A caution line (XTRM-1172 close dialog, F10): the design note's mockup amber. */
   --x-note: #b45309;
+  /* PR state marks (XTRM-1307, after t3code's pullRequestIcons): open emerald, draft zinc, closed red,
+     merged violet. Icon-only marks on the sidebar rows; contrast-check holds each to 3:1 as a mark. */
+  --x-pr-open: #059669;
+  --x-pr-draft: #71717a;
+  --x-pr-closed: #dc2626;
+  --x-pr-merged: #7c3aed;
   /* NavRail geometry (§4.1). Geometry only: the rail's hairline is --x-border-muted and its active
      marker is --x-accent, so Restraint rule 4 (no new colour, no new tint) holds in both themes.
      The two lengths are rem on purpose: the row padding, the nav icon and the child row height are
@@ -120,7 +137,7 @@
      0 1px 2px layer read as a hairline under the box). */
   --x-composer-shadow: 0 6px 20px -10px rgb(15 15 20 / 0.12);
   --x-composer-shadow-focus: 0 8px 24px -10px rgb(15 15 20 / 0.16);
-  --x-inset: var(--x-surface); /* quiet panels inside the thread: activity detail, intercom card */
+  --x-inset: var(--x-surface); /* quiet activity detail panels inside the thread */
   --x-code: var(--x-surface); /* rendered code frame */
   --x-code-edge: var(--x-border-muted);
   /* Reading colour (XTRM-1051): thread prose and the operator's bubbles. Threads and Console read in
@@ -135,7 +152,7 @@
   /* Dark ladder: the rail sits at #232323 and the raised plane at #1e1e1e, so a control that has to
      be readable against the rail (the sources strip at #1c1c1c) is seven steps below it, not two. */
   --x-deep: #0d0d0d;
-  --x-sidebar: #181818; /* operator, 2026-11-25: a quiet step from the #0d0d0d viewport (the console's is #232323) */
+  --x-sidebar: #181818; /* shared dark fallback; Threads overrides its own sidebar plane below */
   --x-surface: #151515;
   --x-raised: #1e1e1e;
   --x-control: #262626;
@@ -144,6 +161,11 @@
   --x-hover: rgb(255 255 255 / 0.03);
   --x-pressed: rgb(255 255 255 / 0.06);
   --x-ink: #ececef;
+  /* A plain grey, as the operator asked (2026-12-12): #242426 read as the control plane, a blue-leaning
+     neutral read as blue. #2a2a2a holds every dark ink — prose 12.17, muted 5.53, danger 4.99 — and the
+     inline code pill is the operator's #414141, lighter than the bubble: a well (#151515) read as a hole. */
+  --x-agent-bubble: #2a2a2a;
+  --x-agent-code: #414141;
   --x-ink-muted: #a0a0a8;
   --x-ink-faint: #6a6a72;
   --x-icon-ink: #a0a0a8; /* chrome marks follow the text tone; standard equals muted */
@@ -164,6 +186,10 @@
   --x-diff-add: #5ccb8a;
   --x-diff-del: #f07171;
   --x-note: #fbbf24;
+  --x-pr-open: #6ee7b7;
+  --x-pr-draft: #a1a1aa;
+  --x-pr-closed: #fca5a5;
+  --x-pr-merged: #c4b5fd;
   --x-role-manager-ink: #6b9bff;
   --x-role-lead-ink: #5ccb8a;
   --x-shadow-float: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.08);
@@ -187,7 +213,7 @@
 
 /* Console palette (XTRM-1046). The console's region assignments (packages/xtrm-app/src/shell/AppShell.tsx:82
    canvas bg-surface, :93 sidebar bg-sidebar; src/agent/Composer.tsx:279 composer bg-surface with a border;
-   src/styles.css:302-303 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-114).
+   src/styles.css:352-353 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-143).
    Only the assignments and the dark sidebar differ from Threads; every other token already equals the console's. */
 :root[data-palette="console"] {
   --x-canvas: var(--x-surface);
@@ -248,15 +274,37 @@
   --x-icon-ink: #8e8e8e;
 }
 
+/* Threads dark chat roles: keep the other palettes and light mode unchanged. */
+:root[data-palette="threads"][data-theme="dark"] {
+  --x-canvas: #181818;
+  --x-composer-fill: #333333;
+  --x-composer-focus: #383838;
+  --x-operator-bubble: #173e76;
+  --x-operator-ink: #ffffff;
+  --x-danger: #f58f8f;
+}
+
 /* Sidebar plane (operator, 2026-11-26): the sidebar's fill and selected row follow data-sidebar, set
    independently of the chat palette (data-palette). These blocks come after the palettes and match with the
    same specificity, so they win for these two variables only. Dark only: in the light theme every palette's
-   sidebar is #f4f4f5 and the selected row is the hover wash, so nothing here applies. Values: Threads #181818
+   sidebar is #f4f4f5 and the selected row is the hover wash, so nothing here applies. Values: Threads #151515
    (the dark ladder above), Console #232323 (console src/styles.css:79), Desktop #242424 with the #454545
    selected row (the Desktop block above). */
 :root[data-sidebar="threads"][data-theme="dark"] {
-  --x-sidebar: #181818;
+  --x-sidebar: #151515;
   --x-selected: var(--x-hover);
+}
+/* The settings drop-up is portaled, so its chrome roles must be available at the root. */
+:root[data-sidebar="threads"][data-theme="dark"] {
+  --x-strip: #272727;
+  --x-strip-open: #2d2d2d;
+  --x-shadow-strip: 0 2px 6px -2px rgb(0 0 0 / 0.22);
+  --x-shadow-strip-open: 0 6px 18px -6px rgb(0 0 0 / 0.38);
+}
+:root[data-sidebar="threads"][data-theme="dark"] [data-testid="half-switch"],
+:root[data-sidebar="threads"][data-theme="dark"] [aria-label^="Settings:"] {
+  --x-control: #272727;
+  --x-segment: #2d2d2d;
 }
 :root[data-sidebar="console"][data-theme="dark"] {
   --x-sidebar: #232323;
@@ -315,6 +363,10 @@
   --color-diff-add: var(--x-diff-add);
   --color-diff-del: var(--x-diff-del);
   --color-note: var(--x-note);
+  --color-pr-open: var(--x-pr-open);
+  --color-pr-draft: var(--x-pr-draft);
+  --color-pr-closed: var(--x-pr-closed);
+  --color-pr-merged: var(--x-pr-merged);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -362,6 +414,11 @@
   --text-sm--line-height: 1.25rem;
   --text-base: 0.875rem;
   --text-base--line-height: 1.375rem;
+  /* The sidebar row's primary label — session, window and pane names, the issue title — reads at the
+     chat body's own size and line height (`.xtrm-prose`), one scale for a name and a message
+     (operator, 2026-12-15; t3code's sidebar row uses the same `text-sm` as its chat markdown). */
+  --text-row: 0.875rem;
+  --text-row--line-height: 1.4;
 }
 
 @layer base {
@@ -396,12 +453,12 @@
 /* Rendered markdown and the rich editor share one prose style (Supernova-restrained). */
 @layer components {
   .xtrm-prose {
-    /* Transcript prose owns its scale (console-ui-system §3.3): 0.875rem, ink at 90%. Line height
-       1.4 since 2026-11-27 (operator): denser lines, structure carried by the paragraph and item
-       gaps below. rem only, so it follows the operator's 12px root. Audit 7. */
+    /* Transcript prose owns its scale: 0.875rem, ink at 90%, line height 1.55.
+       Keep reading density separate from the compact sidebar and tool rows. All lengths are rem
+       so the operator’s root font preference remains effective. */
     color: color-mix(in oklab, var(--color-ink) 90%, transparent);
     font-size: 0.875rem;
-    line-height: 1.4;
+    line-height: 1.55;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
@@ -417,7 +474,7 @@
   .xtrm-prose pre,
   .xtrm-prose blockquote,
   .xtrm-prose table {
-    margin: 0 0 0.7rem;
+    margin: 0 0 0.625rem;
   }
   .xtrm-prose h1,
   .xtrm-prose h2,
@@ -451,8 +508,8 @@
   .xtrm-prose ol {
     list-style: decimal;
   }
-  .xtrm-prose li {
-    margin: 0.1rem 0;
+  .xtrm-prose li + li {
+    margin-top: 0.25rem;
   }
   .xtrm-prose li::marker {
     color: var(--color-ink-muted);
@@ -473,7 +530,8 @@
   .xtrm-prose code {
     font-family: var(--font-mono);
     font-size: 0.85em;
-    padding: 0.1em 0.35em;
+    line-height: 1.2;
+    padding: 0 0.35em;
     border-radius: 4px;
     background: var(--color-control);
   }
@@ -487,8 +545,14 @@
     /* A rendered `pre` carries no class, so it takes the thin-scrollbar treatment here rather than
        from `.thin-scrollbar`: same width and colour, declared where this container can hold them. */
     overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+  }
+  /* Inside the agent's bubble the inline code chip needs a plane of its own: the bubble's grey sits within a
+     couple of steps of --color-control, so the chip vanished (measured: #262626 chip on a #242426 bubble in
+     dark, #efeff1 on #ececef in light). The code frame's plane is the one an inline chip already borrows. */
+  :is([data-agent-bubble], [data-fold-host="intercom"]) .xtrm-prose code:not(pre code) {
+    background: var(--x-agent-code);
+    /* A chip a step off the bubble is thin (1.24:1 in dark); the hairline is what makes it a chip there. */
+    border: 1px solid var(--x-border-muted);
   }
   .xtrm-prose pre code {
     padding: 0;
@@ -576,18 +640,47 @@
 
 /* Copied from xtrm-app src/styles.css: the sidebar scroller and the tabular counts. */
 @layer utilities {
-  .thin-scrollbar {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
-  }
+  /* `.thin-scrollbar` and `.scrollbar-thin` declare nothing here: the Firefox-only block below does, because
+     a standard `scrollbar-width` in Chromium is exactly what suppresses the 6 px `::-webkit-scrollbar` bar. */
+
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 }
 
-@utility scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-strong) transparent;
+/* Firefox-only thin bars (measured: Firefox has no ::-webkit-scrollbar, and EVERY Chromium — including
+   this repo's headless gate — ignores that pseudo-element the moment a standard `scrollbar-width` is set,
+   which is what happened when the bars were "always on" and wide). Kept at the top level: nesting
+   @supports inside a rule made Tailwind emit the bare declaration as well, guard and all. */
+/* Tailwind's CORE `scrollbar-thin` utility (in tailwindcss/dist/lib.js) sets a standard `scrollbar-width`,
+   and Chromium then ignores the 6 px `::-webkit-scrollbar` bar above — measured 10 px on the chat scroller
+   against 6 px everywhere else. Unlayered, so it beats the utilities layer; Firefox's own thin is
+   re-asserted immediately after, where a standard property is the only way it can size a bar. */
+.scrollbar-thin,
+.thin-scrollbar {
+  scrollbar-width: auto;
+}
+
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+}
+
+/* A scroller that draws the app's own thumb (`src/components/ui/overlay-scrollbar.tsx`): the native bar is
+   hidden in every engine. `scrollbar-width: none` is the one scrollbar declaration Ladybird honours
+   (measured: auto, thin and a custom colour all paint the same 9 px bar over the row; none removes it),
+   and this must sit AFTER the unlayered `*` block above — unlayered beats layered, whatever the
+   specificity, which is why the first attempt (inside `@layer utilities`) lost to it. */
+.overlay-scroll {
+  scrollbar-width: none;
+}
+.overlay-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 @utility scrollbar-none {
@@ -613,10 +706,29 @@
     -webkit-tap-highlight-color: transparent;
   }
   /* One scrollbar everywhere (operator, 2026-11-27): the thin, dim one the chat scroller uses.
-     `scrollbar-none` and `no-scrollbar` still hide their own. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+     `scrollbar-none` and `no-scrollbar` still hide their own.
+
+     Operator, 2026-12-12: the bars were "always on" and "very wide", and a selected sidebar row slid
+     under the bar. Both had one cause — Chromium was painting OVERLAY scrollbars (measured 0 px of layout
+     on the sidebar tree: clientWidth === offsetWidth), so the thumb floated above the rows, and thin is
+     10 px there. Styling `::-webkit-scrollbar` buys a real 6 px bar that takes its own space, so a row
+     ends before it. The standard properties are kept for Firefox, which has no ::-webkit-scrollbar, and
+     a standard `scrollbar-width` suppresses the pseudo-elements in Chromium — hence the @supports guard
+     rather than a plain declaration. */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-border-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--x-ink-faint);
   }
 }
 
@@ -642,11 +754,11 @@
 }
 
 @keyframes viewer-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1); }
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
 .viewer-pulse {
-  animation: viewer-pulse 1.6s ease-in-out infinite;
+  animation: viewer-pulse 2s steps(6) infinite;
 }
 
 /* ── Working presence (XTRM-1035) ── */
@@ -680,8 +792,7 @@
 /* Keep markdown tables from widening the thread column. */
 .xtrm-prose .md-table {
   overflow-x: auto;
-  margin: 0 0 0.7rem;
-  scrollbar-width: thin;
+  margin: 0 0 0.625rem;
 }
 .xtrm-prose .md-table > table {
   margin: 0;
@@ -770,6 +881,13 @@
   border: 1px solid var(--x-code-edge);
 }
 
+/* Threads dark fenced code shares the inline-code plane. Keep toolbar text readable on #414141;
+   scope this to Markdown fences, not tool output, diagrams or other chat palettes. */
+:root[data-palette="threads"][data-theme="dark"] .xtrm-code[data-code-frame] {
+  --x-code: var(--x-agent-code);
+  --x-ink-muted: #c8c8c8;
+}
+
 /* A drawn diagram (2026-12-04). The SVG is mermaid's own output, so the frame styles it from the
    outside: no intrinsic size fighting the lane (the render sets width/height attributes), a hairline
    box that scrolls at natural size, and a fit mode that scales the whole shape into the lane for a
@@ -801,6 +919,60 @@
 .xtrm-composer-box:focus-within {
   background: var(--x-composer-focus);
   box-shadow: var(--x-composer-shadow-focus);
+}
+
+/* Composer dock (phase 05): presence, an attached request and the composer read as one surface.
+   The surface is decorative and pointer-transparent; it starts below the collapsed presence row and
+   extends upward by the measured portalled panel height only while that panel is attached/open. */
+.composer-dock {
+  pointer-events: none;
+}
+.composer-dock-surface {
+  top: var(--dock-surface-top, 0px);
+  background: var(--x-composer-fill);
+  box-shadow: var(--x-composer-shadow);
+  transition:
+    background-color 150ms,
+    box-shadow 150ms;
+}
+.composer-dock[data-presence-visible="true"] .composer-dock-surface {
+  top: 1.75rem;
+}
+.composer-dock[data-presence-open="true"] .composer-dock-surface {
+  top: calc(-1 * var(--panel-extension, 0px));
+}
+@media (max-width: 639px) {
+  .composer-dock[data-presence-visible="true"] .composer-dock-surface {
+    top: 2rem;
+  }
+  .composer-dock[data-presence-open="true"] .composer-dock-surface {
+    top: calc(-1 * var(--panel-extension, 0px));
+  }
+}
+.composer-dock .xtrm-composer-box,
+.composer-dock .xtrm-composer-box:focus-within {
+  background: transparent;
+  box-shadow: none;
+}
+.composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+  background: var(--x-composer-focus);
+  box-shadow: var(--x-composer-shadow-focus);
+}
+.composer-dock[data-composer-disabled="true"] .composer-dock-surface {
+  opacity: 0.6;
+}
+/* Only real interactive regions take the pointer; the lane and its gutters stay transparent. */
+.composer-dock [data-presence-line]:not([aria-disabled="true"]),
+.composer-dock .operator-request-surface,
+.composer-dock .xtrm-composer-box,
+[data-composer-menu],
+[data-composer-under-row] button,
+[data-testid="operator-requests"] button {
+  pointer-events: auto;
+}
+[data-testid="operator-requests"],
+[data-composer-under-row] {
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -840,6 +1012,46 @@
   [data-expand-popover-surface] {
     transition-duration: 0s;
   }
+}
+
+/* Presence is one expanding surface. Keep the opaque theme plane as a fallback and
+   apply backdrop blur only to the raised shell, not to the thread or composer. */
+.presence-surface {
+  background: var(--x-raised);
+}
+/* The monogram cut-out ring reads against the canvas. While the row wears the hover/focus
+   wash or sits on the glass drop-up, the ring would paint a darker square border around each
+   mark; drop it there instead of outlining marks on a surface it no longer matches. */
+.presence-mark {
+  box-shadow: 0 0 0 2px var(--presence-mark-ring, var(--x-canvas));
+}
+[data-presence-line]:hover .presence-mark,
+[data-presence-line]:focus-visible .presence-mark,
+[data-presence-line][data-popup-open] .presence-mark,
+[data-expand-popover] .presence-mark {
+  --presence-mark-ring: transparent;
+}
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .presence-surface {
+    background: color-mix(in srgb, var(--x-raised) 88%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .presence-surface {
+    background: var(--x-raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* The popover paints the row on top of its trigger. Do not let the original text
+   show through the glass. The real button stays operable and accessible. */
+[data-presence-line][data-popup-open] > * {
+  opacity: 0;
+}
+[data-presence-line][data-popup-open] {
+  background: transparent;
 }
 
 /* ── Chat lane (XTRM-1042) ─────────────────────────────────────────────────────
@@ -927,3 +1139,186 @@
     animation: none;
   }
 }
+
+/* Session-row metadata responds to the actual indented content width, not the viewport/provider.
+   The repository truncates in place and keeps its name; at the narrowest sidebars the issue
+   reference yields, so the provider, role, repository and the PR glyph with its number stay. */
+@container agent-row (max-width: 11rem) {
+  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"] { display: none; }
+}
+/* Very narrow indented rows: preserve the name and status before elapsed metadata. */
+@container agent-row (max-width: 9rem) {
+  [data-testid="specialist-row-activity"] [data-testid="row-elapsed"] { display: none; }
+  [data-testid="specialist-id"] { max-width: 30%; }
+  [data-testid="specialist-model"] { max-width: 50%; }
+}
+
+/* Phase 01: one width owner, one shared inset, no footer-induced bubble growth.
+   Short operator prompts reserve enough width for delivery and timestamp; long labels truncate.
+   Keep the existing scroller, composer placement and role colors unchanged. */
+.transcript-message-column {
+  --transcript-message-inset: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: fit-content;
+  min-width: min(12rem, var(--x-agent-bubble-wide));
+  max-width: var(--x-agent-bubble-wide);
+}
+.transcript-message-column[data-align="end"] {
+  align-self: flex-end;
+  max-width: 80%;
+  min-width: min(12rem, 80%);
+}
+.transcript-message-surface { padding-inline: var(--transcript-message-inset); }
+.transcript-message-footer {
+  width: 0;
+  min-width: 100%;
+  padding-inline: var(--transcript-message-inset);
+  min-height: 1rem;
+  box-sizing: border-box;
+}
+.transcript-prose {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Phase 02 — the footer stays outside the scroller but overlaps its viewport on roomy
+   desktop channels. One measured inset reserves the entire footer, including presence,
+   permission prompts and a growing editor. Existing scroll anchoring owns scrollTop. */
+/* Threads dark frame: the canvas owns the corner; the timeline and dock keep their
+   existing layout, scroll geometry and pointer behavior. The shell behind the corner
+   uses the sidebar plane. A decorative hairline avoids changing the measured box. */
+@media (min-width: 768px) {
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open {
+    background: var(--x-sidebar);
+  }
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open [data-chat-canvas] {
+    border-top-left-radius: 12px;
+  }
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open [data-chat-canvas]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-top-left-radius: inherit;
+    border-top: 1px solid rgb(255 255 255 / 0.06);
+    border-left: 1px solid rgb(255 255 255 / 0.06);
+    pointer-events: none;
+    z-index: 2;
+  }
+}
+[data-chat-canvas] {
+  --chat-composer-inset: 0px;
+}
+[data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 10;
+  pointer-events: none;
+  background: var(--x-canvas);
+}
+[data-chat-overlay-active="true"] .chat-composer-region > * {
+  position: relative;
+}
+[data-chat-overlay-active="true"] .chat-composer-region > .bg-canvas {
+  background: transparent;
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-viewport"] {
+  mask-image: none;
+  scroll-padding-bottom: calc(var(--chat-composer-inset) + 1rem);
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-content"] {
+  padding-bottom: calc(2rem + var(--chat-composer-inset));
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-button"] {
+  bottom: calc(var(--chat-composer-inset) + 1rem);
+  z-index: 5;
+}
+/* Idle presence rides the dock glass in overlay mode: the collapsed row sits on the shared
+   surface so scrolled transcript text never shows through it. In-flow footers keep the row
+   transparent. */
+[data-chat-overlay-active="true"] .composer-dock[data-presence-visible="true"]:not([data-presence-open="true"]) .composer-dock-surface {
+  top: 0;
+}
+/* Do not soften the whole application: only the composer surface samples the transcript.
+   Keep the footer's metadata on a solid canvas at the bottom, and give permission
+   prompts their own stronger glass plane below. Unsupported engines and reduced-transparency users retain opaque fills. */
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+    background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--x-canvas) 62%, transparent) 55%, var(--x-canvas) 92%);
+  }
+  [data-chat-overlay-active="true"] .chat-composer-region::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -1.5rem;
+    height: 1.5rem;
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--x-canvas) 20%, transparent));
+    pointer-events: none;
+  }
+  [data-chat-overlay-active="true"] .composer-dock-surface {
+    background: color-mix(in srgb, var(--x-composer-fill) 88%, transparent);
+    -webkit-backdrop-filter: blur(12px) saturate(1.14);
+    backdrop-filter: blur(12px) saturate(1.14);
+  }
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
+    -webkit-backdrop-filter: blur(16px) saturate(1.08);
+    backdrop-filter: blur(16px) saturate(1.08);
+  }
+  [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+    background: color-mix(in srgb, var(--x-composer-focus) 92%, transparent);
+  }
+  [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box,
+  [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box:focus-within {
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* Requests share the dock's glass. The outer request adds a tonal raised overlay (readability
+   equivalent to the old 94% plane), never a second backdrop filter; its body stays opaque. */
+.operator-request-surface { background: color-mix(in srgb, var(--x-raised) 50%, transparent); }
+.operator-request-body { max-height: min(11rem, 26vh); }
+@media (prefers-reduced-transparency: reduce) {
+  [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+    background: var(--x-canvas);
+  }
+  [data-chat-overlay-active="true"] .chat-composer-region::before { display: none; }
+  [data-chat-overlay-active="true"] .composer-dock-surface,
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
+    background: var(--x-composer-fill);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface,
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+    background: var(--x-composer-focus);
+  }
+  .operator-request-surface {
+    background: var(--x-raised);
+  }
+}
+
+/* Phase 04: one inline reference grammar. Keep glyphs semantic and text neutral;
+   no added line-box height, preserve the surrounding prose and wrap on narrow lanes. */
+.thread-reference, .xtrm-prose a.thread-reference {
+  display: inline-flex; align-items: baseline; gap: .25rem;
+  max-width: 100%; min-width: 0; vertical-align: baseline;
+  padding-inline: .25rem; border-radius: .25rem;
+  font-size: .75rem; line-height: 1.25rem;
+  color: var(--color-ink); text-decoration: none; cursor: pointer;
+}
+.thread-reference:hover, .xtrm-prose a.thread-reference:hover { background: var(--color-hover); text-decoration: none; }
+.thread-reference:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 1px; }
+.thread-reference svg { align-self: center; flex-shrink: 0; }
+.thread-reference-key { font-family: var(--font-mono); flex-shrink: 0; }
+.thread-reference-title, .thread-reference-repo { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-ink-muted); }
+.thread-reference-repo { font-family: var(--font-mono); flex-shrink: 4; }
+.thread-reference-title { max-width: 26ch; }
+
+/* PR metadata never participates in inline geometry. Keep every state glyph in one slot. */
+.thread-pr-reference { white-space: nowrap; }
+.thread-pr-reference svg { width: .875rem; height: .875rem; }
