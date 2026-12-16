@@ -1184,6 +1184,27 @@
 /* Phase 02 — the footer stays outside the scroller but overlaps its viewport on roomy
    desktop channels. One measured inset reserves the entire footer, including presence,
    permission prompts and a growing editor. Existing scroll anchoring owns scrollTop. */
+/* Threads dark frame: the canvas owns the corner; the timeline and dock keep their
+   existing layout, scroll geometry and pointer behavior. The shell behind the corner
+   uses the sidebar plane. A decorative hairline avoids changing the measured box. */
+@media (min-width: 768px) {
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open {
+    background: var(--x-sidebar);
+  }
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open [data-chat-canvas] {
+    border-top-left-radius: 12px;
+  }
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open [data-chat-canvas]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-top-left-radius: inherit;
+    border-top: 1px solid rgb(255 255 255 / 0.06);
+    border-left: 1px solid rgb(255 255 255 / 0.06);
+    pointer-events: none;
+    z-index: 2;
+  }
+}
 [data-chat-canvas] {
   --chat-composer-inset: 0px;
 }

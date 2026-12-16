@@ -540,6 +540,23 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         })
         return { sideOverflow: side.scrollWidth - side.clientWidth, rows: bad.length, metas: metas.length, prs: prs.length, prOk: prs.every((x) => x.last && x.num) }
       })
+      const frame = await p.evaluate(() => {
+        const canvas = document.querySelector("[data-chat-canvas]")
+        const header = document.querySelector('[data-testid="top-bar"]')
+        if (!canvas || !header) return null
+        const rect = canvas.getBoundingClientRect()
+        const style = getComputedStyle(canvas)
+        const edge = getComputedStyle(canvas, "::after")
+        return {
+          radius: style.borderTopLeftRadius,
+          headerOutside: !canvas.contains(header) && header.getBoundingClientRect().bottom <= rect.top + 0.6,
+          edge: edge.borderTopWidth,
+          pointer: edge.pointerEvents,
+          unclipped: style.overflow === "visible",
+          dockInside: canvas.contains(document.querySelector("[data-chat-composer-region]")),
+        }
+      })
+      check(tag + " chat frame preserves the breadcrumb and dock geometry", !!frame && frame.headerOutside && frame.dockInside && frame.unclipped && (tag.endsWith("dark") ? frame.radius === "12px" && frame.edge === "1px" && frame.pointer === "none" : frame.radius === "0px"), JSON.stringify(frame))
       let f264 = await fit()
       check(tag + " at 264px the sidebar does not overflow and every PR is last with its number", f264.sideOverflow === 0 && f264.rows === 0 && f264.metas === 0 && f264.prOk && f264.prs > 0, JSON.stringify(f264))
       check(tag + " console top switcher: Work, Threads selected", await p.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=half-switch] [role=radio]')]; return r.length === 2 && r[0].getAttribute("aria-label") === "Work" && r[1].getAttribute("aria-label") === "Threads" && r[1].getAttribute("aria-checked") === "true" }))
