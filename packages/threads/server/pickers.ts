@@ -335,13 +335,13 @@ export function issueInfo(ref: string): Promise<IssueInfo> {
 }
 
 /** One shared read for all references to the same PR; no shell, arbitrary URL or guessed state. */
-export function referencePull(repository: string, number: number): Promise<{ state: GhPrState["state"]; draft: boolean; title: string; url: string } | null> {
+export function referencePull(repository: string, number: number): Promise<{ state: GhPrState["state"]; draft: boolean; title: string; url: string; author: string | null; headBranch: string | null; baseBranch: string | null } | null> {
   return cached(`ref-pr:${repository}#${number}`, 60_000, async () => {
-    const data = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", repository, "--json", "state,isDraft,title,url"], SB_CWD)) as { state?: string; isDraft?: boolean; title?: string; url?: string }
+    const data = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", repository, "--json", "state,isDraft,title,url,author,headRefName,baseRefName"], SB_CWD)) as { state?: string; isDraft?: boolean; title?: string; url?: string; author?: { login?: string }; headRefName?: string; baseRefName?: string }
     const state = data.state === "OPEN" ? "open" : data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : null
     if (!state || typeof data.title !== "string" || typeof data.url !== "string" ||
         data.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}`) return null
-    return { state, draft: data.isDraft === true, title: data.title, url: data.url }
+    return { state, draft: data.isDraft === true, title: data.title, url: data.url, author: data.author?.login ?? null, headBranch: data.headRefName ?? null, baseBranch: data.baseRefName ?? null }
   })
 }
 

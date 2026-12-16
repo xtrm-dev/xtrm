@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { resolveReference } from "../src/lib/reference-resolver.ts"
+import { peekPullReference, resolveReference } from "../src/lib/reference-resolver.ts"
 
 test("resolutions share in-flight requests; repo scope and provider precedence are preserved", async () => {
   const original = globalThis.fetch
@@ -21,10 +21,14 @@ test("resolutions share in-flight requests; repo scope and provider precedence a
   }
   try {
     const pr = { kind: "pr", ref: "#42" } as const
+    assert.equal(peekPullReference(pr, "owner/one"), null)
     const a = resolveReference(pr, "owner/one")
     const b = resolveReference(pr, "owner/one")
     assert.equal(a, b)
     assert.equal((await a)?.kind, "pr")
+    assert.equal(peekPullReference(pr, "owner/one")?.title, "Verified")
+    assert.equal(peekPullReference({ kind: "pr", ref: "OWNER/ONE#42" }, null)?.state, "merged")
+    assert.equal(peekPullReference(pr, "owner/two"), null)
     assert.equal((await resolveReference(pr, "owner/two"))?.kind, "pr")
     assert.equal(await resolveReference(pr, null), null)
     assert.equal(calls.length, 2)

@@ -1309,3 +1309,7 @@
 .thread-reference-title, .thread-reference-repo { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-ink-muted); }
 .thread-reference-repo { font-family: var(--font-mono); flex-shrink: 4; }
 .thread-reference-title { max-width: 26ch; }
+
+/* PR metadata never participates in inline geometry. Keep every state glyph in one slot. */
+.thread-pr-reference { white-space: nowrap; }
+.thread-pr-reference svg { width: .875rem; height: .875rem; }
