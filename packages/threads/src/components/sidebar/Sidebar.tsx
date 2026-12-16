@@ -195,7 +195,7 @@ export function Sidebar({
           </div>
         }
       />
-      <div ref={treeScrollRef} className="overlay-scroll min-h-0 flex-1 overflow-y-auto px-1 pr-2 pb-2">
+      <div ref={treeScrollRef} className="overlay-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1 pr-2 pb-2">
         {/* A draft whose place is the top of the tree: a new session, or a session the tree does not show. */}
         {draftRow && draftSlot(flatten(tree, closed, open), draftRow.placement).at === "top" ? <DraftRow state={draftRow.state} /> : null}
         {tree.length ? (

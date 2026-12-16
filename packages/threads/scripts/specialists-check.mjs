@@ -5,7 +5,7 @@
 // must not appear), one pane none.
 // At 1440 and 390, in both themes, it proves:
 // - the dispatcher row holds the disclosure chevron right after its name, folded by default, and the
-//   count of its rows as a circle on the second line after the folder metadata;
+//   count of its rows as plain text before the chevron on hover or focus;
 // - the nest is open by default while a child is live, and the chevron folds and unfolds it;
 // - every child row is the pane row's two-line anatomy (44 px), at the dispatcher's text start plus
 //   one INDENT_REM (8 px): name, activation id and status slot on line 1; model and repository on line 2;
@@ -335,39 +335,29 @@ for (const [width, height] of [
     check(`${tag} the dispatcher row carries the disclosure`, (await disclosure.count()) === 1)
     // Only live and blocked activations keep a row (operator ruling): the settled fixture child does not.
     const live = children.filter((c) => c.phase !== "settled" && c.phase !== "stopped")
-    check(`${tag} the count is the live and blocked rows`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length), `${await pane.getByTestId("specialists-count").innerText()} vs ${live.length} of ${children.length}`)
-    const chevronAfterName = await page.evaluate(() => {
+    check(`${tag} the count is the live and blocked rows`, (await pane.getByTestId("specialists-count").textContent()).trim() === String(live.length), `${await pane.getByTestId("specialists-count").textContent()} vs ${live.length} of ${children.length}`)
+    const counter = pane.getByTestId("specialists-count")
+    const geometry = () => page.evaluate(() => {
       const row = document.querySelector('[data-key="p:%31"]')
       const name = row.querySelector("span.truncate").getBoundingClientRect()
+      const count = row.querySelector('[data-testid="specialists-count"]')
+      const box = count.getBoundingClientRect()
       const chevron = row.querySelector('[data-testid="specialists-disclosure"]').getBoundingClientRect()
-      return chevron.left - name.right
+      const line = row.querySelector('[data-testid="pane-row-identity"]').getBoundingClientRect()
+      const style = getComputedStyle(count)
+      return { afterName: box.left >= name.right - 0.6, beforeChevron: box.right <= chevron.left + 0.6, inLine: box.top >= line.top - 0.6 && box.bottom <= line.bottom + 0.6, border: style.borderTopWidth, visibility: style.visibility, x: chevron.x, nameWidth: name.width }
     })
-    check(`${tag} the chevron follows the name`, chevronAfterName >= 0 && chevronAfterName <= 12, `${chevronAfterName.toFixed(1)}px`)
-
-    // The count is a circle on the dispatcher's own metadata line, after the repository, no larger than
-    // that line's text box, so the row keeps its rhythm (operator ruling, 2026-11-29; folder glyph removed 2026-12-15).
-    const chip = await page.evaluate(() => {
-      const row = document.querySelector('[data-key="p:%31"]')
-      const box = row.querySelector('[data-testid="specialists-count"]').getBoundingClientRect()
-      const repo = row.querySelector('[data-testid="pane-row-line2"] [data-testid="pane-row-repo"]').getBoundingClientRect()
-      const line2 = row.querySelector('[data-testid="pane-row-line2"]').getBoundingClientRect()
-      const style = getComputedStyle(row.querySelector('[data-testid="specialists-count"]'))
-      return {
-        width: box.width,
-        height: box.height,
-        afterRepo: box.left - repo.right,
-        inLine2: box.top >= line2.top - 0.5 && box.bottom <= line2.bottom + 0.5,
-        radius: style.borderTopLeftRadius,
-        border: style.borderTopWidth,
-        lineHeight: line2.height,
-      }
-    })
-    check(`${tag} the count sits on the dispatcher's metadata line`, chip.inLine2)
-    check(`${tag} the count follows the repository metadata`, chip.afterRepo >= -0.5, `${chip.afterRepo.toFixed(1)}px`)
-    check(`${tag} the count is a circle`, parseFloat(chip.radius) >= 6, chip.radius)
-    check(`${tag} the count circle fits the metadata line`, chip.width <= chip.lineHeight + 0.6 && chip.height <= chip.lineHeight + 0.6, `${chip.width.toFixed(1)}/${chip.height.toFixed(1)} vs ${chip.lineHeight}`)
-
-    // Folded by default: the dot and the count above carry the state (operator ruling, 2026-11-29).
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => document.activeElement?.blur())
+    const rest = await geometry()
+    check(`${tag} the plain count is hidden at rest, before the chevron`, rest.visibility === "hidden" && rest.afterName && rest.beforeChevron && rest.inLine && parseFloat(rest.border) === 0, JSON.stringify(rest))
+    await pane.hover()
+    const hovered = await geometry()
+    check(`${tag} hovering reveals the count without moving the name or chevron`, hovered.visibility === "visible" && Math.abs(hovered.x - rest.x) < 0.6 && Math.abs(hovered.nameWidth - rest.nameWidth) < 0.6, JSON.stringify({ rest, hovered }))
+    await page.mouse.move(0, 0)
+    await pane.focus()
+    check(`${tag} keyboard focus also reveals the count`, await counter.evaluate((el) => getComputedStyle(el).visibility === "visible"))
+    // Folded by default: the chevron carries the disclosure, with the count on hover or focus (operator ruling, 2026-11-29).
     const rows = page.locator("[data-activation]")
     check(`${tag} the nest starts folded`, (await rows.count()) === 0, String(await rows.count()))
     await tap(page, disclosure, `${tag} open`)
@@ -471,7 +461,7 @@ for (const [width, height] of [
     // Fold and unfold from the chevron.
     await tap(page, disclosure, `${tag} fold`)
     check(`${tag} the chevron folds the nest`, (await rows.count()) === 0, String(await rows.count()))
-    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").innerText()).trim() === String(live.length))
+    check(`${tag} the count stays while folded`, (await pane.getByTestId("specialists-count").textContent()).trim() === String(live.length))
     await tap(page, disclosure, `${tag} unfold`)
     check(`${tag} the chevron unfolds it again`, (await rows.count()) === live.length, String(await rows.count()))
 

@@ -532,7 +532,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const side = document.querySelector("[data-testid=sidebar]"), sb = side.getBoundingClientRect()
         const rows = [...document.querySelectorAll("[role=treeitem]")]
         const bad = rows.filter((r) => r.getBoundingClientRect().right > sb.right + 0.6 || r.scrollWidth > r.clientWidth + 0.6)
-        const metas = [...document.querySelectorAll("[data-testid=pane-row-line2], [data-testid=specialist-row-line2]")].filter((m) => m.scrollWidth > m.clientWidth + 0.6)
+        const metas = [...document.querySelectorAll("[data-testid=pane-row-line2], [data-testid=specialist-row-line2], [data-testid=pane-row-identity], [data-testid=specialist-row-body] > span:first-child")].filter((m) => m.scrollWidth > m.clientWidth + 0.6)
         const prs = [...document.querySelectorAll("[data-testid=pane-pr-pill], [data-testid=specialist-pr-pill]")].map((pr) => {
           const meta = pr.closest("[data-testid=pane-row-line2], [data-testid=specialist-row-line2]")
           const num = pr.querySelector("[data-testid=pr-number]")

@@ -1085,6 +1085,12 @@
 @container agent-row (max-width: 11rem) {
   [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"] { display: none; }
 }
+/* Very narrow indented rows: preserve the name and status before elapsed metadata. */
+@container agent-row (max-width: 9rem) {
+  [data-testid="specialist-row-activity"] [data-testid="row-elapsed"] { display: none; }
+  [data-testid="specialist-id"] { max-width: 30%; }
+  [data-testid="specialist-model"] { max-width: 50%; }
+}
 /* Lift the existing blue role ink on Desktop's dark selected wash, without a new palette. */
 :root[data-sidebar="desktop"][data-theme="dark"] [data-testid="sidebar"] [aria-selected="true"] .text-role-manager-ink {
   color: color-mix(in srgb, var(--x-role-manager-ink) 55%, var(--x-ink) 45%);

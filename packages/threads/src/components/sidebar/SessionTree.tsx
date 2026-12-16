@@ -140,19 +140,19 @@ function GroupRow({
       )
   return (
     <>
-      <span className="flex min-w-0 items-center gap-1" style={{ marginLeft: "var(--row-indent)" }}>
+      <span className="flex min-w-0 items-center gap-1 overflow-hidden" style={{ marginLeft: "var(--row-indent)" }}>
         {host?.glyph ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
         {/* Every name takes the reading role (XTRM-1155): --x-read is primary under standard text and
             #c8c8c8 under soft, so the tree follows the Colours setting the chat already follows. Level
             then reads from weight, indent and the chevron. */}
         <span
           className={cn("min-w-0 truncate text-row text-read", isSession ? "font-semibold" : "font-medium")}
-          title={node.kind === "window" ? `window ${node.index}${host ? ` · ${host.label}` : ""}` : undefined}
+          title={node.kind === "window" ? `${node.name} · window ${node.index}${host ? ` · ${host.label}` : ""}` : node.name}
         >
           {node.name}
         </span>
         {socketLabel ? (
-          <span className="min-w-0 truncate text-xs text-ink-muted" title={node.location.tmuxServer}>{socketLabel}</span>
+          <span className="min-w-0 max-w-[25%] truncate text-2xs text-ink-muted" title={node.location.tmuxServer}>{socketLabel}</span>
         ) : null}
         {rollup ? <GroupRollupDot status={rollup} /> : null}
       </span>
@@ -172,7 +172,7 @@ function GroupRow({
           focus. It held the agent count until the operator removed it (2026-11-30): the tree is scoped
           by tmux, and the count repeated what the rows under it already show. The slot stays so the
           row never shifts when the "+" appears. */}
-      <span data-count-slot="" className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
+      <span data-count-slot="" className="relative ml-auto flex h-5 w-6 shrink-0 items-center justify-end">
         {/* A collapsed group counts what it hides, as t3code's project folder does; the hover "+" takes
             its place (the count goes invisible, not the width) while the row is hovered or focused. */}
         {!row.expanded ? (
@@ -184,7 +184,7 @@ function GroupRow({
               controlReady && node.location.localActions && "group-hover/row:invisible group-focus-visible/row:invisible",
             )}
           >
-            {isSession ? node.count : node.panes.length}
+            {(isSession ? node.count : node.panes.length) > 99 ? "99+" : isSession ? node.count : node.panes.length}
           </span>
         ) : null}
         {/* b: a session's "+" adds a window; a: a window's "+" adds a pane to it (design note §5.1). */}
@@ -295,6 +295,15 @@ function PaneRowBody({
           {displayAgentName(agent.name, agent.repo, agent.provider)}
         </span>
         {expandable ? (
+          <span className="flex shrink-0 items-center gap-0.5">
+            <span
+              data-testid="specialists-count"
+              aria-hidden
+              title={`${count} specialist${count === 1 ? "" : "s"}`}
+              className="invisible w-[3ch] shrink-0 text-right text-2xs leading-none tabular text-ink-muted group-hover/row:visible group-focus-within/row:visible"
+            >
+              {count > 99 ? "99+" : count}
+            </span>
           <span
             aria-hidden
             data-testid="specialists-disclosure"
@@ -305,6 +314,7 @@ function PaneRowBody({
             }}
           >
             <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
+          </span>
           </span>
         ) : null}
         <AgentActivitySlot agent={agent} />
@@ -327,15 +337,6 @@ function PaneRowBody({
             </span>
           ) : null}
         </span>
-        {expandable ? (
-          <span
-            data-testid="specialists-count"
-            title={`${count} specialist${count === 1 ? "" : "s"}`}
-            className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
-          >
-            <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
-          </span>
-        ) : null}
         {issueRef ? (
           <span
             data-testid="pane-row-issue-pill"
@@ -362,9 +363,9 @@ function SpecialistActivitySlot({ activation }: { activation: SpecialistActivati
     <span
       data-testid="specialist-row-activity"
       title={sidebarDotLabel(state.status, state.note)}
-      className="ml-auto flex min-w-0 max-w-[46%] shrink-0 items-center justify-end gap-1 text-xs text-ink-muted"
+      className="ml-auto flex min-w-0 max-w-[40%] shrink-0 items-center justify-end gap-1 text-2xs text-ink-muted"
     >
-      <RowElapsed activation={activation} />
+      <RowElapsed activation={activation} className="min-w-0 max-w-full truncate" />
       {SIDEBAR_DOT_SHOWN[state.status] ? <SidebarDot status={state.status} note={state.note} /> : null}
     </span>
   )
@@ -391,7 +392,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
         <span
           data-testid="specialist-id"
           title={activation.id}
-          className="shrink-0 font-mono text-xs font-medium text-ink"
+          className="min-w-0 max-w-[40%] truncate font-mono text-2xs font-medium text-ink-muted"
         >
           {shortActivationId(activation.id)}
         </span>
@@ -404,7 +405,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
       ) : null}
       <span data-testid="specialist-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
         <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-          {activation.model ? <span className="shrink-0">{activation.model}</span> : null}
+          {activation.model ? <span data-testid="specialist-model" title={activation.model} className="min-w-0 max-w-[58%] truncate">{activation.model}</span> : null}
           {activation.model && repo ? <span data-testid="specialist-row-role-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
           {repo ? (
             <span data-testid="pane-row-repo" className="min-w-0 truncate" title={activation.worktree ?? undefined}>
@@ -652,7 +653,7 @@ export function SessionTree({
         const hostWords = node.kind === "session" ? "" : windowRowHost || paneRowHost ? `, ${(windowRowHost ?? paneRowHost)!.label}` : ""
         const label =
           node.kind === "pane"
-            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}${node.agent.issueNow?.ref || node.agent.issue ? `, ${node.agent.issueNow?.ref || node.agent.issue}${node.agent.issueNow?.title ? ` ${node.agent.issueNow.title}` : ""}` : ""}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${hostWords}`
+            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}${node.agent.issueNow?.ref || node.agent.issue ? `, ${node.agent.issueNow?.ref || node.agent.issue}${node.agent.issueNow?.title ? ` ${node.agent.issueNow.title}` : ""}` : ""}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${row.expandable ? `, ${nestedActivations(node.agent.specialists ?? []).length} specialists` : ""}${hostWords}`
             : node.kind === "session"
               ? `${node.name}, ${node.count} agents${!node.location.defaultSocket && node.location.tmuxServer ? `, socket ${node.location.tmuxServer}` : ""}`
               : `${node.name}, ${node.panes.length} agents${hostWords}`
