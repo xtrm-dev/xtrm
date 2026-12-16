@@ -49,11 +49,15 @@ drawn for comparison in [D9] and [D10].
 
 ### 3.1 Where it sits
 
-The presence line is a reserved row directly above the composer, inside the composer's
-`max-w-3xl` column, outside `MessageScroller`. Its height is fixed: 28px (`h-7`, sidebar row
-density) on desktop, 32px on mobile. It is reserved even when no agent runs, so the viewport of the
-thread never changes height because of presence. It is a ghost control (console §2.1 rule 2): no
-fill at rest, `bg-hover` on hover and focus, `rounded-md`.
+The presence line sits directly above the composer, inside the composer lane, outside
+`MessageScroller`. When it has something to show, its height is fixed: 28px (`h-7`, sidebar row
+density) on desktop, 32px on mobile. When no agent or specialist is active and no settled detail
+remains open, the presence row is hidden and takes zero layout height; the measured footer grows or
+shrinks by the trigger height when presence appears or disappears. It is a ghost control
+(console §2.1 rule 2): transparent at rest, `bg-hover` on hover and focus, `rounded-md`. The
+collapsed row has no independent card, fill, border, or shadow. Its transparent trigger is excluded
+from the filled composer dock surface; opening the panel or attaching a request brings the shared
+dock surface behind it (DESIGN.md phase 05).
 
 Pending turns leave the scroller. The thread contains settled turns, operator messages, peer messages
 and optimistic messages only.
@@ -67,7 +71,7 @@ most three, then `+N` as plain text (console §2.3 rule 5: a count, not a pill r
 
 | running | collapsed line (desktop) | frame |
 |---|---|---|
-| 0 | the row is empty and inert; the reserved 28px stays; nothing is announced | [D1] |
+| 0 | the row is hidden; zero height; nothing is announced | [D1] |
 | 1 | `[mark] working-design is working · Read src/lib/thread.ts · 1m 28s ˄` | [D2] |
 | 2 | `[mark][mark] working-design and t3-audit are working · 1m 49s ˄` | [D3] |
 | 3 | `[mark][mark][mark] working-design, t3-audit and i1wb are working ˄` | [D4] |
@@ -90,12 +94,13 @@ Mobile (390) uses the same line at 32px with a shorter text: N=1 `working-design
 ### 3.3 The expanded panel: the agent list
 
 On desktop, activating the line opens the existing `ExpandPopover` with `side="top"`.
-One continuous surface shares the trigger's width and bottom edge, expands over the thread,
-and leaves the composer and timeline in place. The surface uses the raised theme plane,
-88% opacity and a 12px backdrop blur; unsupported browsers and reduced-transparency
-preferences use the opaque raised plane. Its elevation is the panel shadow without a
-hairline, not the heavier strip-open shadow. No blur is applied to the surrounding application.
-The earlier static frames [D7]–[D8] illustrate the content, not the current desktop geometry.
+The attached panel shares the composer dock's width and the outer glass surface: one rounded
+surface extends from the top of the expanded panel through the trigger and any attached request
+into the composer. The panel shell and trigger paint no independent fill, shadow, radius, or
+border. The dock surface uses the existing composer fill (88% rest, 92% focused), 12px light /
+16px dark backdrop blur, and focus elevation; unsupported browsers and reduced-transparency
+preferences use the opaque fallback. No blur is applied to the surrounding application. The
+earlier static frames [D7]–[D8] illustrate the content, not the current desktop geometry.
 
 - One active agent opens directly into live activity. Multiple agents open the list.
 - The expanded trigger is the summary: active count, state counts, and a collapse chevron.
@@ -211,14 +216,39 @@ match is shown unchanged. The full name stays in the detail header and in `title
 
 ### 3.10 Mobile (390)
 
-- The line is 32px, full width of the composer column, above the composer. [M1]–[M3]; reserved and
-  empty at N=0. [M6]
-- A tap opens a **bottom sheet** instead of a floating panel: full width, `rounded-t-lg bg-raised
-  shadow-float`, a scrim on `bg-deep/60`, maximum height 75dvh, closed by the scrim, by Escape, by the
-  system back gesture (a history entry is pushed while open) or by the `Close` control. [M4]
+- The line is 32px, full width of the composer column, above the composer. [M1]–[M3]; hidden at N=0
+  and empty. [M6]
+- A tap opens the attached, non-modal upward panel inside the composer dock when there is enough
+  vertical room above the trigger. When available space is insufficient (including short viewports
+  and virtual-keyboard conditions), it falls back to the **bottom sheet**: full width,
+  `rounded-t-lg bg-raised shadow-float`, a scrim on `bg-deep/60`, maximum height 75dvh, closed by
+  the scrim, by Escape, by the system back gesture (a history entry is pushed while open) or by the
+  `Close` control. The attached panel and the sheet never render together. [M4]
 - Rows are 44px (touch target); the role text and the current step move to a second line at
   `text-2xs`, as the console's two-line row does. [M4]
 - The detail replaces the list in the sheet with a back control, as on desktop. [M5]
+
+### 3.11 Composer dock and scroll contract
+
+The composer region is one visual dock: the shared surface owns its outer `rounded-lg` corners,
+fill, backdrop blur, elevation, and focus lift. Horizontal lane alignment and gutters are owned once
+by the composer region; presence, requests, and the composer input no longer add independent
+horizontal wrappers, top padding, or bottom margins between attached surfaces. Inner joins are
+square and gapless. The context strip below the composer stays outside the main dock surface with
+its existing position, typography, and controls.
+
+Attached operator request cards keep their internal opaque body well and readable tonal overlay but
+drop their outer card radius, border, shadow, and bottom margin. A request never changes the
+selected composer target, and specialist activations never become request cards.
+
+The existing `ChatComposerLayout` footer `ResizeObserver` still measures the layout footer: visible
+presence trigger + visible request + composer input + context strip + existing external bottom
+spacing. The portalled expanded panel and decorative dock surface extension are excluded from that
+measurement. Opening or closing the panel therefore leaves the measured footer inset, end-follow
+behavior, scroll-to-end clearance, and mid-thread reader anchors unchanged. Presence or request
+appearance and removal do change the measured footer by their own height; overlay mode and the
+existing MessageScroller continue to own scroll position, anchors, and end-follow without a second
+scroll controller.
 
 ## 4. What changes in code (for the follow-up implementation issue)
 

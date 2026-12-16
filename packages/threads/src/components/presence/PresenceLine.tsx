@@ -1,5 +1,7 @@
 import { ChevronUpIcon, ChevronRightIcon } from "lucide-react"
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+
+import { useComposerDock } from "@/components/ComposerDock"
 
 import { Elapsed } from "@/lib/ticker"
 import { PresenceDetail } from "@/components/presence/PresenceDetail"
@@ -24,6 +26,19 @@ function useNarrow(): boolean {
     return () => media.removeEventListener("change", update)
   }, [])
   return narrow
+}
+
+/** Minimum usable room above the mobile trigger before the bottom sheet takes over. */
+const MIN_ATTACHED_ROOM = 180
+
+function mobileRoomFits(trigger: HTMLButtonElement | null): boolean {
+  if (!trigger) return false
+  const rect = trigger.getBoundingClientRect()
+  const viewport = window.visualViewport
+  const top = viewport ? viewport.offsetTop : 0
+  const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight
+  if (rect.top < top || rect.bottom > bottom + 1) return false
+  return rect.top - top >= MIN_ATTACHED_ROOM
 }
 
 function Mark({ name, className }: { name: string; className?: string }) {
@@ -83,10 +98,15 @@ export function PresenceLine({
   onOpenPane: (agent: ViewerAgent) => void
 }) {
   const narrow = useNarrow()
+  const dock = useComposerDock()
   const panelId = useId()
   const lineRef = useRef<HTMLButtonElement>(null)
   const rowRefs = useRef(new Map<string, HTMLButtonElement>())
   const [open, setOpen] = useState(false)
+  const [sheetMode, setSheetMode] = useState(false)
+  const [panelGeometry, setPanelGeometry] = useState<{ active: boolean; height: number } | null>(null)
+  const restoreFocus = useRef(false)
+  const lineFocused = useRef(false)
   const [view, setView] = useState<View>({ kind: "list" })
   const [focusId, setFocusId] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState("")
@@ -131,13 +151,25 @@ export function PresenceLine({
   }, [specialists])
 
   function closePanel(returnFocus = true) {
+    const hideAnchor = count === 0
     setOpen(false)
     setView({ kind: "list" })
     if (pushed.current) {
       pushed.current = false
       window.history.back()
     }
-    if (returnFocus) lineRef.current?.focus()
+    if (hideAnchor) {
+      const active = document.activeElement
+      if (
+        returnFocus ||
+        lineFocused.current ||
+        (active && active.closest('[data-presence-dropup],[role="dialog"],[data-presence-line]'))
+      ) {
+        restoreFocus.current = true
+      }
+    } else if (returnFocus) {
+      lineRef.current?.focus()
+    }
   }
 
   // After the sheet's history entry is popped, run a follow-up action (Open pane pushes its own).
@@ -160,6 +192,8 @@ export function PresenceLine({
 
   function openPanel() {
     if (!count) return
+    if (narrow) setSheetMode(!mobileRoomFits(lineRef.current))
+    else setSheetMode(false)
     setOpen(true)
     setView(!narrow && count === 1 && entries[0] ? { kind: "detail", agentId: entries[0].agentId } : { kind: "list" })
     setFocusId(optionIds[0] ?? null)
@@ -175,6 +209,8 @@ export function PresenceLine({
     const onPop = () => {
       if (!pushed.current) return
       pushed.current = false
+      const active = document.activeElement
+      if (count === 0 && active && active.closest('[data-presence-dropup],[role="dialog"],[data-presence-line]')) restoreFocus.current = true
       setOpen(false)
       setView({ kind: "list" })
     }
@@ -190,7 +226,7 @@ export function PresenceLine({
       closePanel()
       return
     }
-    if (event.key !== "Tab" || !narrow) return
+    if (event.key !== "Tab" || !sheetMode) return
     const focusable = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'),
     ).filter((node) => node.offsetParent !== null)
@@ -214,18 +250,47 @@ export function PresenceLine({
   useEffect(() => {
     if (previousNarrow.current === narrow) return
     previousNarrow.current = narrow
+    if (!narrow) setSheetMode(false)
     if (open) closePanel(false)
   }, [narrow, open])
 
+  // Re-evaluate the mobile fallback when the visible keyboard or viewport geometry changes.
+  useEffect(() => {
+    if (!narrow || !open) return
+    const update = () => {
+      const next = !mobileRoomFits(lineRef.current)
+      setSheetMode((previous) => (previous === next ? previous : next))
+    }
+    update()
+    const trigger = lineRef.current
+    const target = trigger?.closest("[data-composer-dock]") ?? trigger?.parentElement ?? null
+    let observer: ResizeObserver | undefined
+    if (target && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(update)
+      observer.observe(target)
+    }
+    window.addEventListener("resize", update)
+    window.visualViewport?.addEventListener("resize", update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener("resize", update)
+      window.visualViewport?.removeEventListener("resize", update)
+    }
+  }, [narrow, open, sheetMode])
+
   // Nothing left to show: the panel closes, unless a detail is open on a turn that just settled.
   useEffect(() => {
-    if (open && !count && view.kind === "list") closePanel(false)
+    if (open && !count && view.kind === "list") {
+      const active = document.activeElement
+      if (active && active.closest('[data-presence-dropup],[role="dialog"],[data-presence-line]')) restoreFocus.current = true
+      closePanel(false)
+    }
   })
 
   // Roving focus inside the list; recover if the selected entry disappears during a poll.
   const focusedEntryExists = focusId !== null && optionIds.includes(focusId)
   const firstOption = optionIds[0] ?? null
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || view.kind !== "list") return
     const next = focusedEntryExists ? focusId : firstOption
     if (next !== focusId) setFocusId(next)
@@ -419,12 +484,33 @@ export function PresenceLine({
       list
     )
 
-  const showSettledSummary = open && !narrow && Boolean(detailSettled) && count === 0
+  const showSettledSummary = open && Boolean(detailSettled) && count === 0
   const compactSummary = open && !narrow && (count > 1 || view.kind === "list" || Boolean(detailSettled && count > 0))
   const needsAttention = [...entries, ...specialists].filter((entry) => entry.status === "attention").length
   const quietCount = [...entries, ...specialists].filter((entry) => entry.status === "quiet").length
   const workingCount = count - needsAttention - quietCount
   const showSummary = count > 0 || showSettledSummary
+  const attached = !(narrow && sheetMode)
+  useLayoutEffect(() => {
+    if (!dock) return
+    dock.setPresence({
+      visible: showSummary,
+      open: attached && showSummary && (open || Boolean(panelGeometry?.active)),
+      extension: panelGeometry?.height ?? 0,
+    })
+  }, [dock, showSummary, attached, open, panelGeometry])
+  useEffect(() => {
+    if (!showSummary && restoreFocus.current) {
+      restoreFocus.current = false
+      lineFocused.current = false
+      document.querySelector<HTMLTextAreaElement>("[data-composer-input]")?.focus()
+    }
+  })
+  const wasVisible = useRef(showSummary)
+  useLayoutEffect(() => {
+    if (wasVisible.current && !showSummary && lineFocused.current) restoreFocus.current = true
+    wasVisible.current = showSummary
+  }, [showSummary])
   const summary = showSummary ? (
     <>
       <StatusDot status={showSettledSummary ? "waiting" : attention ? "attention" : (entries[0]?.status ?? specialists[0]?.status) === "quiet" && count === 1 ? "quiet" : "working"} />
@@ -464,8 +550,8 @@ export function PresenceLine({
   )
 
   return (
-    <div className="xtrm-lane relative mx-auto w-full">
-      {narrow ? (
+    <div data-presence-region="" className="relative w-full">
+      {!showSummary ? null : narrow && sheetMode ? (
         <>
           {open ? (
             <div className="fixed inset-0 z-40">
@@ -491,6 +577,8 @@ export function PresenceLine({
             aria-disabled={!count || undefined}
             tabIndex={count ? 0 : -1}
             aria-label={count ? `${summaryText}. Show running agents` : undefined}
+            onFocus={() => { lineFocused.current = true }}
+            onBlur={() => { lineFocused.current = false }}
             onClick={() => (open ? closePanel() : openPanel())}
             className={triggerClassName}
           >
@@ -511,13 +599,17 @@ export function PresenceLine({
             "data-presence-line": "",
             "aria-disabled": !showSummary || undefined,
             tabIndex: showSummary ? 0 : -1,
+            onFocus: () => { lineFocused.current = true },
+            onBlur: () => { lineFocused.current = false },
           }}
           manageFinalFocus
           triggerClassName={triggerClassName}
-          popupClassName="presence-surface rounded-lg shadow-panel"
+          popupClassName={attached ? undefined : "presence-surface rounded-lg shadow-panel"}
           bodyClassName="p-1"
-          maxHeight={view.kind === "list" ? 6 * 32 + 8 : undefined}
-          maxViewportFraction={0.6}
+          maxHeight={view.kind === "list" ? (narrow ? 6 * 44 + 32 : 6 * 32 + 8) : undefined}
+          maxViewportFraction={narrow ? 0.7 : 0.6}
+          attached={attached}
+          onPanelGeometry={attached ? setPanelGeometry : undefined}
           row={summary}
         >
           <div data-presence-dropup="" onKeyDown={onLayerKey}>{body}</div>

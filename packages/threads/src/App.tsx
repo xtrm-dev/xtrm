@@ -4,6 +4,7 @@ import { ActivationView } from "@/components/ActivationView"
 import { ChannelView } from "@/components/ChannelView"
 import { ChatComposerLayout } from "@/components/ChatComposerLayout"
 import { Composer } from "@/components/Composer"
+import { ComposerDock, ComposerDockRegion } from "@/components/ComposerDock"
 import { OperatorRequests } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
@@ -989,6 +990,38 @@ export default function App() {
     await stopAgent(agent.paneId, expectedPane(agent))
   }
 
+  const presenceLine = (
+    /* One host reads exactly as it did before two hosts existed: the Place row names the host only
+        when the branch is another machine (design 3.1, PR #551 review 9). */
+    <PresenceLine
+      entries={presence}
+      specialists={specialistEntries}
+      location={activationLocation}
+      onOpenActivation={openActivation}
+      session={scopedBranch?.session ?? sessionName ?? ""}
+      host={placeHost(scopedBranch?.host, localHostId)}
+      onMessage={messageAgent}
+      onOpenPane={(agent) => select(scopeForAgent(agent))}
+    />
+  )
+
+  const operatorRequests = (
+    <OperatorRequests
+      agents={requestAgents}
+      canAnswer={(agent) => !readOnly && controlReady && localKeys.has(paneOnServer(agent, agent.paneId)) && !!expectedPane(agent) && agent.operatorRequest?.kind === "permission"}
+      onOpen={(agent) => select(scopeForAgent(agent))}
+      onAnswer={async (agent, action) => {
+        const expected = expectedPane(agent)
+        const request = agent.operatorRequest
+        if (readOnly || !controlReady || !localKeys.has(paneOnServer(agent, agent.paneId)) || !expected || request?.kind !== "permission") throw new Error("This request is read-only or no longer verified.")
+        const answer = await answerPermission(agent.paneId, action, request.id, expected)
+        reloadSessions.current()
+        const settle = answer.cleared ? 2 : 5
+        for (let step = 1; step <= settle; step += 1) window.setTimeout(() => reloadSessions.current(), 250 * step)
+      }}
+    />
+  )
+
   return (
     <ConsoleShell
       layout={shell}
@@ -1191,40 +1224,22 @@ export default function App() {
         <ChatComposerLayout
           overlayEnabled={view === "channel" && !readOnly}
           footer={
-            <>
-              <div className="chat-presence-region shrink-0 bg-canvas px-3 pt-1 sm:px-12">
-                {/* One host reads exactly as it did before two hosts existed: the Place row names the host only
-                    when the branch is another machine (design 3.1, PR #551 review 9). */}
-                <PresenceLine
-                  entries={presence}
-                  specialists={specialistEntries}
-                  location={activationLocation}
-                  onOpenActivation={openActivation}
-                  session={scopedBranch?.session ?? sessionName ?? ""}
-                  host={placeHost(scopedBranch?.host, localHostId)}
-                  onMessage={messageAgent}
-                  onOpenPane={(agent) => select(scopeForAgent(agent))}
-                />
-              </div>
-
-              <OperatorRequests
-                agents={requestAgents}
-                canAnswer={(agent) => !readOnly && controlReady && localKeys.has(paneOnServer(agent, agent.paneId)) && !!expectedPane(agent) && agent.operatorRequest?.kind === "permission"}
-                onOpen={(agent) => select(scopeForAgent(agent))}
-                onAnswer={async (agent, action) => {
-                  const expected = expectedPane(agent)
-                  const request = agent.operatorRequest
-                  if (readOnly || !controlReady || !localKeys.has(paneOnServer(agent, agent.paneId)) || !expected || request?.kind !== "permission") throw new Error("This request is read-only or no longer verified.")
-                  const answer = await answerPermission(agent.paneId, action, request.id, expected)
-                  reloadSessions.current()
-                  const settle = answer.cleared ? 2 : 5
-                  for (let step = 1; step <= settle; step += 1) window.setTimeout(() => reloadSessions.current(), 250 * step)
-                }}
-              />
-
-              {readOnly ? (
+            readOnly ? (
+              <ComposerDockRegion>
+                <ComposerDock>
+                  {presenceLine}
+                  {operatorRequests}
+                </ComposerDock>
                 <p data-testid="thread-readonly" className="shrink-0 px-3 py-2 text-center text-xs text-ink-muted">This connection is read-only.</p>
-              ) : <Composer
+              </ComposerDockRegion>
+            ) : (
+              <Composer
+                dockTop={
+                  <>
+                    {presenceLine}
+                    {operatorRequests}
+                  </>
+                }
                 agents={agents}
                 target={target}
                 onTargetChange={(agent) => {
@@ -1236,9 +1251,9 @@ export default function App() {
                 onSend={handleSend}
                 onStop={handleStop}
                 disabled={!agents.length}
-              />}
-            </>
-          }
+              />
+            )
+                    }
         >
           <div className="min-h-0 flex-1">
             <MessageScrollerProvider threadKey={scrollerKey}>

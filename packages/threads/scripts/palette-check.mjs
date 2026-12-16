@@ -111,6 +111,8 @@ async function open(width, height, theme, list = agents) {
     const url = new URL(route.request().url())
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
     if (url.pathname === "/api/sessions") return json({ sessions: [{ name: SESSION, agents: list, capturedAt: Date.now() }], capturedAt: Date.now() })
+    if (url.pathname === "/api/host") return json({})
+    if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents: list, capturedAt: Date.now() }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -125,9 +127,15 @@ async function open(width, height, theme, list = agents) {
 const paint = (page) =>
   page.evaluate(() => {
     const bg = (node) => (node ? getComputedStyle(node).backgroundColor : null)
-    const box = document.querySelector(".xtrm-composer-box")
+    const rgbKey = (css) => {
+      if (!css) return null
+      const srgb = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(css)
+      if (srgb) return `rgb(${srgb.slice(1, 4).map((value) => Math.round(Number(value) * 255)).join(", ")})`
+      return css
+    }
+    const box = document.querySelector("[data-composer-dock-surface]")
     const sidebar = document.querySelector('[data-testid="sidebar"]')
-    const shell = document.querySelector('[data-slot="message-scroller"]')?.closest(".bg-canvas")
+    const shell = document.querySelector("[data-chat-canvas]")
     return {
       palette: document.documentElement.dataset.palette,
       text: document.documentElement.dataset.text ?? null,
@@ -140,11 +148,11 @@ const paint = (page) =>
         probe.remove()
         return color
       })(),
-      canvas: bg(box.closest(".bg-canvas")),
+      canvas: bg(document.querySelector("[data-chat-canvas]")),
       shell: bg(shell),
       body: bg(document.body),
       sidebar: sidebar && sidebar.getBoundingClientRect().width > 0 ? bg(sidebar) : null,
-      composer: bg(box),
+      composer: rgbKey(bg(box)),
       shadow: getComputedStyle(box).boxShadow,
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       prose: (() => {
@@ -170,8 +178,17 @@ const paint = (page) =>
     }
   })
 
+async function settingsButton(page) {
+  const button = page.getByRole("button", { name: /^Settings: / })
+  if ((await button.count()) === 0) {
+    await page.getByRole("button", { name: "Open sidebar" }).click()
+    await page.waitForTimeout(250)
+  }
+  return page.getByRole("button", { name: /^Settings: / })
+}
+
 async function choose(page, name) {
-  await page.getByRole("button", { name: /^Settings: / }).click()
+  await (await settingsButton(page)).click()
   await page.getByRole("radiogroup", { name: "Colours" }).getByRole("radio", { name, exact: true }).click()
   await page.keyboard.press("Escape")
 }
@@ -221,7 +238,7 @@ try {
 
       // Independent mix (operator, 2026-11-26): Desktop sidebar, Threads chat, standard text. Each region keeps
       // its own plane, the trigger reads Custom, and the mix survives a reload.
-      await page.getByRole("button", { name: /^Settings: / }).click()
+      await (await settingsButton(page)).click()
       await page.getByRole("radiogroup", { name: "Sidebar" }).getByRole("radio", { name: "Desktop", exact: true }).click()
       await page.getByRole("radiogroup", { name: "Chat" }).getByRole("radio", { name: "Threads", exact: true }).click()
       await page.getByRole("radiogroup", { name: "Text" }).getByRole("radio", { name: "Standard", exact: true }).click()
@@ -232,6 +249,7 @@ try {
           await page.reload({ waitUntil: "domcontentloaded" })
           await page.locator('[data-slot="message-scroller-item"]').first().waitFor({ state: "visible" })
         }
+        const settings = await settingsButton(page)
         const mix = await paint(page)
         const tag = `${label} ${theme} mix (${pass})`
         assert.equal(mix.palette, "threads", `${tag}: the chat palette is Threads`)
@@ -241,12 +259,12 @@ try {
         if (width >= 1024) {
           assert.equal(mix.sidebar, theme === "dark" ? "rgb(36, 36, 36)" : EXPECT[`threads ${theme}`].sidebar, `${tag}: the sidebar is Desktop's in dark, the shared light sidebar in light`)
         }
-        assert.match(await page.getByRole("button", { name: /^Settings: / }).getAttribute("aria-label"), /Custom$/, `${tag}: the trigger names the mix Custom`)
+        assert.match(await settings.getAttribute("aria-label"), /Custom$/, `${tag}: the trigger names the mix Custom`)
         assert.equal(mix.overflow, 0, `${tag}: no horizontal overflow`)
       }
 
       // And back; the choice list offers all three.
-      await page.getByRole("button", { name: /^Settings: / }).click()
+      await (await settingsButton(page)).click()
       const names = await page.getByRole("radiogroup", { name: "Colours" }).getByRole("radio").allTextContents()
       assert.deepEqual(names.map((name) => name.replace(/dark only$/, "").trim()), ["Threads", "Threads · soft text", "Console", "Console · soft text", "Desktop"])
       await page.keyboard.press("Escape")

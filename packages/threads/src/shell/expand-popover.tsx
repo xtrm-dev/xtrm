@@ -44,6 +44,8 @@ export function ExpandPopover({
   triggerRef: externalTriggerRef,
   triggerProps,
   manageFinalFocus = false,
+  attached = false,
+  onPanelGeometry,
   children,
 }: {
   side: "top" | "bottom";
@@ -72,11 +74,17 @@ export function ExpandPopover({
   maxViewportFraction?: number;
   /** Optional caller-owned trigger for focus restoration and semantic attributes. */
   triggerRef?: RefObject<HTMLButtonElement | null>;
-  triggerProps?: Pick<ComponentPropsWithoutRef<"button">, "aria-disabled" | "tabIndex"> & {
+  triggerProps?: Pick<ComponentPropsWithoutRef<"button">, "aria-disabled" | "tabIndex" | "onFocus" | "onBlur"> & {
     [key: `data-${string}`]: string | undefined;
   };
   /** Caller restores focus after dismissal or follow-up actions. */
   manageFinalFocus?: boolean;
+  /**
+   * Opt-in composer-dock variant: the panel is painted by the dock's shared surface instead of
+   * owning a second glass plane. Geometry is reported for that surface extension.
+   */
+  attached?: boolean;
+  onPanelGeometry?: (geometry: { active: boolean; height: number } | null) => void;
   children: ReactNode;
 }) {
   const content = typeof row === "function" ? row({ open }) : row;
@@ -84,6 +92,9 @@ export function ExpandPopover({
   const localTriggerRef = useRef<HTMLButtonElement>(null);
   const triggerRef = externalTriggerRef ?? localTriggerRef;
   const [cap, setCap] = useState<number | null>(null);
+  const [shellNode, setShellNode] = useState<HTMLDivElement | null>(null);
+  const geometryRef = useRef(onPanelGeometry);
+  geometryRef.current = onPanelGeometry;
 
   /**
    * Cap the panel at the room between the trigger edge and the viewport edge, so a short window
@@ -99,20 +110,75 @@ export function ExpandPopover({
     const measure = () => {
       const trigger = triggerRef.current;
       if (!trigger) return;
+      const viewport = window.visualViewport;
+      const viewportTop = viewport ? viewport.offsetTop : 0;
+      const viewportHeight = viewport ? viewport.height : window.innerHeight;
+      const viewportBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
       const rect = trigger.getBoundingClientRect();
-      const room = side === "top" ? rect.top : window.innerHeight - rect.bottom;
+      const room = side === "top" ? rect.top - viewportTop : viewportBottom - rect.bottom;
       const roomCap = Math.max(0, Math.floor(room - 8));
-      const viewportCap = maxViewportFraction === undefined ? roomCap : Math.floor(window.innerHeight * maxViewportFraction);
+      const viewportCap = maxViewportFraction === undefined ? roomCap : Math.floor(viewportHeight * maxViewportFraction);
       setCap(Math.min(roomCap, maxHeight ?? roomCap, viewportCap));
     };
     measure();
+    let observer: ResizeObserver | undefined;
+    if (attached && typeof ResizeObserver !== "undefined") {
+      const trigger = triggerRef.current;
+      observer = new ResizeObserver(measure);
+      const dock = trigger?.closest("[data-composer-dock]");
+      const region = trigger?.closest("[data-chat-composer-region]");
+      if (dock) observer.observe(dock);
+      if (region) observer.observe(region);
+      if (trigger) observer.observe(trigger);
+    }
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
+    window.visualViewport?.addEventListener("resize", measure);
     return () => {
+      observer?.disconnect();
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
+      window.visualViewport?.removeEventListener("resize", measure);
     };
-  }, [open, side, maxHeight, maxViewportFraction]);
+  }, [open, side, maxHeight, maxViewportFraction, attached]);
+
+  useLayoutEffect(() => {
+    if (!attached) return;
+    if (!shellNode) {
+      geometryRef.current?.(null);
+      return;
+    }
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const update = () => {
+      const dock = trigger.closest("[data-composer-dock]");
+      const anchorTop = dock ? dock.getBoundingClientRect().top : trigger.getBoundingClientRect().top;
+      const shellTop = shellNode.getBoundingClientRect().top;
+      geometryRef.current?.({ active: true, height: Math.max(0, anchorTop - shellTop) });
+    };
+    update();
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(update);
+      observer.observe(shellNode);
+      observer.observe(trigger);
+      const dock = trigger.closest("[data-composer-dock]");
+      const region = trigger.closest("[data-chat-composer-region]");
+      if (dock) observer.observe(dock);
+      if (region) observer.observe(region);
+    }
+    const onResize = () => update();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onResize, true);
+    window.visualViewport?.addEventListener("resize", onResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onResize, true);
+      window.visualViewport?.removeEventListener("resize", onResize);
+      geometryRef.current?.(null);
+    };
+  }, [attached, shellNode, triggerRef]);
 
   const header = (
     <div
@@ -141,11 +207,12 @@ export function ExpandPopover({
    */
   const surface = (
     <div
+      ref={attached ? setShellNode : undefined}
       data-expand-popover-shell=""
       className={cn(
         "pointer-events-none absolute inset-x-0 flex overflow-hidden",
         side === "top" ? "bottom-0 flex-col-reverse" : "top-0 flex-col",
-        popupClassName,
+        attached ? "rounded-none bg-transparent shadow-none" : popupClassName,
       )}
     >
       <div aria-hidden="true" className="h-[var(--anchor-height)] shrink-0" />
@@ -186,6 +253,7 @@ export function ExpandPopover({
         >
           <Popover.Popup
             aria-label={label}
+            initialFocus={attached ? attachedInitialFocus : undefined}
             finalFocus={manageFinalFocus ? false : undefined}
             data-expand-popover=""
             className="pointer-events-none relative w-[var(--anchor-width)] outline-none"
@@ -198,6 +266,15 @@ export function ExpandPopover({
       </Popover.Portal>
     </Popover.Root>
   );
+}
+
+/** The attached composer panel focuses its selected row (or the first control in a detail). */
+function attachedInitialFocus(): HTMLElement | null {
+  const dropup = document.querySelector<HTMLElement>("[data-presence-dropup]")
+  if (!dropup) return null
+  const selected = dropup.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+  if (selected) return selected
+  return dropup.querySelector<HTMLElement>('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')
 }
 
 /**

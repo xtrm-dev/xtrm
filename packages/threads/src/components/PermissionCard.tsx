@@ -69,7 +69,7 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
 
   return (
     <section data-operator-request-card="" data-testid={permission ? "permission-card" : "operator-request-card"} data-request-kind={permission ? "permission" : question ? "question" : plan ? "plan" : "attention"}
-      role="group" aria-labelledby={labelId} className="operator-request-surface flex min-w-0 flex-col gap-2.5 rounded-[0.625rem] border border-line p-3">
+      role="group" aria-labelledby={labelId} className="operator-request-surface flex min-w-0 flex-col gap-2.5 p-3">
       <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <Glyph className={cn("size-3.5 shrink-0", permission && tool === "Bash" ? "text-danger" : "text-icon-ink")} aria-hidden />
         <span id={labelId} className="text-sm font-medium text-ink">{title}</span>
@@ -171,9 +171,9 @@ export function OperatorRequests({ agents, canAnswer, onAnswer, onOpen }: {
   }
 
   return (
-    <div data-testid="operator-requests" className="shrink-0 px-3 sm:px-12">
-      <div className="xtrm-lane mx-auto mb-2 flex w-full flex-col gap-1">
-        {entries.length > 1 ? <div className="flex items-center gap-1 px-2 text-xs text-ink-muted">
+    <div data-testid="operator-requests" className="relative flex w-full flex-col">
+      <div className="flex w-full flex-col gap-1">
+        {entries.length > 1 ? <div className="flex items-center gap-1 px-3 pt-2 text-xs text-ink-muted">
           <span className="min-w-0 flex-1 truncate">{entries.length} requests need attention</span>
           <button type="button" aria-label="Previous request" className={quietAction} onClick={() => setSelected(entries[(index + entries.length - 1) % entries.length].key)}><ChevronLeftIcon className="size-3.5" aria-hidden /></button>
           <span className="tabular">{index + 1} of {entries.length}</span>

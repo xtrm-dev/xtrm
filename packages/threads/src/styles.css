@@ -914,6 +914,60 @@
   box-shadow: var(--x-composer-shadow-focus);
 }
 
+/* Composer dock (phase 05): presence, an attached request and the composer read as one surface.
+   The surface is decorative and pointer-transparent; it starts below the collapsed presence row and
+   extends upward by the measured portalled panel height only while that panel is attached/open. */
+.composer-dock {
+  pointer-events: none;
+}
+.composer-dock-surface {
+  top: var(--dock-surface-top, 0px);
+  background: var(--x-composer-fill);
+  box-shadow: var(--x-composer-shadow);
+  transition:
+    background-color 150ms,
+    box-shadow 150ms;
+}
+.composer-dock[data-presence-visible="true"] .composer-dock-surface {
+  top: 1.75rem;
+}
+.composer-dock[data-presence-open="true"] .composer-dock-surface {
+  top: calc(-1 * var(--panel-extension, 0px));
+}
+@media (max-width: 639px) {
+  .composer-dock[data-presence-visible="true"] .composer-dock-surface {
+    top: 2rem;
+  }
+  .composer-dock[data-presence-open="true"] .composer-dock-surface {
+    top: calc(-1 * var(--panel-extension, 0px));
+  }
+}
+.composer-dock .xtrm-composer-box,
+.composer-dock .xtrm-composer-box:focus-within {
+  background: transparent;
+  box-shadow: none;
+}
+.composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+  background: var(--x-composer-focus);
+  box-shadow: var(--x-composer-shadow-focus);
+}
+.composer-dock[data-composer-disabled="true"] .composer-dock-surface {
+  opacity: 0.6;
+}
+/* Only real interactive regions take the pointer; the lane and its gutters stay transparent. */
+.composer-dock [data-presence-line]:not([aria-disabled="true"]),
+.composer-dock .operator-request-surface,
+.composer-dock .xtrm-composer-box,
+[data-composer-menu],
+[data-composer-under-row] button,
+[data-testid="operator-requests"] button {
+  pointer-events: auto;
+}
+[data-testid="operator-requests"],
+[data-composer-under-row] {
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .xtrm-shimmer {
     animation: none;
@@ -1147,16 +1201,6 @@
 [data-chat-overlay-active="true"] .chat-composer-region > .bg-canvas {
   background: transparent;
 }
-[data-chat-overlay-active="true"] .chat-composer-region .xtrm-lane,
-[data-chat-overlay-active="true"] .chat-composer-region [data-testid="permission-card"] {
-  pointer-events: auto;
-}
-[data-chat-overlay-active="true"] .chat-presence-region .xtrm-lane {
-  pointer-events: none;
-}
-[data-chat-overlay-active="true"] .chat-presence-region [data-presence-line]:not([aria-disabled="true"]) {
-  pointer-events: auto;
-}
 [data-chat-overlay-active="true"] [data-slot="message-scroller-viewport"] {
   mask-image: none;
   scroll-padding-bottom: calc(var(--chat-composer-inset) + 1rem);
@@ -1184,58 +1228,47 @@
     background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--x-canvas) 20%, transparent));
     pointer-events: none;
   }
-  [data-chat-overlay-active="true"] .xtrm-composer-box {
+  [data-chat-overlay-active="true"] .composer-dock-surface {
     background: color-mix(in srgb, var(--x-composer-fill) 88%, transparent);
     -webkit-backdrop-filter: blur(12px) saturate(1.14);
     backdrop-filter: blur(12px) saturate(1.14);
   }
-  [data-theme="dark"] [data-chat-overlay-active="true"] .xtrm-composer-box {
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
     -webkit-backdrop-filter: blur(16px) saturate(1.08);
     backdrop-filter: blur(16px) saturate(1.08);
   }
-  [data-chat-overlay-active="true"] .xtrm-composer-box:focus-within {
+  [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
     background: color-mix(in srgb, var(--x-composer-focus) 92%, transparent);
   }
-  [data-chat-overlay-active="true"] .chat-presence-region [data-presence-line]:not([aria-disabled="true"]) {
-    background-color: color-mix(in srgb, var(--x-canvas) 92%, transparent);
-  }
-}
-/* Requests share the composer lane but use a stronger, independently legible glass plane. */
-.operator-request-surface { background: var(--x-raised); }
-.operator-request-body { max-height: min(11rem, 26vh); }
-@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
-  [data-chat-overlay-active="true"] .operator-request-surface {
-    background: color-mix(in srgb, var(--x-raised) 94%, transparent);
-    -webkit-backdrop-filter: blur(12px) saturate(1.14);
-    backdrop-filter: blur(12px) saturate(1.14);
-  }
-  [data-theme="dark"] [data-chat-overlay-active="true"] .operator-request-surface {
-    -webkit-backdrop-filter: blur(16px) saturate(1.08);
-    backdrop-filter: blur(16px) saturate(1.08);
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  [data-chat-overlay-active="true"] .operator-request-surface {
-    background: var(--x-raised);
+  [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box,
+  [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box:focus-within {
+    background: transparent;
+    box-shadow: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
+/* Requests share the dock's glass. The outer request adds a tonal raised overlay (readability
+   equivalent to the old 94% plane), never a second backdrop filter; its body stays opaque. */
+.operator-request-surface { background: color-mix(in srgb, var(--x-raised) 50%, transparent); }
+.operator-request-body { max-height: min(11rem, 26vh); }
 @media (prefers-reduced-transparency: reduce) {
   [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
     background: var(--x-canvas);
   }
   [data-chat-overlay-active="true"] .chat-composer-region::before { display: none; }
-  [data-chat-overlay-active="true"] .xtrm-composer-box {
+  [data-chat-overlay-active="true"] .composer-dock-surface,
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
     background: var(--x-composer-fill);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  [data-chat-overlay-active="true"] .xtrm-composer-box:focus-within {
+  [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface,
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
     background: var(--x-composer-focus);
   }
-  [data-chat-overlay-active="true"] .chat-presence-region [data-presence-line]:not([aria-disabled="true"]) {
-    background-color: var(--x-canvas);
+  .operator-request-surface {
+    background: var(--x-raised);
   }
 }
 

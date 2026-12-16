@@ -95,7 +95,7 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:934-955` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:1033-1049` |
 | palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:216-273` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
@@ -320,7 +320,7 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `4px` vertically on a pane or specialist row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:973-985` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1033-1049` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
 Radii come from three tokens (`src/styles.css:343-349`): `--radius-sm` 6px, `--radius-md` 8px,
@@ -420,7 +420,7 @@ payload carries a real start — a specialist activation's `dispatchedAt` (`RowE
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:934-955`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:1033-1049`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -781,12 +781,16 @@ Purpose: what is running right now, above the composer, without a spinner in the
 (`docs/design/working-presence.md`).
 
 The collapsed line presents active agents, their monograms, and status dots
-(`src/components/presence/PresenceLine.tsx`). On desktop, it expands upwards using
-`src/shell/expand-popover.tsx`: one agent opens activity directly, multiple agents open a list,
-and selecting an agent replaces the list with detail in the same shell. The summary remains
-the bottom edge of the surface. The raised palette plane supplies the glass fill and opaque
-fallback; backdrop blur is confined to the shell. The mobile bottom sheet is unchanged.
-The reserved line height remains even when empty. The summary derives from `presenceLine`
+(`src/components/presence/PresenceLine.tsx`). It is transparent and ghost-like at rest and takes
+zero height when no agent or specialist is active and no settled detail is open (supersedes the
+earlier reserved-empty-line rule). On desktop, it expands upwards using
+`src/shell/expand-popover.tsx` with its opt-in attached variant: one agent opens activity directly,
+multiple agents open a list, and selecting an agent replaces the list with detail in the same
+shell. The portal panel shares the composer dock surface's width, fill, blur, elevation, and outer
+radius; its shell paints no independent fill, shadow, radius, or border, and decorative surfaces
+stay pointer-transparent. The summary remains the bottom edge of the surface. On roomy mobile the
+panel attaches upward in the same dock; insufficient space, including short viewports and virtual
+keyboards, falls back to the existing bottom sheet. The summary derives from `presenceLine`
 and membership changes are announced through `presenceAnnouncement` with `aria-live="polite"`.
 Monogram pills wear a 2px canvas-coloured cut-out ring while the row rests on the canvas, and
 drop it while the row wears the hover/focus wash or sits on the glass drop-up
@@ -1333,3 +1337,30 @@ middleware (same operator config and credentials). Client resolutions are dedupl
 with four concurrent reads and short cache lifetimes; server reads use existing picker caches.
 PRs and Jira open external browser links. Substrate opens a compact read-only detail popover until
 the canonical inspector lands in phase 05. No new inspector, composer mentions, writes or hook.
+
+
+### 2026-12-16 — Composer dock integration (phase 05)
+
+`src/components/ComposerDock.tsx` introduces one shared dock boundary around presence,
+operator requests, and the composer input inside `ChatComposerLayout`. The decorative
+`[data-composer-dock-surface]` owns the outer `rounded-lg` radius, composer fill (88% rest,
+92% focused), backdrop blur (12px light / 16px dark), elevation, and focus lift. Collapsed
+presence remains transparent and is excluded from the filled surface; an expanded attached
+panel or visible request extends the same surface upward with square, gapless internal joins.
+The panel is the opt-in attached `ExpandPopover` variant and remains portalled, inert in its
+duplicated header, and pointer-owned by its trigger and interactive content. The context strip
+stays outside the dock. Requests keep their opaque content well and tonal overlay readability
+without outer card radius, border, shadow, or bottom margin. Operator-request behavior,
+specialist ownership, and composer target selection are unchanged.
+
+Empty presence is hidden at zero height instead of reserving the trigger height; the measured
+footer therefore includes only visible presence, visible requests, composer input, context strip,
+and external bottom spacing. The portalled panel and decorative surface extension are excluded,
+so opening or closing the panel leaves the measured footer inset, end-follow behavior, and reader
+anchors unchanged. The mobile attached panel is preferred at 390px when vertical room permits;
+insufficient actual available space or visual-viewport geometry falls back to the existing bottom
+sheet, and the two never render simultaneously. Focus restoration moves to the composer input
+when the last presence entry disappears with a focused trigger or settled detail. Browser gates
+`composer-check.mjs`, `presence-check.mjs`, and `anchor-check.mjs` cover the new surface, geometry,
+empty collapse, transitions, reader anchors, end-follow, and scroll-to-end clearance; the unchanged
+`sidebar-gate.mjs` confirms the Settings popover keeps its independent positioning and styling.

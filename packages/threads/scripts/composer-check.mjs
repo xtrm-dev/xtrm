@@ -134,7 +134,28 @@ const read = (page) =>
     const glyphRect = rect(send?.querySelector("svg"))
     const inputRect = rect(input)
     const style = getComputedStyle(box)
+    const surface = document.querySelector("[data-composer-dock-surface]")
+    const surfaceStyle = getComputedStyle(surface)
+    const boxStyle = getComputedStyle(box)
+    const shadows = [...document.querySelectorAll("[data-composer-dock], [data-composer-dock] *")]
+      .filter((node) => {
+        const shadow = getComputedStyle(node).boxShadow
+        return shadow && shadow !== "none" && !/rgba?\([^)]*\/ 0\)/.test(shadow)
+      })
+      .map((node) => node.getAttribute("data-composer-dock-surface") !== null ? "surface" : node.className || node.tagName)
     return {
+      surfaceCount: document.querySelectorAll("[data-composer-dock-surface]").length,
+      surface: surface ? Math.round(surface.getBoundingClientRect().height * 10) / 10 : null,
+      surfaceTop: surface ? Math.round(surface.getBoundingClientRect().top * 10) / 10 : null,
+      surfaceLeft: surface ? Math.round(surface.getBoundingClientRect().left * 10) / 10 : null,
+      surfaceRight: surface ? Math.round(surface.getBoundingClientRect().right * 10) / 10 : null,
+      shadows,
+      boxFill: boxStyle.backgroundColor,
+      boxShadow: boxStyle.boxShadow,
+      boxBorderWidth: [boxStyle.borderTopWidth, boxStyle.borderRightWidth, boxStyle.borderBottomWidth, boxStyle.borderLeftWidth]
+        .map((value) => parseFloat(value) || 0)
+        .reduce((sum, value) => sum + value, 0),
+      surfaceRadius: surface ? surfaceStyle.borderTopLeftRadius : null,
       box: Math.round(boxRect.height * 10) / 10,
       boxLeft: Math.round(boxRect.left * 10) / 10,
       boxRight: Math.round(boxRect.right * 10) / 10,
@@ -171,15 +192,16 @@ const read = (page) =>
       inputScrolls: input.scrollHeight > input.clientHeight + 1,
       underRight: groupRect ? Math.round(groupRect.right * 10) / 10 : null,
       hintLeft: hint ? Math.round(hint.getBoundingClientRect().left * 10) / 10 : null,
-      fill: style.backgroundColor,
+      fill: surfaceStyle.backgroundColor,
       overlay: canvas ? canvas.dataset.chatOverlayActive === "true" : false,
       canvas: canvas ? getComputedStyle(canvas).backgroundColor : null,
-      shadow: style.boxShadow,
-      // XTRM-1087: the box carries no border and no ring; only a drop shadow may follow it.
-      borderWidth: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]
+      shadow: surfaceStyle.boxShadow,
+      filter: surfaceStyle.backdropFilter || surfaceStyle.webkitBackdropFilter || "none",
+      // XTRM-1087: the dock surface carries no border and no ring; only a drop shadow may follow it.
+      borderWidth: [surfaceStyle.borderTopWidth, surfaceStyle.borderRightWidth, surfaceStyle.borderBottomWidth, surfaceStyle.borderLeftWidth]
         .map((value) => parseFloat(value) || 0)
         .reduce((sum, value) => sum + value, 0),
-      hasInset: style.boxShadow.includes("inset"),
+      hasInset: surfaceStyle.boxShadow.includes("inset"),
       shadowAlphas: [...style.boxShadow.matchAll(/rgba?\(([^)]+)\)/g)].map((match) => {
         const parts = match[1].split(/[\s,/]+/).filter(Boolean)
         return parts.length >= 4 ? Number(parts[3]) : 1
@@ -263,6 +285,14 @@ try {
       // Operator, 2026-11-26: one text row, 56px high: 16/24 text in a 4px-padded column, 12px row inset.
       assert.ok(Math.abs(empty.box - 56) <= 1, `${label}: the empty box is 56px high (${empty.box}px)`)
       assert.equal(empty.line, 24, `${label}: the prompt line is 24px high (line ${empty.line}px)`)
+      assert.equal(empty.surfaceCount, 1, `${label}: exactly one dock surface is rendered`)
+      assert.equal(empty.surface, empty.box, `${label}: the dock surface is the composer box's height (${empty.surface} vs ${empty.box})`)
+      assert.ok(Math.abs(empty.surfaceTop - empty.boxBottom + empty.box) <= 1, `${label}: the standalone dock surface sits on the composer box`)
+      assert.ok(Math.abs(empty.surfaceLeft - empty.boxLeft) <= 1 && Math.abs(empty.surfaceRight - empty.boxRight) <= 1, `${label}: the dock surface shares the composer lane edges`)
+      assert.deepEqual(empty.shadows, ["surface"], `${label}: exactly one outer shadow is rendered (${empty.shadows.join(",")})`)
+      assert.equal(empty.boxFill, "rgba(0, 0, 0, 0)", `${label}: the inner composer box paints no fill (${empty.boxFill})`)
+      assert.equal(empty.boxShadow, "none", `${label}: the inner composer box paints no shadow (${empty.boxShadow})`)
+      assert.equal(empty.boxBorderWidth, 0, `${label}: the inner composer box has no border (${empty.boxBorderWidth}px)`)
       assert.equal(empty.promptSize, "16px", `${label}: the prompt text is 16px (${empty.promptSize})`)
       assert.ok(Math.abs(empty.sendBottomGap - 12) <= 1, `${label}: one line: send sits 12px above the box's bottom (gap ${empty.sendBottomGap}px)`)
       // SUCCESS(1): the ink is centred, and the box's own insets stay symmetric. The LINE box is off centre by
@@ -350,9 +380,13 @@ try {
       }
       assert.equal(step, true, `${label}: the fill is a step up from the canvas`)
       // XTRM-1087: the box never draws a border or an inset ring, at rest or focused.
-      assert.equal(rest.borderWidth, 0, `${label}: the box draws no border (${rest.borderWidth}px)`)
+      assert.equal(rest.borderWidth, 0, `${label}: the dock draws no border (${rest.borderWidth}px)`)
+      assert.equal(rest.boxBorderWidth, 0, `${label}: the inner composer box draws no border (${rest.boxBorderWidth}px)`)
       assert.equal(rest.hasInset, false, `${label}: the rest state has no inset ring (${rest.shadow})`)
-      assert.ok(restAlpha > 0, `${label}: a drop shadow sits behind the box (alpha ${restAlpha})`)
+      assert.ok(restAlpha > 0, `${label}: a drop shadow sits behind the dock (alpha ${restAlpha})`)
+      assert.deepEqual(rest.shadows, ["surface"], `${label}: exactly one outer shadow is rendered at rest (${rest.shadows.join(",")})`)
+      assert.equal(rest.surfaceRadius, "10px", `${label}: the dock uses the rounded-lg outer radius (${rest.surfaceRadius})`)
+      assert.equal(rest.boxShadow, "none", `${label}: the inner composer box has no shadow at rest (${rest.boxShadow})`)
 
       // 3. Focus changes the plane, not the outline: no border, no ring, and a visible difference.
       await page.locator("[data-composer-input]").click()
@@ -368,6 +402,9 @@ try {
         focused.fill !== rest.fill || shadowAlpha(focused.shadow) > restAlpha,
         `${label}: focus still changes the box (fill ${rest.fill} -> ${focused.fill}, shadow ${restAlpha} -> ${shadowAlpha(focused.shadow)})`,
       )
+      assert.ok(shadowAlpha(focused.shadow) >= restAlpha, `${label}: focus increases the dock elevation (${restAlpha} -> ${shadowAlpha(focused.shadow)})`)
+      assert.deepEqual(focused.shadows, ["surface"], `${label}: focus keeps exactly one outer shadow (${focused.shadows.join(",")})`)
+      assert.equal(focused.boxShadow, "none", `${label}: focus never adds a shadow to the inner box (${focused.boxShadow})`)
 
       // 4. Send sits in the text row, inside the box.
       assert.equal(focused.controlsInsideBox, true, `${label}: the controls sit inside the box`)
@@ -522,6 +559,8 @@ for (const combo of COMBOS) {
       `${label}: the box still separates from its canvas (fill ${rest.fill} on ${rest.canvas}, shadow ${shadowAlpha(rest.shadow)})`,
     )
     // The ring is a palette-independent component: it must render with a tone in every one of them.
+    assert.equal(rest.surfaceCount, 1, `${label}: one dock surface renders`)
+    assert.deepEqual(rest.shadows, ["surface"], `${label}: exactly one outer shadow is rendered (${rest.shadows.join(",")})`)
     assert.ok(rest.ring, `${label}: the context ring renders`)
     assert.equal(rest.ring.label, "46% of 200k tokens", `${label}: the ring keeps its accessible name (${rest.ring.label})`)
     assert.notEqual(rest.ring.colour, "rgba(0, 0, 0, 0)", `${label}: the ring resolves a colour token (${rest.ring.colour})`)
