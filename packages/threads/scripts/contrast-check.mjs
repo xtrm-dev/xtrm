@@ -39,6 +39,8 @@ function tokens(text) {
 
 const threadsLight = tokens(block(":root {"))
 const dark = tokens(block(':root[data-theme="dark"]'))
+const threadsChatDark = tokens(block(':root[data-palette="threads"][data-theme="dark"] {'))
+const threadsSidebarDark = tokens(block(':root[data-sidebar="threads"][data-theme="dark"] {'))
 const consoleAll = tokens(block(':root[data-palette="console"] {'))
 const consoleDark = tokens(block(':root[data-palette="console"][data-theme="dark"]'))
 const desktopDark = tokens(block(':root[data-palette="desktop"][data-theme="dark"] {'))
@@ -50,9 +52,9 @@ const selectedRow = tokens(block(':root[data-sidebar="desktop"][data-theme="dark
 const consoleDarkSet = { ...threadsLight, ...dark, ...consoleAll, ...consoleDark }
 const sets = [
   ["threads", "light", threadsLight],
-  ["threads", "dark", { ...threadsLight, ...dark }],
+  ["threads", "dark", { ...threadsLight, ...dark, ...threadsChatDark, ...threadsSidebarDark }],
   ["threads-soft", "light", threadsLight],
-  ["threads-soft", "dark", { ...threadsLight, ...dark, ...softText }],
+  ["threads-soft", "dark", { ...threadsLight, ...dark, ...threadsChatDark, ...threadsSidebarDark, ...softText }],
   ["console", "light", { ...threadsLight, ...consoleAll }],
   ["console", "dark", consoleDarkSet],
   ["console-soft", "light", { ...threadsLight, ...consoleAll }],
@@ -245,14 +247,13 @@ for (const [palette, theme, set] of sets) {
   }
 }
 
-// The operator's own bubble is one navy in every theme (operator, 2026-12-12), so its pair is a fixed
-// value, not a plane of the palette: white on #263c59 must clear prose's 7:1 without help.
-const OPERATOR_BUBBLE = [0x26, 0x3c, 0x59]
-const OPERATOR_INK = [0xff, 0xff, 0xff]
-const operatorRatio = ratio(OPERATOR_INK, OPERATOR_BUBBLE)
-const operatorOk = operatorRatio >= PROSE_MIN
-if (!operatorOk) failures += 1
-console.log(`${operatorOk ? "PASS" : "FAIL"} ${"every theme".padEnd(12)} ${"--".padEnd(5)} ${"operator bubble ink".padEnd(40)} on ${"operator bubble".padEnd(14)} ${operatorRatio.toFixed(2)}`)
+// Read the actual bubble and ink for every palette, including Threads dark.
+for (const [palette, theme, set] of sets) {
+  const bg = parse(value(set, "operator-bubble"), [255, 255, 255])
+  const result = ratio(parse(value(set, "operator-ink"), bg), bg)
+  if (result < PROSE_MIN) failures += 1
+  console.log(`${result >= PROSE_MIN ? "PASS" : "FAIL"} ${palette} ${theme} operator bubble ink ${result.toFixed(2)}`)
+}
 
 if (failures) {
   console.error(`${failures} pair(s) below 4.5:1`)

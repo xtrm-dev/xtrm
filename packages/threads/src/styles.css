@@ -152,7 +152,7 @@
   /* Dark ladder: the rail sits at #232323 and the raised plane at #1e1e1e, so a control that has to
      be readable against the rail (the sources strip at #1c1c1c) is seven steps below it, not two. */
   --x-deep: #0d0d0d;
-  --x-sidebar: #181818; /* operator, 2026-11-25: a quiet step from the #0d0d0d viewport (the console's is #232323) */
+  --x-sidebar: #181818; /* shared dark fallback; Threads overrides its own sidebar plane below */
   --x-surface: #151515;
   --x-raised: #1e1e1e;
   --x-control: #262626;
@@ -274,15 +274,37 @@
   --x-icon-ink: #8e8e8e;
 }
 
+/* Threads dark chat roles: keep the other palettes and light mode unchanged. */
+:root[data-palette="threads"][data-theme="dark"] {
+  --x-canvas: #181818;
+  --x-composer-fill: #333333;
+  --x-composer-focus: #383838;
+  --x-operator-bubble: #173e76;
+  --x-operator-ink: #ffffff;
+  --x-danger: #f58f8f;
+}
+
 /* Sidebar plane (operator, 2026-11-26): the sidebar's fill and selected row follow data-sidebar, set
    independently of the chat palette (data-palette). These blocks come after the palettes and match with the
    same specificity, so they win for these two variables only. Dark only: in the light theme every palette's
-   sidebar is #f4f4f5 and the selected row is the hover wash, so nothing here applies. Values: Threads #181818
+   sidebar is #f4f4f5 and the selected row is the hover wash, so nothing here applies. Values: Threads #151515
    (the dark ladder above), Console #232323 (console src/styles.css:79), Desktop #242424 with the #454545
    selected row (the Desktop block above). */
 :root[data-sidebar="threads"][data-theme="dark"] {
-  --x-sidebar: #181818;
+  --x-sidebar: #151515;
   --x-selected: var(--x-hover);
+}
+/* The settings drop-up is portaled, so its chrome roles must be available at the root. */
+:root[data-sidebar="threads"][data-theme="dark"] {
+  --x-strip: #272727;
+  --x-strip-open: #2d2d2d;
+  --x-shadow-strip: 0 2px 6px -2px rgb(0 0 0 / 0.22);
+  --x-shadow-strip-open: 0 6px 18px -6px rgb(0 0 0 / 0.38);
+}
+:root[data-sidebar="threads"][data-theme="dark"] [data-testid="half-switch"],
+:root[data-sidebar="threads"][data-theme="dark"] [aria-label^="Settings:"] {
+  --x-control: #272727;
+  --x-segment: #2d2d2d;
 }
 :root[data-sidebar="console"][data-theme="dark"] {
   --x-sidebar: #232323;

@@ -223,7 +223,7 @@ function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: stri
   const content = (
     <>
       <Icon name={state.icon} size="micro" className={cn("shrink-0", state.tone)} />
-      <span data-testid="pr-number" className="truncate text-2xs leading-none tabular text-ink-muted">#{pr.number}</span>
+      <span data-testid="pr-number" className={cn("truncate text-2xs leading-none tabular", state.tone)}>#{pr.number}</span>
     </>
   )
   return pr.url ? (
