@@ -1345,8 +1345,10 @@ the canonical inspector lands in phase 05. No new inspector, composer mentions, 
 operator requests, and the composer input inside `ChatComposerLayout`. The decorative
 `[data-composer-dock-surface]` owns the outer `rounded-lg` radius, composer fill (88% rest,
 92% focused), backdrop blur (12px light / 16px dark), elevation, and focus lift. Collapsed
-presence remains transparent and is excluded from the filled surface; an expanded attached
-panel or visible request extends the same surface upward with square, gapless internal joins.
+presence in in-flow footers remains transparent and is excluded from the filled surface; in
+overlay mode it rides the same glass surface so scrolled transcript text never shows through it.
+An expanded attached panel or visible request extends the shared surface upward with square,
+gapless internal joins.
 The panel is the opt-in attached `ExpandPopover` variant and remains portalled, inert in its
 duplicated header, and pointer-owned by its trigger and interactive content. The context strip
 stays outside the dock. Requests keep their opaque content well and tonal overlay readability
@@ -1364,3 +1366,16 @@ when the last presence entry disappears with a focused trigger or settled detail
 `composer-check.mjs`, `presence-check.mjs`, and `anchor-check.mjs` cover the new surface, geometry,
 empty collapse, transitions, reader anchors, end-follow, and scroll-to-end clearance; the unchanged
 `sidebar-gate.mjs` confirms the Settings popover keeps its independent positioning and styling.
+
+### 2026-12-16 — Idle presence glass and specialist count spacing (operator ruling)
+
+The collapsed presence row above the composer no longer sits transparent over scrolling chat in
+overlay mode. When `[data-chat-canvas][data-chat-overlay-active="true"]` and presence is visible but
+not open, `[data-composer-dock-surface]` starts at the dock top and covers the row with the shared
+composer glass (88% fill, 12px backdrop blur light / 16px dark, focus lift unchanged). In-flow
+footers keep the collapsed row outside the filled surface.
+
+The dispatcher row's specialist count no longer reserves its 3.5ch slot at rest. It collapses to
+zero width (and the wrapper gap collapses with it) so the disclosure chevron sits beside the agent
+name when the row is unfocused; row hover or `focus-within` reveals the count between the name and
+the chevron. `specialists-check.mjs` asserts no rest gap and a visible count on hover/focus.

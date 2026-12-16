@@ -262,7 +262,13 @@ try {
       const started = await measure(page)
       assertStable(idle, started, `${label} start`)
       assert.equal(started.lineHeight, lineHeight, `${label}: active collapsed presence keeps its height`)
-      assert.equal(started.lineBg, "rgba(0, 0, 0, 0)", `${label}: collapsed presence has a transparent resting background`)
+      assert.equal(started.lineBg, "rgba(0, 0, 0, 0)", `${label}: the presence row itself paints no resting background`)
+      if (started.overlay) {
+        assert.ok(Math.abs(started.surface.top - started.line.top) <= 1, `${label}: the collapsed presence row rides the shared dock glass surface`)
+        assert.equal(started.surfaceStyle?.filter, theme === "dark" ? "blur(16px) saturate(1.08)" : "blur(12px) saturate(1.14)", `${label}: the collapsed presence row receives the dock backdrop blur`)
+      } else {
+        assert.ok(Math.abs(started.surface.top - started.line.bottom) <= 1, `${label}: in-flow collapsed presence stays above the filled surface`)
+      }
       assert.ok(Math.abs(started.footerHeight - idle.footerHeight - lineHeight) <= 1, `${label}: measured footer grows by the trigger height`)
       assertDockJoined(started, `${label} collapsed`)
       assert.ok(!started.rows.some(([id]) => id.startsWith("turn:%2")), `${label}: a running turn is in the thread`)

@@ -295,12 +295,12 @@ function PaneRowBody({
           {displayAgentName(agent.name, agent.repo, agent.provider)}
         </span>
         {expandable ? (
-          <span className="flex shrink-0 items-center gap-0.5">
+          <span className="flex shrink-0 items-center group-hover/row:gap-0.5 group-focus-within/row:gap-0.5">
             <span
               data-testid="specialists-count"
               aria-hidden
               title={`${count} specialist${count === 1 ? "" : "s"}`}
-              className="invisible w-[3.5ch] shrink-0 text-right text-2xs leading-none tabular text-ink-muted group-hover/row:visible group-focus-within/row:visible"
+              className="invisible w-0 shrink-0 overflow-hidden text-right text-2xs leading-none tabular text-ink-muted group-hover/row:visible group-hover/row:w-[3.5ch] group-focus-within/row:visible group-focus-within/row:w-[3.5ch]"
             >
               {count > 99 ? "99+" : count}
             </span>

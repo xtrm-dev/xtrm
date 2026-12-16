@@ -345,18 +345,18 @@ for (const [width, height] of [
       const chevron = row.querySelector('[data-testid="specialists-disclosure"]').getBoundingClientRect()
       const line = row.querySelector('[data-testid="pane-row-identity"]').getBoundingClientRect()
       const style = getComputedStyle(count)
-      return { afterName: box.left >= name.right - 0.6, beforeChevron: box.right <= chevron.left + 0.6, inLine: box.top >= line.top - 0.6 && box.bottom <= line.bottom + 0.6, border: style.borderTopWidth, visibility: style.visibility, x: chevron.x, nameWidth: name.width }
+      return { afterName: box.left >= name.right - 0.6, beforeChevron: box.right <= chevron.left + 0.6, inLine: box.top >= line.top - 0.6 && box.bottom <= line.bottom + 0.6, border: style.borderTopWidth, visibility: style.visibility, x: chevron.x, nameWidth: name.width, gap: chevron.left - name.right, countWidth: box.width }
     })
     await page.mouse.move(0, 0)
     await page.evaluate(() => document.activeElement?.blur())
     const rest = await geometry()
-    check(`${tag} the plain count is hidden at rest, before the chevron`, rest.visibility === "hidden" && rest.afterName && rest.beforeChevron && rest.inLine && parseFloat(rest.border) === 0, JSON.stringify(rest))
+    check(`${tag} the plain count is hidden at rest and reserves no gap before the chevron`, rest.visibility === "hidden" && rest.afterName && rest.beforeChevron && rest.inLine && parseFloat(rest.border) === 0 && rest.gap <= 8 && rest.countWidth <= 0.6, JSON.stringify(rest))
     await pane.hover()
     const hovered = await geometry()
-    check(`${tag} hovering reveals the count without moving the name or chevron`, hovered.visibility === "visible" && Math.abs(hovered.x - rest.x) < 0.6 && Math.abs(hovered.nameWidth - rest.nameWidth) < 0.6, JSON.stringify({ rest, hovered }))
+    check(`${tag} hovering reveals the count between the name and the chevron`, hovered.visibility === "visible" && hovered.afterName && hovered.beforeChevron && hovered.countWidth > 4 && Math.abs(hovered.nameWidth - rest.nameWidth) < 0.6, JSON.stringify({ rest, hovered }))
     await page.mouse.move(0, 0)
     await pane.focus()
-    check(`${tag} keyboard focus also reveals the count`, await counter.evaluate((el) => getComputedStyle(el).visibility === "visible"))
+    check(`${tag} keyboard focus also reveals the count`, await counter.evaluate((el) => getComputedStyle(el).visibility === "visible" && el.getBoundingClientRect().width > 4))
     // Folded by default: the chevron carries the disclosure, with the count on hover or focus (operator ruling, 2026-11-29).
     const rows = page.locator("[data-activation]")
     check(`${tag} the nest starts folded`, (await rows.count()) === 0, String(await rows.count()))
