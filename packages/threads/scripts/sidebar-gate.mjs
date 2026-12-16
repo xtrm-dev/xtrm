@@ -212,7 +212,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " every dotted row's mark ends at the row's right edge", withDot.every((d) => d.activityRightGap === null || Math.abs(d.activityRightGap) < 0.6), JSON.stringify(withDot.slice(0, 2).map((d) => d.activityRightGap)))
     check(tag + " an idle row still names its state in the aria-label", idleLike.every((d) => d.label === '' || /Idle|Waiting/.test(d.label)), JSON.stringify(idleLike.slice(0, 2).map((d) => d.rowLabel)))
     check(tag + " activity changes never alter the titled/untitled row height", dots.every((d) => Math.abs(d.rowH - (d.assigned ? 60 : 44)) < 0.6), JSON.stringify(dots.map((d) => d.rowH)))
-    check(tag + " one-pane windows add no row (window rows have 2+ agents)", await p.evaluate(() => [...document.querySelectorAll('[role=treeitem][aria-level="2"][aria-expanded]')].every((e) => Number(/(\d+) agents/.exec(e.getAttribute("aria-label"))[1]) >= 2)))
+    check(tag + " one-pane windows add no row (window rows have 2+ agents)", await p.evaluate(() => {
+      // Pane rows with a specialist disclosure also carry aria-expanded; only window rows count here.
+      const groups = [...document.querySelectorAll('[role=treeitem][aria-level="2"][aria-expanded]:not([data-provider]):not([data-activation])')]
+      return groups.length > 0 && groups.every((e) => Number(/(\d+) agents/.exec(e.getAttribute("aria-label") || "")?.[1] ?? 0) >= 2)
+    }))
     // XTRM-1155: the host glyph. A row that speaks for a whole window (a window row, or the stand-in
     // row of a single-pane window) draws exactly one glyph; a pane row draws none inside a uniform
     // window, or its own when the window mixes hosts. The glyph paints in the row's chrome ink role and
