@@ -404,6 +404,16 @@ test("an allow on an open Pi prompt sends exactly one literal key", async () => 
   assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "y"]])
 })
 
+test("an answer for a pane in the cached snapshot does not force a fresh discovery", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  overrideWriteDiscovery(async () => {
+    throw new Error("forced discovery must not run for a cached pane")
+  })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "y"]])
+})
+
 test("an answer reports the dialog still open, so the card can keep showing progress", async () => {
   writeFileSync(screenFile, PI_SCREEN)
   const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
@@ -426,7 +436,9 @@ test("an answer reports the dialog closed when the key closes it", async () => {
 /** The same pane, claimed by Claude Code: the detector and the keys are chosen per provider. */
 function asClaude(): void {
   const claude = { ...AGENT, provider: "claude" } as unknown as ViewerAgent
-  overrideWriteDiscovery(async () => ({ sessions: [{ ...SESSION, agents: [claude] } as unknown as ViewerSession] }))
+  const found = { sessions: [{ ...SESSION, agents: [claude] } as unknown as ViewerSession] }
+  seedDiscovery(found)
+  overrideWriteDiscovery(async () => found)
 }
 
 test("an action the prompt does not offer is refused", async () => {

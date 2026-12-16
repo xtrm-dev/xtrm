@@ -144,7 +144,11 @@ function refresh(extraRefs: readonly string[]): Promise<void> {
       .then((value) => {
         snapshot = { at: Date.now(), value }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        // Remember the failure for one refresh window: a first load that fails leaves an empty
+        // snapshot instead of making every discovery pass wait on the same unavailable `sb`.
+        snapshot = { at: Date.now(), value: snapshot.value ?? { byHolder: new Map(), byActivation: new Map() } }
+      })
       .finally(() => {
         refreshing = null
       })

@@ -370,7 +370,7 @@ try {
       const restAlpha = shadowAlpha(rest.shadow)
       const step = rest.fill !== rest.canvas
       const want = theme === "dark"
-        ? { canvas: "rgb(13, 13, 13)", fill: "rgb(21, 21, 21)" }
+        ? { canvas: "rgb(24, 24, 24)", fill: "rgb(51, 51, 51)" }
         : { canvas: "rgb(244, 244, 245)", fill: "rgb(255, 255, 255)" }
       assert.equal(rest.canvas, want.canvas, `${label}: the ${theme} Threads canvas is applied (${rest.canvas})`)
       if (rest.overlay) {

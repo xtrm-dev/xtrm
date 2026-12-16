@@ -1030,8 +1030,13 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     try {
       const started = Date.now()
       // Bind approval to the observed dialog AND current pane instance. A stale UI is
-      // never allowed to answer a different command just because its dialog is open.
-      const session = (await writeDiscovery()).sessions.find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
+      // never allowed to answer a different command just because its dialog is open. The cached
+      // snapshot answers the common case; a forced refresh is kept for a pane it has never seen.
+      const cached = await currentDiscovery()
+      const cachedSession = cached.stale
+        ? undefined
+        : cached.sessions.filter(isDefaultSocket).find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
+      const session = cachedSession ?? (await writeDiscovery()).sessions.find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
       if (!session) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
       if (typeof record.generation !== "string" || !Number.isSafeInteger(record.panePid)) throw new ApiError(409, "Reload the thread to identify the current pane.")
       requireWriteGeneration(record, session, paneId)

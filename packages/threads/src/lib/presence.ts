@@ -2,6 +2,7 @@ import type { AgentStatus, ViewerAgent } from "@/shared/types"
 
 // Relative with the extension: the node test runner loads this module without the @ alias.
 import { compareChannelItems, type ChannelItem, type Turn } from "./thread.ts"
+import { wakePlacement } from "./specialist-events.ts"
 import { displayAgentName } from "./format.ts"
 import { agentInstanceKey } from "../shared/agent-key.ts"
 import { activationLive, activationStatus, orderActivations, shortActivationId, type SpecialistActivation } from "../shared/specialists.ts"
@@ -133,7 +134,7 @@ export function splitPresence(
 ): { timeline: TimelineItem[]; presence: PresenceEntry[] } {
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
   const open = new Map<string, Turn>()
-  const timeline: TimelineItem[] = []
+  let timeline: TimelineItem[] = []
   let resort = false
 
   for (const item of items) {
@@ -163,7 +164,12 @@ export function splitPresence(
     timeline.push(stoppedItem(item, agent ? (agent.statusNote ?? agent.status) : "agent gone", false))
     resort = true
   }
-  if (resort) timeline.sort(compareTimelineItems)
+  if (resort) {
+    timeline.sort(compareTimelineItems)
+    // Re-anchoring a stopped row sorts the whole timeline; restore the waking rows that the
+    // specialist timeline had lifted above the turns they woke.
+    timeline = wakePlacement(timeline)
+  }
 
   const presence: PresenceEntry[] = []
   for (const agent of agents) {

@@ -12,6 +12,7 @@ import {
 } from "../src/lib/presence.ts"
 import { agentsInScope, type Scope } from "../src/lib/scope.ts"
 import { channelTimeline } from "../src/lib/thread.ts"
+import { specialistTimeline } from "../src/lib/specialist-events.ts"
 import type { AgentStatus, ViewerAgent, ViewerEvent, ViewerSession } from "../src/shared/types.ts"
 
 const T0 = Date.parse("2026-11-25T13:00:00.000Z")
@@ -145,6 +146,39 @@ test("a stale turn of a non-working agent becomes a stopped row at Turn.end, sor
   const stopped = timeline[1]
   assert.equal(stopped.kind, "stopped")
   assert.equal(stopped.kind === "stopped" && stopped.note, "turn interrupted")
+})
+
+test("resettling a stopped row keeps a waking specialist row above the turn it woke", () => {
+  const events = [
+    prompt("%1", 1, s(0)),
+    reply("%1", 2, s(0.2)),
+    prompt("%2", 1, s(0.1)),
+    tool("%2", 2, s(0.3)),
+  ]
+  const agents = [agent("%1", { status: "waiting", statusNote: "awaiting input" }), agent("%2", { status: "idle", statusNote: "quiet" })]
+  const rows = [
+    {
+      id: "act:aaa:failed:1",
+      activationId: "act:aaa",
+      verb: "failed" as const,
+      specialist: "pr-reviewer",
+      work: "XTRM-1190",
+      paneId: "%1",
+      dispatcher: "corefix",
+      at: s(0.4),
+      waking: true,
+      body: "timed out",
+    },
+  ]
+  const timeline = specialistTimeline(channelTimeline(events), rows)
+  const { timeline: settled } = splitPresence(timeline, agents)
+  assert.ok(settled.some((item) => item.kind === "stopped"), "the stopped row triggered a resort")
+  assert.deepEqual(
+    settled.map((item) =>
+      item.kind === "specialist" ? `specialist:${item.row.verb}` : item.kind === "turn" ? `turn:${item.agentId}` : `${item.kind}:${item.agentId}`,
+    ),
+    ["user:%1", "user:%2", "specialist:failed", "turn:%1", "stopped:%2"],
+  )
 })
 
 test("an error, an unknown status and a vanished pane also stop a pending turn", () => {

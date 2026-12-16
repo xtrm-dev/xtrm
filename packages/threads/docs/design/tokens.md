@@ -12,8 +12,8 @@ The table gives base Threads values. An alias in a value column resolves within 
 
 | Mercury role | Threads token | Light | Dark | Consumer or decision |
 | --- | --- | --- | --- | --- |
-| `deep` | `--x-deep` | `#f4f4f5` | `#0d0d0d` | Chat ground through `--x-canvas`. Mercury dark is `#131313`. |
-| `sidebar` | `--x-sidebar` | `#f4f4f5` | `#181818` | Sidebar fill. Mercury dark is `#191919`. |
+| `deep` | `--x-deep` | `#f4f4f5` | `#0d0d0d` | Base deep ground; Threads dark overrides `--x-canvas` to `#181818` (override table). Mercury dark is `#131313`. |
+| `sidebar` | `--x-sidebar` | `#f4f4f5` | `#151515` | Threads dark sidebar fill (base fallback `#181818`; override table). Mercury dark is `#191919`. |
 | `surface` | `--x-surface` | `#ffffff` | `#151515` | Reading surfaces, composer, selected segments. |
 | `raised` | `--x-raised` | `#ffffff` | `#1e1e1e` | Floating menus and presence panels. Mercury dark is `#1f1f1f`. Also feeds the existing composer fill recipe. |
 | `control` | `--x-control` | `#efeff1` | `#262626` | Segmented track, picker input, neutral chips, operator bubble. |
@@ -41,9 +41,10 @@ The base values and aliases are in `src/styles.css:34-148` and `src/styles.css:1
 | --- | --- |
 | Console, light and dark | `--x-canvas` → `--x-surface`<br>`--x-composer-fill` and `--x-composer-focus` → `--x-raised`<br>`--x-inset` → `--x-control`<br>`--x-code` → `--x-deep`<br>`--x-code-edge` → `--x-border-muted`. |
 | Console dark fallback sidebar | `--x-sidebar` = `#232323`. The explicit sidebar switch takes precedence. |
+| Threads dark chat roles | `--x-canvas` = `#181818`<br>`--x-composer-fill` = `#333333`<br>`--x-composer-focus` = `#383838`<br>`--x-operator-bubble` = `#173e76`<br>`--x-operator-ink` = `#ffffff`<br>`--x-danger` = `#f58f8f`. |
 | Desktop dark | `--x-deep` = `#1f1f1f`<br>`--x-sidebar` = `#242424`<br>`--x-surface` and `--x-raised` = `#333333`<br>`--x-control` and `--x-border` = `#383838`<br>`--x-selected` = `#454545`<br>`--x-danger` = `#f58f8f`<br>`--x-composer-focus` → `--x-control`<br>`--x-code` → `--x-deep`<br>`--x-code-edge` → `--x-border`. |
 | Soft dark, including the Desktop preset | `--x-ink` = `#e4e4e4`<br>`--x-read` = `#c8c8c8`<br>`--x-ink-muted` = `#a1a1a1`<br>`--x-ink-muted-selected` = `#c8c8c8`<br>`--x-icon-ink` = `#8e8e8e`. |
-| Explicit sidebar dark | Threads `#181818`, Console `#232323`, both with `--x-selected` → `--x-hover`. Desktop `#242424` with `--x-selected` = `#454545`. Desktop's selected sidebar rows set both muted ink and icon ink to `#c8c8c8` for either text tone. |
+| Explicit sidebar dark | Threads `#151515`, Console `#232323`, both with `--x-selected` → `--x-hover`. Desktop `#242424` with `--x-selected` = `#454545`. Desktop's selected sidebar rows set both muted ink and icon ink to `#c8c8c8` for either text tone. |
 
 The overrides are in `src/styles.css:218-255` and `src/styles.css:266-301`. The Desktop chat palette also assigns `--x-ink-muted` from `--x-ink-muted-selected` on `[aria-selected="true"]`. That source variable is defined by the soft text layer. Check the selected element against its rendered ground before consolidating this selector with the separate Desktop sidebar override.
 
@@ -51,8 +52,8 @@ The overrides are in `src/styles.css:218-255` and `src/styles.css:266-301`. The 
 
 | Tokens | Base light / dark | Consumer and migration decision |
 | --- | --- | --- |
-| `--x-canvas`, `--x-inset` | `--x-deep`, `--x-surface` in both | Retain region roles for the thread ground and inset disclosures or cards. They allow palette assignments without component forks. |
-| `--x-composer-fill`, `--x-composer-focus` | `--x-surface`, `--x-raised` in both | Retain the multiline composer recipe. Focus changes the fill where a step exists and changes the shadow in every palette. |
+| `--x-canvas`, `--x-inset` | `--x-deep`, `--x-surface` in light; Threads dark overrides canvas to `#181818` | Retain region roles for the thread ground and inset disclosures or cards. They allow palette assignments without component forks. |
+| `--x-composer-fill`, `--x-composer-focus` | `--x-surface`, `--x-raised` in light; Threads dark overrides to `#333333` and `#383838` | Retain the multiline composer recipe. Focus changes the fill where a step exists and changes the shadow in every palette. |
 | `--x-code`, `--x-code-edge` | `--x-surface`, light `--x-border-muted` / dark `transparent` | Retain the separate code frame roles. |
 | `--x-read`, `--x-icon-ink`, `--x-ink-muted-selected` | `--x-ink`<br>`#5f5f68` / `#a0a0a8`<br>Selected ink is set by soft dark | Retain prose and non-text chrome roles. Preserve the Desktop selected-row lift so secondary text and icons pass independently. |
 | `--x-segment` | `--x-surface` in both | Keep the surface-on-control recipe. Remove the alias once all three consumers use one recipe that directly references `--x-surface`. |
@@ -67,7 +68,7 @@ The overrides are in `src/styles.css:218-255` and `src/styles.css:266-301`. The 
 | `--x-strip-ink-strong`, `--x-strip-rule`, `--x-strip-chip`, `--x-strip-chip-ink` | Light `--x-ink`, `--x-border-muted`, `--x-pressed`, `--x-ink-muted`. Dark `#ffffff`, `rgb(255 255 255 / 0.12)`, `rgb(255 255 255 / 0.12)`, `rgb(255 255 255 / 0.78)`. | Candidate removals. Each has a utility alias and no consumer under `src/` at the baseline. Confirm with a repository reference scan when removing them. |
 | `--x-rail-indent`, `--x-rail-gutter`, `--x-rail-marker`, `--x-rail-pull`, `--x-rail-text` | `calc(1rem - 1px)`, `1.125rem`, `2px`, indent + `1px`, pull + gutter in both | Remove the unused Console NavRail definitions during the foundation migration. Threads hierarchy uses the inset and disclosure slot in `sidebar/geometry.ts`. |
 
-Tailwind aliases and the shadcn utility bridge resolve to these roles (`src/styles.css:303-384`). A new token needs a rendered consumer. An alternate name needs an independent semantic role or a migration path.
+Tailwind aliases and the shadcn utility bridge resolve to these roles (`src/styles.css:325-422`). A new token needs a rendered consumer. An alternate name needs an independent semantic role or a migration path.
 
 ### Drawn diagrams
 

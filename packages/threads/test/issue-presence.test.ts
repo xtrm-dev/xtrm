@@ -123,6 +123,36 @@ test("displayAgentName strips only the launcher's own repo-provider prefix", asy
   assert.equal(displayAgentName("plain-name", null, "pi"), "plain-name")
 })
 
+test("a failed first load is remembered instead of blocking every discovery pass", async () => {
+  process.env.THREADS_ISSUE_PRESENCE_REFRESH_MS = "1000"
+  let feeds = 0
+  overridePickerRun(async (file, args) => {
+    if (file === "git") return `${ROOT}/.git\n`
+    assert.equal(file, "sb")
+    const verb = args.slice(0, 2).join(" ")
+    if (verb === "project list") return envelope([{ id: "prj_xtrm", prefix: "XTRM", name: "xtrm" }])
+    if (verb === "project links") return envelope({ links: [{ gitRoot: ROOT, projectId: "prj_xtrm" }] })
+    if (verb === "journal feed") {
+      feeds += 1
+      throw new Error("sb unavailable")
+    }
+    throw new Error(`unexpected sb ${args.join(" ")}`)
+  })
+  try {
+    resetIssuePresence()
+    const sessions = session([{ name: "a", holder: "held" }] as never)
+    await applyIssuePresence(sessions)
+    assert.equal(sessions[0]!.agents[0]!.issueNow ?? null, null)
+    assert.equal(feeds, 1)
+    await applyIssuePresence(sessions)
+    assert.equal(feeds, 1, "the next pass reused the remembered failed snapshot")
+  } finally {
+    process.env.THREADS_ISSUE_PRESENCE_REFRESH_MS = "5"
+    overridePickerRun(null)
+    resetIssuePresence()
+  }
+})
+
 test("the primary PR rides the issue line: merged observed, open assumed, absent when unlinked", async () => {
   const now = Date.now()
   stub(

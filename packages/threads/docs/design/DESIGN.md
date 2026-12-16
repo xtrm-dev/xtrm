@@ -95,7 +95,7 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:1033-1049` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:1057-1078` |
 | palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:216-273` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
@@ -154,11 +154,11 @@ Every token below is declared in `src/styles.css:34-144` (light) and `:129-180` 
 | token | light | dark | role |
 |---|---|---|---|
 | `--x-deep` | `#f4f4f5` | `#0d0d0d` | page plane under everything |
-| `--x-sidebar` | `#f4f4f5` | `#181818` | the sidebar plane |
+| `--x-sidebar` | `#f4f4f5` | `#151515` | the sidebar plane |
 | `--x-surface` | `#ffffff` | `#151515` | cards, composer, quiet panels |
 | `--x-raised` | `#ffffff` | `#1e1e1e` | popovers, presence panel |
 | `--x-control` | `#efeff1` | `#262626` | controls, code chips |
-| `--x-operator-bubble` | `#263c59` | `#263c59` | operator message surface, desaturated navy in every theme with white operator ink; contrast checked by the existing gate |
+| `--x-operator-bubble` | `#263c59` | `#173e76` (Threads dark override) | operator message surface, desaturated navy in every theme with white operator ink; contrast checked by the existing gate |
 | `--x-agent-bubble` | `#ececef` | `#2a2a2a` | the agent's prose bubble (operator's experiment, 2026-12-12): a neutral grey per theme, held to 4.5:1 or better for every ink the prose can print; capped at `--x-agent-bubble-wide` `75%` of the content column. Dark is a plain grey on purpose: `#242426` read as the control plane, a blue-leaning neutral read as blue |
 | `--x-agent-code` | `#ffffff` | `#414141` | the inline code pill inside that bubble, the operator's value: a step off the bubble and lighter than it in dark (the code well `#151515` punched a hole), with a hairline, because a 1.2:1 step is thin on its own |
 | `--x-segment` | `--x-surface` | `--x-surface` | selected segment: surface on a control track, ringed in `--x-border-muted` (Mercury Library `.ml-seg`) |
@@ -178,7 +178,7 @@ Every token below is declared in `src/styles.css:34-144` (light) and `:129-180` 
 | `--x-accent` | `#4f46e5` | `#818cf8` | selection, focus, references, working dot |
 | `--x-accent-ink` | `#4338ca` | `#a5b4fc` | accent as text and links |
 | `--x-accent-soft` | `rgb(79 70 229 / 0.1)` | `rgb(129 140 248 / 0.12)` | accent tint, selection |
-| `--x-danger` | `#c42b2b` | `#f07171` | failure, error dot |
+| `--x-danger` | `#c42b2b` | `#f58f8f` (Threads dark override) | failure, error dot |
 | `--x-success` | `#1b7f46` | `#5ccb8a` | success, waiting dot |
 | `--x-success-ink` | `#146839` | `#5ccb8a` | success as text (4.5:1 on its tint) |
 | `--x-role-manager` | `#2563eb` | `#2563eb` | Manager chip fill |
@@ -212,9 +212,9 @@ Region roles are the one indirection that makes a palette a palette (`src/styles
 
 | role | Threads | Console | Desktop |
 |---|---|---|---|
-| `--x-canvas` (page, header, thread, presence line, composer margin) | `--x-deep` #f4f4f5 / #0d0d0d | `--x-surface` #ffffff / #151515 | `--x-deep` #1f1f1f |
-| `--x-composer-fill` | `--x-surface` #ffffff / #151515 | `--x-raised` #ffffff / #1e1e1e | `--x-surface` #333333 |
-| `--x-composer-focus` | `--x-raised` (focus rises a plane; in light, white is the ceiling and the shadow deepens) | `--x-raised` (the fill cannot step: the shadow deepens) | `--x-control` #383838 |
+| `--x-canvas` (page, header, thread, presence line, composer margin) | `--x-deep` #f4f4f5 / #181818 in Threads dark (base #0d0d0d) | `--x-surface` #ffffff / #151515 | `--x-deep` #1f1f1f |
+| `--x-composer-fill` | `--x-surface` #ffffff / #333333 in Threads dark (base #151515) | `--x-raised` #ffffff / #1e1e1e | `--x-surface` #333333 |
+| `--x-composer-focus` | `--x-raised` #ffffff in light; #383838 in Threads dark (focus rises a plane; in light, white is the ceiling and the shadow deepens) | `--x-raised` (the fill cannot step: the shadow deepens) | `--x-control` #383838 |
 | `--x-composer-shadow` | a light two-part shadow | the same two-part shape at dark alpha | the dark pair |
 | `--x-composer-shadow-focus` | the same shape, deeper | the same shape, deeper | the same shape, deeper |
 
@@ -320,7 +320,7 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `4px` vertically on a pane or specialist row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1033-1049` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1057-1078` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
 Radii come from three tokens (`src/styles.css:343-349`): `--radius-sm` 6px, `--radius-md` 8px,
@@ -365,7 +365,7 @@ Every animation, its reason, and its reduced-motion branch. All of it is in `src
 | fold fade | static mask, 4rem eased stops | the cut of a folded message | none needed (not motion) |
 
 The fold fade is a mask, not an overlay colour, so no colour has to match the bubble or card behind it
-and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:826-839`). Its stops are eased over
+and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:856-869`). Its stops are eased over
 `4rem`: `0.92`, `0.74`, `0.48`, `0.22`, `0.06`, transparent.
 
 ### 4.6 Status colour
@@ -420,7 +420,7 @@ payload carries a real start — a specialist activation's `dispatchedAt` (`RowE
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:1033-1049`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:1057-1078`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -464,8 +464,8 @@ Rows: a session or window row is one 28px line — name, chevron, and on hover t
 with one pane has
 no row of its own. A pane row has a 20px identity/status line, a 16px issue-title line when a
 Substrate title is known, and a 16px metadata line. With 4px vertical insets this is 44px without a
-title or 60px with one at a 16px root. Line 1 keeps the host, the agent name in primary reading ink at
-medium weight and the specialist disclosure on the left; the native status mark sits on the right
+title or 60px with one at a 16px root. Line 1 keeps the host, the agent name in reading ink at
+regular weight and the specialist disclosure on the left; the native status mark sits on the right
 (operator, 2026-12-15). A state that draws no mark (idle, waiting) draws no empty slot or text either:
 the state word lives in the tooltip and the row's `aria-label`, not as `Failed`, `Waiting` or any other
 word on the row. An activity timestamp is not an open-turn start; no working duration is inferred from
@@ -473,11 +473,11 @@ it. The payload exposes no real turn start for an agent row, so the pane row sho
 Line 2 is the Substrate title at text-xs in ink-muted, one truncated line; when the title is unavailable
 the line is omitted entirely (never a placeholder). A missing title never adds height.
 The last line uses text-xs in ink-muted: a 10px neutral provider glyph immediately before the role, the
-role at medium weight in its semantic role color, a muted middle dot, and the repository name
-truncating. The folder glyph is gone. The specialist count circle, when present, sits after the
-repository on that line; then the Substrate key, a plain compact monospaced muted-ink reference (no pill
-or background), and finally the linked PR, right-aligned at the row's edge with its state-colored glyph
-and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
+role at regular weight in muted ink, a muted middle dot, and the repository name
+truncating. The folder glyph is gone. The specialist count, when present, sits between the agent name
+and the disclosure chevron on row hover or focus-within, with no reserved slot at rest; then the
+Substrate key, a plain compact monospaced muted-ink reference (no pill or background), and finally the
+linked PR, right-aligned at the row's edge with its state-colored glyph and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
 not brand colors. A claim/journal association is not a lifecycle state. PR glyph color comes from the
 existing state tokens; the number uses readable muted ink at `text-2xs`, matching the Substrate
 key so the two references share one size. Existing PR links remain usable.
@@ -485,9 +485,8 @@ The indented row's own width controls truncation: the repository truncates in pl
 container (≤ 11rem) the issue reference yields so the provider, role, repository and the PR glyph with
 its number stay, with no horizontal overflow at 220, 264 or 360px sidebar widths. No
 provider-specific breakpoint or extra backend lookup is introduced.
-Every role is medium; the Lead and Manager retain their existing role colors, with a selected
-Desktop-dark Manager contrast lift. Specialist hierarchy, menus, launcher and host rules remain
-unchanged. Specialist rows follow the same grammar where applicable: status mark and real elapsed
+Every role is regular weight in muted ink; transcript chips and marks retain the role colours.
+Specialist hierarchy, menus, launcher and host rules remain unchanged. Specialist rows follow the same grammar where applicable: status mark and real elapsed
 duration (from `dispatchedAt`) on line 1, the issue title in the same text-xs ink-muted single line on
 line 2 when present, and model · repository with the plain issue reference and the PR last on the
 metadata line.
@@ -598,12 +597,12 @@ States:
 | state | what shows | source |
 |---|---|---|
 | at rest | bubble, and one meta line: time `·` `to <agent>` `·` delivery mark, all visible | `src/components/ChannelView.tsx:167-190` |
-| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:821-830` |
+| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:849-851` |
 | sending | spinner in place of the mark, `animate-spin` with `motion-reduce:animate-none` | `src/components/ChannelView.tsx:56-70` |
 | seen | double check in `ink-muted` | same |
 | replied | double check in `accent-ink` | same |
 | not sent | danger mark plus the reason as text, and a `dismiss` action | `src/components/ChannelView.tsx:48-54`, `:183-190` |
-| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:842-845`, `src/components/ChannelView.tsx:160-165` |
+| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:871-875`, `src/components/ChannelView.tsx:160-165` |
 | joined | consecutive messages share an edge: the later one loses its outer corner on the joined side | `src/components/ChannelView.tsx:146-152` |
 
 The meta line is visible at rest on every operator message, because a mark alone looked like a floating
@@ -805,7 +804,7 @@ Geometry: a 56px one-line box that grows to `max-h-52` (`208px`), no border and 
 state, a fill one step above the canvas, a slight drop shadow, `16px/24px` prompt, a 32px bare send glyph
 at the box's bottom right, and an empty attach slot on the left for a control that does not exist yet
 (`src/components/Composer.tsx:225-319`). The box carries `--x-composer-fill`, `--x-composer-focus`,
-`--x-composer-shadow` and `--x-composer-shadow-focus` (`.xtrm-composer-box`, `src/styles.css:883-889`), so
+`--x-composer-shadow` and `--x-composer-shadow-focus` (`src/styles.css:131-139`; `.xtrm-composer-box`, `src/styles.css:907-922`), so
 a palette decides the step, the elevation and the focus signal without touching the component.
 
 The two controls are bare glyphs (XTRM-1149). Send is a `16px` `CornerDownLeftIcon` — a return arrow, the
