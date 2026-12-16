@@ -503,9 +503,9 @@ for (const [width, height] of [
     const head = await page.getByTestId("activation-head").innerText()
     check(`${tag} Enter opens the activation`, head === "pr-reviewer act:b6f7e7e6", head)
     check(`${tag} the activation uses the shared transcript scroller`, (await page.getByTestId("activation-transcript").locator('[data-slot="message-scroller-viewport"]').count()) === 1)
-    await page.getByRole("tab", { name: "All events" }).click()
+    await page.getByTestId("activation-view").getByRole("tab", { name: "All events" }).click()
     check(`${tag} raw activation records remain available`, (await page.getByTestId("activation-transcript").getAttribute("data-view")) === "events")
-    await page.getByRole("tab", { name: "Channel" }).click()
+    await page.getByTestId("activation-view").getByRole("tab", { name: "Channel" }).click()
     // Actions (§9.1): the blocked child answers, and the row's own id travels with the verb.
     check(`${tag} the blocked activation shows its actions`, (await page.getByTestId("activation-actions").count()) === 1)
     const ask = await page.getByTestId("activation-ask").innerText().catch(() => "")
