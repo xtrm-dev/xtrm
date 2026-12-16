@@ -1,8 +1,9 @@
 import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } from "react";
+import { PreviewCard } from "@base-ui/react/preview-card";
 import type { IssueSummary } from "../adapters/index.tsx";
 import { projectForRepo, useGithubIssue, useIssues, useProjects, usePull } from "../app/queries.ts";
-import { pullStateLabel, pullUrl, resolvePullReference } from "../github/pr.ts";
-import { PrKey } from "../ui/pr-key.tsx";
+import { checkLabel, pullStateLabel, pullUrl, resolvePullReference } from "../github/pr.ts";
+import { PrKey, prStateMeta } from "../ui/pr-key.tsx";
 import { githubIssueUrl, issueStateLabel, issueStateTone, parseGithubIssueRef } from "../github/issues.ts";
 import { IssueKeyPill } from "../ui/issue-key-pill.tsx";
 import { lifecycleLabel } from "../issues/meta.tsx";
@@ -73,10 +74,12 @@ export function ReferenceChip({
   fallback,
   unresolved,
   showAlias = true,
+  compactPr = false,
   className,
 }: {
   reference: ContextReference;
   showTitle?: boolean;
+  compactPr?: boolean;
   fallback?: string;
   /** Rendered as-is when the reference does not resolve (e.g. prose text that only looks like a key, such as UTF-8). */
   unresolved?: ReactNode;
@@ -85,7 +88,7 @@ export function ReferenceChip({
   className?: string;
 }) {
   if (reference.kind === "gh-issue") return <GithubIssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
-  if (reference.kind === "pr") return <PullReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
+  if (reference.kind === "pr") return compactPr ? <TranscriptPullReferenceChip reference={reference} fallback={fallback} className={className} /> : <PullReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
   if (reference.kind === "jira") return <JiraReferenceChip reference={reference} fallback={fallback} />;
   if (reference.kind === "key") {
     return <KeyReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} />;
@@ -167,6 +170,44 @@ function GithubIssueReferenceChip({ reference, showTitle, fallback, className }:
     </span>
   );
   return !showTitle && title ? <Tip label={title}>{chip}</Tip> : chip;
+}
+
+/** Markdown-only PR identity. Metadata never changes the inline width. */
+function TranscriptPullReferenceChip({ reference, fallback, className }: { reference: { kind: "pr"; ref: string }; fallback?: string; className?: string }) {
+  const shell = useShell();
+  const hostOpen = useContext(OpenReference);
+  const repo = useReferenceRepo();
+  const parsed = resolvePullReference(reference.ref, repo);
+  const valid = !!parsed && Number.isSafeInteger(parsed.number) && parsed.number > 0;
+  const pull = usePull(valid ? parsed!.fullName.toLowerCase() : "", valid ? parsed!.number : null);
+  if (!valid || !parsed || (!pull.data && reference.ref.startsWith("#"))) return <>{fallback ?? reference.ref}</>;
+  const target: DrawerableReference = { kind: "pr", ref: `${parsed.fullName}#${parsed.number}` };
+  const state = prStateMeta(pull.data?.state ?? null, pull.data?.draft);
+  const inspect = () => { if (hostOpen) hostOpen(target); else shell.inspect(target); };
+  return (
+    <PreviewCard.Root>
+      <PreviewCard.Trigger render={<a href={pullUrl(parsed.fullName, parsed.number)} target="_blank" rel="noreferrer noopener" />}
+        data-reference={formatReference(target)}
+        aria-label={`Pull request ${target.ref}, ${state.word}${pull.data?.title ? ", " + pull.data.title : ""}. Alt+Enter to inspect.`}
+        onClick={(e) => { e.stopPropagation(); if (e.altKey) { e.preventDefault(); inspect(); } }}
+        onKeyDown={(e) => { if (e.altKey && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); inspect(); } }}
+        className={cx("inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1 align-baseline leading-5 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent/40", className)}>
+        <PrKey number={parsed.number} state={pull.data?.state ?? null} draft={pull.data?.draft} className="shrink-0" />
+      </PreviewCard.Trigger>
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner sideOffset={6} className="z-50">
+          <PreviewCard.Popup className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-lg bg-raised p-3 text-xs text-ink shadow-float">
+            <div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-ink-muted">{target.ref}</span><span className={state.keyClass}>{state.word}</span></div>
+            <div className="break-words text-sm font-medium">{pull.data?.title ?? "Metadata not verified"}</div>
+            {pull.data?.author && <div className="text-ink-muted">{pull.data.author}</div>}
+            {pull.data?.headBranch && pull.data.baseBranch && <div className="break-all font-mono text-ink-muted">{pull.data.headBranch} → {pull.data.baseBranch}</div>}
+            {pull.data?.checks != null && <div className="text-ink-muted">{checkLabel(pull.data.checks)}</div>}
+            <button type="button" className="self-start rounded-sm px-1 py-0.5 text-accent-ink hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent/40" onClick={(e) => { e.stopPropagation(); inspect(); }}>Inspect in Console</button>
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>
+  );
 }
 
 function PullReferenceChip({ reference, showTitle, fallback, className }: { reference: { kind: "pr"; ref: string }; showTitle?: boolean; fallback?: string; className?: string }) {
