@@ -227,10 +227,12 @@ export async function stopAgent(paneId: string, expected?: ExpectedPane): Promis
 export async function answerPermission(
   paneId: string,
   action: PermissionAction,
+  requestId: string,
+  expected: { generation: string; panePid: number },
 ): Promise<{ ok: boolean; cleared: boolean }> {
   return request<{ ok: boolean; cleared: boolean }>("/api/attention/answer", {
     method: "POST",
-    body: JSON.stringify({ paneId, action }),
+    body: JSON.stringify({ paneId, action, requestId, ...expected }),
   })
 }
 

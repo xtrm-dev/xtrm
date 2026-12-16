@@ -1,6 +1,7 @@
 import type { SpecialistActivation } from "./specialists.ts"
 import type { SpecialistEventRow } from "./specialist-events.ts"
 import type { AgentKey } from "./agent-key.ts"
+import type { OperatorRequest } from "./operator-request.ts"
 
 /** Wire types shared by the Vite middleware and the browser app. */
 
@@ -86,6 +87,8 @@ export interface ViewerAgent {
   statusNote: string | null
   /** The pending request behind `attention` (question, plan or permission prompt), read-only text. */
   statusDetail?: string | null
+  /** Structured native request, when the provider observation is sufficient. */
+  operatorRequest?: OperatorRequest | null
   /** How much of the model's window the transcript fills; null when the model or usage is unknown. */
   context?: ContextUsage | null
   /** Specialist activations this pane dispatched, in the plugin's row order (XTRM-1062). */

@@ -460,6 +460,7 @@ function resolveClaudePane(
     status: state.status,
     statusNote: state.note,
     statusDetail: state.detail ?? null,
+    operatorRequest: state.operatorRequest ?? null,
     context: contextUsageOfParsed(parsed),
   }
   return { agent, parsed, sessionName: parsed?.sessionName ?? null }
@@ -563,6 +564,7 @@ function resolvePiPane(pane: TmuxPane, chosen: PiSelection, usedNames: Set<strin
     status: state.status,
     statusNote: state.note,
     statusDetail: state.detail ?? null,
+    operatorRequest: state.operatorRequest ?? null,
     context: contextUsageOfParsed(parsed),
   }
   return { agent, parsed, sessionName: parsed?.sessionName ?? wanted }

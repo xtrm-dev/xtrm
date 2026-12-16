@@ -602,3 +602,25 @@ test("a settled pane stops showing the dialog it held while its turn was live", 
   assert.equal(panePrompt(settled, NOW + 20, capture), null, "a settled pane cannot hold a dialog")
   assert.equal(withPaneAttention(settled, NOW + 20, capture).status, "waiting")
 })
+
+
+test("AskUserQuestion projects the tool id, multiple questions and all option descriptions", () => {
+  const questions = [
+    { header: "Base", question: "Which base?", multiSelect: false, options: [{ label: "main", description: "Default branch" }, { label: "stack", description: "Current stack" }] },
+    { header: "Checks", question: "Which checks?", multiSelect: true, options: [{ label: "CI", description: "Automated checks" }, { label: "Visual", description: "Screenshot review" }] },
+  ]
+  const ask = toolUse("AskUserQuestion", { questions })
+  const state = statusOf(parsed([ask]), NOW)
+  assert.deepEqual(state.operatorRequest, { kind: "question", id: "t1", questions })
+  const answered = statusOf(parsed([ask, { role: "toolResult", toolCallId: "t1", content: "main" }]), NOW)
+  assert.equal(answered.operatorRequest, undefined)
+})
+
+test("permission request preserves the provider options and changes identity when the command changes", () => {
+  const original = pane("claude-bash.txt")
+  const prompt = detectPermissionPrompt(original, "claude")!
+  assert.ok(prompt.request.options.some((option) => option.action === "allow"))
+  assert.ok(!prompt.request.options.some((option) => option.action === "stop"))
+  const changed = detectPermissionPrompt(original.replace("npm test", "npm run build"), "claude")!
+  assert.notEqual(changed.request.id, prompt.request.id)
+})

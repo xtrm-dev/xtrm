@@ -1017,24 +1017,19 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     const paneId = typeof record.paneId === "string" ? record.paneId : ""
     if (!/^%\d+$/.test(paneId)) throw new ApiError(400, "invalid pane id")
     const started = Date.now()
-    const cached = (await currentDiscovery()).sessions.filter(isDefaultSocket).flatMap((session) => session.agents)
+    // Bind approval to the observed dialog AND current pane instance. A stale UI is
+    // never allowed to answer a different command just because its dialog is open.
+    const session = (await writeDiscovery()).sessions.find((entry) => entry.agents.some((agent) => agent.paneId === paneId))
+    if (!session) throw new ApiError(404, "pane is not a pi or claude agent in an open tmux session")
+    if (typeof record.generation !== "string" || !Number.isSafeInteger(record.panePid)) throw new ApiError(409, "Reload the thread to identify the current pane.")
+    requireWriteGeneration(record, session, paneId)
+    const agent = session.agents.find((entry) => entry.paneId === paneId)!
     const screen = await capturePane(paneId)
-    const planOn = (agents: ViewerAgent[]) =>
-      answerPlan(
-        agents.map((agent) => ({ paneId: agent.paneId, provider: agent.provider })),
-        paneId,
-        record.action,
-        screen,
-      )
-    let agents = cached
-    let plan = planOn(agents)
-    // The cached discovery is one poll old at worst, which is the latency this route used to spend on
-    // tmux plus ps. It is still only a cache: when it cannot answer — a pane it has never seen, or a
-    // provider that does not match the dialog on screen — read the fleet once and ask again.
-    if (!plan.ok) {
-      agents = (await writeDiscovery()).sessions.flatMap((session) => session.agents)
-      plan = planOn(agents)
-    }
+    const prompt = screen === null ? null : detectPermissionPrompt(screen, agent.provider)
+    if (!prompt) throw new ApiError(409, "no permission prompt is open on this pane")
+    if (record.requestId !== prompt.request.id) throw new ApiError(409, "The permission request changed. Review the current prompt.")
+    if (prompt.request.truncated && (record.action === "allow" || record.action === "always")) throw new ApiError(409, "The captured request is incomplete. Review and answer in the terminal.")
+    const plan = answerPlan([{ paneId, provider: agent.provider }], paneId, record.action, screen)
     if (!plan.ok) throw new ApiError(plan.code, plan.reason)
     try {
       await execFileAsync("tmux", tmuxArgs(plan.argv), { timeout: 5_000 })
@@ -1054,9 +1049,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     })
     // Read the screen again right away: `cleared` tells the card whether the dialog actually closed,
     // so it can keep showing progress instead of vanishing into a stale poll (XTRM-1192).
-    const provider = agents.find((agent) => agent.paneId === plan.paneId)?.provider ?? null
     const after = await capturePane(plan.paneId)
-    const cleared = after === null || provider === null || detectPermissionPrompt(after, provider) === null
+    const cleared = after !== null && detectPermissionPrompt(after, agent.provider) === null
     await sendJson(req, res, 200, {
       ok: true,
       paneId: plan.paneId,

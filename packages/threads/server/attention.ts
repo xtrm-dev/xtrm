@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
+import { claudePermissionChoices, piPermissionChoices, type PermissionOption, type PermissionRequest } from "../src/shared/operator-request.ts"
 
 import { agentInstanceKey, type AgentInstance } from "../src/shared/agent-key.ts"
 import type { AgentProvider, ViewerAgent } from "../src/shared/types.ts"
@@ -31,6 +33,7 @@ export interface PanePrompt {
   tool: string
   /** The prompt block as the operator sees it, without borders, capped. */
   text: string
+  request: PermissionRequest
 }
 
 const SCREEN_LINES = 60
@@ -60,7 +63,17 @@ function capText(lines: string[]): string {
   const kept = lines.filter((line) => line.trim() && !BORDER.test(line))
   const indent = Math.min(...kept.map((line) => line.length - line.trimStart().length))
   const text = kept.map((line) => line.slice(indent)).join("\n")
-  return text.length > TEXT_CAP ? `${text.slice(0, TEXT_CAP)}\n…` : text
+  return text
+}
+
+function observedPrompt(tool: string, lines: string[], options: PermissionOption[], clipped = false): PanePrompt {
+  const full = capText(lines)
+  const truncated = clipped || full.length > TEXT_CAP || /(?:^|\n)\s*…\s*(?:\n|$)/.test(full)
+  // Include all observed text (before the display cap) and actual options. Selection markers
+  // may change the fingerprint; a fresh review is safer than accepting a different dialog.
+  const id = createHash("sha256").update(JSON.stringify([tool, full, options, truncated])).digest("hex")
+  return { tool, text: full.length > TEXT_CAP ? `${full.slice(0, TEXT_CAP)}\n…` : full,
+    request: { kind: "permission", id, tool, options, truncated } }
 }
 
 const CLAUDE_ASK = /^\s*Do you want to (?:proceed|make this edit|create|allow|run|fetch|use|overwrite|delete|write)\b.*\?\s*$/
@@ -108,7 +121,7 @@ function claudePrompt(lines: string[]): PanePrompt | null {
     }
     const block = lines.slice(start, end)
     const title = block.find((line) => line.trim() && !BORDER.test(line))?.trim() ?? "permission"
-    return { tool: claudeTool(title), text: capText(block) }
+    return observedPrompt(claudeTool(title), block, claudePermissionChoices(capText(options)).map(({ action, label }) => ({ action, label })), start === 0 || end === lines.length)
   }
   return null
 }
@@ -145,7 +158,7 @@ function piPrompt(lines: string[]): PanePrompt | null {
     while (start > 0 && index - start < PROMPT_WINDOW && !PI_TITLE.test(lines[start])) start -= 1
     // The opening rule may sit above the captured screen when the title is its first line.
     if (!PI_TITLE.test(lines[start]) || (start > 0 && !BORDER.test(lines[start - 1]))) return null
-    return { tool: "Bash", text: capText(lines.slice(start, index + 1)) }
+    return observedPrompt("Bash", lines.slice(start, index + 1), piPermissionChoices(hint), start === 0 || clippedBottom)
   }
   return null
 }
@@ -357,7 +370,7 @@ export const PANE_RESCAN_MS = 2_000
  * nothing, and answering it repaints the screen, which clears it. Returns true when discovery must
  * run to publish what changed.
  */
-type WatchedAgent = AgentInstance & Pick<ViewerAgent, "provider" | "status" | "statusNote" | "modifiedAt" | "tmuxServer">
+type WatchedAgent = AgentInstance & Pick<ViewerAgent, "provider" | "status" | "statusNote" | "modifiedAt" | "tmuxServer" | "operatorRequest">
 
 export async function watchPanePrompts(
   agents: ReadonlyArray<WatchedAgent>,
@@ -396,7 +409,8 @@ export async function watchPanePrompts(
   const at = Date.now()
   return watched.some((agent) => {
     const prompt = panePrompt(agent, at, capture, false)
-    return (prompt !== null) !== paneAttention(agent)
+    return (prompt !== null) !== paneAttention(agent) ||
+      (prompt !== null && agent.operatorRequest?.kind === "permission" && prompt.request.id !== agent.operatorRequest.id)
   })
 }
 
@@ -404,5 +418,5 @@ export async function watchPanePrompts(
 export function withPaneAttention(agent: ViewerAgent, now = Date.now(), capture: CapturePane = capturePane): ViewerAgent {
   const prompt = panePrompt(agent, now, capture, !watchOwnsReads)
   if (!prompt) return agent
-  return { ...agent, status: "attention", statusNote: `permission: ${prompt.tool}`, statusDetail: prompt.text }
+  return { ...agent, status: "attention", statusNote: `permission: ${prompt.tool}`, statusDetail: prompt.text, operatorRequest: prompt.request }
 }

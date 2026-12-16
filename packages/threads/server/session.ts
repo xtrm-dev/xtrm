@@ -5,6 +5,7 @@ import { dropTranscript, readChunk, retain, retained, retainedKeys, warnOnce, ty
 
 import type { AgentStatus, EventKind, TurnEffect, ViewerEvent, ViewerPart } from "../src/shared/types.ts"
 import { isContextOverflow, resolveTurnState } from "../src/lib/turn-state.ts"
+import { questionRequest, type QuestionRequest } from "../src/shared/operator-request.ts"
 import { intercomsFromEntry, isIntercomTool } from "./intercom.ts"
 
 type Raw = Record<string, unknown>
@@ -856,6 +857,7 @@ export interface AgentState {
   note: string | null
   /** The pending request the operator is asked to answer, shown read-only (attention only). */
   detail?: string
+  operatorRequest?: QuestionRequest
 }
 
 function askText(name: string, args: unknown): string {
@@ -879,7 +881,8 @@ function pendingAsk(message: Raw): AgentState | null {
     const note = ASK_TOOLS[part.name]
     if (!note) continue
     const detail = askText(part.name, part.arguments)
-    return detail ? { status: "attention", note, detail } : { status: "attention", note }
+    const request = part.name === "AskUserQuestion" ? questionRequest(part.id, part.arguments) : null
+    return { status: "attention", note, ...(detail ? { detail } : {}), ...(request ? { operatorRequest: request } : {}) }
   }
   return null
 }
