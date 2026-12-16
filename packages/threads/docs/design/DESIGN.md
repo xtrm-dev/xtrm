@@ -70,7 +70,7 @@ The server is a Vite plugin that answers `/api/*` and nothing else (`server/plug
 | `server/discover.ts` | `tmux list-panes -a` → each pane's process descendants → the `pi` or `claude` process → its cwd, repository and session file. `discoverAsync` runs on a timer off the request path; `discover` stays synchronous for callers that cannot await (XTRM-1066). |
 | `server/session.ts` | incremental JSONL parsing and event normalisation; the one effect classifier `entryEffect` (`:625`); the status derivation `statusOf` (`:701`) with the 15-minute quiet window (`QUIET_MS` `:574`) and the write clock `lastWriteAt` (`:691`). |
 | `server/claude.ts` | Claude Code transcript resolution, pane naming (`custom-title`, else `agent-name`, else the cwd basename plus short session id), and conversion of Claude records to the Pi event model (`normalizeClaudeEvent` `:810`). |
-| `server/intercom.ts` | agent-message normalisation for both envelopes, delivery pairing by tool call id, and the pair key that merges the two sides of one message. |
+| `server/intercom.ts` | peer-message normalisation for the envelopes (`cross-session-message`, Claude Code `teammate-message` and `agent-message`), delivery pairing by tool call id, and the pair key that merges the two sides of one message. |
 | `server/peers.ts` | resolves a `uds:` socket address to a peer name, so a card never shows a socket path. |
 | `server/repo.ts` | the repository name of an agent cwd, from the git common dir (`:34`). |
 | `server/thread-cache.ts` | per-agent and per-session caches, one monotonic event cursor per event, a `ScopeView` per (scope, agent set), and turn paging (`ThreadQuery`, `cachedThread`) and idle release (`releaseIdleThreadCaches`). |

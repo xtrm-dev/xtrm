@@ -16,7 +16,7 @@ import {
 } from "../server/claude.ts"
 import { lastWriteAt } from "../server/session.ts"
 import { applyIntercomResults } from "../server/intercom.ts"
-import { channelTurns } from "../src/lib/thread.ts"
+import { channelTimeline, channelTurns, dedupeIntercoms } from "../src/lib/thread.ts"
 import type { ViewerEvent } from "../src/shared/types.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -734,4 +734,53 @@ test("Claude SendMessage results mark a failed card and confirm a delivered one"
   const delivered = cards.find((event) => event.intercom?.toolCallId === "toolu_ok")
   assert.equal(delivered?.intercom?.failed, false)
   assert.equal(delivered?.intercom?.delivery, "delivered")
+})
+
+test("teammate and subagent envelopes are peer cards in the Channel, never operator bubbles", () => {
+  const file = join(SCRATCH, "teammate.jsonl")
+  const line = (uuid: string, content: string, extra: Record<string, unknown> = {}) =>
+    `${JSON.stringify({ type: "user", uuid, timestamp: "2026-12-15T23:00:00.000Z", message: { role: "user", content }, ...extra })}\n`
+  const note =
+    "\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf."
+  writeFileSync(
+    file,
+    line(
+      "t1",
+      'Another Claude session sent a message:\n<teammate-message teammate_id="qm-batch-a" color="blue" summary="Clock ruling">\nThe ruling.\n</teammate-message>' +
+        note,
+    ) +
+      line(
+        "t2",
+        'Another Claude session sent a message:\n<teammate-message teammate_id="qm-batch-a" color="blue">\n' +
+          '{"type":"idle_notification","from":"qm-batch-a","idleReason":"available","result":"Ruling sent."}' +
+          "\n</teammate-message>" +
+          note,
+      ) +
+      line(
+        "t3",
+        'Another Claude session sent a message: <agent-message from="a440b158e852b0b21">\n' +
+          "[Subagent hand-back] The report follows:\n  ## Report\n  body\n</agent-message>\n\n" +
+          'That "other Claude session" is an agent working inside this same session.',
+        { isMeta: true },
+      ) +
+      line(
+        "t4",
+        '<teammate-message teammate_id="team-lead" summary="Task">\nDo the thing.\n</teammate-message>',
+      ) +
+      line("t5", "operator says hi"),
+  )
+  const events = eventsOf(file)
+  const cards = dedupeIntercoms(events).filter((event) => event.kind === "intercom")
+  assert.equal(cards.length, 4)
+  assert.equal(
+    events.some((event) => event.kind === "user" && /teammate-message|idle_notification|Subagent hand-back/.test(event.text ?? "")),
+    false,
+  )
+  assert.equal(events.find((event) => event.kind === "user")?.text, "operator says hi")
+  const idle = cards.find((event) => event.intercom?.body === "Ruling sent.")
+  assert.equal(idle?.intercom?.from, "qm-batch-a")
+  assert.equal(idle?.intercom?.direction, "received")
+  const handback = cards.find((event) => event.intercom?.from === "a440b158e852b0b21")
+  assert.match(handback?.intercom?.body ?? "", /^## Report/)
+  assert.equal(channelTimeline(events).filter((item) => item.kind === "intercom").length, 4)
 })

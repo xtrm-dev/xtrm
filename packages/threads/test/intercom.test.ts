@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
-import { applyIntercomResults, intercomFromEntry, intercomPairKey as bodyPairKey } from "../server/intercom.ts"
+import { applyIntercomResults, intercomFromEntry, intercomsFromEntry, intercomPairKey as bodyPairKey } from "../server/intercom.ts"
 import { normalizeEvent } from "../server/session.ts"
 import { channelTimeline, channelTurns, dedupeIntercoms, intercomPairKey } from "../src/lib/thread.ts"
 import type { IntercomDirection, ViewerEvent } from "../src/shared/types.ts"
@@ -415,5 +415,88 @@ test("a merged copy hands on an invisible carrier only when it opens or continue
   assert.deepEqual(
     carriers.map((carrier) => [carrier.agentId, carrier.kind, carrier.effect]),
     [["b", "meta", "open"]],
+  )
+})
+
+const CLAUDE_NOTE =
+  "\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf."
+
+function userRecord(content: string): Record<string, unknown> {
+  return { type: "message", message: { role: "user", content } }
+}
+
+test("Claude teammate messages are received peer cards with their teammate identity and summary", () => {
+  const text =
+    'Another Claude session sent a message:\n<teammate-message teammate_id="qm-batch-a" color="blue" summary="Clock ruling">\nThe ruling body.\n</teammate-message>' +
+    CLAUDE_NOTE
+  const meta = intercomFromEntry(userRecord(text), { name: "lead" })
+  assert.equal(meta?.direction, "received")
+  assert.equal(meta?.from, "qm-batch-a")
+  assert.equal(meta?.to, "lead")
+  assert.equal(meta?.summary, "Clock ruling")
+  assert.equal(meta?.body, "The ruling body.")
+  assert.ok(!(meta?.body ?? "").includes("This came from"))
+})
+
+test("a teammate idle_notification shows its result, not the raw JSON payload", () => {
+  const payload = JSON.stringify({
+    type: "idle_notification",
+    from: "rev-core-881",
+    timestamp: "2026-12-16T00:13:00.007Z",
+    idleReason: "available",
+    result: "The verdict is PARTIAL.",
+  })
+  const text =
+    'Another Claude session sent a message:\n<teammate-message teammate_id="rev-core-881" color="blue">\n' +
+    payload +
+    '\n</teammate-message>' +
+    CLAUDE_NOTE
+  const meta = intercomFromEntry(userRecord(text), { name: "lead" })
+  assert.equal(meta?.from, "rev-core-881")
+  assert.equal(meta?.body, "The verdict is PARTIAL.")
+  assert.ok(!(meta?.body ?? "").startsWith("{"))
+  assert.match(meta?.summary ?? "", /verdict is PARTIAL/)
+})
+
+test("a teammate message without the Claude prefix parses (a subagent transcript line)", () => {
+  const text = '<teammate-message teammate_id="team-lead" summary="Review PR">\nReview the PR.\n</teammate-message>'
+  const meta = intercomFromEntry(userRecord(text), { name: "sub" })
+  assert.equal(meta?.from, "team-lead")
+  assert.equal(meta?.summary, "Review PR")
+  assert.equal(meta?.body, "Review the PR.")
+})
+
+test("a subagent hand-back is a received peer card carrying the report, not the harness frame", () => {
+  const text =
+    'Another Claude session sent a message: <agent-message from="a440b158e852b0b21">\n' +
+    "[Subagent hand-back] The text below is the final report of a subagent this session delegated to. " +
+    "The report follows:\n  ## PR Review Verdict\n  - Verdict: PARTIAL\n</agent-message>\n\n" +
+    'That "other Claude session" is an agent working inside this same session — a subagent or teammate.'
+  const meta = intercomFromEntry(userRecord(text), { name: "lead" })
+  assert.equal(meta?.from, "a440b158e852b0b21")
+  assert.match(meta?.body ?? "", /^## PR Review Verdict/)
+  assert.match(meta?.body ?? "", /- Verdict: PARTIAL/)
+  assert.ok(!(meta?.body ?? "").includes("The report follows"))
+  assert.ok(!(meta?.body ?? "").includes("other Claude session"))
+})
+
+test("a user record carrying two teammate messages becomes two cards, not an operator prompt", () => {
+  const text =
+    'Another Claude session sent a message:\n<teammate-message teammate_id="batch-b" color="green" summary="Correction">\n' +
+    "Correction text\n</teammate-message>\n\n" +
+    '<teammate-message teammate_id="batch-b" color="green">\n' +
+    '{"type":"idle_notification","from":"batch-b","idleReason":"available","result":"Sent the ruling."}' +
+    "\n</teammate-message>" +
+    CLAUDE_NOTE
+  const entry = userRecord(text)
+  assert.equal(intercomsFromEntry(entry, { name: "lead" }).length, 2)
+  const normalized = normalizeEvent(entry, { id: "a", name: "lead" }, 0, true)
+  assert.equal(normalized.kind, "intercom")
+  assert.equal(normalized.intercoms?.length, 2)
+  const cards = dedupeIntercoms([normalized]).filter((event) => event.kind === "intercom")
+  assert.equal(cards.length, 2)
+  assert.deepEqual(
+    cards.map((card) => card.intercom?.body),
+    ["Correction text", "Sent the ruling."],
   )
 })

@@ -249,7 +249,11 @@ function lite(event: ViewerEvent, scope: "branch" | "all"): ViewerEvent {
     case "user":
       return { ...base, text: event.text }
     case "intercom":
-      return { ...base, intercom: event.intercom }
+      return {
+        ...base,
+        intercom: event.intercom,
+        ...(event.intercoms?.length ? { intercoms: event.intercoms } : {}),
+      }
     case "assistant": {
       const intercoms = scope === "branch" && event.intercoms ? { intercoms: event.intercoms } : {}
       if (isFinal(event)) {
