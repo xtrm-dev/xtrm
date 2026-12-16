@@ -3,11 +3,13 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 
 import { Elapsed } from "@/lib/ticker"
 import { PresenceDetail } from "@/components/presence/PresenceDetail"
+import { SpecialistPresenceDetail } from "@/components/presence/SpecialistPresenceDetail"
 import { StatusDot } from "@/components/StatusDot"
 import { monogram } from "@/lib/format"
 import { currentStep, presenceAnnouncement, presenceLine, type PresenceEntry, type SpecialistPresenceEntry } from "@/lib/presence"
 import { cn } from "@/lib/utils"
 import { ExpandPopover } from "@/shell/expand-popover"
+import type { ActivationLocation } from "@/lib/api"
 import type { ViewerAgent } from "@/shared/types"
 import { shortActivationId } from "@/shared/specialists"
 
@@ -51,7 +53,7 @@ function Marks({ entries }: { entries: { agentId: string; name: string }[] }) {
   )
 }
 
-type View = { kind: "list" } | { kind: "detail"; agentId: string }
+type View = { kind: "list" } | { kind: "detail"; agentId: string } | { kind: "specialist"; key: string }
 
 /**
  * The working presence line (design §3): one fixed-height row above the composer, outside the
@@ -63,6 +65,7 @@ type View = { kind: "list" } | { kind: "detail"; agentId: string }
 export function PresenceLine({
   entries,
   specialists,
+  location,
   onOpenActivation,
   session,
   host,
@@ -71,6 +74,7 @@ export function PresenceLine({
 }: {
   entries: PresenceEntry[]
   specialists: SpecialistPresenceEntry[]
+  location?: ActivationLocation
   onOpenActivation: (agent: ViewerAgent, activationId: string) => void
   session: string
   /** The host this line describes; passed through to the detail's identity row. */
@@ -103,11 +107,13 @@ export function PresenceLine({
 
   // The last seen entry of each agent, so a detail stays readable after its turn settles.
   const lastSeen = useRef(new Map<string, PresenceEntry>())
+  const lastSpecialist = useRef(new Map<string, SpecialistPresenceEntry>())
   const settledAt = useRef(new Map<string, number>())
   for (const entry of entries) {
     lastSeen.current.set(entry.agentId, entry)
     settledAt.current.delete(entry.agentId)
   }
+  for (const entry of specialists) lastSpecialist.current.set(entry.key, entry)
 
   // Announce membership changes only (§3.9), never the ticking time.
   const previous = useRef<PresenceEntry[]>([])
@@ -230,6 +236,10 @@ export function PresenceLine({
     view.kind === "detail"
       ? (entries.find((entry) => entry.agentId === view.agentId) ?? lastSeen.current.get(view.agentId) ?? null)
       : null
+  const detailSpecialist =
+    view.kind === "specialist"
+      ? (specialists.find((entry) => entry.key === view.key) ?? lastSpecialist.current.get(view.key) ?? null)
+      : null
   const detailSettled =
     view.kind === "detail" && detailEntry && !entries.some((entry) => entry.agentId === view.agentId)
   if (detailSettled && !settledAt.current.has(view.agentId)) settledAt.current.set(view.agentId, Date.now())
@@ -244,7 +254,7 @@ export function PresenceLine({
     else if (event.key === "End") setFocusId(ids[ids.length - 1])
     else if (event.key === "ArrowRight" && focusId) {
       const specialist = specialists.find((entry) => entry.key === focusId)
-      if (specialist) closeThen(() => onOpenActivation(specialist.dispatcher, specialist.activation.id))
+      if (specialist) setView({ kind: "specialist", key: specialist.key })
       else setView({ kind: "detail", agentId: focusId })
     }
     else if (event.key === "Escape") closePanel()
@@ -256,15 +266,15 @@ export function PresenceLine({
     const target = event.target as HTMLElement
     const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA"
     if (event.key === "Escape") closePanel()
-    else if (!typing && (narrow || count > 1 || (detailSettled && count > 0)) && (event.key === "ArrowLeft" || event.key === "Backspace")) backToList()
+    else if (!typing && (narrow || count > 1 || view.kind === "specialist" || (detailSettled && count > 0)) && (event.key === "ArrowLeft" || event.key === "Backspace")) backToList()
     else return
     event.preventDefault()
   }
 
   function backToList() {
-    const id = view.kind === "detail" ? view.agentId : null
+    const id = view.kind === "detail" ? view.agentId : view.kind === "specialist" ? view.key : null
     setView({ kind: "list" })
-    if (id && entries.some((entry) => entry.agentId === id)) setFocusId(id)
+    if (id && (view.kind === "specialist" ? specialists.some((entry) => entry.key === id) : entries.some((entry) => entry.agentId === id))) setFocusId(id)
     else setFocusId(optionIds[0] ?? null)
     if (!count) closePanel()
   }
@@ -358,7 +368,7 @@ export function PresenceLine({
             aria-label={`${entry.dispatcher.name} › ${entry.activation.specialist} ${entry.activation.id} · ${entry.note}`}
             title={`${entry.dispatcher.name} › ${entry.activation.specialist} ${entry.activation.id} · ${entry.note}`}
             onFocus={() => setFocusId(entry.key)}
-            onClick={() => closeThen(() => onOpenActivation(entry.dispatcher, entry.activation.id))}
+            onClick={() => setView({ kind: "specialist", key: entry.key })}
             className={cn("presence-in flex w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover focus-visible:bg-pressed focus-visible:outline-none", narrow ? "min-h-11 py-1" : "h-8")}
           >
             <StatusDot status={entry.status} />
@@ -380,7 +390,16 @@ export function PresenceLine({
   )
 
   const body =
-    view.kind === "detail" && detailEntry ? (
+    view.kind === "specialist" && detailSpecialist ? (
+      <SpecialistPresenceDetail
+        key={detailSpecialist.key}
+        entry={detailSpecialist}
+        location={location}
+        onBack={backToList}
+        onOpen={() => closeThen(() => onOpenActivation(detailSpecialist.dispatcher, detailSpecialist.activation.id))}
+        onKeyDown={onDetailKey}
+      />
+    ) : view.kind === "detail" && detailEntry ? (
       <PresenceDetail
         key={detailEntry.agentId}
         entry={detailEntry}

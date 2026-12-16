@@ -4,7 +4,7 @@ import type { AgentStatus, ViewerAgent } from "@/shared/types"
 import { compareChannelItems, type ChannelItem, type Turn } from "./thread.ts"
 import { displayAgentName } from "./format.ts"
 import { agentInstanceKey } from "../shared/agent-key.ts"
-import { activationBlocked, activationLive, activationStatus, orderActivations, shortActivationId, type SpecialistActivation } from "../shared/specialists.ts"
+import { activationLive, activationStatus, orderActivations, shortActivationId, type SpecialistActivation } from "../shared/specialists.ts"
 
 /**
  * Working presence (XTRM-1035, design: docs/design/working-presence.md §3–§4).
@@ -279,11 +279,13 @@ export function specialistPresence(agents: ViewerAgent[], now = Date.now()): Spe
   // instance and full activation ID in the key; equal short slugs are not identities.
   for (const dispatcher of agents) {
     for (const activation of orderActivations(dispatcher.specialists ?? [])) {
-      if (!activationLive(activation.phase) && !activationBlocked(activation.phase)) continue
+      // A blocked activation (escalation/question) belongs to its dispatcher, not the operator:
+      // it never surfaces above the composer as an attention notification or escalation card.
+      if (!activationLive(activation.phase)) continue
       const key = JSON.stringify(["specialist", agentInstanceKey(dispatcher), activation.id])
       const state = activationStatus(activation, now)
       const dispatcherLabel = displayAgentName(dispatcher.name, dispatcher.repo, dispatcher.provider)
-      const status = activationBlocked(activation.phase) ? "attention" : presenceStatus(state.status)
+      const status = presenceStatus(state.status)
       result.set(key, {
         key, dispatcher, activation, dispatcherLabel,
         name: `${dispatcherLabel} › ${activation.specialist} ${shortActivationId(activation.id)}`,

@@ -1249,14 +1249,18 @@ anchor after shrink, scroll-to-end clearance and short-viewport fallback.
 ### 2026-12-16 — Specialist transcript parity and presence (phase 03)
 
 The dispatcher owns its activations through the same `ViewerAgent.specialists` relation
-used by SessionTree. A working or blocked activation participates in the existing presence
-drop-up and mobile sheet even if the dispatcher is waiting. The compact identity reads
+used by SessionTree. A live activation participates in the existing presence drop-up and
+mobile sheet even if the dispatcher is waiting. The compact identity reads
 `dispatcher › specialist act:short-id`, with the full dispatcher/activation identity in the
 tooltip and instance-scoped key. Counts distinguish agents and specialists. Elapsed time
-for a specialist is since dispatch, not a fabricated turn-start. Settled, stopped, failed,
-uncertain and waiting activations are not counted as actively working. The native status
-and ask state remain authoritative. Clicking opens the existing activation view via
-`openActivation`; no additional poll per presence entry and no pane commands on a specialist.
+for a specialist is since dispatch, not a fabricated turn-start. Blocked activations
+(needs_reply or escalated — escalation or question asks) stay with their dispatcher and do
+not surface above the composer as attention notifications or operator requests (operator,
+2026-12-16). Settled, stopped, failed, uncertain and waiting activations are not counted as
+actively working. Clicking a specialist row previews its current tools/activity inside the
+presence popup instead of jumping straight into its chat; opening the activation view is an
+explicit header action (`onOpenActivation`). No additional poll per presence entry and no
+pane commands on a specialist.
 
 Activation Channel uses the normal UserMessage, TurnView, IntercomCard, Markdown, activity
 disclosure and MessageScroller. Recorded activation input is explicitly labeled, not
@@ -1282,6 +1286,10 @@ become clickable guesses. A known incomplete capture cannot be approved from the
 Use 94% glass on the desktop overlay, 12px light / 16px dark local blur, opaque fallback;
 the body remains opaque and the existing measured inset includes the entire request region.
 
+Operator requests above the composer come from pane agents only: permissions, questions and
+plans. Specialist activations — including escalations and questions — are owned by their
+dispatcher, never become request cards, and have no above-composer notification (operator,
+2026-12-16).
 The write route requires current pane generation, pane pid and the fingerprint of the observed
 dialog and native options. A fresh discovery and capture must match before sending the existing
 provider key. Reject stale, changed, unsupported or incomplete approvals. No prompt text is
@@ -1293,8 +1301,9 @@ confirmation. Existing same-machine authorization remains mandatory.
 AskUserQuestion is projected from the native tool call with its id, questions, headers, choice
 labels/descriptions and multiSelect flags. It uses the request card and presence details as a
 read-only form; malformed or oversized forms fall back to the existing text. ExitPlanMode is
-separate and also read-only. Do not send ordinary pane prompts as answers to those tools. A
-specialist escalation opens the native activation reply surface, not the permission endpoint.
+separate and also read-only. Do not send ordinary pane prompts as answers to those tools.
+Specialist activations stay out of the operator request queue entirely: the dispatcher answers
+their escalations and questions, and the operator sees them only when opening the activation.
 
 Follow-up: verify an XT Claude PreToolUse bridge using the documented updatedInput answers
 contract (https://code.claude.com/docs/en/hooks#tools-that-require-user-interaction).

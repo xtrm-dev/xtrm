@@ -165,6 +165,22 @@ const activationEvents = [
     parts: [{ type: "text", text: "reading the dispatcher transcripts" }],
     onBranch: true,
   },
+  {
+    id: "%31-e2",
+    agentId: "%31",
+    agentName: "executor",
+    seq: 2,
+    at: NOW - 87_000,
+    kind: "assistant",
+    role: "assistant",
+    summary: "read README",
+    parts: [
+      { type: "text", text: "Checking the files." },
+      { type: "tool-call", toolCallId: "tc1", toolName: "read", summary: "README.md" },
+    ],
+    stopReason: "toolUse",
+    onBranch: true,
+  },
 ]
 
 /**
@@ -534,16 +550,33 @@ for (const [width, height] of [
     check(`${tag} Back returns to the thread`, (await page.getByTestId("activation-view").count()) === 0)
     const presenceLine = page.locator("[data-presence-line]")
     await presenceLine.waitFor({ state: "visible" })
-    check(`${tag} idle dispatcher still exposes two active specialists`, /2 specialists/.test(await presenceLine.innerText()))
+    const presenceLineText = (await presenceLine.innerText()).replace(/\s+/g, " ")
+    check(
+      `${tag} idle dispatcher exposes the live specialist only, never the blocked escalation`,
+      /corefix.*executor.*act:9a61d0c4/.test(presenceLineText) && !/pr-reviewer|needs you|attention/i.test(presenceLineText),
+      presenceLineText,
+    )
     await tap(page, presenceLine, `${tag} open specialist presence`)
-    const presenceRow = page.locator(`[data-presence-specialist][data-presence-activation-id="${children[0].id}"]`)
+    check(
+      `${tag} a blocked specialist escalation never surfaces in the presence list`,
+      (await page.locator(`[data-presence-specialist][data-presence-activation-id="${children[0].id}"]`).count()) === 0,
+    )
+    const presenceRow = page.locator(`[data-presence-specialist][data-presence-activation-id="${children[1].id}"]`)
     await presenceRow.waitFor({ state: "visible" })
-    check(`${tag} presence names dispatcher, specialist and short id`, /corefix.*pr-reviewer.*act:b6f7e7e6/.test((await presenceRow.innerText()).replace(/\s+/g, " ")))
-    await tap(page, presenceRow, `${tag} open activation from presence`)
+    check(`${tag} presence names dispatcher, specialist and short id`, /corefix.*executor.*act:9a61d0c4/.test((await presenceRow.innerText()).replace(/\s+/g, " ")))
+    await tap(page, presenceRow, `${tag} preview specialist activity in the popup`)
+    const specialistDetail = page.getByTestId("presence-specialist-detail")
+    await specialistDetail.waitFor({ state: "visible" })
+    const specialistActivity = page.getByTestId("presence-specialist-activity")
+    await specialistActivity.waitFor({ state: "visible" })
+    const activityText = (await specialistActivity.innerText()).replace(/\s+/g, " ")
+    check(`${tag} specialist popup previews its tools instead of opening the chat`, (await page.getByTestId("activation-view").count()) === 0 && /Read.*README\.md/.test(activityText), activityText.slice(0, 160))
+    await tap(page, page.getByTestId("presence-specialist-open"), `${tag} open activation explicitly from the preview`)
     await page.getByTestId("activation-head").waitFor({ state: "visible" })
-    check(`${tag} presence opens the same activation as the sidebar`, (await page.getByTestId("activation-view").getAttribute("data-activation")) === children[0].id)
+    check(`${tag} the explicit preview action opens the same activation as the sidebar`, (await page.getByTestId("activation-view").getAttribute("data-activation")) === children[1].id)
     await page.getByRole("button", { name: /Back/ }).click()
     await page.waitForTimeout(250)
+    check(`${tag} a blocked specialist escalation is not an operator request above the composer`, (await page.getByTestId("operator-requests").count()) === 0)
     if (narrow) {
       const reopen = page.getByRole("button", { name: "Open sidebar" })
       if (await reopen.count()) {

@@ -8,26 +8,20 @@ import { permissionTool } from "@/lib/permission"
 import { cn } from "@/lib/utils"
 import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
 import { agentInstanceKey } from "@/shared/agent-key"
-import { activationBlocked, shortActivationId, type SpecialistActivation } from "@/shared/specialists"
 import type { PermissionAction, PermissionOption } from "@/shared/operator-request"
 import type { ViewerAgent } from "@/shared/types"
 
-type RequestEntry = { key: string; agent: ViewerAgent; activation?: SpecialistActivation }
+type RequestEntry = { key: string; agent: ViewerAgent }
 type Feedback = { phase: "sending" | "waiting" | "error"; message: string }
 
 function requests(agents: ViewerAgent[]): RequestEntry[] {
   const result = new Map<string, RequestEntry>()
+  // Specialist activations (including their escalations and questions) are owned by their
+  // dispatcher and never become operator request cards above the composer.
   for (const agent of agents) {
-    const owner = agentInstanceKey(agent)
-    if (agent.status === "attention") {
-      const key = JSON.stringify([owner, agent.operatorRequest?.id ?? [agent.statusNote, agent.statusDetail]])
-      result.set(key, { key, agent })
-    }
-    for (const activation of agent.specialists ?? []) {
-      if (!activationBlocked(activation.phase)) continue
-      const key = JSON.stringify([owner, activation.id, activation.askMessageId, activation.phase])
-      result.set(key, { key, agent, activation })
-    }
+    if (agent.status !== "attention") continue
+    const key = JSON.stringify([agentInstanceKey(agent), agent.operatorRequest?.id ?? [agent.statusNote, agent.statusDetail]])
+    result.set(key, { key, agent })
   }
   return [...result.values()]
 }
@@ -54,17 +48,17 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
   onAnswer: (action: PermissionAction) => void
   onOpen: () => void
 }) {
-  const { agent, activation } = entry
+  const { agent } = entry
   const labelId = useId()
   const request = agent.operatorRequest
-  const permission = !activation && agent.statusNote?.startsWith("permission:") === true
+  const permission = agent.statusNote?.startsWith("permission:") === true
   const native = permission && request?.kind === "permission" ? request : null
-  const question = !activation && agent.statusNote === "question"
-  const plan = !activation && agent.statusNote === "plan approval"
+  const question = agent.statusNote === "question"
+  const plan = agent.statusNote === "plan approval"
   const tool = native?.tool ?? permissionTool(agent.statusNote)
-  const body = activation ? activation.askBody ?? "This activation needs a reply." : agent.statusDetail ?? ""
+  const body = agent.statusDetail ?? ""
   const { preview, reason } = capturedBody(body, tool)
-  const title = activation ? "Specialist escalation" : question ? "Agent question" : plan ? "Plan approval" :
+  const title = question ? "Agent question" : plan ? "Plan approval" :
     permission ? tool === "Bash" ? "Command approval" : ["Edit", "Write"].includes(tool) ? "File change approval" :
       tool === "Read" ? "File read approval" : "Tool approval" : "Agent needs attention"
   const Glyph = permission ? tool === "Bash" ? ShieldAlertIcon : FilePenLineIcon : plan ? ListChecksIcon : MessageCircleQuestionIcon
@@ -74,7 +68,7 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
   const disabled = (option: PermissionOption) => !canAnswer || !!feedback || (native?.truncated === true && (option.action === "allow" || option.action === "always"))
 
   return (
-    <section data-operator-request-card="" data-testid={permission ? "permission-card" : "operator-request-card"} data-request-kind={activation ? "specialist" : permission ? "permission" : question ? "question" : plan ? "plan" : "attention"}
+    <section data-operator-request-card="" data-testid={permission ? "permission-card" : "operator-request-card"} data-request-kind={permission ? "permission" : question ? "question" : plan ? "plan" : "attention"}
       role="group" aria-labelledby={labelId} className="operator-request-surface flex min-w-0 flex-col gap-2.5 rounded-[0.625rem] border border-line p-3">
       <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <Glyph className={cn("size-3.5 shrink-0", permission && tool === "Bash" ? "text-danger" : "text-icon-ink")} aria-hidden />
@@ -83,7 +77,6 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
           <ProviderGlyph provider={agent.provider} />
           <span className="sr-only">{PROVIDER_LABEL[agent.provider]} · </span>
           <span className="min-w-0 truncate">{displayAgentName(agent.name, agent.repo, agent.provider)}</span>
-          {activation ? <><ChevronRightIcon className="size-3 shrink-0" aria-hidden /><span className="min-w-0 truncate">{activation.specialist}</span><span className="shrink-0 font-mono text-2xs">{shortActivationId(activation.id)}</span></> : null}
         </span>
       </header>
 
@@ -98,7 +91,7 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
       {reason && permission ? <p className="text-xs leading-relaxed wrap-anywhere text-ink-muted">{reason}</p> : null}
       {native?.truncated ? <p className="text-xs text-danger">The captured request is incomplete. Approve only in the terminal after reviewing the full request.</p> : null}
       {!permission || !native || !canAnswer ? (
-        <p className="text-xs leading-relaxed text-ink-muted">{activation ? "Open the activation to answer using its native reply controls." : question || plan ? "Answer in the agent’s terminal. A native response adapter is not yet available." : "This request is read-only here. Review and answer in the terminal."}</p>
+        <p className="text-xs leading-relaxed text-ink-muted">{question || plan ? "Answer in the agent’s terminal. A native response adapter is not yet available." : "This request is read-only here. Review and answer in the terminal."}</p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {permission && body ? (
@@ -106,7 +99,7 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
             <ChevronDownIcon className={cn("size-3", !more && "-rotate-90")} aria-hidden />{more ? "Hide prompt" : "View prompt"}
           </button>
         ) : null}
-        <button type="button" className={quietAction} onClick={onOpen}>{activation ? "Open activation" : "View thread"}</button>
+        <button type="button" className={quietAction} onClick={onOpen}>View thread</button>
         <span className="flex-1" />
         {secondary.length > 0 && canAnswer ? (
           <Popover.Root>
@@ -144,7 +137,7 @@ export function OperatorRequests({ agents, canAnswer, onAnswer, onOpen }: {
   agents: ViewerAgent[]
   canAnswer: (agent: ViewerAgent) => boolean
   onAnswer: (agent: ViewerAgent, action: PermissionAction) => Promise<void>
-  onOpen: (agent: ViewerAgent, activation?: SpecialistActivation) => void
+  onOpen: (agent: ViewerAgent) => void
 }) {
   const entries = requests(agents)
   const [selected, setSelected] = useState<string | null>(null)
@@ -166,7 +159,7 @@ export function OperatorRequests({ agents, canAnswer, onAnswer, onOpen }: {
   if (!entry) return null
 
   async function answer(current: RequestEntry, action: PermissionAction) {
-    if (current.activation || !canAnswer(current.agent) || sent.current.has(current.key)) return
+    if (!canAnswer(current.agent) || sent.current.has(current.key)) return
     sent.current.add(current.key)
     setFeedback((previous) => ({ ...previous, [current.key]: { phase: "sending", message: "Sending answer…" } }))
     try {
@@ -186,7 +179,7 @@ export function OperatorRequests({ agents, canAnswer, onAnswer, onOpen }: {
           <span className="tabular">{index + 1} of {entries.length}</span>
           <button type="button" aria-label="Next request" className={quietAction} onClick={() => setSelected(entries[(index + 1) % entries.length].key)}><ChevronRightIcon className="size-3.5" aria-hidden /></button>
         </div> : null}
-        <RequestCard key={entry.key} entry={entry} canAnswer={canAnswer(entry.agent)} feedback={feedback[entry.key]} onAnswer={(action) => void answer(entry, action)} onOpen={() => onOpen(entry.agent, entry.activation)} />
+        <RequestCard key={entry.key} entry={entry} canAnswer={canAnswer(entry.agent)} feedback={feedback[entry.key]} onAnswer={(action) => void answer(entry, action)} onOpen={() => onOpen(entry.agent)} />
       </div>
     </div>
   )

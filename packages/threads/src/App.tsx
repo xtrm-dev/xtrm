@@ -731,6 +731,13 @@ export default function App() {
     [timeline, agents],
   )
   const specialistEntries = useMemo(() => specialistPresence(agents), [agents])
+  const activationLocation = useMemo(() => scopedBranch ? {
+    session: scopedBranch.session,
+    host: scopedBranch.host,
+    tmuxServer: scopedBranch.tmuxServer,
+    serverId: scopedBranch.serverId,
+    generation: scopedBranch.generation,
+  } : undefined, [scopedBranch])
 
   function messageAgent(agent: ViewerAgent) {
     setTargetPaneId(agent.id)
@@ -1191,6 +1198,7 @@ export default function App() {
                 <PresenceLine
                   entries={presence}
                   specialists={specialistEntries}
+                  location={activationLocation}
                   onOpenActivation={openActivation}
                   session={scopedBranch?.session ?? sessionName ?? ""}
                   host={placeHost(scopedBranch?.host, localHostId)}
@@ -1202,7 +1210,7 @@ export default function App() {
               <OperatorRequests
                 agents={requestAgents}
                 canAnswer={(agent) => !readOnly && controlReady && localKeys.has(paneOnServer(agent, agent.paneId)) && !!expectedPane(agent) && agent.operatorRequest?.kind === "permission"}
-                onOpen={(agent, activation) => activation ? openActivation(agent, activation.id) : select(scopeForAgent(agent))}
+                onOpen={(agent) => select(scopeForAgent(agent))}
                 onAnswer={async (agent, action) => {
                   const expected = expectedPane(agent)
                   const request = agent.operatorRequest
