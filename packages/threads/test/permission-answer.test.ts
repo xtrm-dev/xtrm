@@ -123,3 +123,18 @@ test("a prompt stored without its rules still yields the whole command", () => {
   ].join("\n")
   assert.equal(permissionCommand(stored), "echo one && echo two && mkdir -p /tmp/x && rm -rf /tmp/x && echo three")
 })
+
+
+test("Claude edit session-wide approval is never presented as a one-time approval", () => {
+  const keys = claudeKeys("1. Yes\n2. Yes, allow all edits during this session (shift+tab)\n3. No")
+  assert.equal(keys.allow, "1")
+  assert.equal(keys.always, "2")
+  assert.equal(keys.deny, "3")
+  assert.equal(claudeKeys("1. Yes, grant an unfamiliar permission").allow, null)
+})
+
+test("Claude answer planning uses native options after the question, not numbered request text", () => {
+  const screen = ["Bash command", "1. Yes", "npm test", "Do you want to proceed?", "2. Yes", "3. No", ""].join("\n")
+  // The detector requires a native Yes at option 1, so a malformed dialog cannot authorize a key.
+  assert.match(plan("claude", screen, "allow"), /^409 /)
+})

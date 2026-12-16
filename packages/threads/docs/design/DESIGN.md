@@ -1280,3 +1280,8 @@ contract (https://code.claude.com/docs/en/hooks#tools-that-require-user-interact
 It must bind the native tool call to the live session, collect an explicit operator reply,
 fall back to the native terminal when unavailable, and confirm the resulting tool result.
 No hook installation, automatic approval or answer transport is included in this PR.
+
+This ruling supersedes the earlier cached-discovery/one-line permission card geometry and
+hardcoded four-action set. Fresh discovery is intentional; measure approval latency in the
+live fixture before merge. The old prose-only question projection remains a fallback, not an
+authoritative response payload.

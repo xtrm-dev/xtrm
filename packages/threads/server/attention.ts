@@ -60,7 +60,7 @@ function clean(line: string): string {
   return out.replace(/\s+$/, "")
 }
 
-/** The block's text lines, rules dropped, common indentation removed, capped. */
+/** The block's text lines, rules dropped and common indentation removed. The observation caps its display separately. */
 function capText(lines: string[]): string {
   const kept = lines.filter((line) => line.trim() && !BORDER.test(line))
   const indent = Math.min(...kept.map((line) => line.length - line.trimStart().length))

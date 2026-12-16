@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Popover } from "@base-ui/react/popover"
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, EllipsisIcon, FilePenLineIcon, ListChecksIcon, LoaderCircleIcon, MessageCircleQuestionIcon, ShieldAlertIcon } from "lucide-react"
 
@@ -150,6 +150,17 @@ export function OperatorRequests({ agents, canAnswer, onAnswer, onOpen }: {
   const [selected, setSelected] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({})
   const sent = useRef(new Set<string>())
+  const signature = JSON.stringify(entries.map((entry) => entry.key))
+  // Retire feedback once the runtime has removed the request, so a later identical
+  // captured command is not permanently disabled and long-lived queues do not grow.
+  useEffect(() => {
+    const active = new Set<string>(JSON.parse(signature))
+    for (const key of sent.current) if (!active.has(key)) sent.current.delete(key)
+    setFeedback((previous) => {
+      const remaining = Object.entries(previous).filter(([key]) => active.has(key))
+      return remaining.length === Object.keys(previous).length ? previous : Object.fromEntries(remaining)
+    })
+  }, [signature])
   const index = Math.max(0, entries.findIndex((entry) => entry.key === selected))
   const entry = entries[index]
   if (!entry) return null
@@ -160,9 +171,9 @@ export function OperatorRequests({ agents, canAnswer, onAnswer, onOpen }: {
     setFeedback((previous) => ({ ...previous, [current.key]: { phase: "sending", message: "Sending answer…" } }))
     try {
       await onAnswer(current.agent, action)
-      setFeedback((previous) => ({ ...previous, [current.key]: { phase: "waiting", message: "Answer sent. Waiting for the runtime to confirm." } }))
+      if (sent.current.has(current.key)) setFeedback((previous) => ({ ...previous, [current.key]: { phase: "waiting", message: "Answer sent. Waiting for the runtime to confirm." } }))
     } catch (reason) {
-      setFeedback((previous) => ({ ...previous, [current.key]: { phase: "error", message: `${reason instanceof Error ? reason.message : String(reason)} Review the current request in the terminal before retrying.` } }))
+      if (sent.current.has(current.key)) setFeedback((previous) => ({ ...previous, [current.key]: { phase: "error", message: `${reason instanceof Error ? reason.message : String(reason)} Review the current request in the terminal before retrying.` } }))
     }
   }
 
