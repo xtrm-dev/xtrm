@@ -1,6 +1,7 @@
 import type { SpecialistActivation } from "./specialists.ts"
 import type { SpecialistEventRow } from "./specialist-events.ts"
 import type { AgentKey } from "./agent-key.ts"
+import type { SystemEvent } from "./system-events.ts"
 import type { OperatorRequest } from "./operator-request.ts"
 
 /** Wire types shared by the Vite middleware and the browser app. */
@@ -65,6 +66,8 @@ export interface ViewerAgent {
   issue?: string | null
   /** The Substrate issue this pane holds as a claim, or last journaled (the sidebar's third line). */
   issueNow?: IssueNow | null
+  /** Verified external activity for this agent and its specialist activations. */
+  systemEvents?: SystemEvent[]
   title: string
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */
@@ -393,3 +396,4 @@ export interface SendPayload {
   paneId: string
   text: string
 }
+

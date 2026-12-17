@@ -1386,3 +1386,35 @@ The dispatcher row's specialist count no longer reserves its 3.5ch slot at rest.
 zero width (and the wrapper gap collapses with it) so the disclosure chevron sits beside the agent
 name when the row is unfocused; row hover or `focus-within` reveals the count between the name and
 the chevron. `specialists-check.mjs` asserts no rest gap and a visible count on hover/focus.
+
+### 2026-12-17 — System events and peer message parity
+
+Supersedes the lifecycle-as-agent-message rendering in `specialist-events.md` and the
+specialist footer exception in the lateral transcript actions decision. Actual prose
+(Intercom in either direction, a specialist ask/escalation, and a dispatcher reply/steer
+confirmed by its native result) uses `PeerMessageBubble`:
+verified sender/recipient, inset header and timestamp, Markdown, same width/surface/mark,
+three-line fold, and centered hover actions. An activation is opened with its own control,
+not a Reply action addressed to its dispatcher. The activation worktree's verified origin
+provides the reference scope; an unknown origin never inherits the dispatcher's repo.
+
+Lifecycle facts use `SystemEventRow`: centered label and state glyph, no avatar or message
+bubble, hover/focus timestamp without reflow, expandable source details. A failure's reason
+remains visible in summary and complete in details. Consecutive lifecycle-only rows can
+fold; actual prose never folds into a group. Wake placement and source timestamps remain
+unchanged. Standalone local context compactions and routine Substrate entries are hidden
+until More activity; in-turn compactions stay in their work run.
+
+The discovery cache attaches verified activity to each agent via linked Substrate PRs,
+its activations' linked PRs, and an exact head branch in the verified GitHub origin.
+GitHub REST supplies original creation/merge/close/review/transition clocks and actual
+actors. Approval and changes requested are not verdicts: PASS/FAIL requires the published
+PR Review Verdict block to identify the PR and the review's exact commit. An older reviewed
+head is labeled as such. Substrate events use the journal entry ID, participant/activation
+and timestamp (not the issue's updated time). The focused scope deduplicates source IDs
+and excludes facts before each pane's loaded history. Reads are background-only, cached for
+60 seconds, limited to four concurrent jobs, bounded to eight linked PRs and 64 events per
+agent; source failures retain the last successful PR facts. In-memory association history
+is bounded and does not survive a server restart. GitHub reviews/timeline use bounded
+first and last pages; no invented events for unavailable records. Repository-wide pushes and CI
+checks are intentionally not projected in this first cut.

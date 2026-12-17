@@ -243,6 +243,10 @@ export async function topology(cwds: readonly string[] = []): Promise<Topology> 
 
 /** The rows of `sb journal feed --json` the sidebar needs. */
 export interface FeedEntry {
+  id?: string
+  kind?: string
+  summary?: string | null
+  unreadable?: boolean
   issueRef: string
   participantId: string | null
   activationId: string | null
@@ -255,6 +259,10 @@ export function journalFeed(project: string): Promise<FeedEntry[]> {
       await run("sb", ["journal", "feed", "--project", project, "--limit", "400", "--json"], SB_CWD),
     )
     return (data.entries ?? []).map((entry) => ({
+      id: typeof entry.id === "string" ? entry.id : undefined,
+      kind: typeof entry.kind === "string" ? entry.kind : undefined,
+      summary: typeof (entry.semantic as { summary?: unknown } | null)?.summary === "string" ? (entry.semantic as { summary: string }).summary.slice(0, 2000) : typeof (entry.result as { summary?: unknown } | null)?.summary === "string" ? (entry.result as { summary: string }).summary.slice(0, 2000) : null,
+      unreadable: Boolean(entry.unreadable),
       issueRef: String(entry.issueRef ?? ""),
       participantId: typeof entry.participantId === "string" ? entry.participantId : null,
       activationId: typeof entry.activationId === "string" ? entry.activationId : null,
@@ -361,4 +369,47 @@ export async function referenceIssue(ref: string): Promise<PickerIssue | null> {
   if (!matches.length) return null
   const board = await issues(matches[0].id)
   return board.find((row) => row.ref.toUpperCase() === ref || row.locator?.toUpperCase() === ref) ?? null
+}
+
+
+export interface PullActivityWire { pull: unknown; reviews: unknown[]; timeline: unknown[] }
+
+/** Bound the number of records and keep the original event clocks/actors from REST. */
+export async function pullActivity(repository: string, number: number): Promise<PullActivityWire> {
+  const path = `repos/${repository}/pulls/${number}`
+  const pull = JSON.parse(await run("gh", ["api", path], SB_CWD))
+  const readList = async (endpoint: string): Promise<unknown[]> => {
+    const read = async (page: number) => {
+      const raw = await run("gh", ["api", "--include", "--method", "GET", endpoint, "-f", "per_page=100", "-f", `page=${page}`], SB_CWD)
+      // `gh api --include` emits the HTTP header block before the JSON body.
+      const split = /^HTTP\/[^\n]+[\s\S]*?\r?\n\r?\n/.exec(raw)
+      const value = JSON.parse(split ? raw.slice(split[0].length) : raw)
+      if (!Array.isArray(value)) throw new Error("unexpected GitHub activity response")
+      const link = split?.[0].split(/\r?\n/).find(line => /^link:/i.test(line)) ?? ""
+      const lastUrl = /<([^>]+)>;\s*rel="last"/.exec(link)?.[1]
+      // Never follow a returned URL. Reuse the validated endpoint and only its numeric page.
+      const last = lastUrl ? Number(new URL(lastUrl).searchParams.get("page")) : 0
+      return { value: value as unknown[], last: Number.isSafeInteger(last) && last > page ? last : 0 }
+    }
+    const first = await read(1)
+    if (!first.last) return first.value
+    const tail = await read(first.last).catch(() => null)
+    return [...first.value, ...(tail?.value ?? [])]
+  }
+  // A partial response still contributes the facts it proved; later reads enrich the same ids.
+  const reviews = await readList(`${path}/reviews`).catch(() => [])
+  const timeline = await readList(`repos/${repository}/issues/${number}/timeline`).catch(() => [])
+  return { pull, reviews, timeline }
+}
+
+/** An exact branch in the verified origin, not merely a repository-wide association. Forks with
+ * identical branch names cannot qualify. No transcript keyword or GitHub login is ownership. */
+export async function branchPulls(repository: string, branch: string): Promise<number[]> {
+  const owner = repository.split("/")[0]
+  const result = JSON.parse(await run("gh", ["api", "--method", "GET", `repos/${repository}/pulls`, "-f", `head=${owner}:${branch}`, "-f", "state=all", "-f", "per_page=20"], SB_CWD)) as unknown
+  if (!Array.isArray(result)) throw new Error("unexpected GitHub pulls response")
+  return result.flatMap(value => {
+    const pull = value as { number?: unknown; head?: { ref?: string; repo?: { full_name?: string } } }
+    return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && pull.head?.ref === branch && pull.head.repo?.full_name?.toLowerCase() === repository.toLowerCase() ? [pull.number] : []
+  })
 }

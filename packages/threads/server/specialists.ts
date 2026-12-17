@@ -130,9 +130,9 @@ function addRow(
   edge: Edge,
   verb: SpecialistVerb,
   at: number,
-  extra: { body?: string | null; waking?: boolean } = {},
+  extra: { body?: string | null; waking?: boolean; identity?: string } = {},
 ): void {
-  const id = `${edge.id}:${verb}:${at}`
+  const id = `${edge.id}:${verb}:${extra.identity ?? at}`
   if (scan.rows.has(id)) return
   scan.rows.set(id, {
     id,
@@ -217,6 +217,8 @@ const TOOL = {
   stop: "specialist_stop_activation",
   resume: "specialist_resume",
   retry: "specialist_retry",
+  reply: "specialist_reply",
+  steer: "specialist_steer",
 } as const
 
 function toolBase(name: string): string {
@@ -267,7 +269,16 @@ function onResult(scan: Scan, callId: string, text: string, at: number): void {
 
   const edge = scan.edges.get(activationId)
   if (!edge) return
-  if (call.name === TOOL.stop) {
+  if (call.name === TOOL.reply || call.name === TOOL.steer) {
+    // Real reverse-direction prose, not a lifecycle notification. A refused or unconfirmed
+    // call stays a tool result in the dispatcher's turn, never a delivered message bubble.
+    const reply = call.name === TOOL.reply
+    const body = reply ? call.input.body : call.input.message
+    if (payload.status !== (reply ? "answered" : "steered") || typeof body !== "string" || !body.trim()) return
+    const id = reply && typeof payload.message_id === "string" ? payload.message_id : callId
+    addRow(scan, edge, reply ? "replied" : "steered", at, { body, identity: id })
+    if (reply && edge.ask && edge.ask.at <= at) edge.ask = null
+  } else if (call.name === TOOL.stop) {
     // The native stop hands back { status: "stopped", activation_id, cancelled_asks? } once the
     // session is disposed, so the row leaves the tree for good (R3).
     if (payload.status === "stopped") {
@@ -996,3 +1007,4 @@ export function resetSpecialists(): void {
   indexBySlug = new Map()
   indexAt = 0
 }
+

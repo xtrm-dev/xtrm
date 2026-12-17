@@ -6,6 +6,7 @@ import { ActivityRun } from "@/components/ActivityDisclosure"
 import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
+import { ExternalSystemEvent } from "@/components/SystemEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
 import { ReferenceScope } from "@/components/ReferenceScope"
@@ -26,7 +27,7 @@ import { Elapsed } from "@/lib/ticker"
 import { splitPresence } from "@/lib/presence"
 import type { ChannelItem, Turn } from "@/lib/thread"
 import type { ThreadPayload } from "@/shared/types"
-import type { SpecialistEventRow } from "@/shared/specialist-events"
+import { specialistIsMessage, type SpecialistEventRow } from "@/shared/specialist-events"
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
 import { turnBlocks } from "@/lib/fold"
 import { cn } from "@/lib/utils"
@@ -323,7 +324,9 @@ export function ChannelView({
   // settled work, and a turn whose agent stopped shows as a stopped row.
   // Delivery reads the unsplit timeline (`channel`); rows render from the split one (`items`).
   const channel = timeline
-  const items = useMemo(() => splitPresence(channel, agents).timeline, [channel, agents])
+  const [moreActivity, setMoreActivity] = useState(false)
+  const hasSecondary = channel.some(item => item.kind === "system" && item.system.secondary)
+  const items = useMemo(() => splitPresence(channel, agents).timeline.filter(item => moreActivity || item.kind !== "system" || !item.system.secondary), [channel, agents, moreActivity])
   const newest = useMemo(() => items.reduce((max, item) => Math.max(max, item.at), 0), [items])
   const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
   const intercomAuthor = useMemo(() => indexIntercomAuthors(agents), [agents])
@@ -408,8 +411,10 @@ export function ChannelView({
   const isOperator = (index: number) =>
     index >= 0 && index < items.length && (items[index].kind === "user" || items[index].kind === "optimistic")
   // Lifecycle lines are one stack, not one card each: consecutive rows sit closer than turns.
-  const isSpecialist = (index: number) =>
-    index >= 0 && index < items.length && (items[index].kind === "specialist" || items[index].kind === "specialist-group")
+  const isSpecialist = (index: number) => {
+    const item = items[index]
+    return item?.kind === "system" || item?.kind === "specialist-group" || (item?.kind === "specialist" && !specialistIsMessage(item.row))
+  }
 
   return (
     <>
@@ -418,6 +423,7 @@ export function ChannelView({
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}
+      {hasSecondary ? <button type="button" className="mx-auto text-xs text-ink-muted hover:text-ink rounded-sm focus-visible:outline-2 focus-visible:outline-accent" aria-pressed={moreActivity} onClick={() => setMoreActivity(value => !value)}>{moreActivity ? "Less activity" : "More activity"}</button> : null}
       {items.map((item, index) => {
         const key = dayKey(item.at)
         const divider = key !== lastDay
@@ -461,9 +467,11 @@ export function ChannelView({
               ) : item.kind === "intercom" ? (
                 <IntercomCard event={item.event} senderRole={peerAuthor?.role} sender={peerAuthor} onReply={onReply} />
               ) : item.kind === "specialist" ? (
-                <SpecialistEventLine row={item.row} onOpen={openActivation} />
+                <SpecialistEventLine row={item.row} onOpen={openActivation} dispatcher={byId.get(item.row.paneId)} onReply={onReply} />
               ) : item.kind === "specialist-group" ? (
                 <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
+              ) : item.kind === "system" ? (
+                <ExternalSystemEvent event={item.system} />
               ) : (
                 <UserMessage
                   event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
@@ -484,3 +492,4 @@ export function ChannelView({
     </>
   )
 }
+
