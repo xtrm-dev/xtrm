@@ -12,6 +12,7 @@ const old = "a".repeat(40), head = "b".repeat(40)
 const iso = (sec: number) => new Date(1_800_000_000_000 + sec * 1000).toISOString()
 const ms = (sec: number) => Date.parse(iso(sec))
 const verdict = (value: string, commit: string, pr = number) => `## PR Review Verdict\n- Verdict: ${value}\n- PR / head reviewed: #${pr} @ ${commit}\n\n## Evidence\nother`
+const deltaVerdict = (value: string, commit: string, pr = number) => `Review by pr-reviewer at 2026-12-16T10:00:00Z at head ${commit.slice(0, 12)}\n<!-- agent=specialist::pr-reviewer -->\n## PR Review Verdict (delta from ${commit.slice(0, 12)})\n- Verdict: ${value}\n- PR / head reviewed: #${pr} @ ${commit}\n\n## Evidence\nother`
 const wire: PullActivityWire = {
   pull: { number, html_url: `https://github.com/${repo}/pull/${number}`, title: "Align messages", state: "closed", created_at: iso(1), updated_at: iso(50), merged_at: iso(40), closed_at: iso(40), user: { login: "author" }, merged_by: { login: "merger" }, base: { ref: "main" }, head: { sha: head } },
   reviews: [
@@ -47,6 +48,8 @@ test("PASS requires the published structured block to identify the reviewed PR a
   assert.equal(pinnedVerdict(verdict("PASS", head, 12), number, head), null)
   assert.equal(pinnedVerdict("## Discussion\n- Verdict: PASS", number, head), null)
   assert.equal(pinnedVerdict(verdict("PASS", head), number, null), null)
+  assert.equal(pinnedVerdict(deltaVerdict("PASS", head), number, head), "PASS")
+  assert.equal(pinnedVerdict(deltaVerdict("PASS", head), number, old), null)
 })
 
 const agent = (id: string, overrides: Partial<ViewerAgent> = {}) => ({ id, paneId: id, name: id, holder: id, specialists: [], ...overrides }) as ViewerAgent

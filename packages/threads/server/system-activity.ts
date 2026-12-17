@@ -24,7 +24,7 @@ const sha = (value: unknown): string | null => typeof value === "string" && /^[a
  * declaration is not a structured verdict. */
 export function pinnedVerdict(body: unknown, number: number, commit: string | null): "PASS" | "FAIL" | null {
   if (typeof body !== "string" || !commit) return null
-  const block = /^## PR Review Verdict\s*\n([\s\S]*?)(?=^#{1,2} |(?![\s\S]))/m.exec(body.replace(/\r\n/g, "\n"))?.[1]
+  const block = /^## PR Review Verdict[^\n]*\n([\s\S]*?)(?=^#{1,2} |(?![\s\S]))/m.exec(body.replace(/\r\n/g, "\n"))?.[1]
   if (!block) return null
   const verdict = /^- Verdict: (PASS|FAIL)\s*$/m.exec(block)?.[1]
   const target = /^- PR \/ head reviewed: #(\d+) @ ([a-f\d]{40})\s*$/im.exec(block)
