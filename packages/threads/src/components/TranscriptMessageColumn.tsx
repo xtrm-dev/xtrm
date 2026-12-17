@@ -2,29 +2,27 @@ import type { ComponentProps } from "react"
 
 import { cn } from "@/lib/utils"
 
-/** One width owner for the message surface and its external footer. The footer cannot
- * widen the bubble. The shared content inset is also used by both surface variants. */
+/** A full-width lane owns the bubble and its lateral rail. The rail is outside
+ * the painted surface, in the same flex row, centred on the bubble. */
 export function TranscriptMessageColumn({
   align = "start",
+  failed = false,
   className,
   ...props
-}: ComponentProps<"div"> & { align?: "start" | "end" }) {
+}: ComponentProps<"div"> & { align?: "start" | "end"; failed?: boolean }) {
   return (
     <div
       data-transcript-column=""
       data-align={align}
+      data-delivery-failed={failed ? "" : undefined}
       className={cn("transcript-message-column", className)}
       {...props}
     />
   )
 }
 
-/** Both action rows share the content edges of their own message, not the lane edges. */
-export function TranscriptMessageFooter({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      className={cn("transcript-message-footer xtrm-meta flex min-w-0 items-center gap-1.5 text-xs tabular whitespace-nowrap text-ink-muted", className)}
-      {...props}
-    />
-  )
+/** The geometry anchor: the bubble occupies this wrapper, not the action rail.
+ * An outgoing hover-only timestamp is absolutely positioned relative to it. */
+export function TranscriptMessageWrap({ className, ...props }: ComponentProps<"div">) {
+  return <div data-transcript-bubble-wrap="" className={cn("transcript-bubble-wrap", className)} {...props} />
 }

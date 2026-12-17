@@ -25,9 +25,9 @@ function ActivationRows({ payload, raw }: { payload: ActivationPayload; raw: boo
     <MessageScrollerItem key={item.id} messageId={item.id}>
       {item.kind === "turn" ? (
         <TurnView turn={live || activationBlocked(activation.phase) ? item.turn : { ...item.turn, pending: false }}
-          agent={undefined} transcriptIdentity={identity} session="" pinned />
+          agent={undefined} transcriptIdentity={identity} session="" />
       ) : item.kind === "user" ? (
-        <UserMessage event={item.event} agentName={activation.specialist} recordedInput pinned joinsAbove={false} joinsBelow={false} />
+        <UserMessage event={item.event} agentName={activation.specialist} recordedInput joinsAbove={false} joinsBelow={false} />
       ) : item.kind === "intercom" ? (
         <ReferenceScope repository={item.event.intercom?.direction === "sent" ? payload.githubRepo : null}><IntercomCard event={item.event} /></ReferenceScope>
       ) : null}
@@ -44,7 +44,7 @@ export function ActivationTranscript({ payload, raw, readKey }: { payload: Activ
       <MessageScrollerProvider threadKey={`activation:${readKey}:${raw ? "events" : "channel"}`}>
         <MessageScroller>
           <MessageScrollerViewport>
-            <MessageScrollerContent className="xtrm-lane-padded mx-auto w-full gap-5 px-3 pt-5 pb-8 sm:px-12">
+            <MessageScrollerContent className="xtrm-lane-padded mx-auto w-full gap-3.5 px-3 pt-5 pb-8 sm:px-12">
               <ReferenceScope repository={payload.githubRepo}>
               {payload.events.length ? <ActivationRows payload={payload} raw={raw} /> : (
                 <div className="py-16 text-center text-xs text-ink-muted">

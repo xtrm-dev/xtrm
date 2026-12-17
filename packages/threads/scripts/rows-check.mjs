@@ -1,8 +1,8 @@
-// One-line action rows browser check (XTRM-1047).
+// Lateral transcript actions, hover geometry and one-line code headers (XTRM-1047).
 //
 // Runs the app in-process with a mocked API (its own port, stopped at the end). For 390 and 1440 wide,
 // with a 3000-character user message, a long agent reply (a code frame with an absurdly long language
-// label inside) and an agent with a very long name, every action row under a message bubble and every
+// label inside) and an agent with a very long name, every lateral action row and every
 // code frame header must be ONE line:
 // - the row's height equals its tallest child (no child sits below another);
 // - every text-bearing leaf is at most one line high (height < 1.6 × its line-height);
@@ -128,10 +128,10 @@ const measure = (page) =>
       const surface = column?.querySelector(".transcript-message-surface")
       const sb = surface?.getBoundingClientRect()
       const ss = surface ? getComputedStyle(surface) : null
-      const edgeDelta = sb && ss ? [Math.abs(rect.left + parseFloat(box.paddingLeft) - (sb.left + parseFloat(ss.paddingLeft))), Math.abs(rect.right - parseFloat(box.paddingRight) - (sb.right - parseFloat(ss.paddingRight)))] : null
+      const lateral = sb && row.dataset.actionRow !== "code" ? { center: Math.abs(rect.top + rect.height / 2 - sb.top - sb.height / 2), outside: row.dataset.actionRow === "user" ? rect.right <= sb.left + 0.5 : rect.left >= sb.right - 0.5 } : null
       out.push({
         kind: row.dataset.actionRow,
-        edgeDelta,
+        lateral,
         readingLeading: surface?.querySelector(".xtrm-prose") ? (() => { const p = getComputedStyle(surface.querySelector(".xtrm-prose")); return parseFloat(p.lineHeight) / parseFloat(p.fontSize) })() : row.dataset.actionRow === "user" && ss ? parseFloat(ss.lineHeight) / parseFloat(ss.fontSize) : null,
         height: content,
         tallest,
@@ -150,7 +150,7 @@ function assertOneLine(rows, label) {
   assert.ok(rows.length >= 6, `${label}: found ${rows.length} action rows`)
   for (const row of rows) {
     const tag = `${label} ${row.kind}`
-    if (row.kind === "user" || row.kind === "agent") assert.ok(row.edgeDelta?.every((d) => d <= 1), `${tag}: footer matches both text edges (${row.edgeDelta})`)
+    if (row.kind !== "code") assert.ok(row.lateral?.outside && row.lateral.center <= 1, `${tag}: actions outside and centred (${JSON.stringify(row.lateral)})`)
     if (row.readingLeading !== null) assert.ok(Math.abs(row.readingLeading - 1.55) < 0.02, `${tag}: prose leading is 1.55 (${row.readingLeading})`)
     assert.ok(row.height <= row.tallest + 1.5, `${tag}: row height ${row.height} equals its tallest child ${row.tallest}`)
     assert.ok(row.spread <= 3, `${tag}: children share one line (centre spread ${row.spread})`)
@@ -175,8 +175,47 @@ try {
     }
     await viewport.evaluate((node) => (node.scrollTop = 0))
     await page.waitForTimeout(150)
-    // Reveal the meta rows (they are quiet until hover) by forcing them on; layout is the same either way.
-    await page.addStyleTag({ content: ".xtrm-meta{opacity:1!important}" })
+    // Real hover and keyboard focus reveal the reserved rail; no footer or text reflow.
+    const wrap = page.locator('[data-transcript-column][data-align="end"] [data-transcript-bubble-wrap]').first()
+    await wrap.scrollIntoViewIfNeeded()
+    await page.mouse.move(1, 1)
+    await page.waitForTimeout(150)
+    const snapshot = () => wrap.evaluate((node) => {
+      const col = node.closest("[data-transcript-column]"), box = node.getBoundingClientRect()
+      const rail = col.querySelector("[data-action-row=user]")
+      const mark = col.querySelector("[data-delivery]")
+      const time = col.querySelector("[data-transcript-hover-time]")
+      const recipient = node.querySelector("[data-transcript-recipient]")
+      const r = rail.getBoundingClientRect(), m = mark.getBoundingClientRect()
+      return { geometry: [box.width, box.height, box.left - col.getBoundingClientRect().left],
+        rail: getComputedStyle(rail).opacity, time: getComputedStyle(time).opacity,
+        recipient: recipient.textContent, mark: getComputedStyle(mark).opacity,
+        centered: Math.abs(m.top + m.height / 2 - box.top - box.height / 2) <= 1,
+        outside: r.right <= box.left + 0.5 && m.right <= box.left + 0.5,
+        below: time.getBoundingClientRect().top >= box.bottom }
+    })
+    const rest = await snapshot()
+    assert.equal(rest.rail, "0", `${label}: actions hidden at rest`)
+    assert.equal(rest.time, "0", `${label}: operator time hidden at rest`)
+    assert.match(rest.recipient, /To agent-/)
+    assert.equal(rest.mark, "1")
+    assert.ok(rest.centered && rest.outside && rest.below, JSON.stringify(rest))
+    await wrap.hover()
+    await page.waitForTimeout(150)
+    const hovered = await snapshot()
+    assert.equal(hovered.rail, "1")
+    assert.equal(hovered.time, "1")
+    assert.deepEqual(hovered.geometry, rest.geometry, "hover does not resize or move the bubble")
+    await page.mouse.move(1, 1)
+    await page.waitForTimeout(150)
+    const incoming = page.locator('[data-agent-bubble]').first()
+    assert.ok(await incoming.locator('[data-transcript-header-time]').isVisible(), "agent time is fixed inside the header")
+    const peer = page.locator('[data-fold-host=intercom]').first()
+    assert.ok(await peer.locator('[data-transcript-header-time]').isVisible(), "Intercom time remains in the header")
+    const peerColumn = peer.locator("xpath=../..")
+    assert.equal(await peerColumn.getByRole("button", { name: "Reply to agent-alpha" }).count(), 1, "verified peer author gets Reply")
+    assert.equal(await peerColumn.getByRole("button", { name: "Copy intercom message" }).count(), 1)
+    assert.equal(await page.locator(".transcript-message-footer").count(), 0, "no reserved message footer")
 
     // Same bare PR number in two agents resolves against each author, not the selected pane.
     await page.locator('[data-reference="@pr:example/agent1#42"]').first().waitFor({ state: "attached" })
@@ -236,7 +275,7 @@ try {
     rows = await measure(page)
     assertOneLine(rows, `${label} end`)
     const kinds = new Set(rows.map((row) => row.kind))
-    assert.deepEqual([...kinds].sort(), ["agent", "code", "user"], `${label}: user, agent and code rows measured`)
+    assert.deepEqual([...kinds].sort(), ["agent", "code", "intercom", "user"], `${label}: user, agent, Intercom and code rows measured`)
 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, `${label}: no page overflow`)
     assert.deepEqual(errors, [], `${label}: no console errors`)

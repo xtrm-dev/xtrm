@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { ArrowRightIcon } from "lucide-react"
 
+import { CopyButton, TranscriptMessageRail, TranscriptTimestamp } from "@/components/TranscriptMessageActions"
+import { TranscriptMessageColumn, TranscriptMessageWrap } from "@/components/TranscriptMessageColumn"
 import { AgentMark } from "@/components/AgentMark"
 import { LineFold } from "@/components/LineFold"
 import { StatusDot } from "@/components/StatusDot"
@@ -60,7 +62,7 @@ function NameChip({ name }: { name: string }) {
  * name in the chip, the state dot, its `act:` id — then the arrow and the dispatcher. The id sits on
  * the party it identifies, never at the far end of the line.
  */
-function Header({ row, parties }: { row: Row; parties: SpecialistParties }) {
+function Header({ row, parties, showTime = false }: { row: Row; parties: SpecialistParties; showTime?: boolean }) {
   return (
     <span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
       <span data-specialist-role="" className="flex h-6 shrink-0 items-center text-ink-muted">
@@ -77,6 +79,7 @@ function Header({ row, parties }: { row: Row; parties: SpecialistParties }) {
           <span className="min-w-0 truncate text-ink-muted">{parties.to}</span>
         </>
       ) : null}
+      {showTime ? <TranscriptTimestamp at={row.at} data-transcript-header-time="" className="ml-auto shrink-0 text-2xs tabular text-ink-muted" /> : null}
     </span>
   )
 }
@@ -86,26 +89,33 @@ function Body({ row }: { row: Row }) {
   const text = specialistEventBody(row)
   if (!text) return null
   return (
-    <div
-      data-specialist-bubble=""
-      className={cn(
-        "w-fit max-w-[80%] min-w-0 rounded-lg bg-[var(--x-agent-bubble)] px-3 py-2.5 transcript-prose wrap-break-word whitespace-pre-wrap",
-        row.verb === "failed" ? "text-danger" : "text-read",
-      )}
-    >
-      <LineFold revision={row.id}>{text}</LineFold>
-    </div>
+    <TranscriptMessageColumn>
+      <TranscriptMessageWrap className="transcript-specialist-wrap">
+        <div
+          data-specialist-bubble=""
+          className={cn(
+            "w-full min-w-0 rounded-lg bg-[var(--x-agent-bubble)] px-3 py-2.5 transcript-prose wrap-break-word whitespace-pre-wrap",
+            row.verb === "failed" ? "text-danger" : "text-read",
+          )}
+        >
+          <LineFold revision={row.id}>{text}</LineFold>
+        </div>
+      </TranscriptMessageWrap>
+      <TranscriptMessageRail kind="specialist"><CopyButton text={text} label="Copy specialist message" /></TranscriptMessageRail>
+    </TranscriptMessageColumn>
   )
 }
 
-/** `stamp · verb · work` under the bubble, left-aligned with it (§4.1); the chevron closes the row. */
-function Meta({ row, opens, onActivate }: { row: Row; opens: boolean; onActivate?: () => void }) {
+/** Lifecycle verb/work and the activation control remain reading metadata. Prose rows put time in the header. */
+function Meta({ row, opens, onActivate, showTime = true }: { row: Row; opens: boolean; onActivate?: () => void; showTime?: boolean }) {
   const content = (
     <>
+      {showTime ? <>
       <span className="shrink-0" title={fullDate(row.at)}>
         {stamp(row.at)}
       </span>
       <span className="shrink-0 text-border-strong">·</span>
+      </> : null}
       <span className="shrink-0">{specialistEventWord(row)}</span>
       {row.work ? <span className="shrink-0 font-mono text-[11px]">{row.work}</span> : null}
       {opens ? <Icon name="chevronRight" size="micro" className="shrink-0 text-ink-faint" /> : null}
@@ -153,13 +163,13 @@ export function SpecialistEventLine({
           title="Open the activation"
           className={cn(OPEN_CONTROL, "min-w-0 max-w-full text-left")}
         >
-          <Header row={row} parties={parties} />
+          <Header row={row} parties={parties} showTime={Boolean(specialistEventBody(row))} />
         </button>
       ) : (
         <Header row={row} parties={parties} />
       )}
       <Body row={row} />
-      <Meta row={row} opens={specialistEventOpens(row)} onActivate={activate} />
+      <Meta row={row} opens={specialistEventOpens(row)} onActivate={activate} showTime={compact || !specialistEventBody(row)} />
     </MessageContent>
   )
   return (
