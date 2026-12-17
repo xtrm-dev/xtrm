@@ -229,7 +229,27 @@ const agent = {
   specialists: [],
 }
 
-const agents = [agent]
+const peer = {
+  ...agent,
+  id: "%42",
+  paneId: "%42",
+  panePid: 42,
+  piPid: 42,
+  paneIndex: 42,
+  name: "pr-reviewer",
+  cwd: "/home/u/review",
+  repo: "review",
+  githubRepo: "peer/repo",
+  sessionFile: "/tmp/review.jsonl",
+  sessionId: "s42",
+  sessionName: "review",
+  model: "claude-sonnet-5-5",
+  role: "reviewer",
+  eventCount: 0,
+  specialists: [],
+}
+
+const agents = [agent, peer]
 const events = [
   {
     id: "%41:0",
@@ -296,9 +316,10 @@ const events = [
     intercom: {
       direction: "received",
       from: "pr-reviewer",
+      fromId: "%42",
       to: "corefix",
       delivery: "received",
-      body: "Review result: `pass`\n\n```json\n{\"status\":\"pass\"}\n```",
+      body: "Review result: #43 `pass`\n\n```json\n{\"status\":\"pass\"}\n```",
     },
   },
 ]
@@ -388,9 +409,10 @@ async function open(width, height, theme) {
     if (url.pathname === "/api/references/pr") {
       await pullsReady
       const ref = url.searchParams.get("ref")
+      const [repo] = ref.split("#")
       const number = Number(ref.split("#").at(-1))
       const state = { 41: "open", 42: "open", 43: "merged", 44: "closed" }[number]
-      return json({ pull: state ? { state, draft: number === 42, title: `PR ${number}`, url: `https://github.com/owner/repo/pull/${number}` } : null })
+      return json({ pull: state ? { state, draft: number === 42, title: `PR ${number}`, url: `https://github.com/${repo}/pull/${number}` } : null })
     }
     if (url.pathname === "/api/references/substrate") return json({ issue: { ref: "DEMO-7", locator: "DEMO-7", title: "Verify transcript previews", lifecycle: "open", readiness: "blocked", claim: "none", dispatchable: false, blockedBy: ["DEMO-6"], parentRef: "DEMO-1", kind: "task", priority: 1, scrutiny: "HIGH", revision: 3 } })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
@@ -437,6 +459,9 @@ for (const [width, height] of [
     check(`${tag}: delayed PR metadata does not change any reference geometry`, before.length === after.length && after.every((row, i) => row.number === before[i].number && row.geometry.every((v, j) => Math.abs(v - before[i].geometry[j]) <= 0.5)), JSON.stringify([before, after]))
     const expectedPulls = [["open", "git-pull-request-arrow"], ["draft", "git-pull-request-draft"], ["merged", "git-merge"], ["closed", "git-pull-request-closed"]]
     check(`${tag}: all four PR states change the glyph, and unresolved numbers never link`, expectedPulls.every(([state, icon], i) => after[i]?.state === state && after[i].tag === "A" && after[i].icon.includes(icon)) && after[4]?.tag === "SPAN", JSON.stringify(after))
+    const peerRef = page.locator('[data-reference="@pr:peer/repo#43"]')
+    await peerRef.waitFor({ state: "attached", timeout: 5000 })
+    check(`${tag}: received Intercom resolves bare PR refs to the sender repo`, (await peerRef.getAttribute("href")) === "https://github.com/peer/repo/pull/43", await peerRef.getAttribute("href"))
 
     const sample = await page.evaluate(() => {
       const box = (element) => element.getBoundingClientRect()

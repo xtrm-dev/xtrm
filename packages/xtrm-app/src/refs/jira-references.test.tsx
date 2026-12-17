@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { fixtureAdapters, type Adapters, type SubstrateAdapter } from "../adapters/index.tsx";
 import { JiraError, type JiraAdapter, type JiraBinding, type JiraIssue } from "../adapters/jira/types.ts";
@@ -114,6 +115,27 @@ describe("provider-aware references", () => {
 
     expect(problem.textContent).toContain("NOPE-42");
     expect(problem.querySelector('[data-reference*="NOPE-42"], [data-jira-key="NOPE-42"]')).toBeNull();
+  });
+
+  it("shows Substrate contract metadata in the Console issue hover preview", async () => {
+    renderIssuePage({ problem: "See XTRM-302.", jira: boundJira([]) });
+    const problem = await screen.findByRole("region", { name: "Problem" }, SLOW);
+    const chip = await waitFor(() => {
+      const el = problem.querySelector<HTMLElement>('[data-reference="@issue:XTRM-302"]');
+      if (!el) throw new Error("the Substrate chip did not render");
+      return el;
+    }, SLOW);
+    await userEvent.hover(chip);
+    const preview = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-substrate-preview]");
+      if (!el) throw new Error("the Substrate hover preview did not open");
+      return el;
+    }, SLOW);
+    expect(preview.textContent).toContain("XTRM-300.1.2");
+    expect(preview.textContent).toContain("Contextual sidebar reopen rail (B1)");
+    expect(preview.textContent).toContain("task · P2 · HIGH · rev 3");
+    expect(preview.textContent).toContain("Parent: XTRM-300.1");
+    expect(preview.textContent).toContain("0/1 children complete");
   });
 
   it("shows the bound Jira issue, with its remote status, on the Substrate issue page", async () => {
