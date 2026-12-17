@@ -285,11 +285,13 @@ export function specialistPresence(agents: ViewerAgent[], now = Date.now()): Spe
   // instance and full activation ID in the key; equal short slugs are not identities.
   for (const dispatcher of agents) {
     for (const activation of orderActivations(dispatcher.specialists ?? [])) {
-      // A blocked activation (escalation/question) belongs to its dispatcher, not the operator:
-      // it never surfaces above the composer as an attention notification or escalation card.
+      // A specialist appears above the composer only while it is producing activity: live
+      // phase, a real activity timestamp, and the working status. Waiting, blocked/attention,
+      // quiet/idle, and terminal phases produce no presence row.
       if (!activationLive(activation.phase)) continue
-      const key = JSON.stringify(["specialist", agentInstanceKey(dispatcher), activation.id])
       const state = activationStatus(activation, now)
+      if (!activation.lastActivityAt || state.status !== "working") continue
+      const key = JSON.stringify(["specialist", agentInstanceKey(dispatcher), activation.id])
       const dispatcherLabel = displayAgentName(dispatcher.name, dispatcher.repo, dispatcher.provider)
       const status = presenceStatus(state.status)
       result.set(key, {
