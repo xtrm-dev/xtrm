@@ -609,8 +609,9 @@ The operator bubble is navy with white ink; the recipient is always readable or 
 via its tooltip. A normal bubble caps at 80% of the lane and leaves enough room for the lateral
 rail; a failed delivery can narrow the bubble to fit the persistent reason beside the X.
 No permanent time/action footer remains. Actions reveal on pointer hover or keyboard focus,
-and touch surfaces keep them available. The outgoing timestamp is positioned below the bubble;
-the inter-message gap is 0.875rem, not a row reserved for metadata.
+and touch surfaces keep them available. The outgoing timestamp is positioned below the bubble,
+right-aligned with the message text inset rather than the bubble's outer edge; the inter-message
+gap is 0.875rem, not a row reserved for metadata.
 
 ### 6.5 Delivery marks
 
@@ -1236,7 +1237,7 @@ This decision supersedes the phase 01 permanent action footer, not delivery sema
 the reading scale. Agent turns (including activation transcripts), Intercom and specialist
 prose share the centered lateral rail. Incoming timestamps are retained in the sender
 header. Operator recipients stay inside the bubble, with fixed delivery marks and
-the hover-only time below. A failed send keeps the entire reason beside the X, never
+the hover-only time below, aligned with the message text inset. A failed send keeps the entire reason beside the X, never
 behind hover. Specialist lifecycle verb/work and activation navigation remain operational
 metadata; compact lifecycle groups retain their event timestamps. Reply never borrows
 the recipient's identity for an Intercom sender; specialist activation transcripts do not

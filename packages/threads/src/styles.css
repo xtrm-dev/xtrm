@@ -1201,7 +1201,7 @@
 .transcript-hover-time {
   position: absolute;
   inset-block-start: calc(100% + 1px);
-  inset-inline-end: 0;
+  inset-inline-end: var(--transcript-message-inset);
   color: var(--color-ink-muted);
   font-size: 0.625rem;
   line-height: 0.75rem;

@@ -192,7 +192,9 @@ try {
         recipient: recipient.textContent, mark: getComputedStyle(mark).opacity,
         centered: Math.abs(m.top + m.height / 2 - box.top - box.height / 2) <= 1,
         outside: r.right <= box.left + 0.5 && m.right <= box.left + 0.5,
-        below: time.getBoundingClientRect().top >= box.bottom }
+        below: time.getBoundingClientRect().top >= box.bottom,
+        timeRight: time.getBoundingClientRect().right,
+        textRight: (() => { const surface = node.querySelector(".transcript-message-surface"); const s = surface.getBoundingClientRect(); return s.right - parseFloat(getComputedStyle(surface).paddingRight) })() }
     })
     const rest = await snapshot()
     assert.equal(rest.rail, "0", `${label}: actions hidden at rest`)
@@ -205,6 +207,7 @@ try {
     const hovered = await snapshot()
     assert.equal(hovered.rail, "1")
     assert.equal(hovered.time, "1")
+    assert.ok(Math.abs(hovered.timeRight - hovered.textRight) <= 0.5, `${label}: outgoing timestamp aligns with the text, not the bubble edge (${hovered.timeRight} vs ${hovered.textRight})`)
     assert.deepEqual(hovered.geometry, rest.geometry, "hover does not resize or move the bubble")
     await page.mouse.move(1, 1)
     await page.waitForTimeout(150)
