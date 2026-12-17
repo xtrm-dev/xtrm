@@ -1251,12 +1251,6 @@
   bottom: calc(var(--chat-composer-inset) + 1rem);
   z-index: 5;
 }
-/* Idle presence rides the dock glass in overlay mode: the collapsed row sits on the shared
-   surface so scrolled transcript text never shows through it. In-flow footers keep the row
-   transparent. */
-[data-chat-overlay-active="true"] .composer-dock[data-presence-visible="true"]:not([data-presence-open="true"]) .composer-dock-surface {
-  top: 0;
-}
 /* Do not soften the whole application: only the composer surface samples the transcript.
    Keep the footer's metadata on a solid canvas at the bottom, and give permission
    prompts their own stronger glass plane below. Unsupported engines and reduced-transparency users retain opaque fills. */
