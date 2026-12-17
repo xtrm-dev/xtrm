@@ -610,6 +610,13 @@ for (const [width, height] of [
 
     // §7.0 #4, #7 — one state mark, and a bubble only where a body is recorded.
     check(`${tag}: one state mark, no delivery check or cross`, data.every((entry) => entry.notStateMarks === 0), data.map((entry) => entry.notStateMarks).join(","))
+    const specialistRails = await page.locator("[data-specialist-row] [data-action-row=specialist]").evaluateAll(rows => rows.map(row => {
+      const bubble = row.closest("[data-transcript-column]").querySelector("[data-specialist-bubble]")
+      const header = row.closest("[data-specialist-row]").querySelector("[data-transcript-header-time]")
+      const a = row.getBoundingClientRect(), b = bubble.getBoundingClientRect()
+      return Boolean(header && a.left >= b.right - 0.5 && Math.abs(a.top + a.height / 2 - b.top - b.height / 2) <= 1)
+    }))
+    check(`${tag}: specialist prose timestamp in header and copy beside the bubble`, specialistRails.length === 2 && specialistRails.every(Boolean), JSON.stringify(specialistRails))
     check(`${tag}: only the ask and the failure carry a bubble`, bubbleRows.length === 2 && bubbleRows.every((entry) => entry.verb === "asked" || entry.verb === "failed"), `${bubbleRows.length} bubbles: ${bubbleRows.map((entry) => entry.verb).join(",")}`)
     check(
       `${tag}: the operator bubble keeps its theme's navy with white ink`,

@@ -2,7 +2,7 @@
 //
 // Runs the app in-process with a mocked API (the harness of anchor-check.mjs and
 // presence-check.mjs, its own port, stopped at the end) and asserts:
-// - an agent turn shows Reply immediately left of Copy; operator bubbles and intercom cards show none;
+// - an agent turn shows Reply immediately left of Copy; operator bubbles show none; verified intercom senders can be replied to;
 // - a Reply for a gone agent renders disabled and titled "Agent is gone" (the real component, server-rendered);
 // - Reply aims the composer at that agent, focuses the textarea and keeps the draft;
 // - the "Replying to <agent>" bar shows, and the x, Escape in an empty composer, a send and a
@@ -107,7 +107,9 @@ async function open(width, height, theme, search = `?s=${SESSION}`) {
     if (url.pathname === "/api/host") return json({})
     if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
     if (url.pathname === "/api/send") {
-      sends.push(JSON.parse(route.request().postData() ?? "{}"))
+      const payload = JSON.parse(route.request().postData() ?? "{}")
+      if (payload.text === "DELIVERY FAILURE FIXTURE") return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Agent unavailable for delivery" }) })
+      sends.push(payload)
       return json({ ok: true })
     }
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
@@ -121,11 +123,44 @@ async function open(width, height, theme, search = `?s=${SESSION}`) {
   return { context, page, errors }
 }
 
+async function clickReply(page, name) {
+  const button = page.getByRole("button", { name: `Reply to ${name}`, exact: true })
+  await button.locator("xpath=../..").hover()
+  await page.waitForTimeout(120)
+  await button.click()
+}
 const replyButtons = (page) => page.locator('button[aria-label^="Reply to"]')
 const bar = (page) => page.locator("[data-reply-bar]")
 const composer = (page) => page.locator("[data-composer-input]")
 // The selector under the box names the target directly (XTRM-1054 rev 2: no "To" label).
 const toLabel = (page) => page.locator("[data-composer-under-row] button[aria-expanded]").innerText()
+
+async function assertFailedDelivery(page, errors) {
+  // A real failed send leaves both the reason and X in the left rail without hover.
+  await composer(page).fill("DELIVERY FAILURE FIXTURE")
+  await composer(page).press("Enter")
+  const failed = page.locator('[data-transcript-column][data-delivery-failed]')
+  await failed.waitFor()
+  await page.mouse.move(1, 1)
+  await page.waitForTimeout(150)
+  assert.ok(await failed.getByRole("status").isVisible())
+  const failureGeometry = await failed.evaluate((node) => {
+    const wrap = node.querySelector("[data-transcript-bubble-wrap]").getBoundingClientRect()
+    const mark = node.querySelector('[data-delivery="failed"]')
+    const reason = mark.querySelector(".transcript-delivery-reason")
+    const icon = mark.querySelector("svg").getBoundingClientRect()
+    const box = mark.getBoundingClientRect()
+    return { reason: reason.textContent, outside: box.right <= wrap.left + 0.5,
+      centered: Math.abs(box.top + box.height / 2 - wrap.top - wrap.height / 2) <= 1,
+      iconClosest: reason.getBoundingClientRect().right <= icon.left + 0.5,
+      opacity: getComputedStyle(mark).opacity }
+  })
+  assert.deepEqual(failureGeometry, { reason: "Agent unavailable for delivery", outside: true, centered: true, iconClosest: true, opacity: "1" })
+  await failed.locator("[data-transcript-bubble-wrap]").hover()
+  await failed.getByRole("button", { name: "Dismiss failed message" }).click()
+  assert.equal(await failed.count(), 0)
+  assert.ok(errors.every((error) => error.includes("409")), `unexpected errors: ${errors.join(" | ")}`)
+}
 
 try {
   const { context, page, errors } = await open(1440, 900, "dark")
@@ -159,7 +194,7 @@ try {
   // 3. Reply: target switches, composer focused, draft kept, bar shown.
   assert.match(await toLabel(page), /agent-alpha/, "the default target is alpha")
   await composer(page).fill("keep this draft")
-  await page.locator('button[aria-label="Reply to agent-beta"]').click({ force: true })
+  await clickReply(page, "agent-beta")
   await page.waitForTimeout(150)
   assert.match(await toLabel(page), /agent-beta/, "the composer now aims at beta")
   assert.equal(await composer(page).inputValue(), "keep this draft", "the draft stays")
@@ -177,7 +212,7 @@ try {
   assert.match(await toLabel(page), /agent-beta/, "the target stays on the agent; only the bar goes")
 
   // 5. The x clears it and returns focus to the composer.
-  await page.locator('button[aria-label="Reply to agent-beta"]').click({ force: true })
+  await clickReply(page, "agent-beta")
   await page.waitForTimeout(100)
   assert.equal(await bar(page).count(), 1)
   await page.locator('button[aria-label="Cancel reply"]').click()
@@ -185,7 +220,7 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-composer-input")), true)
 
   // 6. A send clears it and goes to the replied agent.
-  await page.locator('button[aria-label="Reply to agent-alpha"]').click({ force: true })
+  await clickReply(page, "agent-alpha")
   await composer(page).fill("hello alpha")
   await page.evaluate(() => {
     const viewport = document.querySelector('[data-slot="message-scroller-viewport"]')
@@ -206,7 +241,7 @@ try {
   assert.deepEqual(sends.at(-1), { paneId: "%1", text: "hello alpha" }, "the send reaches alpha, plain text")
 
   // 7. Changing the target through the To menu clears the bar.
-  await page.locator('button[aria-label="Reply to agent-beta"]').click({ force: true })
+  await clickReply(page, "agent-beta")
   await page.waitForTimeout(100)
   assert.equal(await bar(page).count(), 1)
   await page.locator("[data-composer-under-row] button[aria-expanded]").click()
@@ -224,11 +259,12 @@ try {
 
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "no horizontal overflow at 1440")
   assert.deepEqual(errors, [], "no console errors at 1440")
+  await assertFailedDelivery(page, errors)
   await context.close()
 
   // 9. Pane scope: Reply focuses the composer, no bar.
   const pane = await open(1440, 900, "dark", `?s=${SESSION}&w=@0&p=%2`)
-  await pane.page.locator('button[aria-label="Reply to agent-beta"]').click({ force: true })
+  await clickReply(pane.page, "agent-beta")
   await pane.page.waitForTimeout(150)
   assert.equal(await bar(pane.page).count(), 0, "no bar in a pane scope")
   assert.equal(await pane.page.evaluate(() => document.activeElement?.hasAttribute("data-composer-input")), true, "the composer still has focus")
@@ -238,16 +274,17 @@ try {
   // 10. 390 wide, light and dark: the bar and the row fit.
   for (const theme of ["light", "dark"]) {
     const narrow = await open(390, 800, theme)
-    await narrow.page.locator('button[aria-label="Reply to agent-alpha"]').click({ force: true })
+    await clickReply(narrow.page, "agent-alpha")
     await narrow.page.waitForTimeout(150)
     assert.equal(await bar(narrow.page).count(), 1)
     assert.equal(await narrow.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, `no horizontal overflow at 390 ${theme}`)
     await narrow.page.screenshot({ path: join(SHOTS, `reply-bar-390-${theme}.png`) })
     assert.deepEqual(narrow.errors, [], `no console errors at 390 ${theme}`)
+    await assertFailedDelivery(narrow.page, narrow.errors)
     await narrow.context.close()
   }
   const light = await open(1440, 900, "light")
-  await light.page.locator('button[aria-label="Reply to agent-alpha"]').click({ force: true })
+  await clickReply(light.page, "agent-alpha")
   await light.page.waitForTimeout(150)
   await light.page.screenshot({ path: join(SHOTS, "reply-bar-1440-light.png") })
   await light.context.close()

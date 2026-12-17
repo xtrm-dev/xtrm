@@ -1153,22 +1153,89 @@
   [data-testid="specialist-model"] { max-width: 50%; }
 }
 
-/* Phase 01: one width owner, one shared inset, no footer-induced bubble growth.
-   Short operator prompts reserve enough width for delivery and timestamp; long labels truncate.
-   Keep the existing scroller, composer placement and role colors unchanged. */
+/* Message envelope: reserve the lateral rail in the same line, not a footer.
+   The 80% bubble cap survives even with long recipient labels and slow metadata. */
 .transcript-message-column {
   --transcript-message-inset: 0.75rem;
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  width: fit-content;
-  min-width: min(12rem, var(--x-agent-bubble-wide));
-  max-width: var(--x-agent-bubble-wide);
+  align-items: center;
+  width: 100%;
+  min-width: 0;
 }
 .transcript-message-column[data-align="end"] {
-  align-self: flex-end;
-  max-width: 80%;
-  min-width: min(12rem, 80%);
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.transcript-bubble-wrap {
+  position: relative;
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: min(12rem, 65%);
+  max-width: min(var(--x-agent-bubble-wide), calc(100% - 3.25rem));
+}
+.transcript-specialist-wrap { min-width: 0; }
+.transcript-message-column[data-delivery-failed] > .transcript-bubble-wrap {
+  min-width: 0;
+  max-width: min(65%, calc(100% - min(9rem, 48%)));
+}
+.transcript-message-rail {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline-start: 0.5rem;
+  color: var(--color-ink-muted);
+}
+.transcript-message-column[data-align="end"] > .transcript-message-rail {
+  padding-inline: 0 0.5rem;
+}
+.transcript-message-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+.transcript-hover-time {
+  position: absolute;
+  inset-block-start: calc(100% + 1px);
+  inset-inline-end: 0;
+  color: var(--color-ink-muted);
+  font-size: 0.625rem;
+  line-height: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+.transcript-message-column:is(:focus-within, :has(> .transcript-bubble-wrap:hover, > .transcript-message-rail:hover))
+  :is(.transcript-message-actions, .transcript-hover-time) { opacity: 1; }
+.transcript-message-column:is(:focus-within, :has(> .transcript-bubble-wrap:hover, > .transcript-message-rail:hover))
+  .transcript-message-actions { pointer-events: auto; }
+.transcript-delivery-failed {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1rem;
+  color: var(--color-danger);
+}
+.transcript-delivery-reason {
+  min-width: 0;
+  max-width: 15rem;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+@media (hover: none) {
+  .transcript-message-actions { opacity: 1; pointer-events: auto; }
+  .transcript-message-column:active .transcript-hover-time { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-message-actions { transition: none; }
 }
 .transcript-message-surface { padding-inline: var(--transcript-message-inset); }
 /* Transcript marks align to the sender's 16px line, not to the bubble edge.
@@ -1185,13 +1252,6 @@
   border: 0;
   box-shadow: none;
   outline: none;
-}
-.transcript-message-footer {
-  width: 0;
-  min-width: 100%;
-  padding-inline: var(--transcript-message-inset);
-  min-height: 1rem;
-  box-sizing: border-box;
 }
 .transcript-prose {
   font-size: 0.875rem;

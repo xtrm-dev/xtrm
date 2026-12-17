@@ -434,7 +434,7 @@ own `3rem` side padding, so its box is the lane plus `6rem` and its text column 
 | sidebar pane and specialist rows | `44px` without an issue title / `60px` with one (`2.75rem` / `3.75rem`: identity/status, optional title, metadata, `py-1`) | `src/components/sidebar/geometry.ts:33-40` |
 | presence agent rows | `32px`, `44px` on a narrow screen | console-ui-system.md §4.2.1; `src/components/presence/PresenceLine.tsx:283` |
 | thread tool-call, grouped tool-call and turn-fold lines | `24px` (`min-h-6`) | console-ui-system.md §4.2.1; `src/components/ActivityDisclosure.tsx:74`, `:161`, `:235` |
-| operator message meta line | one `text-xs` line (`16px` line height), never wraps | `src/components/ChannelView.tsx:167-190` |
+| operator message recipient | one `text-xs` line inside the bubble; delivery in its lateral rail | `src/components/ChannelView.tsx` |
 
 The 24px lines are a documented, height-only exception: they are a log read in sequence, so they need no
 28–32px pointer target, their type stays on the ladder, and their text stays `ink-muted`, never
@@ -596,18 +596,21 @@ States:
 
 | state | what shows | source |
 |---|---|---|
-| at rest | bubble, and one meta line: time `·` `to <agent>` `·` delivery mark, all visible | `src/components/ChannelView.tsx:167-190` |
-| hovered | the Copy action reveals at the row's right; the meta line does not move | `.xtrm-meta`, `src/styles.css:849-851` |
-| sending | spinner in place of the mark, `animate-spin` with `motion-reduce:animate-none` | `src/components/ChannelView.tsx:56-70` |
+| at rest | recipient inside the bubble; delivery mark to its left, centred | `src/components/ChannelView.tsx` |
+| hovered / focused | Copy and the outgoing timestamp appear without geometry changes | `src/components/TranscriptMessageActions.tsx` |
+| sending | spinner in place of the mark; reduced motion disables spinning | `src/components/ChannelView.tsx` |
 | seen | double check in `ink-muted` | same |
 | replied | double check in `accent-ink` | same |
-| not sent | danger mark plus the reason as text, and a `dismiss` action | `src/components/ChannelView.tsx:48-54`, `:183-190` |
-| folded | clamped at `11rem` with the eased mask; the fold control sits inside the bubble | `src/styles.css:871-875`, `src/components/ChannelView.tsx:160-165` |
-| joined | consecutive messages share an edge: the later one loses its outer corner on the joined side | `src/components/ChannelView.tsx:146-152` |
+| not sent | reason and danger X together in the left rail; dismiss on hover or focus | same |
+| folded | clamped at `11rem` with the eased mask; the fold control remains inside the bubble | `src/styles.css:871-875` |
+| joined | consecutive operator messages retain the joined-corner shape | `src/components/ChannelView.tsx` |
 
-The meta line is visible at rest on every operator message, because a mark alone looked like a floating
-icon (operator ruling 2026-11-26, XTRM-1047; `31777231`). Only Copy reveals. The bubble is `bg-control`,
-`text-read`, radius 10px, `14px/1.625`, `12px` padding, capped at `80%` of the lane.
+The operator bubble is navy with white ink; the recipient is always readable or available in full
+via its tooltip. A normal bubble caps at 80% of the lane and leaves enough room for the lateral
+rail; a failed delivery can narrow the bubble to fit the persistent reason beside the X.
+No permanent time/action footer remains. Actions reveal on pointer hover or keyboard focus,
+and touch surfaces keep them available. The outgoing timestamp is positioned below the bubble;
+the inter-message gap is 0.875rem, not a row reserved for metadata.
 
 ### 6.5 Delivery marks
 
@@ -723,14 +726,13 @@ with `Show less`; failed (danger mark, the reason as text); reply requested (an 
 requested`); and the ordinary accepted state.
 
 Layout: a 24px monogram, then `from → to`, a delivery mark and the time on the same line, then the body,
-then the optional footer (`src/components/IntercomCard.tsx:84-142`). The card shows `Sent` or `Received`
+then the optional delivery/reply-request status and the lateral actions (`src/components/IntercomCard.tsx`). The card shows `Sent` or `Received`
 as the mark's label.
 
 Width: the bubble hugs its text and caps at `80%` of the row, the operator bubble's own cap, so a peer
 message reads as a message and not as a full-width panel (operator, 2026-11-30).
 
-The message id and the runtime are transport detail, not reading content, so the footer no longer carries
-them (operator ruling 2026-11-26; `src/components/IntercomCard.tsx:82`). The peer is a resolved session
+The message id and runtime remain transport detail. Copy is available on hover or focus; Reply is available only when the author is verified and the channel can route a reply. The peer is a resolved session
 name, never a socket path (`server/peers.ts`).
 
 When both sides of one message are present, one card is shown: the send keeps its timestamp and position,
@@ -1227,6 +1229,20 @@ Scope boundary: no composer overlay/scroll changes, no activation transcript mig
 no rich reference parsing, no inspector or backend changes. The rows browser gate now checks
 both footer content edges in light/dark at 390/1440. Phase 02 must reconcile the concurrent
 presence drop-up branch before modifying the composer layout.
+
+### 2026-12-17 — Lateral transcript actions
+
+This decision supersedes the phase 01 permanent action footer, not delivery semantics or
+the reading scale. Agent turns (including activation transcripts), Intercom and specialist
+prose share the centered lateral rail. Incoming timestamps are retained in the sender
+header. Operator recipients stay inside the bubble, with fixed delivery marks and
+the hover-only time below. A failed send keeps the entire reason beside the X, never
+behind hover. Specialist lifecycle verb/work and activation navigation remain operational
+metadata; compact lifecycle groups retain their event timestamps. Reply never borrows
+the recipient's identity for an Intercom sender; specialist activation transcripts do not
+acquire an unrelated pane-target control. The rail is in flow so revealing actions changes
+opacity, not the bubble rectangle. Both themes and narrow/wide lanes are covered by
+`scripts/rows-check.mjs`, `scripts/reply-check.mjs`, and `scripts/specialists-events-check.mjs`.
 
 ### 2026-12-16 — Composer overlay and scroll (phase 02)
 
