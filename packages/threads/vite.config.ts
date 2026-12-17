@@ -6,6 +6,8 @@ import { defineConfig } from "vite"
 
 import { threadsApi } from "./server/plugin.ts"
 
+const MODULE = (path: string) => fileURLToPath(new URL(`./node_modules/${path}`, import.meta.url))
+
 /**
  * Chunking (XTRM-1067). One 766 kB chunk meant every reload of the thread view re-parsed react-dom,
  * the markdown stack and the motion library that only the resizable shell uses. Three vendor chunks
@@ -39,6 +41,19 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // Threads loads shared Console bodies from ../xtrm-app; resolve every bare dependency from
+      // Threads' installed dependencies because CI installs packages/threads only.
+      "react": MODULE("react"),
+      "react-dom": MODULE("react-dom"),
+      "@base-ui/react": MODULE("@base-ui/react"),
+      "@tanstack/react-query": MODULE("@tanstack/react-query"),
+      "@tanstack/react-router": MODULE("@tanstack/react-router"),
+      "@tiptap": MODULE("@tiptap"),
+      "lucide-react": MODULE("lucide-react"),
+      "react-markdown": MODULE("react-markdown"),
+      "remark-gfm": MODULE("remark-gfm"),
+      "rehype-raw": MODULE("rehype-raw"),
+      "rehype-sanitize": MODULE("rehype-sanitize"),
     },
   },
   server: { host: "127.0.0.1", port: 5199, strictPort: true, fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), fileURLToPath(new URL("../xtrm-app", import.meta.url))] } },
