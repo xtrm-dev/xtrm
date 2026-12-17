@@ -2,11 +2,12 @@ import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } f
 import { PreviewCard } from "@base-ui/react/preview-card";
 import type { IssueSummary } from "../adapters/index.tsx";
 import { projectForRepo, useGithubIssue, useIssues, useProjects, usePull } from "../app/queries.ts";
-import { checkLabel, pullStateLabel, pullUrl, resolvePullReference } from "../github/pr.ts";
+import { checkLabel, pullStateLabel, pullUrl, resolvePullReference, parseBarePullNumber } from "../github/pr.ts";
 import { PrKey, prStateMeta } from "../ui/pr-key.tsx";
 import { githubIssueUrl, issueStateLabel, issueStateTone, parseGithubIssueRef } from "../github/issues.ts";
 import { IssueKeyPill } from "../ui/issue-key-pill.tsx";
 import { lifecycleLabel } from "../issues/meta.tsx";
+import { issueStatus } from "../issues/issue-table.ts";
 import { JiraChip, JiraKeyReference, useJiraIssueIndex } from "../project/jira/JiraChip.tsx";
 import { useShell } from "../shell/context.tsx";
 import { Icon } from "../ui/icon.tsx";
@@ -65,7 +66,7 @@ export function useIssueIndex() {
 
 /**
  * The one chip for a referenced entity: status, hierarchical key (flat ref dimmed), optional title.
- * Unresolved references render as their plain text, never as a dead link.
+ * Unresolved references never become dead links. Transcript PR numbers reserve a neutral slot.
  * PR references (`owner/repo#N`) render with the pull icon and open the PR drawer.
  */
 export function ReferenceChip({
@@ -75,11 +76,14 @@ export function ReferenceChip({
   unresolved,
   showAlias = true,
   compactPr = false,
+  previewIssue = false,
   className,
 }: {
   reference: ContextReference;
   showTitle?: boolean;
   compactPr?: boolean;
+  /** Rich hover preview in running prose; other surfaces keep the existing tooltip. */
+  previewIssue?: boolean;
   fallback?: string;
   /** Rendered as-is when the reference does not resolve (e.g. prose text that only looks like a key, such as UTF-8). */
   unresolved?: ReactNode;
@@ -91,9 +95,9 @@ export function ReferenceChip({
   if (reference.kind === "pr") return compactPr ? <TranscriptPullReferenceChip reference={reference} fallback={fallback} className={className} /> : <PullReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
   if (reference.kind === "jira") return <JiraReferenceChip reference={reference} fallback={fallback} />;
   if (reference.kind === "key") {
-    return <KeyReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} />;
+    return <KeyReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} previewIssue={previewIssue} />;
   }
-  return <IssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} />;
+  return <IssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} previewIssue={previewIssue} />;
 }
 
 
@@ -180,19 +184,27 @@ function TranscriptPullReferenceChip({ reference, fallback, className }: { refer
   const parsed = resolvePullReference(reference.ref, repo);
   const valid = !!parsed && Number.isSafeInteger(parsed.number) && parsed.number > 0;
   const pull = usePull(valid ? parsed!.fullName.toLowerCase() : "", valid ? parsed!.number : null);
-  if (!valid || !parsed || (!pull.data && reference.ref.startsWith("#"))) return <>{fallback ?? reference.ref}</>;
+  const bare = parseBarePullNumber(reference.ref);
+  const number = valid && parsed ? parsed.number : bare;
+  if (number === null || !Number.isSafeInteger(number) || number <= 0) return <>{fallback ?? reference.ref}</>;
+  const compactClass = cx("inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1 align-baseline leading-5 outline-none", className);
+  const key = <PrKey number={number} state={pull.data?.state ?? null} draft={pull.data?.draft} className="shrink-0" />;
+  // Unknown numbers keep the exact final geometry but remain non-interactive until verified.
+  if (!valid || !parsed || (bare !== null && !pull.data)) return (
+    <span className={compactClass} data-pr-number={number} data-pr-state="unknown" title={valid ? "Pull request not verified" : "Repository not known"}>{key}</span>
+  );
   const target: DrawerableReference = { kind: "pr", ref: `${parsed.fullName}#${parsed.number}` };
   const state = prStateMeta(pull.data?.state ?? null, pull.data?.draft);
   const inspect = () => { if (hostOpen) hostOpen(target); else shell.inspect(target); };
   return (
     <PreviewCard.Root>
       <PreviewCard.Trigger render={<a href={pullUrl(parsed.fullName, parsed.number)} target="_blank" rel="noreferrer noopener" />}
-        data-reference={formatReference(target)}
+        data-reference={formatReference(target)} data-pr-number={number} data-pr-state={pull.data ? state.word.toLowerCase() : "unknown"}
         aria-label={`Pull request ${target.ref}, ${state.word}${pull.data?.title ? ", " + pull.data.title : ""}. Alt+Enter to inspect.`}
         onClick={(e) => { e.stopPropagation(); if (e.altKey) { e.preventDefault(); inspect(); } }}
         onKeyDown={(e) => { if (e.altKey && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); inspect(); } }}
-        className={cx("inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1 align-baseline leading-5 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent/40", className)}>
-        <PrKey number={parsed.number} state={pull.data?.state ?? null} draft={pull.data?.draft} className="shrink-0" />
+        className={cx(compactClass, "hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent/40")}>
+        {key}
       </PreviewCard.Trigger>
       <PreviewCard.Portal>
         <PreviewCard.Positioner sideOffset={6} className="z-50">
@@ -274,6 +286,7 @@ function IssueReferenceChip({
   unresolved,
   showAlias = true,
   className,
+  previewIssue = false,
 }: {
   reference: { kind: "issue"; ref: string };
   showTitle?: boolean;
@@ -281,6 +294,7 @@ function IssueReferenceChip({
   unresolved?: ReactNode;
   showAlias?: boolean;
   className?: string;
+  previewIssue?: boolean;
 }) {
   const index = useIssueIndex();
   const shell = useShell();
@@ -312,6 +326,29 @@ function IssueReferenceChip({
       {showTitle && <span className={cx("min-w-0 truncate text-sm", issue.lifecycle === "open" ? "text-ink" : "text-ink-muted")}>{issue.title}</span>}
     </button>
   );
+  if (previewIssue) {
+    const status = issueStatus(issue);
+    const facts = [issue.kind, issue.priority != null ? `P${issue.priority}` : null, issue.scrutiny, `rev ${issue.revision}`].filter(Boolean);
+    return <PreviewCard.Root>
+      <PreviewCard.Trigger render={chip} />
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner sideOffset={6} className="z-50">
+          <PreviewCard.Popup data-substrate-preview="" className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-lg bg-raised p-3 text-xs text-ink shadow-float">
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-mono text-ink-muted">{issue.locator || issue.ref}</span>
+              <span className="flex shrink-0 items-center gap-1"><Icon name={status.icon} size="micro" />{status.label}</span>
+            </div>
+            <div className="break-words text-sm font-medium">{issue.title}</div>
+            {issue.locator && issue.locator !== issue.ref && <div className="font-mono text-ink-muted">{issue.ref}</div>}
+            {facts.length > 0 && <div className="break-words text-ink-muted">{facts.join(" · ")}</div>}
+            {issue.parentRef && <div className="break-words text-ink-muted">Parent: <span className="font-mono">{issue.parentLocator || issue.parentRef}</span></div>}
+            {issue.blockedBy.length > 0 && <div className="break-words text-ink-muted">Blocked by: <span className="font-mono">{issue.blockedBy.join(", ")}</span></div>}
+            {issue.childCount > 0 && <div className="text-ink-muted">{issue.childrenDone}/{issue.childCount} children complete</div>}
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>;
+  }
   // The pill always carries the flat ref, so the tooltip never repeats it.
   // No status dot (2026-11-25 ruling): the lifecycle lives in the tooltip instead.
   // The tooltip wrapper is a flex item in every relations row, so it has to be shrinkable: a bare
@@ -348,6 +385,7 @@ function KeyReferenceChip({
   unresolved,
   showAlias = true,
   className,
+  previewIssue = false,
 }: {
   reference: { kind: "key"; ref: string };
   showTitle?: boolean;
@@ -355,6 +393,7 @@ function KeyReferenceChip({
   unresolved?: ReactNode;
   showAlias?: boolean;
   className?: string;
+  previewIssue?: boolean;
 }) {
   const index = useIssueIndex();
   const repo = useReferenceRepo();
@@ -368,6 +407,7 @@ function KeyReferenceChip({
         fallback={fallback}
         showAlias={showAlias}
         className={className}
+        previewIssue={previewIssue}
       />
     );
   }

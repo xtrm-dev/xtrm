@@ -40,6 +40,10 @@ const ISSUE_ROW = {
   readinessState: "ready",
   dispatchable: true,
   claimState: "none",
+  kind: "task",
+  priority: 1,
+  scrutiny: "HIGH",
+  revision: 3,
   blockedBy: [],
   parentRef: null,
 }
@@ -79,6 +83,8 @@ test("the Substrate reference read resolves a normalized issue and keeps invalid
     assert.equal(ok.status, 200)
     assert.equal((ok.body.issue as { ref?: string }).ref, "XTRM-12")
     assert.equal((ok.body.issue as { title?: string }).title, "Reference read issue")
+    const issue = ok.body.issue as Record<string, unknown>
+    assert.deepEqual([issue.kind, issue.priority, issue.scrutiny, issue.revision], ["task", 1, "HIGH", 3])
 
     const invalid = await read("/api/references/substrate?ref=not%20an%20issue")
     assert.equal(invalid.status, 400)

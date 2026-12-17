@@ -46,6 +46,7 @@ function NameChip({ name }: { name: string }) {
   return (
     <span
       data-specialist-name=""
+      data-transcript-sender=""
       title={`Specialist: ${name}`}
       className="inline-flex h-4 min-w-0 shrink items-center rounded-[4px] bg-control px-1.5 font-mono text-2xs font-semibold tracking-normal text-ink normal-case"
     >
@@ -62,7 +63,7 @@ function NameChip({ name }: { name: string }) {
 function Header({ row, parties }: { row: Row; parties: SpecialistParties }) {
   return (
     <span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-      <span data-specialist-role="" className="shrink-0 text-ink-muted">
+      <span data-specialist-role="" className="flex h-6 shrink-0 items-center text-ink-muted">
         {SPECIALIST_ROLE}
       </span>
       <NameChip name={parties.lead} />

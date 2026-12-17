@@ -9,17 +9,19 @@ import { cn } from "@/lib/utils"
  *
  * The tile takes its colour from the role's own tokens (operator, 2026-12-15), the same three the
  * RoleChip paints: manager `--x-role-manager` blue, lead `--x-role-lead` green, worker
- * `--x-role-worker` grey, and anything else stays on `--x-control` (the specialist chip's own pair).
+ * `--x-role-worker` grey, and anything else uses `--x-agent-bubble` (the message plane).
  * The monogram is Figtree, normal weight (`--font-sans`), not the mono face (operator, 2026-12-15).
  */
 export function AgentMark({
   name,
   role,
+  sender = "header",
   className,
 }: {
   name: string
   role?: string | null
-  /** Optional layout override; the mark aligns to the top of its message row by default. */
+  /** Bubble headers are inset; standalone lifecycle headers are not. */
+  sender?: "bubble" | "header"
   className?: string
 }) {
   const tone = roleTone(role)
@@ -27,6 +29,7 @@ export function AgentMark({
     <div
       data-slot="agent-mark"
       data-role-tone={tone}
+      data-sender-layout={sender}
       className={cn(
         "flex size-6 shrink-0 self-start items-center justify-center rounded-md font-normal text-2xs",
         tone === "manager"
@@ -35,7 +38,7 @@ export function AgentMark({
             ? "bg-role-lead text-white"
             : tone === "worker"
               ? "bg-role-worker text-white"
-              : "bg-control text-ink-muted",
+              : "bg-[var(--x-agent-bubble)] text-ink-muted",
         className,
       )}
     >

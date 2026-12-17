@@ -30,8 +30,8 @@ const JIRA_KEY = "[A-Z][A-Z0-9_]+-\\d+";
  * Explicit `@issue:REF`, explicit `@jira:KEY`, explicit `@pr:owner/repo#N`, a canonical
  * `owner/repo#N`, a bare key (`XTRM-3`, `MMD-551`, `XTRM-252.13.1`), or a bare `#N` pull request
  * scoped to the reading surface. A bare key is provider-unknown: it resolves Substrate first,
- * then the repository's bound Jira project, then prose. Bare keys and bare numbers only render
- * as chips when they resolve. The canonical PR form is tried before the bare key so a repository
+ * then the repository's bound Jira project, then prose. Bare keys only render as chips when they resolve. Transcript bare numbers reserve a neutral
+ * slot before verification, but only verified bare numbers become links. The canonical PR form is tried before the bare key so a repository
  * named like an issue key stays one reference, and `@jira:` is tried before the bare key so the
  * forced provider is never re-read as a Substrate key.
  */

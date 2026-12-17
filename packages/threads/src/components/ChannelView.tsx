@@ -9,6 +9,7 @@ import { SpecialistEventGroup, SpecialistEventLine } from "@/components/Speciali
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
 import { ReferenceScope } from "@/components/ReferenceScope"
+import { indexIntercomAuthors } from "@/lib/intercom-author"
 import { Shimmer } from "@/components/Shimmer"
 import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
@@ -128,7 +129,7 @@ function AgentBubble({ children }: { children: ReactNode }) {
   return (
     <div
       data-agent-bubble=""
-      className="transcript-message-surface flex w-full min-w-0 flex-col gap-2 rounded-lg bg-[var(--x-agent-bubble)] py-3"
+      className="transcript-message-surface flex w-full min-w-0 flex-col gap-2 rounded-lg bg-[var(--x-agent-bubble)]"
     >
       {children}
     </div>
@@ -261,7 +262,7 @@ export const TurnView = memo(function TurnView({
   return (
     <div className="viewer-turn group/row flex flex-col gap-4">
       <Message align="start" className="gap-3">
-        <AgentMark name={name} role={role} />
+        <AgentMark name={name} role={role} sender="bubble" />
         <MessageContent>
           <TranscriptMessageColumn>
             {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
@@ -269,7 +270,7 @@ export const TurnView = memo(function TurnView({
                 settled reply share one column and one left edge. */}
             <AgentBubble>
               <div className="flex min-w-0 items-center gap-2">
-                <span title={name} className="min-w-0 truncate text-xs font-medium text-ink">{agentLabel ?? name}</span>
+                <span data-transcript-sender="" title={name} className="min-w-0 truncate text-xs font-medium text-ink">{agentLabel ?? name}</span>
                 <RoleChip role={role} />
                 {transcriptIdentity ? <span className="min-w-0 truncate font-mono text-2xs text-ink-muted" title={transcriptIdentity.activationLabel}>{transcriptIdentity.activationLabel}</span> : null}
                 <StatusDot status={transcriptIdentity ? status : turn.final ? status : "working"} pulse={!transcriptIdentity || turn.pending} />
@@ -397,6 +398,7 @@ export function ChannelView({
   const items = useMemo(() => splitPresence(channel, agents).timeline, [channel, agents])
   const newest = useMemo(() => items.reduce((max, item) => Math.max(max, item.at), 0), [items])
   const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
+  const intercomAuthor = useMemo(() => indexIntercomAuthors(agents), [agents])
   // Display only the launcher prefix that is actually known. Keep full labels when short
   // names collide inside this channel; routing, replies and delivery retain the real identity.
   const agentLabels = useMemo(() => {
@@ -497,8 +499,9 @@ export function ChannelView({
         const joinsAbove = isOperator(index - 1) && !divider
         const joinsBelow = isOperator(index + 1)
         const stacked = isSpecialist(index) && isSpecialist(index - 1) && !divider
-        // Received intercom belongs to its sender, not the pane that recorded it.
-        const authorId = item.kind === "turn" ? item.turn.agentId : item.kind === "stopped" ? item.agentId : item.kind === "intercom" && item.event.intercom?.direction === "sent" ? item.event.agentId : null
+        // A received peer message belongs to its verified sender, never to the recording pane.
+        const peerAuthor = item.kind === "intercom" ? intercomAuthor(item.event) : undefined
+        const author = item.kind === "turn" ? byId.get(item.turn.agentId) : item.kind === "stopped" ? byId.get(item.agentId) : peerAuthor
         return (
           <MessageScrollerItem
             key={item.id}
@@ -507,7 +510,7 @@ export function ChannelView({
           >
             {divider ? <DayDivider at={item.at} /> : null}
             {index === dividerAt ? <NewDivider count={unread} /> : null}
-            <ReferenceScope repository={authorId ? byId.get(authorId)?.githubRepo : null}>
+            <ReferenceScope repository={author?.githubRepo}>
               {item.kind === "turn" ? (
                 <TurnView
                   turn={item.turn}
@@ -530,7 +533,7 @@ export function ChannelView({
                   joinsBelow={joinsBelow}
                 />
               ) : item.kind === "intercom" ? (
-                <IntercomCard event={item.event} />
+                <IntercomCard event={item.event} senderRole={peerAuthor?.role} />
               ) : item.kind === "specialist" ? (
                 <SpecialistEventLine row={item.row} onOpen={openActivation} />
               ) : item.kind === "specialist-group" ? (

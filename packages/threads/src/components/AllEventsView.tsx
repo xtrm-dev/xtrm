@@ -8,6 +8,7 @@ import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
 import { useDetail } from "@/lib/details"
 import { clockWithSeconds, dayKey, dayLabel } from "@/lib/format"
+import { indexIntercomAuthors } from "@/lib/intercom-author"
 import type { ThreadPayload, ViewerAgent, ViewerEvent } from "@/shared/types"
 import { intercomPairKey } from "@/lib/thread"
 import { cn } from "@/lib/utils"
@@ -118,6 +119,8 @@ export function AllEventsView({
     return map
   }, [events])
 
+  const intercomAuthor = useMemo(() => indexIntercomAuthors(agents), [agents])
+
   const paired = useMemo(() => {
     const groups = new Map<string, { sent: string[]; received: string[] }>()
     for (const event of events) {
@@ -212,7 +215,7 @@ export function AllEventsView({
                     </span>
                   </div>
                 ) : null}
-                <ReferenceScope repository={event.kind === "intercom" && event.intercom?.direction !== "sent" ? null : agents.find((agent) => agent.id === event.agentId)?.githubRepo}>
+                <ReferenceScope repository={event.kind === "intercom" ? intercomAuthor(event)?.githubRepo : agents.find((agent) => agent.id === event.agentId)?.githubRepo}>
                   <EventRow event={event} session={session} paired={paired.has(event.id)} />
                 </ReferenceScope>
               </Fragment>
