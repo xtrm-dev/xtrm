@@ -62,7 +62,7 @@ import {
 } from "@/lib/scope"
 import { legacyThreadReadKeys, threadReadKey } from "@/lib/readstate"
 import { THEME_KEY, writeStored } from "@/lib/storage"
-import { mergeLive, specialistRowKey } from "@/lib/tree"
+import { mergeLive, mergeThreadMeta, specialistRowKey } from "@/lib/tree"
 import type { ParentPane, SessionsPayload, ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
 
 /**
@@ -309,14 +309,7 @@ export default function App() {
       agents: payload.agents,
       capturedAt: payload.capturedAt,
     }
-    setMeta((previous) =>
-      previous &&
-      previous.session === nextMeta.session &&
-      previous.serverId === nextMeta.serverId &&
-      previous.version === nextMeta.version
-        ? previous
-        : nextMeta,
-    )
+    setMeta((previous) => mergeThreadMeta(previous, nextMeta))
     if (advanceScope) observe(mergeLive(sessionsRef.current, payload.session, nextMeta))
     setThreadError(null)
   }
@@ -790,9 +783,9 @@ export default function App() {
     if (inspectorMode === "collapsed") changeInspectorMode(inspectorLastMode)
   }
   useEffect(() => {
-    if (lockedInspector && !inspectorDetached && !activationView && lockedInspector.timeline !== timeline)
-      setLockedInspector(current => current ? { ...current, timeline } : null)
-  }, [lockedInspector, inspectorDetached, timeline, activationView])
+    if (lockedInspector && !inspectorDetached && !activationView && (lockedInspector.timeline !== timeline || lockedInspector.agents !== agents))
+      setLockedInspector(current => current ? { ...current, timeline, agents } : null)
+  }, [lockedInspector, inspectorDetached, timeline, agents, activationView])
   const toggleInspectorLock = () => {
     if (lockedInspector) { setLockedInspector(null); setInspectorSelection(null) }
     else if (scope && !activationView) setLockedInspector({ scope, agents, timeline })
