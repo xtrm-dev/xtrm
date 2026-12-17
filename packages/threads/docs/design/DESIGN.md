@@ -1432,10 +1432,11 @@ the existing transcript reference chips, and the bodies keep Threads' dock chrom
 Escape handling and read-only scope. A clicked reference inside a body inspects that entity in
 the same panel; writing controls remain disabled.
 
-A floating inspector with no selected entity keeps the compact overview. When an entity is
-selected in floating mode, the panel grows to `min(50%, 44rem)`, stays right-anchored under the
-top bar's inset, and ends above the composer region using the measured footer height
-(`--thread-composer-height`, published by `ChatComposerLayout`). It remains overlaid with the
+A floating inspector with no selected entity keeps the compact overview, capped by the same
+measured footer height so a long overview scrolls inside the panel and never covers the composer.
+When an entity is selected in floating mode, the panel grows to `min(50%, 44rem)`, stays
+right-anchored under the top bar's inset, and ends above the composer region using the measured
+footer height (`--thread-composer-height`, published by `ChatComposerLayout`). It remains overlaid with the
 localized raised glass fill (92%) and blur; the chat lane never resizes for floating mode.
 Mobile uses a full-width inset panel anchored above the composer. Pinned mode keeps its
 original column width and behavior. `scripts/specialists-events-check.mjs` verifies the expanded

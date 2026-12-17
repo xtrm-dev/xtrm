@@ -560,6 +560,18 @@ for (const [width, height] of [
     check(`${tag}: reference opens the rich Console issue body in the floating inspector`, issueRich.includes("Rich issue") && await inspector.getByText("Read-only: Substrate writes are disabled for this source.").count() === 1 && await inspector.getByText("Journal", { exact: true }).count() >= 1, JSON.stringify(issueRich))
     await inspector.getByRole("button", { name: "Back to overview" }).click()
     check(`${tag}: inspector overview shows scoped agents`, await inspector.getByTestId("inspector-agent").count() === agents.length)
+    const overviewLong = await inspector.evaluate((node) => {
+      const body = node.querySelector(".thread-inspector-body")
+      const filler = document.createElement("div")
+      filler.style.cssText = "height: 2000px; flex: none;"
+      body.appendChild(filler)
+      const panel = node.getBoundingClientRect()
+      const composer = document.querySelector("[data-chat-composer-region]").getBoundingClientRect()
+      const scrollHeight = body.scrollHeight, clientHeight = body.clientHeight
+      filler.remove()
+      return { bottom: panel.bottom, composerTop: composer.top, scrollHeight, clientHeight }
+    })
+    check(`${tag}: floating overview caps a long list above the composer and scrolls inside`, overviewLong.bottom <= overviewLong.composerTop + 1 && overviewLong.scrollHeight > overviewLong.clientHeight, JSON.stringify(overviewLong))
     await inspector.getByTestId("inspector-lock").click()
     check(`${tag}: focus lock independent of layout`, await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
     await inspector.getByTestId("inspector-pin").click()
