@@ -29,7 +29,7 @@ export function ReferenceChip({ reference, fallback }: { reference: ContextRefer
     const pull = value?.kind === "pr" ? value : null
     // Reserve the same neutral glyph/number slot even before scope or metadata arrives.
     // A bare number is not a verified PR until GitHub confirms it, so it must not link before then.
-    const bare = /^#([1-9]\\d*)$/.exec(reference.ref)
+    const bare = /^#([1-9]\d*)$/.exec(reference.ref)
     const candidate = bare ? Number(bare[1]) : null
     const number = target?.number ?? candidate
     if (number === null || !Number.isSafeInteger(number) || number <= 0) return <>{fallback}</>
