@@ -9,7 +9,7 @@ import { OperatorRequests } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
-import { modShortcut, useSidebarLayout } from "@/shell/layout"
+import { isShortcutSuppressed, modShortcut, useSidebarLayout } from "@/shell/layout"
 import { ViewerHeader } from "@/components/ViewerHeader"
 import { InspectorDock, type InspectorMode } from "@/components/inspector/InspectorDock"
 import type { InspectorRef } from "@/lib/inspector-overview"
@@ -162,6 +162,7 @@ export default function App() {
     setInspectorMode(mode)
     if (mode !== "collapsed") setInspectorLastMode(mode)
   }, [])
+  const openInspector = useCallback(() => changeInspectorMode(inspectorLastMode), [changeInspectorMode, inspectorLastMode])
 
   const [targetPaneId, setTargetPaneId] = useState<string | null>(null)
   // The agent a Reply click aimed the composer at (XTRM-1045); the composer shows its bar.
@@ -771,6 +772,19 @@ export default function App() {
     inspectorFocus ? scopeTrail(inspectorFocus, inspectorAgents).map(c => c.label).join(" / ") : ""
   const inspectorTarget = inspectorSelection?.key === inspectorFocusKey ? inspectorSelection.ref : null
   const inspectorEnabled = !!scope && !graphOpen && !chainOpen && !draft
+  const toggleInspector = useCallback(() => {
+    changeInspectorMode(inspectorMode === "collapsed" ? inspectorLastMode : "collapsed")
+  }, [changeInspectorMode, inspectorMode, inspectorLastMode])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "i") return
+      if (!inspectorEnabled || isShortcutSuppressed(event.target)) return
+      event.preventDefault()
+      toggleInspector()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [inspectorEnabled, toggleInspector])
   const inspectReference = (ref: InspectorRef) => {
     setInspectorSelection({ key: inspectorFocusKey, ref })
     if (inspectorMode === "collapsed") changeInspectorMode(inspectorLastMode)
@@ -1172,7 +1186,7 @@ export default function App() {
         sidebarOpen={shell.open}
         onOpenSidebar={() => shell.setOpen(true)}
         onNewThread={controlReady ? () => openDraft(defaultPlacement(readOnly ? null : scope)) : undefined}
-        inspector={inspectorEnabled ? { expanded: inspectorMode !== "collapsed", onToggle: () => changeInspectorMode(inspectorMode === "collapsed" ? inspectorLastMode : "collapsed") } : undefined}
+        inspector={inspectorEnabled ? { expanded: inspectorMode !== "collapsed", onToggle: toggleInspector } : undefined}
       />}
 
       {transport.notice ? (
@@ -1393,7 +1407,7 @@ export default function App() {
       )}
       </div>
       {inspectorEnabled && <InspectorDock
-        mode={inspectorMode} onMode={changeInspectorMode} locked={!!lockedInspector} onLock={toggleInspectorLock}
+        mode={inspectorMode} onMode={changeInspectorMode} onOpen={openInspector} locked={!!lockedInspector} onLock={toggleInspectorLock}
         agents={inspectorAgents} timeline={inspectorTimeline} scopeLabel={inspectorLabel} scopeKey={inspectorFocusKey}
         localHost={localHostId} target={inspectorTarget} onInspect={inspectReference} onBack={() => setInspectorSelection(null)}
         detached={inspectorDetached} specialistFocus={specialistFocus}

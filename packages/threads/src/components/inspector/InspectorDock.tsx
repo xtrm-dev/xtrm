@@ -5,19 +5,19 @@ import { SidebarDot } from "@/components/sidebar/SidebarDot"
 import { resolveReference, peekPullReference, type ResolvedReference } from "@/lib/reference-resolver"
 import { displayAgentName, fullDate, relativeAge } from "@/lib/format"
 import { hostGlyph, hostLabel } from "@/lib/host-glyph"
-import { inspectorOverview, type InspectorIssue, type InspectorLinks, type InspectorPull, type InspectorRef, type InspectorOverview } from "@/lib/inspector-overview"
+import { inspectorOverview, inspectorSummary, type InspectorIssue, type InspectorLinks, type InspectorPull, type InspectorRef } from "@/lib/inspector-overview"
 import type { ChannelItem } from "@/lib/thread"
 import { agentInstanceKey } from "@/shared/agent-key"
 import { activationStatus, activationVerb, shortActivationId, type SpecialistActivation } from "@/shared/specialists"
 import type { ViewerAgent } from "@/shared/types"
 import type { SystemEvent } from "@/shared/system-events"
 import { Icon, type IconName } from "@/shell/icon"
+import { modShortcut } from "@/shell/layout"
 import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
 import { inspectorLinks } from "./detail-api"
 
 const EntityDetails = lazy(() => import("./EntityDetails").then(m => ({ default: m.EntityDetails })))
 export type InspectorMode = "collapsed" | "floating" | "pinned"
-const EMPTY_OVERVIEW: InspectorOverview = { issues: [], pulls: [], specialists: [], events: [] }
 const PR_MARK = {
   draft: { icon: "prDraft", tone: "text-pr-draft", label: "Draft" },
   open: { icon: "prOpen", tone: "text-pr-open", label: "Open" },
@@ -110,21 +110,20 @@ function EventRow({ event, onInspect }: { event: SystemEvent; onInspect: (ref: I
     primary={`${ref} · ${SYSTEM_LABEL[event.kind]}${event.previousHead ? " · previous revision" : ""}`} secondary={event.actor ?? undefined} at={event.at}
     onClick={target ? () => onInspect(target) : undefined} />
 }
-export function InspectorDock({ mode, onMode, locked, onLock, agents, timeline, scopeLabel, scopeKey, localHost, target, onInspect, onBack, onOpenActivation, detached, specialistFocus }: {
-  mode: InspectorMode; onMode: (mode: InspectorMode) => void; locked: boolean; onLock: () => void;
+export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, timeline, scopeLabel, scopeKey, localHost, target, onInspect, onBack, onOpenActivation, detached, specialistFocus }: {
+  mode: InspectorMode; onMode: (mode: InspectorMode) => void; onOpen: () => void; locked: boolean; onLock: () => void;
   agents: readonly ViewerAgent[]; timeline: readonly ChannelItem[]; scopeLabel: string; scopeKey: string; localHost: string | null;
   target: InspectorRef | null; onInspect: (ref: InspectorRef) => void; onBack: () => void;
   onOpenActivation: (agent: ViewerAgent, activationId: string) => void; detached: boolean; specialistFocus?: { activation: SpecialistActivation; dispatcher: string } | null
 }) {
-  const open = mode !== "collapsed"
-  const baseline = useMemo(() => open ? inspectorOverview(agents, timeline) : EMPTY_OVERVIEW, [open, agents, timeline])
+  const baseline = useMemo(() => inspectorOverview(agents, timeline), [agents, timeline])
   const wanted = baseline.issues.slice(0, 8).map(i => i.ref).sort().join(",")
   const [results, setResults] = useState<{ key: string; links: InspectorLinks[] } | null>(null)
   const [expandedActivity, setExpandedActivity] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const overviewScroll = useRef(0)
   useEffect(() => {
-    if (!open || !wanted) return
+    if (!wanted) return
     let live = true
     const load = () => Promise.allSettled(wanted.split(",").map(inspectorLinks)).then(items => {
       if (live) setResults({ key: wanted, links: items.flatMap(i => i.status === "fulfilled" ? [i.value] : []) })
@@ -132,8 +131,9 @@ export function InspectorDock({ mode, onMode, locked, onLock, agents, timeline, 
     void load()
     const timer = window.setInterval(() => void load(), 60_000)
     return () => { live = false; window.clearInterval(timer) }
-  }, [wanted, open])
-  const overview = useMemo(() => open && results?.key === wanted && results.links.length > 0 ? inspectorOverview(agents, timeline, results.links) : baseline, [open, baseline, agents, timeline, results, wanted])
+  }, [wanted])
+  const overview = useMemo(() => results?.key === wanted && results.links.length > 0 ? inspectorOverview(agents, timeline, results.links) : baseline, [baseline, agents, timeline, results, wanted])
+  const summary = useMemo(() => inspectorSummary(overview), [overview])
   useEffect(() => { setExpandedActivity(false); overviewScroll.current = 0; if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [scopeKey])
   const targetKey = target ? `${target.kind}:${target.ref}` : ""
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = targetKey ? 0 : overviewScroll.current }, [targetKey])
@@ -148,7 +148,44 @@ export function InspectorDock({ mode, onMode, locked, onLock, agents, timeline, 
     document.addEventListener("keydown", key)
     return () => document.removeEventListener("keydown", key)
   }, [mode, onMode])
-  if (mode === "collapsed") return null
+  if (mode === "collapsed") {
+    const pull = summary.pulls
+    const people = specialistFocus ? 1 : agents.length
+    const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+    const metrics: { key: string; icon: IconName; tone?: string; count: number; label: string }[] = [
+      { key: "agents", icon: "agents", count: people, label: plural(people, "agent") },
+      { key: "issues", icon: "work", count: summary.issues, label: plural(summary.issues, "issue") },
+      { key: "open", icon: "prOpen", tone: "text-pr-open", count: pull.open, label: plural(pull.open, "open PR", "open PRs") },
+      { key: "merged", icon: "prMerged", tone: "text-pr-merged", count: pull.merged, label: plural(pull.merged, "merged PR", "merged PRs") },
+    ]
+    if (pull.draft) metrics.push({ key: "draft", icon: "prDraft", tone: "text-pr-draft", count: pull.draft, label: plural(pull.draft, "draft PR", "draft PRs") })
+    if (pull.closed) metrics.push({ key: "closed", icon: "prClosed", tone: "text-pr-closed", count: pull.closed, label: plural(pull.closed, "closed PR", "closed PRs") })
+    if (pull.unknown) metrics.push({ key: "unknown", icon: "prOpen", count: pull.unknown, label: plural(pull.unknown, "unknown PR", "unknown PRs") })
+    if (summary.specialists) metrics.push({ key: "specialists", icon: "network", count: summary.specialists, label: plural(summary.specialists, "specialist") })
+    if (summary.events) metrics.push({ key: "events", icon: "activity", count: summary.events, label: plural(summary.events, "event") })
+    const description = metrics.map(metric => metric.label).join(" · ")
+    return (
+      <button
+        type="button"
+        className="thread-inspector-summary"
+        data-testid="inspector-summary"
+        aria-label={`Open inspector — ${description}`}
+        aria-expanded={false}
+        title={`${description} · ${modShortcut("I")} to open inspector`}
+        onClick={onOpen}
+      >
+        <span className="thread-inspector-summary-mark" aria-hidden><Icon name="panelRight" size="sm" /></span>
+        <span className="thread-inspector-summary-metrics">
+          {metrics.map(metric => (
+            <span key={metric.key} className="thread-inspector-summary-metric" data-summary-metric={metric.key} title={metric.label}>
+              <Icon name={metric.icon} size="micro" className={metric.tone ?? "text-ink-muted"} />
+              <span>{metric.count}</span>
+            </span>
+          ))}
+        </span>
+      </button>
+    )
+  }
   const inspect = (ref: InspectorRef) => { if (!target && bodyRef.current) overviewScroll.current = bodyRef.current.scrollTop; onInspect(ref) }
   const linkedIssues = target?.kind === "pr" ? [...new Set(overview.issues.flatMap(i => i.pulls.filter(p => p.ref.toLowerCase() === target.ref.toLowerCase()).flatMap(p => p.issueRefs)))] : []
   return <aside id="thread-inspector" data-testid="thread-inspector" data-mode={mode} data-detail={target ? "true" : "false"} className="thread-inspector" aria-label="Inspector">

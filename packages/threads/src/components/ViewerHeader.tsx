@@ -83,7 +83,7 @@ export function ViewerHeader({
 
       <div className="ml-auto flex items-center gap-2">
         <Segmented view={view} onChange={onViewChange} />
-        {inspector && <IconButton data-testid="inspector-toggle" icon="panelRight" label={inspector.expanded ? "Collapse inspector" : "Open inspector"} aria-expanded={inspector.expanded} aria-controls={inspector.expanded ? "thread-inspector" : undefined} onClick={inspector.onToggle} />}
+        {inspector && <IconButton data-testid="inspector-toggle" icon="panelRight" label={inspector.expanded ? "Collapse inspector" : "Open inspector"} shortcut={modShortcut("I")} aria-expanded={inspector.expanded} aria-controls={inspector.expanded ? "thread-inspector" : undefined} onClick={inspector.onToggle} />}
       </div>
     </header>
   )

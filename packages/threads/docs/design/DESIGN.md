@@ -1441,3 +1441,18 @@ Mobile uses a full-width inset panel anchored above the composer. Pinned mode ke
 original column width and behavior. `scripts/specialists-events-check.mjs` verifies the expanded
 floating width, composer clearance, rich PR and issue bodies before the existing pin/collapse
 checks.
+
+### 2026-12-18 — Collapsed inspector summary trigger
+
+When the inspector is collapsed, Threads shows a narrow one-row rounded summary trigger at the
+floating panel's top-right anchor instead of leaving the top-bar panel icon as the only entry
+point. The top-bar icon remains as a duplicate. The trigger summarizes the same scope data as
+the open overview: agent count, current-work issues, open and merged PRs (plus draft/closed or
+unknown PR states when present), specialist count and recent-event count, using the inspector's
+icon vocabulary with full counts in `aria-label` and `title`. It shares the localized raised
+glass, radius and shadow; hover/focus deepens the glass and border without a scrim. Clicking it
+restores the inspector's last open mode (floating or pinned). `Ctrl/Cmd+I` toggles the inspector
+from anywhere outside editable fields, dialogs, menus and listboxes; the top-bar icon tooltip
+shows the shortcut. `scripts/specialists-events-check.mjs` covers the collapsed geometry,
+summary counts, hover affordance, click-to-open and Ctrl+I behavior across desktop/mobile and
+light/dark.

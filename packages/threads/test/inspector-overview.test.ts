@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { inspectorOverview } from "../src/lib/inspector-overview.ts"
+import { inspectorOverview, inspectorSummary } from "../src/lib/inspector-overview.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 import type { SystemEvent } from "../src/shared/system-events.ts"
 import type { ChannelItem } from "../src/lib/thread.ts"
@@ -45,4 +45,15 @@ test("no PR relationship from similar repository, prose, or invalid reference; l
   const overview = inspectorOverview([agent({issue:"XTRM-2"})], [event("a","xtrm-dev/xtrm#12",12,"pr.opened"),event("b","xtrm-dev/xtrm#9",99,"pr.merged"),event("c","bad",200,"pr.opened")])
   assert.equal(overview.issues[0]?.pulls.length,0)
   assert.deepEqual(overview.pulls.map(p=>p.ref),["xtrm-dev/xtrm#9","xtrm-dev/xtrm#12"])
+})
+
+test("summary counts issues, unique PR states, specialists and events", () => {
+  const overview = inspectorOverview([
+    agent({ issueNow: { ref: "XTRM-1", title: "Work", state: "claim", pr: { repository: "xtrm-dev/xtrm", number: 10, state: "open", draft: false, verified: true, url: null } } }),
+    agent({ id: "%2", paneId: "%2", name: "worker", issue: "XTRM-2" }),
+  ], [event("a", "xtrm-dev/xtrm#11", 20, "pr.merged"), event("b", "xtrm-dev/xtrm#10", 30, "pr.merged"), event("c", "xtrm-dev/xtrm#12", 10, "pr.draft"), event("d", "xtrm-dev/xtrm#13", 10, "pr.closed")])
+  const summary = inspectorSummary(overview)
+  assert.equal(summary.issues, 2)
+  assert.deepEqual(summary.pulls, { total: 4, open: 1, draft: 1, merged: 1, closed: 1, unknown: 0 })
+  assert.equal(summary.events, 4)
 })

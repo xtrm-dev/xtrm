@@ -35,6 +35,26 @@ export interface InspectorOverview {
   specialists: InspectorSpecialist[]
   events: SystemEvent[]
 }
+
+export interface InspectorSummary {
+  issues: number
+  pulls: { total: number; open: number; draft: number; merged: number; closed: number; unknown: number }
+  specialists: number
+  events: number
+}
+
+/** Collapsed-trigger counts; PRs under an issue and standalone PR rows count once. */
+export function inspectorSummary(overview: InspectorOverview): InspectorSummary {
+  const pulls = new Map<string, InspectorPull["state"]>()
+  for (const pull of [...overview.issues.flatMap(issue => issue.pulls), ...overview.pulls]) pulls.set(pull.ref.toLowerCase(), pull.state)
+  const states = { total: pulls.size, open: 0, draft: 0, merged: 0, closed: 0, unknown: 0 }
+  for (const state of pulls.values()) {
+    if (state === "open" || state === "draft" || state === "merged" || state === "closed") states[state]++
+    else states.unknown++
+  }
+  return { issues: overview.issues.length, pulls: states, specialists: overview.specialists.length, events: overview.events.length }
+}
+
 const ISSUE = /^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/
 const PR = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*#[1-9]\d*$/
 const rank = { claim: 2, journal: 1, assignment: 0 }

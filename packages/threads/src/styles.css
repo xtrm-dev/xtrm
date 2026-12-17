@@ -1486,3 +1486,46 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
     left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem);
   }
 }
+
+/* Collapsed inspector: a one-row rounded summary trigger at the floating-panel anchor, narrower
+   than the panel and clear of the top bar. Hover/focus deepens the local glass without a scrim. */
+.thread-inspector-summary {
+  position: absolute;
+  z-index: 15;
+  top: .5rem;
+  right: .75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  max-width: calc(100% - 1.5rem);
+  min-height: 2rem;
+  overflow: hidden;
+  padding: .4rem .65rem;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-raised) 86%, transparent);
+  color: var(--color-ink);
+  font-size: .6875rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 28px rgb(0 0 0 / .2);
+  -webkit-backdrop-filter: blur(20px) saturate(115%);
+  backdrop-filter: blur(20px) saturate(115%);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.thread-inspector-summary:hover {
+  border-color: var(--color-border-strong);
+  background: color-mix(in srgb, var(--color-raised) 94%, transparent);
+  box-shadow: 0 14px 40px rgb(0 0 0 / .27);
+}
+.thread-inspector-summary:active { background: var(--color-raised); }
+.thread-inspector-summary:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 2px; }
+.thread-inspector-summary-mark { display: inline-flex; flex: none; color: var(--color-ink-muted); }
+.thread-inspector-summary:hover .thread-inspector-summary-mark { color: var(--color-ink); }
+.thread-inspector-summary-metrics { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; overflow: hidden; }
+.thread-inspector-summary-metric { display: inline-flex; flex: none; align-items: center; gap: .2rem; color: var(--color-ink-muted); }
+.thread-inspector-summary-metric > span { color: var(--color-ink); font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .thread-inspector-summary { top: .5rem; right: .5rem; max-width: calc(100% - 1rem); }
+}
