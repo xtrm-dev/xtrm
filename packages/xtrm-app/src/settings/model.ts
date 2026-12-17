@@ -24,13 +24,13 @@ import { defaultInspectorWidth } from "../shell/layout.ts";
 
 /** Where a setting is changed today when this page cannot change it yet. Every key without a binding has one. */
 export const WHERE_TO_CHANGE: Readonly<Partial<Record<SettingKey, string>>> = {
-  "appearance.palette": "Changed in Threads today. The console control arrives with the appearance page (XTRM-1105).",
-  "appearance.chatWidth": "Changed in Threads today. The console control arrives with the appearance page (XTRM-1105).",
+  "appearance.palette": "Changed in Threads today. The console control arrives with the appearance page (XTRM-1105); Threads keeps its own value until it reads the shared document (XTRM-1107).",
+  "appearance.chatWidth": "Changed in Threads today. The console control arrives with the appearance page (XTRM-1105); Threads keeps its own value until it reads the shared document (XTRM-1107).",
   "appearance.density": "No control yet. It arrives with the appearance page (XTRM-1105).",
   "appearance.fontScale": "No control yet. It arrives with the appearance page (XTRM-1105).",
   "appearance.motion": "No control yet. It arrives with the appearance page (XTRM-1105).",
   "appearance.codeWordWrap": "No control yet. It arrives with the appearance page (XTRM-1105).",
-  "layout.foldedGroups": "Fold and unfold groups in the Threads sidebar. The reset arrives with the layout page (XTRM-1105).",
+  "layout.foldedGroups": "Fold and unfold groups in the Threads sidebar. The reset arrives with the layout page (XTRM-1105); Threads keeps its own list until it reads the shared document (XTRM-1107).",
   "layout.lastRepository": "Pick a repository in the sidebar's repository selector.",
   "layout.agentScope": "Switch between this repository and all repositories in the agent sidebar.",
   "layout.agentNames": "Rename a session in the agent sidebar.",
@@ -52,6 +52,11 @@ export const WHERE_TO_CHANGE: Readonly<Partial<Record<SettingKey, string>>> = {
   "project.credentialFile": "An explicit override, stored on the host. Editing arrives with the host settings document.",
   "advanced.adapters": "Set by the build environment (VITE_XTRM_* variables) today.",
   "advanced.logLevel": "Stored on the host. Editing arrives with the host settings document.",
+};
+
+/** A value this page can already change but Threads cannot read: Threads stores its own key until XTRM-1107. */
+const THREADS_OWN_NOTE: Readonly<Partial<Record<SettingKey, string>>> = {
+  "appearance.theme": "Threads has its own switch and its own key until it reads the shared document (XTRM-1107).",
 };
 
 export interface SettingRow {
@@ -148,7 +153,7 @@ export function useSettingRows(): SettingRows {
         unknown: hostError !== null && SETTINGS_SCOPE[key] !== "device",
         resettable,
         reset: bound?.reset,
-        note: bound ? undefined : WHERE_TO_CHANGE[key],
+        note: bound ? THREADS_OWN_NOTE[key] : WHERE_TO_CHANGE[key],
       });
     }
     return { rows, hostError };
