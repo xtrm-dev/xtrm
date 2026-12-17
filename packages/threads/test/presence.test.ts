@@ -367,3 +367,24 @@ test("specialist presence follows its dispatcher even when the dispatcher is wai
   assert.equal(entries.some((entry) => entry.key.includes("act:blocked")), false)
   assert.equal(specialistPresence([], s(6)).length, 0)
 })
+
+test("specialist presence shows only fresh live working activity, never idle or waiting", () => {
+  const now = s(60)
+  const activation = (id: string, phase: import("../src/shared/specialists.ts").ActivationPhase, extra: Partial<import("../src/shared/specialists.ts").SpecialistActivation> = {}): import("../src/shared/specialists.ts").SpecialistActivation => ({
+    id, specialist: "pr-reviewer", work: null, phase, dispatchedAt: now - 10_000, lastActivityAt: now - 5_000,
+    askedAt: null, askKind: null, sessionFile: null, sessionId: null, worktree: null, model: null,
+    thinkingLevel: null, turns: 0, tokens: null, resultStatus: null, note: null, ...extra,
+  })
+  const dispatcher = agent("%1", { name: "dispatcher", status: "waiting", specialists: [
+    activation("act:live", "running", { dispatchedAt: now - 10_000, lastActivityAt: now - 1_000 }),
+    activation("act:stopping", "stopping", { dispatchedAt: now - 9_000, lastActivityAt: now - 1_000 }),
+    activation("act:quiet", "running", { lastActivityAt: now - 31_000 }),
+    activation("act:no-events", "running", { lastActivityAt: 0 }),
+    activation("act:waiting", "waiting"),
+    activation("act:asked", "running", { askedAt: now - 1_000, askKind: "question" }),
+    activation("act:settled", "settled"),
+  ] })
+  const entries = specialistPresence([dispatcher], now)
+  assert.deepEqual(entries.map((entry) => entry.activation.id), ["act:live", "act:stopping"])
+  assert.equal(entries.every((entry) => entry.status === "working"), true)
+})
