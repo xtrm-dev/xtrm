@@ -52,18 +52,6 @@ export interface ProjectDispatchGraph {
   truncated: boolean;
 }
 
-/** Wire shape of the CLI's `provenance.graph` data, leniently parsed. */
-interface WireGraph {
-  projectId?: unknown;
-  since?: unknown;
-  limit?: unknown;
-  nodes?: unknown;
-  edges?: unknown;
-  matchedBindings?: unknown;
-  omittedBindings?: unknown;
-  truncated?: unknown;
-}
-
 const NODE_KINDS = new Set<DispatchGraphNodeKind>(["participant", "activation", "session", "issue", "pull_request"]);
 const EDGE_KINDS = new Set<DispatchGraphEdgeKind>(["works_on", "dispatched_by", "delivers"]);
 

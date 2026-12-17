@@ -29,6 +29,10 @@ function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T>
   if (hit && Date.now() - hit.at < ttl) return hit.value as Promise<T>
   const value = load()
   caches.set(key, { at: Date.now(), value })
+  if (key.startsWith("inspector:")) {
+    const inspectorKeys = [...caches.keys()].filter(k => k.startsWith("inspector:"))
+    for (const old of inspectorKeys.slice(0, Math.max(0, inspectorKeys.length - 200))) caches.delete(old)
+  }
   // A failure is not cached: the next picker open asks again.
   value.catch(() => caches.delete(key))
   return value
@@ -323,7 +327,7 @@ export function livePrState(repository: string, number: number): Promise<GhPrSta
  */
 export function issueInfo(ref: string): Promise<IssueInfo> {
   return cached(`issue:${ref}`, 60_000, async () => {
-    const data = unwrap<Record<string, unknown>>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD))
+    const data = await inspectorIssueWire(ref) as unknown as Record<string, unknown>
     const claim = data.claim as Record<string, unknown> | null | undefined
     const primaryPr = data.primaryPr as Record<string, unknown> | null | undefined
     return {
@@ -411,5 +415,97 @@ export async function branchPulls(repository: string, branch: string): Promise<n
   return result.flatMap(value => {
     const pull = value as { number?: unknown; head?: { ref?: string; repo?: { full_name?: string } } }
     return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && pull.head?.ref === branch && pull.head.repo?.full_name?.toLowerCase() === repository.toLowerCase() ? [pull.number] : []
+  })
+}
+
+// Inspector reads are explicit, bounded and cached, never part of transcript discovery.
+type ConsoleIssue = import("../../xtrm-app/src/adapters/types.ts").IssueDetail
+type ConsolePull = import("../../xtrm-app/src/adapters/types.ts").PullRequestDetail
+type IssueWire = import("../../xtrm-app/src/adapters/substrate/live.ts").WireIssueDetail
+
+function inspectorIssueWire(ref: string): Promise<IssueWire> {
+  return cached(`inspector:issue-wire:${ref}`, 60_000, async () =>
+    unwrap<IssueWire>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD)))
+}
+
+/** Same canonical Substrate link/contract mapper as the Console. */
+export async function inspectorIssueLinks(ref: string) {
+  const { mapIssueCore } = await import("../../xtrm-app/src/adapters/substrate/live.ts")
+  const wire = await inspectorIssueWire(ref)
+  const detail = mapIssueCore(wire, { projectId: null, resume: null, trace: null, journal: [] })
+  return { ref, links: detail.pullRequests.map(({ repository, number, relation, title, state, stateSource, createdAt, mergedAt }) =>
+    ({ repository, number, relation, title, state, stateSource, createdAt, mergedAt })) }
+}
+
+export function inspectorIssueDetail(ref: string): Promise<ConsoleIssue> {
+  return cached(`inspector:issue:${ref}`, 60_000, async () => {
+    const { mapIssueCore } = await import("../../xtrm-app/src/adapters/substrate/live.ts")
+    type Ctx = Parameters<typeof mapIssueCore>[1]
+    const sb = async <T>(args: string[]) => unwrap<T>(await run("sb", [...args, "--json"], SB_CWD))
+    const [wire, resume, trace, journal] = await Promise.all([
+      inspectorIssueWire(ref),
+      sb<Ctx["resume"]>(["issue", "resume", ref]).catch(() => null),
+      sb<Ctx["trace"]>(["provenance", "trace", ref]).catch(() => null),
+      sb<Ctx["journal"]>(["journal", "show", ref, "--tail", "100"])
+        .then(entries => ({ entries, error: null }))
+        .catch(() => ({ entries: [], error: "Recent journal unavailable from source" })),
+    ])
+    return mapIssueCore(wire, { projectId: null, resume, trace, journal: journal.entries, journalError: journal.error })
+  })
+}
+
+/** Inherit the Console's PR mapper and check aggregation, preserving partial-read failures. */
+export function inspectorPullDetail(repository: string, number: number): Promise<ConsolePull> {
+  return cached(`inspector:pr:${repository.toLowerCase()}#${number}`, 60_000, async () => {
+    const [{ mapPrRow, aggregateChecks }, { mapPullDetail }] = await Promise.all([
+      import("../../xtrm-app/server/github-api.ts"),
+      import("../../xtrm-app/src/adapters/github/live.ts"),
+    ])
+    type RawPull = Parameters<typeof mapPrRow>[1]
+    type Detail = Parameters<typeof mapPullDetail>[2]
+    type Checks = Parameters<typeof aggregateChecks>
+    const path = `repos/${repository}/pulls/${number}`
+    const gh = async <T>(endpoint: string, page = false): Promise<T> =>
+      JSON.parse(await run("gh", ["api", "--method", "GET", endpoint, ...(page ? ["-f", "per_page=100"] : [])], SB_CWD)) as T
+    const raw = await gh<RawPull>(path)
+    if (raw.number !== number || raw.html_url?.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}`)
+      throw new Error("unexpected PR identity")
+    const row = mapPrRow(repository, raw)
+    const errors: Record<string, string> = {}
+    // One bounded page per section; a full page might be incomplete, so never claim a complete section.
+    const readList = async <T>(key: string, endpoint: string): Promise<T[]> => {
+      try {
+        const rows = await gh<T[]>(endpoint, true)
+        if (!Array.isArray(rows)) throw new Error("unexpected list")
+        if (rows.length >= 100) errors[key] = "Source window may be incomplete"
+        return rows
+      } catch {
+        errors[key] = "Source unavailable"
+        return []
+      }
+    }
+    type WithUser = { user?: { login?: string } }
+    const addAuthor = <T extends WithUser>(v: T) => ({ ...v, author: v.user?.login ?? "—" })
+    const sha = raw.head?.sha
+    const validSha = typeof sha === "string" && /^[0-9a-f]{40,64}$/i.test(sha)
+    const [comments, reviews, reviewComments, commits, files, runs, combined] = await Promise.all([
+      readList<NonNullable<Detail["comments"]>[number] & WithUser>("comments", `repos/${repository}/issues/${number}/comments`),
+      readList<Detail["reviews"][number] & WithUser>("reviews", `${path}/reviews`),
+      readList<NonNullable<Detail["review_comments"]>[number] & WithUser>("review_comments", `${path}/comments`),
+      readList<Detail["commits"][number]>("commits", `${path}/commits`),
+      readList<Detail["files"][number]>("files", `${path}/files`),
+      validSha ? gh<Checks[0]>(`repos/${repository}/commits/${sha}/check-runs`, true).catch(() => null) : Promise.resolve(null),
+      validSha ? gh<Checks[1]>(`repos/${repository}/commits/${sha}/status`, true).catch(() => null) : Promise.resolve(null),
+    ])
+    const detail: Detail = {
+      pr: row, comments: comments.map(addAuthor), reviews: reviews.map(addAuthor),
+      review_comments: reviewComments.map(addAuthor), commits, files, errors,
+    }
+    // A failed required check read is unknown (not a green check).
+    const checks = {
+      state: runs && combined && (runs.check_runs?.length ?? 0) < 100 && (combined.statuses?.length ?? 0) < 100 ? aggregateChecks(runs, combined) : null,
+      mergeable: raw.mergeable ?? null, mergeable_state: raw.mergeable_state ?? null,
+    }
+    return mapPullDetail(repository, row, detail, checks)
   })
 }

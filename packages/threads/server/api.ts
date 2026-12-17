@@ -34,7 +34,7 @@ import { HostStreams, type StreamProjection } from "./host-stream.ts"
 import { audit } from "./audit.ts"
 import { auditArgv, launchEnv, launchPlan, parsePlacement, readOutcome } from "./launch.ts"
 import { auditMoveArgv, landed, movePlan, PANE_FORMAT, parsePanes, runMove, type MoveRequest, type TmuxRun } from "./move.ts"
-import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, referenceIssue, referencePull, rootOfCommonDir, topology } from "./pickers.ts"
+import { isIssueRef, isProjectId, issueByRef, issues, liveWindows, mainRootOf, projects, referenceIssue, referencePull, inspectorIssueLinks, inspectorIssueDetail, inspectorPullDetail, rootOfCommonDir, topology } from "./pickers.ts"
 import { githubRepoOf } from "./repo.ts"
 import { ISSUE, JIRA, pullTarget, REPO } from "../src/lib/reference-syntax.ts"
 import { TMUX_SOCKET, TMUX_SOCKETS, tmuxArgs } from "./tmux.ts"
@@ -1103,6 +1103,22 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<boolean
     if (method !== "GET") throw new ApiError(405, "reference reads are read-only")
     const ref = url.searchParams.get("ref") ?? ""
     const repo = url.searchParams.get("repo") ?? ""
+    if (url.pathname === "/api/references/inspector/issue" || url.pathname === "/api/references/inspector/links") {
+      if (ref.length > 100 || !ISSUE.test(ref)) throw new ApiError(400, "invalid issue reference")
+      const key = ref.toUpperCase()
+      const detail = await (url.pathname.endsWith("/links") ? inspectorIssueLinks(key) : inspectorIssueDetail(key))
+        .catch(() => { throw new ApiError(502, "Substrate inspector unavailable") })
+      await sendJson(req, res, 200, detail)
+      return true
+    }
+    if (url.pathname === "/api/references/inspector/pr") {
+      const target = pullTarget(ref, null)
+      if (!target || target.repository.length > 201 || target.number > 999999999) throw new ApiError(400, "invalid pull reference")
+      const detail = await inspectorPullDetail(target.repository, target.number)
+        .catch(() => { throw new ApiError(502, "GitHub inspector unavailable") })
+      await sendJson(req, res, 200, detail)
+      return true
+    }
     if (url.pathname === "/api/references/substrate") {
       if (ref.length > 100 || !ISSUE.test(ref)) throw new ApiError(400, "invalid issue reference")
       const issue = await referenceIssue(ref.toUpperCase()).catch(() => { throw new ApiError(502, "Substrate reference unavailable") })

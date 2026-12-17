@@ -1,4 +1,4 @@
-import { AppWindow, ArrowUpRight, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, GitMerge, GitPullRequestArrow, GitPullRequestClosed, GitPullRequestDraft, Layers, LoaderCircle, Maximize2, Minimize2, Monitor, Moon, MousePointer2, MoveHorizontal, Network, PanelLeft, Plus, Reply, RotateCcw, Server, Square, Settings, Sun, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowUpRight, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleX, Columns2, Copy, Folder, GitMerge, GitPullRequestArrow, GitPullRequestClosed, GitPullRequestDraft, Layers, LoaderCircle, Lock, LockOpen, Maximize2, Minimize2, Monitor, Moon, MousePointer2, MoveHorizontal, Network, PanelLeft, PanelRight, Plus, Reply, RotateCcw, Server, Square, Settings, Sun, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react"
 
 /**
  * The console's icon component, copied from packages/xtrm-app/src/ui/icon.tsx (XTRM-1044).
@@ -30,6 +30,9 @@ const registry = {
   width: MoveHorizontal,
   sun: Sun,
   sidebar: PanelLeft,
+  panelRight: PanelRight,
+  lock: Lock,
+  lockOpen: LockOpen,
   agents: MousePointer2,
   work: Layers,
   /** Row menus and the "+" affordances (XTRM-1160): lucide, as the design note XTRM-1078 §5.2 draws them. */

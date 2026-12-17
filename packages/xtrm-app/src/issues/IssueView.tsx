@@ -1,3 +1,4 @@
+import { issueContractFacts } from "../inspector/entity-facts.ts";
 import { Breadcrumbs } from "../ui/breadcrumbs.tsx";
 import { Card } from "../ui/card.tsx";
 import { Dialog, DialogFrame } from "../ui/dialog.tsx";
@@ -52,6 +53,7 @@ export function IssueView({ issue, canWrite, variant, nav }: { issue: IssueDetai
   const [focusSequence, setFocusSequence] = useState<number | null>(null);
   const plan = useMemo(() => planNormalization(issue.contract), [issue.contract]);
   const c = issue.contract;
+  const facts = issueContractFacts(issue);
 
   const main = (
     <div className="flex min-w-0 flex-col gap-6">
@@ -70,14 +72,14 @@ export function IssueView({ issue, canWrite, variant, nav }: { issue: IssueDetai
 
       {plan && <NormalizeBanner plan={plan} issue={issue} canWrite={canWrite} onApply={() => actions.patchContract(plan.patch)} />}
 
-      <ProseField label="Problem" value={c.problem} canEdit={canWrite} placeholder="Describe the problem this work solves" onSave={(problem) => actions.patchContract({ problem })} />
-      <ProseField label="Success" value={c.success} canEdit={canWrite} placeholder="Describe the observable outcome" onSave={(success) => actions.patchContract({ success })} />
-      <ListField label="Scope" items={c.scope} canEdit={canWrite} placeholder="Add scope" onSave={(scope) => actions.patchContract({ scope })} />
-      <ListField label="Non-goals" items={c.nonGoals} canEdit={canWrite} placeholder="Add a non-goal" onSave={(nonGoals) => actions.patchContract({ nonGoals })} />
-      <ListField label="Constraints" items={c.constraints} canEdit={canWrite} placeholder="Add a constraint" onSave={(constraints) => actions.patchContract({ constraints })} />
-      <ListField label="Validation" numbered items={c.validation.map((v) => v.text)} canEdit={canWrite} placeholder="Add a validation check" onSave={(validation) => actions.patchContract({ validation })} />
-      <ListField label="Output" items={c.output.map((o) => o.text)} canEdit={canWrite} placeholder="Add an expected artifact" onSave={(output) => actions.patchContract({ output })} />
-      <ListField label="References" items={c.references} canEdit={canWrite} placeholder="Add a reference" onSave={(references) => actions.patchContract({ references })} />
+      <ProseField label={facts[0].label} value={c.problem} canEdit={canWrite} placeholder="Describe the problem this work solves" onSave={(problem) => actions.patchContract({ problem })} />
+      <ProseField label={facts[1].label} value={c.success} canEdit={canWrite} placeholder="Describe the observable outcome" onSave={(success) => actions.patchContract({ success })} />
+      <ListField label={facts[2].label} items={c.scope} canEdit={canWrite} placeholder="Add scope" onSave={(scope) => actions.patchContract({ scope })} />
+      <ListField label={facts[3].label} items={c.nonGoals} canEdit={canWrite} placeholder="Add a non-goal" onSave={(nonGoals) => actions.patchContract({ nonGoals })} />
+      <ListField label={facts[4].label} items={c.constraints} canEdit={canWrite} placeholder="Add a constraint" onSave={(constraints) => actions.patchContract({ constraints })} />
+      <ListField label={facts[5].label} numbered items={c.validation.map((v) => v.text)} canEdit={canWrite} placeholder="Add a validation check" onSave={(validation) => actions.patchContract({ validation })} />
+      <ListField label={facts[6].label} items={c.output.map((o) => o.text)} canEdit={canWrite} placeholder="Add an expected artifact" onSave={(output) => actions.patchContract({ output })} />
+      <ListField label={facts[7].label} items={c.references} canEdit={canWrite} placeholder="Add a reference" onSave={(references) => actions.patchContract({ references })} />
 
       <PullRequestsBlock links={issue.pullRequests} gate={issue.linkGate} />
 

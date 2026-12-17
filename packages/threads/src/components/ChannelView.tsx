@@ -1,3 +1,4 @@
+import type { InspectorRef } from "@/lib/inspector-overview"
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Icon } from "@/shell/icon"
@@ -297,6 +298,7 @@ export function ChannelView({
   onLoadEarlier,
   onReply,
   onOpenActivation,
+  onInspectReference,
 }: {
   /** Built once in App: the channel, inline cards, operator rows and optimistic rows. */
   timeline: ChannelItem[]
@@ -319,6 +321,7 @@ export function ChannelView({
   onReply?: (agent: ViewerAgent) => void
   /** Opens a specialist activation read-only (docs/design/specialist-events.md §5). */
   onOpenActivation?: (paneId: string, activationId: string) => void
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   // Running turns live in the presence line above the composer (XTRM-1035): the thread shows
   // settled work, and a turn whose agent stopped shows as a stopped row.
@@ -471,7 +474,7 @@ export function ChannelView({
               ) : item.kind === "specialist-group" ? (
                 <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
               ) : item.kind === "system" ? (
-                <ExternalSystemEvent event={item.system} />
+                <ExternalSystemEvent event={item.system} onInspect={onInspectReference} />
               ) : (
                 <UserMessage
                   event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}

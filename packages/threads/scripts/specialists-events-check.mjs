@@ -407,6 +407,17 @@ async function open(width, height, theme) {
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
     // Protocol 0: the gate reads the polled API, not the host stream, so the mock stays a single request.
     if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
+    if (url.pathname === "/api/references/inspector/links") return json({ ref: url.searchParams.get("ref"), links: [] })
+    if (url.pathname === "/api/references/inspector/pr") {
+      const ref = url.searchParams.get("ref")
+      const number = Number(ref.split("#").at(-1))
+      const [repo] = ref.split("#")
+      return json({ number, title: "Align message layout", author: "author", headBranch: "xt/events", baseBranch: "main",
+        state: "merged", draft: false, checks: "passing", review: "approved", reviewCount: 1, additions: 1, deletions: 1,
+        changedFiles: 1, comments: 0, updatedAt: new Date(NOW).toISOString(), createdAt: new Date(NOW - 490_000).toISOString(),
+        url: `https://github.com/${repo}/pull/${number}`, body: "System event mapping", mergeable: null, mergeableState: null, commits: 1,
+        reviews: [], conversationComments: [], reviewComments: [], files: [], unavailableSections: [] })
+    }
     if (url.pathname === "/api/references/pr") {
       await pullsReady
       const ref = url.searchParams.get("ref")
@@ -508,8 +519,29 @@ for (const [width, height] of [
     check(`${tag}: specialist prose resolves the same rich PR references`, await page.locator('[data-specialist-bubble] [data-pr-number="43"]').count() === 1)
     check(`${tag}: GitHub opened, PASS and merged survive as separate events`, (await page.locator('[data-system-event="pr.opened"]').count()) === 1 && (await page.locator('[data-system-event="review.pass"]').count()) === 1 && (await page.locator('[data-system-event="pr.merged"]').count()) === 1)
     const pass = page.locator('[data-system-event="review.pass"]')
+    const laneBefore = await page.locator(".thread-inspector-chat").boundingBox()
     await pass.locator('.system-event-toggle').click()
     check(`${tag}: review detail includes reviewed SHA and actual reviewer`, (await pass.innerText()).includes("a".repeat(40)) && (await pass.innerText()).includes("reviewer"))
+    const inspector = page.getByTestId("thread-inspector")
+    await inspector.getByRole("heading", { name: "Align message layout" }).waitFor()
+    check(`${tag}: event opens the canonical PR read model in floating inspector`, await inspector.getAttribute("data-mode") === "floating")
+    const laneFloating = await page.locator(".thread-inspector-chat").boundingBox()
+    check(`${tag}: floating inspector never resizes the chat lane`, Math.abs(laneBefore.width - laneFloating.width) <= 1)
+    await inspector.getByRole("button", { name: "Back to overview" }).click()
+    check(`${tag}: inspector overview shows scoped agents`, await inspector.getByTestId("inspector-agent").count() === agents.length)
+    await inspector.getByTestId("inspector-lock").click()
+    check(`${tag}: focus lock independent of layout`, await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
+    await inspector.getByTestId("inspector-pin").click()
+    check(`${tag}: inspector pins independently of focus lock`, await inspector.getAttribute("data-mode") === "pinned" && await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
+    if (width >= 768) {
+      const lanePinned = await page.locator(".thread-inspector-chat").boundingBox()
+      check(`${tag}: pinned inspector consumes a real column`, lanePinned.width < laneBefore.width - 100)
+    }
+    await inspector.getByTestId("inspector-lock").click()
+    await inspector.getByTestId("inspector-pin").click()
+    await inspector.getByRole("button", { name: "Collapse inspector" }).click()
+    check(`${tag}: collapsed inspector leaves no overlay`, await inspector.count() === 0)
+    // The existing expanded source fact stays available after the inspector closes.
     await pass.locator('.system-event-toggle').click()
     check(`${tag}: checkpoints hidden until More activity`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 0)
     await page.getByRole('button', { name: 'More activity' }).click()

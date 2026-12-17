@@ -1,3 +1,4 @@
+import { pullBranchFact, pullCommitFact } from "../inspector/entity-facts.ts";
 import { usePull } from "../app/queries.ts";
 import { checkLabel, checkTone, conversationUnavailable, mergeableText, parsePullRef, reviewLabel, usePrLinkedRefs } from "./pr.ts";
 import { ReferenceActionsProvider, ReferenceChip } from "../refs/references.tsx";
@@ -43,9 +44,9 @@ export function PullPanel({ refValue, follow }: { refValue: string; follow: bool
         <PrStateChip state={p.state} draft={p.draft} />
         <span
           className="min-w-0 truncate font-mono text-xs text-ink-muted"
-          title={`${p.headBranch ?? "unknown"} → ${p.baseBranch ?? "unknown"}`}
+          title={pullBranchFact(p)}
         >
-          {p.headBranch ?? "unknown"} → {p.baseBranch ?? "unknown"}
+          {pullBranchFact(p)}
         </span>
         <span
           className="shrink-0 tabular text-xs"
@@ -100,7 +101,7 @@ export function PullPanel({ refValue, follow }: { refValue: string; follow: bool
             ["Review", reviewLabel(p.review)],
             ["Mergeable", mergeableText(p.mergeable, p.mergeableState) ?? <span className="text-ink-faint">—</span>],
             // Commits lost its home when Change left the Overview (§4.5); the count stays visible.
-            ["Commits", p.commits === null ? <span className="text-ink-faint">commits unknown</span> : `${p.commits} commits`],
+            ["Commits", p.commits === null ? <span className="text-ink-faint">{pullCommitFact(p)}</span> : pullCommitFact(p)],
             ["Updated", ago(p.updatedAt)],
           ]}
         />

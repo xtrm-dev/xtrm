@@ -1,7 +1,8 @@
+import { checkLabel } from "../inspector/entity-facts.ts";
 import { useMemo } from "react";
 import { useIssueIndex, type ContextReference } from "../refs/references.tsx";
 import { PR_STATES, prStateOf } from "../ui/pr-key.tsx";
-import type { CheckState, PullDetailSection, PullRequestSummary, ReviewState } from "../adapters/types.ts";
+import type { CheckState, PullRequestSummary } from "../adapters/types.ts";
 import type { Tone } from "../ui/primitives.tsx";
 
 /** Canonical PR ref: `owner/repo#N`. Serialized as `@pr:owner/repo#N`. */
@@ -159,53 +160,7 @@ export function checkShortLabel(state: CheckState | null): string {
 }
 
 /** Mergeable row text; null means the row renders "—" (XTRM-857, F2). */
-export function mergeableText(mergeable: boolean | null, mergeableState: string | null): string | null {
-  if (!mergeableState) return null;
-  if (mergeable === false) return `conflicts · ${mergeableState}`;
-  if (mergeable === true) return `mergeable · ${mergeableState}`;
-  return `unknown · ${mergeableState}`;
-}
-
-/**
- * The conversation merges issue comments, reviews and review comments, so a
- * failed fetch of any of the three leaves it incomplete: the drawer says
- * unavailable rather than "No conversation yet." (XTRM-857, F1).
- */
-export function conversationUnavailable(sections: readonly PullDetailSection[]): boolean {
-  return sections.some((section) => section === "comments" || section === "reviews" || section === "review_comments");
-}
-
-export function checkLabel(state: CheckState | null): string {
-  switch (state) {
-    case null:
-      return "checks unknown";
-    case "passing":
-      return "checks passing";
-    case "failing":
-      return "checks failing";
-    case "pending":
-      return "checks pending";
-    case "none":
-      return "no checks";
-  }
-}
-
-export function reviewLabel(state: ReviewState | null): string {
-  switch (state) {
-    case null:
-      return "unknown";
-    case "approved":
-      return "approved";
-    case "changes_requested":
-      return "changes requested";
-    case "commented":
-      return "commented";
-    case "pending":
-      return "review pending";
-    case "none":
-      return "no reviews";
-  }
-}
+export { mergeableText, conversationUnavailable, checkLabel, reviewLabel } from "../inspector/entity-facts.ts";
 
 /** `all` is the mixed view: open, merged and closed together, newest activity first. */
 export type PullView = "all" | "open" | "merged" | "closed";

@@ -1,3 +1,4 @@
+import type { InspectorRef } from "@/lib/inspector-overview"
 import { useId, useState, type ReactNode } from "react"
 import { ReferenceChip } from "@/components/ReferenceChip"
 import { Icon, type IconName } from "@/shell/icon"
@@ -6,13 +7,13 @@ import { cn } from "@/lib/utils"
 import type { SystemEvent, SystemEventKind } from "@/shared/system-events"
 
 /** A fact, not a speaker. Time is revealed without changing layout. */
-export function SystemEventRow({ icon, tone, at, summary, children, kind, initiallyOpen = false }: {
-  icon: IconName; tone?: string; at: number; summary: ReactNode; children: ReactNode; kind: string; initiallyOpen?: boolean
+export function SystemEventRow({ icon, tone, at, summary, children, kind, initiallyOpen = false, onInspect }: {
+  icon: IconName; tone?: string; at: number; summary: ReactNode; children: ReactNode; kind: string; initiallyOpen?: boolean; onInspect?: () => void
 }) {
   const [open, setOpen] = useState(initiallyOpen)
   const id = useId()
   return <div data-system-event={kind} className="system-event-row">
-    <button type="button" className="system-event-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+    <button type="button" className="system-event-toggle" aria-expanded={open} aria-controls={id} onClick={() => { setOpen(value => !value); if (!open) onInspect?.() }}>
       <span className="system-event-summary">
         <Icon name={icon} size="micro" className={cn("shrink-0", tone)} />
         <span className="min-w-0 wrap-break-word">{summary}</span>
@@ -50,13 +51,14 @@ const VIEW: Record<SystemEventKind, { label: string; icon: IconName; tone?: stri
   "journal.cancel": { label: "cancel recorded", icon: "stop" },
 }
 
-export function ExternalSystemEvent({ event }: { event: SystemEvent }) {
+export function ExternalSystemEvent({ event, onInspect }: { event: SystemEvent; onInspect?: (ref: InspectorRef) => void }) {
   const view = VIEW[event.kind]
   if (!view) return null
   const pr = event.source === "github"
   const runtime = event.source === "runtime"
   const short = pr ? `#${event.ref.split("#").at(-1)}` : event.ref
   return <SystemEventRow kind={event.kind} at={event.at} icon={view.icon} tone={view.tone}
+    onInspect={!runtime && onInspect ? () => onInspect({ kind: pr ? "pr" : "issue", ref: event.ref }) : undefined}
     summary={<><span className={cn("font-medium", pr ? view.tone : "text-ink")}>{pr ? `PR ${short}` : short}</span> {view.label}{event.previousHead ? " · previous revision" : ""}</>}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-ink">{event.title ?? event.ref}</span>
