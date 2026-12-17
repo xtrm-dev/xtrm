@@ -117,7 +117,7 @@ function Picker({
             }
           }}
           className={cn(
-            "absolute bottom-full left-0 z-30 mb-2 flex max-h-72 w-max min-w-56 flex-col rounded-lg bg-raised p-1 shadow-float",
+            "absolute bottom-full left-0 z-30 mb-2 flex max-h-72 w-max min-w-56 flex-col rounded-[var(--thread-radius-popup)] bg-raised p-1 shadow-float",
             wide ? "max-w-[min(30rem,calc(100vw-2rem))]" : "max-w-[min(22rem,calc(100vw-2rem))]",
           )}
         >
@@ -610,7 +610,7 @@ export function NewThreadDraft({
           />
         </div>
 
-        <div className={cn("xtrm-composer-box relative flex flex-col rounded-lg", locked && "opacity-70")}>
+        <div className={cn("xtrm-composer-box relative flex flex-col rounded-[var(--thread-radius-composer)]", locked && "opacity-70")}>
           <div className="flex items-end gap-2 p-3">
             <textarea
               ref={box}

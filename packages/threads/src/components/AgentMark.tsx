@@ -31,7 +31,7 @@ export function AgentMark({
       data-role-tone={tone}
       data-sender-layout={sender}
       className={cn(
-        "flex size-6 shrink-0 self-start items-center justify-center rounded-md font-normal text-2xs",
+        "flex size-6 shrink-0 self-start items-center justify-center rounded-[var(--thread-radius-avatar)] font-normal text-2xs",
         tone === "manager"
           ? "bg-role-manager text-white"
           : tone === "lead"

@@ -385,7 +385,7 @@ try {
       assert.equal(rest.hasInset, false, `${label}: the rest state has no inset ring (${rest.shadow})`)
       assert.ok(restAlpha > 0, `${label}: a drop shadow sits behind the dock (alpha ${restAlpha})`)
       assert.deepEqual(rest.shadows, ["surface"], `${label}: exactly one outer shadow is rendered at rest (${rest.shadows.join(",")})`)
-      assert.equal(rest.surfaceRadius, "10px", `${label}: the dock uses the rounded-lg outer radius (${rest.surfaceRadius})`)
+      assert.equal(rest.surfaceRadius, "20px", `${label}: the dock uses the composer surface radius (${rest.surfaceRadius})`)
       assert.equal(rest.boxShadow, "none", `${label}: the inner composer box has no shadow at rest (${rest.boxShadow})`)
 
       // 3. Focus changes the plane, not the outline: no border, no ring, and a visible difference.

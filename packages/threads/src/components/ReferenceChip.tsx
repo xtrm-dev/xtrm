@@ -52,7 +52,7 @@ export function ReferenceChip({ reference, fallback }: { reference: ContextRefer
         </a>
       </HoverCard.Trigger>
       <HoverCard.Portal>
-        <HoverCard.Content sideOffset={6} className="z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-lg bg-raised p-3 text-xs text-ink shadow-float">
+        <HoverCard.Content sideOffset={6} className="z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-[var(--thread-radius-popup)] bg-raised p-3 text-xs text-ink shadow-float">
           <div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-ink-muted">{identity}</span><span className={state.tone}>{state.label}</span></div>
           <div className="text-sm font-medium wrap-break-word">{pull?.title ?? "Metadata not verified"}</div>
           {pull?.author ? <div className="text-ink-muted">{pull.author}</div> : null}
@@ -90,7 +90,7 @@ function SubstratePreview({ issue }: { issue: IssueRow }) {
   </>
 }
 
-const ISSUE_PREVIEW_CLASS = "z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-lg bg-raised p-3 text-xs text-ink shadow-float"
+const ISSUE_PREVIEW_CLASS = "z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-[var(--thread-radius-popup)] bg-raised p-3 text-xs text-ink shadow-float"
 
 function SubstrateReferenceChip({ issue }: { issue: IssueRow }) {
   const [clicked, setClicked] = useState(false)

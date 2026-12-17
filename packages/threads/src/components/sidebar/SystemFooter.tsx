@@ -71,8 +71,8 @@ export function SystemFooter({
         label={`Settings: ${coloursLabel(colours)}`}
         open={open}
         onOpenChange={setOpen}
-        triggerClassName="flex h-7 w-full items-center gap-2 rounded-md bg-strip px-2 text-left text-xs text-strip-ink shadow-strip transition-colors hover:bg-strip-open data-[popup-open]:bg-strip-open"
-        popupClassName="rounded-md bg-strip-open text-sm text-strip-ink shadow-strip-open"
+        triggerClassName="flex h-7 w-full items-center gap-2 rounded-[var(--thread-radius-sidebar-row)] bg-strip px-2 text-left text-xs text-strip-ink shadow-strip transition-colors hover:bg-strip-open data-[popup-open]:bg-strip-open"
+        popupClassName="rounded-[var(--thread-radius-popup)] bg-strip-open text-sm text-strip-ink shadow-strip-open"
         bodyClassName="flex flex-col gap-1 p-1.5"
         row={
           <span className="flex min-w-0 flex-1 items-center gap-2" data-testid="settings-trigger">

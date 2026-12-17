@@ -540,7 +540,7 @@
     font-size: 0.75rem;
     line-height: 1.15rem;
     padding: 0.6rem 0.75rem;
-    border-radius: var(--radius-md);
+    border-radius: var(--thread-radius-code);
     background: var(--color-deep);
     /* A rendered `pre` carries no class, so it takes the thin-scrollbar treatment here rather than
        from `.thin-scrollbar`: same width and colour, declared where this container can hold them. */
@@ -1089,7 +1089,7 @@
   [data-row-menu] {
     max-width: none;
     width: 100%;
-    border-radius: 0.75rem 0.75rem 0 0;
+    border-radius: var(--thread-radius-popup) var(--thread-radius-popup) 0 0;
     padding: 0.5rem 0.5rem 1.25rem;
   }
   [data-row-menu] [role="menuitem"] {
@@ -1409,3 +1409,15 @@
 }
 @media (hover: none) { .system-event-chevron { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .system-event-time, .system-event-chevron { transition: none; } }
+
+/* Surface radii (operator-approved, 2026-12-17). Generic 6/8/10px tokens stay unchanged:
+   these roles refine the conversation without changing compact controls or shell geometry. */
+:root {
+  --thread-radius-agent: 16px;
+  --thread-radius-operator: 18px;
+  --thread-radius-composer: 20px;
+  --thread-radius-popup: 14px;
+  --thread-radius-sidebar-row: 10px;
+  --thread-radius-code: 10px;
+  --thread-radius-avatar: 50%;
+}

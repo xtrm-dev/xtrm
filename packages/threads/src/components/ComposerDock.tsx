@@ -49,7 +49,7 @@ export function ComposerDock({
         <div
           data-composer-dock-surface=""
           aria-hidden="true"
-          className="composer-dock-surface pointer-events-none absolute inset-x-0 bottom-0 rounded-lg"
+          className="composer-dock-surface pointer-events-none absolute inset-x-0 bottom-0 rounded-[var(--thread-radius-composer)]"
         />
         <div data-composer-dock-body="" className="relative z-[1] flex min-w-0 flex-col">
           {children}

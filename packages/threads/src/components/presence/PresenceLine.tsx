@@ -46,7 +46,7 @@ function Mark({ name, className }: { name: string; className?: string }) {
     <span
       aria-hidden
       className={cn(
-        "presence-mark flex size-5 shrink-0 items-center justify-center rounded-md bg-control font-mono text-[0.625rem] leading-none text-ink-muted",
+        "presence-mark flex size-5 shrink-0 items-center justify-center rounded-[var(--thread-radius-avatar)] bg-control font-mono text-[0.625rem] leading-none text-ink-muted",
         className,
       )}
     >
@@ -562,7 +562,7 @@ export function PresenceLine({
                 aria-modal="true"
                 aria-label="Running agents"
                 onKeyDown={onLayerKey}
-                className="absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col rounded-t-lg bg-raised p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shadow-float"
+                className="absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col rounded-t-[var(--thread-radius-popup)] bg-raised p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shadow-float"
               >
                 {body}
               </div>
@@ -604,7 +604,7 @@ export function PresenceLine({
           }}
           manageFinalFocus
           triggerClassName={triggerClassName}
-          popupClassName={attached ? undefined : "presence-surface rounded-lg shadow-panel"}
+          popupClassName={attached ? undefined : "presence-surface rounded-[var(--thread-radius-popup)] shadow-panel"}
           bodyClassName="p-1"
           maxHeight={view.kind === "list" ? (narrow ? 6 * 44 + 32 : 6 * 32 + 8) : undefined}
           maxViewportFraction={narrow ? 0.7 : 0.6}

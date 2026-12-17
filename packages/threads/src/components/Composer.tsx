@@ -174,7 +174,7 @@ export function Composer({
             {menu === "mention" && matches.length ? (
               <div
                 data-composer-menu=""
-                className="absolute right-2 bottom-full left-2 z-20 mb-2 max-h-60 overflow-y-auto rounded-lg bg-raised p-1 shadow-float sm:right-auto sm:w-80">
+                className="absolute right-2 bottom-full left-2 z-20 mb-2 max-h-60 overflow-y-auto rounded-[var(--thread-radius-popup)] bg-raised p-1 shadow-float sm:right-auto sm:w-80">
                 <div className="px-2 py-1 text-2xs text-ink-muted">Send to agent</div>
                 {matches.map((agent, position) => (
                   <button
@@ -203,7 +203,7 @@ export function Composer({
             >
               <span
                 aria-hidden="true"
-                className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-control font-mono text-2xs text-ink-muted"
+                className="flex size-5 shrink-0 items-center justify-center rounded-[var(--thread-radius-avatar)] bg-control font-mono text-2xs text-ink-muted"
               >
                 {monogram(replyTo.name)}
               </span>
@@ -348,7 +348,7 @@ export function Composer({
             {menu === "to" ? (
               <div
                 data-composer-menu=""
-                className="absolute right-0 bottom-full z-20 mb-2 max-h-72 w-max min-w-56 max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-lg bg-raised p-1 shadow-float"
+                className="absolute right-0 bottom-full z-20 mb-2 max-h-72 w-max min-w-56 max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-[var(--thread-radius-popup)] bg-raised p-1 shadow-float"
               >
                 <div className="px-2.5 pt-1.5 pb-1 text-xs text-ink-muted">Send to agent</div>
                 {agents.map((agent) => (

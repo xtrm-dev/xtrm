@@ -478,7 +478,7 @@ for (const [width, height] of [
           bg: style(node).backgroundColor, radius: style(node).borderRadius, font: style(node.querySelector('.xtrm-prose')).fontSize,
           x: box(node).x, markX: box(mark).x, offset: centre(mark) - centre(sender),
           width: box(node).width, lane: box(message.querySelector('[data-transcript-column]')).width,
-          markSize: [box(mark).width, box(mark).height], timeInside: Boolean(node.querySelector('[data-transcript-header-time]')),
+          markSize: [box(mark).width, box(mark).height], markRadius: style(mark).borderTopLeftRadius, timeInside: Boolean(node.querySelector('[data-transcript-header-time]')),
           railCentred: Math.abs(centre(rail) - centre(node)) <= 1,
           borderless: [node, mark].every(el => style(el).borderTopWidth === "0px" && style(el).boxShadow === "none"),
         }
@@ -499,7 +499,7 @@ for (const [width, height] of [
     })
     const near = (a, b) => Math.abs(a - b) <= 1
     const { intercom, specialist } = sample
-    check(`${tag}: specialist and peer share the same neutral surface and typography`, specialist.bg === intercom.bg && specialist.bg === sample.agentFill && specialist.radius === intercom.radius && specialist.font === intercom.font, JSON.stringify(sample))
+    check(`${tag}: specialist and peer share the same neutral surface and typography`, specialist.bg === intercom.bg && specialist.bg === sample.agentFill && specialist.radius === "16px" && intercom.radius === "16px" && specialist.markRadius === "50%" && intercom.markRadius === "50%" && specialist.font === intercom.font, JSON.stringify(sample))
     check(`${tag}: peer and specialist share the bubble and avatar columns`, near(intercom.x, specialist.x) && near(intercom.markX, specialist.markX) && near(intercom.offset, 0) && near(specialist.offset, 0), JSON.stringify([intercom, specialist]))
     check(`${tag}: both peer types have borderless bubbles, aligned timestamps and centered action rail`, [intercom, specialist].every(row => row.borderless && row.timeInside && row.railCentred && row.markSize.every(size => near(size, 24)) && row.width <= row.lane * 0.8 + 1), JSON.stringify([intercom, specialist]))
     check(`${tag}: only the actual ask and reply are specialist bubbles`, await page.locator('[data-specialist-bubble]').count() === 2)
