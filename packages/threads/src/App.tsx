@@ -1232,7 +1232,7 @@ export default function App() {
         </div>
       ) : null}
 
-      {chainOpen || graphOpen ? null : <div className="thread-inspector-frame">
+      {chainOpen || graphOpen ? null : <div className="thread-inspector-frame" data-thread-inspector-frame="">
       <div className="thread-inspector-chat">
       {draft ? (
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>

@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@source "../../xtrm-app/src/github";
+@source "../../xtrm-app/src/issues";
+@source "../../xtrm-app/src/ui";
+@source "../../xtrm-app/src/refs";
+@source "../../xtrm-app/src/shell";
+@source "../../xtrm-app/src/inspector";
 
 /*
  * Two faces, latin only (XTRM-1067). The packages ship eight subsets each; the viewer reads English
@@ -1432,6 +1438,13 @@
   border-radius: 1rem; background: color-mix(in srgb, var(--color-raised) 85%, transparent);
   backdrop-filter: blur(20px) saturate(115%); box-shadow: 0 12px 40px rgb(0 0 0 / .24);
 }
+/* A selected entity opens the richer Console body; the floating panel grows toward half the chat
+   width and stops above the measured composer region without taking column space. */
+.thread-inspector[data-mode="floating"][data-detail="true"] {
+  top: .5rem; right: .75rem; bottom: calc(var(--thread-composer-height, 0px) + .75rem);
+  width: min(50%, 44rem); max-height: none; height: auto;
+  background: color-mix(in srgb, var(--color-raised) 92%, transparent);
+}
 .thread-inspector[data-mode="pinned"] { width: min(25rem, 42%); flex: 0 0 min(25rem, 42%); overflow: hidden; border-left: 1px solid var(--color-border-muted); background: var(--color-canvas); }
 .thread-inspector-header { display: flex; align-items: center; flex: none; gap: .25rem; min-height: 2.75rem; padding: 0 .625rem 0 .875rem; border-bottom: 1px solid var(--color-border-subtle); }
 .thread-inspector-icon { width: 1.8rem; height: 1.8rem; display: grid; place-items: center; flex: none; border-radius: .5rem; color: var(--color-ink-muted); }
@@ -1469,4 +1482,7 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
 .thread-inspector-contract ul { list-style: disc; padding-left: 1rem; }
 @media (max-width: 767px) {
   .thread-inspector[data-mode="pinned"] { position: absolute; z-index: 15; inset: 0 0 0 auto; width: min(25rem, 100%); background: var(--color-raised); }
+  .thread-inspector[data-mode="floating"][data-detail="true"] {
+    left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem);
+  }
 }

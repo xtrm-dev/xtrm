@@ -69,16 +69,7 @@ export function useIssueIndex() {
  * Unresolved references never become dead links. Transcript PR numbers reserve a neutral slot.
  * PR references (`owner/repo#N`) render with the pull icon and open the PR drawer.
  */
-export function ReferenceChip({
-  reference,
-  showTitle,
-  fallback,
-  unresolved,
-  showAlias = true,
-  compactPr = false,
-  previewIssue = false,
-  className,
-}: {
+export interface ReferenceChipProps {
   reference: ContextReference;
   showTitle?: boolean;
   compactPr?: boolean;
@@ -90,7 +81,30 @@ export function ReferenceChip({
   /** `false` renders the primary key alone; the alias moves to the tooltip (§4.5 Linked cell). */
   showAlias?: boolean;
   className?: string;
-}) {
+}
+
+/** Lets a host outside Console render references without mounting the Console query/shell providers. */
+const HostReferenceChip = createContext<((props: ReferenceChipProps) => ReactNode) | null>(null);
+
+export function ReferenceHostProvider({ render, children }: { render: (props: ReferenceChipProps) => ReactNode; children: ReactNode }) {
+  return <HostReferenceChip.Provider value={render}>{children}</HostReferenceChip.Provider>;
+}
+
+export function ReferenceChip(props: ReferenceChipProps) {
+  const host = useContext(HostReferenceChip);
+  return host ? <>{host(props)}</> : <ConsoleReferenceChip {...props} />;
+}
+
+function ConsoleReferenceChip({
+  reference,
+  showTitle,
+  fallback,
+  unresolved,
+  showAlias = true,
+  compactPr = false,
+  previewIssue = false,
+  className,
+}: ReferenceChipProps) {
   if (reference.kind === "gh-issue") return <GithubIssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
   if (reference.kind === "pr") return compactPr ? <TranscriptPullReferenceChip reference={reference} fallback={fallback} className={className} /> : <PullReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
   if (reference.kind === "jira") return <JiraReferenceChip reference={reference} fallback={fallback} />;
@@ -284,7 +298,6 @@ function IssueReferenceChip({
   showTitle,
   fallback,
   unresolved,
-  showAlias = true,
   className,
   previewIssue = false,
 }: {

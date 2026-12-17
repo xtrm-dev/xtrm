@@ -21,6 +21,23 @@ export function ChatComposerLayout({
   useLayoutEffect(() => {
     const canvas = canvasRef.current
     const region = footerRef.current
+    if (!canvas || !region || typeof ResizeObserver === "undefined") return
+    const frame = canvas.closest<HTMLElement>("[data-thread-inspector-frame]")
+    function publishHeight() {
+      if (frame && region) frame.style.setProperty("--thread-composer-height", `${Math.ceil(region.getBoundingClientRect().height)}px`)
+    }
+    publishHeight()
+    const heightObserver = new ResizeObserver(publishHeight)
+    heightObserver.observe(region)
+    return () => {
+      heightObserver.disconnect()
+      frame?.style.removeProperty("--thread-composer-height")
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current
+    const region = footerRef.current
     if (!canvas || !region || !overlayEnabled || typeof ResizeObserver === "undefined") return
     const desktop = window.matchMedia("(min-width: 768px) and (min-height: 540px)")
     let lastInset = -1

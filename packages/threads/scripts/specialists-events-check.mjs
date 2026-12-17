@@ -415,8 +415,22 @@ async function open(width, height, theme) {
       return json({ number, title: "Align message layout", author: "author", headBranch: "xt/events", baseBranch: "main",
         state: "merged", draft: false, checks: "passing", review: "approved", reviewCount: 1, additions: 1, deletions: 1,
         changedFiles: 1, comments: 0, updatedAt: new Date(NOW).toISOString(), createdAt: new Date(NOW - 490_000).toISOString(),
-        url: `https://github.com/${repo}/pull/${number}`, body: "System event mapping", mergeable: null, mergeableState: null, commits: 1,
+        url: `https://github.com/${repo}/pull/${number}`, body: "System event mapping\n\n**Bold detail** and @issue:DEMO-7.\n\n- first item", mergeable: null, mergeableState: null, commits: 1,
         reviews: [], conversationComments: [], reviewComments: [], files: [], unavailableSections: [] })
+    }
+    if (url.pathname === "/api/references/inspector/issue") {
+      const ref = url.searchParams.get("ref")
+      return json({ id: "iss_demo7", ref, locator: "DEMO-7", title: "Verify transcript previews", kind: "task", lifecycle: "open", revision: 3, priority: 1, scrutiny: "HIGH",
+        createdAt: NOW - 4 * 86_400_000, updatedAt: NOW - 3_600_000, lastActivityAt: NOW - 3_600_000, eventCount: 1, pointerCount: 0, primaryPr: null,
+        attestation: "current", contractComplete: true, dispatchable: false, parentRef: "DEMO-1", parentLocator: "DEMO-1", childCount: 0, childrenDone: 0,
+        blockedBy: ["DEMO-6"], readiness: "blocked", projectId: "prj_demo", readinessState: "blocked", dispatchable: false, reasons: ["blocked"],
+        contract: { problem: "**Rich issue** body with @issue:DEMO-1.", success: "Rich issue result.", scope: [], nonGoals: [], constraints: [], validation: [], output: [], references: [], raw: { problem: "**Rich issue** body with @issue:DEMO-1.", success: "Rich issue result.", scrutiny: "HIGH" } },
+        claim: null, closure: { closed: false, closedAt: null, reason: null, closureId: null, outcome: null, actor: null, session: null, revision: null, contractHash: null },
+        parent: { id: "iss_demo1", ref: "DEMO-1", locator: "DEMO-1", title: "Blocked parent", lifecycle: "open", kind: "task" },
+        children: [], blockers: [{ id: "iss_demo6", ref: "DEMO-6", locator: "DEMO-6", title: "Blocker", lifecycle: "open", kind: "task" }], release: null,
+        journal: [], journalError: null, journalPaging: null, journalTotal: 0,
+        provenance: { attestation: null, claims: [], bindings: [], receipts: [], checkpoints: [], commits: [], prs: [], externalBindings: [] },
+        pullRequests: [], linkEvents: [], linkGate: { mode: "manual", manual: { verdict: "pass", codes: [] } } })
     }
     if (url.pathname === "/api/references/pr") {
       await pullsReady
@@ -527,6 +541,23 @@ for (const [width, height] of [
     check(`${tag}: event opens the canonical PR read model in floating inspector`, await inspector.getAttribute("data-mode") === "floating")
     const laneFloating = await page.locator(".thread-inspector-chat").boundingBox()
     check(`${tag}: floating inspector never resizes the chat lane`, Math.abs(laneBefore.width - laneFloating.width) <= 1)
+    const rich = await inspector.locator(".xtrm-prose strong").allTextContents()
+    check(`${tag}: detail renders the Console PR body with rich Markdown`, rich.includes("Bold detail") && await inspector.getByText("Description", { exact: true }).count() === 1 && await inspector.getByText("Files changed", { exact: false }).count() >= 1, JSON.stringify(rich))
+    const detailLayout = await page.evaluate(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height, top: r.top, bottom: r.bottom } }
+      const frame = document.querySelector("[data-thread-inspector-frame]")
+      const inspector = document.querySelector('[data-testid="thread-inspector"]')
+      const composer = document.querySelector("[data-chat-composer-region]")
+      return { frame: box(frame), inspector: box(inspector), composer: box(composer), composerHeight: getComputedStyle(frame).getPropertyValue("--thread-composer-height") }
+    })
+    const expectedWidth = width >= 768 ? Math.min(detailLayout.frame.width * 0.5, 44 * 16) : detailLayout.frame.width - 16
+    check(`${tag}: floating detail expands toward half the chat width`, Math.abs(detailLayout.inspector.width - expectedWidth) <= 2, JSON.stringify(detailLayout))
+    check(`${tag}: floating detail clears the composer without covering it`, detailLayout.inspector.bottom <= detailLayout.composer.top + 1 && detailLayout.composer.top - detailLayout.inspector.bottom <= 16 && detailLayout.inspector.height > 250, JSON.stringify(detailLayout))
+    check(`${tag}: composer height is published for the floating detail`, Math.abs(parseFloat(detailLayout.composerHeight) - Math.ceil(detailLayout.composer.height)) <= 1, JSON.stringify(detailLayout))
+    await inspector.locator('[data-reference="@issue:DEMO-7"]').first().click()
+    await inspector.getByRole("heading", { name: "Verify transcript previews" }).waitFor()
+    const issueRich = await inspector.locator(".xtrm-prose strong").allTextContents()
+    check(`${tag}: reference opens the rich Console issue body in the floating inspector`, issueRich.includes("Rich issue") && await inspector.getByText("Read-only: Substrate writes are disabled for this source.").count() === 1 && await inspector.getByText("Journal", { exact: true }).count() >= 1, JSON.stringify(issueRich))
     await inspector.getByRole("button", { name: "Back to overview" }).click()
     check(`${tag}: inspector overview shows scoped agents`, await inspector.getByTestId("inspector-agent").count() === agents.length)
     await inspector.getByTestId("inspector-lock").click()

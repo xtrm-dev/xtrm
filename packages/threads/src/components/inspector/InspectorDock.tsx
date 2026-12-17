@@ -151,7 +151,7 @@ export function InspectorDock({ mode, onMode, locked, onLock, agents, timeline, 
   if (mode === "collapsed") return null
   const inspect = (ref: InspectorRef) => { if (!target && bodyRef.current) overviewScroll.current = bodyRef.current.scrollTop; onInspect(ref) }
   const linkedIssues = target?.kind === "pr" ? [...new Set(overview.issues.flatMap(i => i.pulls.filter(p => p.ref.toLowerCase() === target.ref.toLowerCase()).flatMap(p => p.issueRefs)))] : []
-  return <aside id="thread-inspector" data-testid="thread-inspector" data-mode={mode} className="thread-inspector" aria-label="Inspector">
+  return <aside id="thread-inspector" data-testid="thread-inspector" data-mode={mode} data-detail={target ? "true" : "false"} className="thread-inspector" aria-label="Inspector">
     <header className="thread-inspector-header">
       {target && <button className="thread-inspector-icon" type="button" title="Back to overview" aria-label="Back to overview" onClick={onBack}><span aria-hidden>‹</span></button>}
       <span className="min-w-0 flex-1 truncate font-medium">{target ? target.kind === "pr" ? "Pull request" : "Substrate issue" : "Inspector"}</span>
@@ -160,7 +160,7 @@ export function InspectorDock({ mode, onMode, locked, onLock, agents, timeline, 
       <button className="thread-inspector-icon" type="button" aria-label="Collapse inspector" title="Collapse inspector" onClick={() => onMode("collapsed")}><Icon name="close" size="sm" /></button>
     </header>
     <div className="thread-inspector-body" ref={bodyRef}>
-      {target ? <Suspense fallback={<p className="thread-inspector-loading">Loading detail…</p>}><EntityDetails key={targetKey} target={target} onInspect={inspect} linkedIssues={linkedIssues} /></Suspense> : <>
+      {target ? <Suspense fallback={<p className="thread-inspector-loading">Loading detail…</p>}><EntityDetails key={targetKey} target={target} onInspect={inspect} linkedIssues={linkedIssues} repository={agents.find(a => a.githubRepo)?.githubRepo ?? null} /></Suspense> : <>
         <div className="thread-inspector-scope"><span className="truncate" title={scopeLabel}>{scopeLabel}</span>{locked && <span>Locked</span>}</div>
         <div className="flex flex-col gap-1.5">{specialistFocus ? <SpecialistCard {...specialistFocus} /> : agents.map(a => <AgentCard key={agentInstanceKey(a)} agent={a} localHost={localHost} />)}</div>
         {overview.issues.length > 0 && <Section title="Current work" count={overview.issues.length}>{overview.issues.map(i => <IssueRow key={i.ref} issue={i} onInspect={inspect} />)}</Section>}

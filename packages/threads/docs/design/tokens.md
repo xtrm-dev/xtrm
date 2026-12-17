@@ -35,7 +35,7 @@ The table gives base Threads values. An alias in a value column resolves within 
 | `danger` | `--x-danger` | `#c42b2b` | `#f07171` | Errors and destructive actions, paired with a label or glyph. |
 | `paper`, `paper-rule` | — | — | — | Omit both PDF page roles. Threads renders transcript content on its own canvas. |
 
-The base values and aliases are in `src/styles.css:34-148` and `src/styles.css:150-212`.
+The base values and aliases are in `src/styles.css:40-154` and `src/styles.css:156-218`.
 
 | Override | Values |
 | --- | --- |
@@ -46,7 +46,7 @@ The base values and aliases are in `src/styles.css:34-148` and `src/styles.css:1
 | Soft dark, including the Desktop preset | `--x-ink` = `#e4e4e4`<br>`--x-read` = `#c8c8c8`<br>`--x-ink-muted` = `#a1a1a1`<br>`--x-ink-muted-selected` = `#c8c8c8`<br>`--x-icon-ink` = `#8e8e8e`. |
 | Explicit sidebar dark | Threads `#151515`, Console `#232323`, both with `--x-selected` → `--x-hover`. Desktop `#242424` with `--x-selected` = `#454545`. Desktop's selected sidebar rows set both muted ink and icon ink to `#c8c8c8` for either text tone. |
 
-The overrides are in `src/styles.css:218-255` and `src/styles.css:266-301`. The Desktop chat palette also assigns `--x-ink-muted` from `--x-ink-muted-selected` on `[aria-selected="true"]`. That source variable is defined by the soft text layer. Check the selected element against its rendered ground before consolidating this selector with the separate Desktop sidebar override.
+The overrides are in `src/styles.css:224-261` and `src/styles.css:272-307`. The Desktop chat palette also assigns `--x-ink-muted` from `--x-ink-muted-selected` on `[aria-selected="true"]`. That source variable is defined by the soft text layer. Check the selected element against its rendered ground before consolidating this selector with the separate Desktop sidebar override.
 
 ### Threads-specific roles
 
@@ -68,7 +68,7 @@ The overrides are in `src/styles.css:218-255` and `src/styles.css:266-301`. The 
 | `--x-strip-ink-strong`, `--x-strip-rule`, `--x-strip-chip`, `--x-strip-chip-ink` | Light `--x-ink`, `--x-border-muted`, `--x-pressed`, `--x-ink-muted`. Dark `#ffffff`, `rgb(255 255 255 / 0.12)`, `rgb(255 255 255 / 0.12)`, `rgb(255 255 255 / 0.78)`. | Candidate removals. Each has a utility alias and no consumer under `src/` at the baseline. Confirm with a repository reference scan when removing them. |
 | `--x-rail-indent`, `--x-rail-gutter`, `--x-rail-marker`, `--x-rail-pull`, `--x-rail-text` | `calc(1rem - 1px)`, `1.125rem`, `2px`, indent + `1px`, pull + gutter in both | Remove the unused Console NavRail definitions during the foundation migration. Threads hierarchy uses the inset and disclosure slot in `sidebar/geometry.ts`. |
 
-Tailwind aliases and the shadcn utility bridge resolve to these roles (`src/styles.css:325-422`). A new token needs a rendered consumer. An alternate name needs an independent semantic role or a migration path.
+Tailwind aliases and the shadcn utility bridge resolve to these roles (`src/styles.css:331-428`). A new token needs a rendered consumer. An alternate name needs an independent semantic role or a migration path.
 
 ### Drawn diagrams
 
@@ -80,7 +80,7 @@ The floor is `11px`: mermaid's own defaults put a git commit label and a gantt a
 
 ## Type
 
-Use Figtree Variable for interface and transcript prose and Geist Mono Variable for code, shortcuts, and aligned numeric data. Keep lengths in `rem` and unitless line heights where proportion matters. Table values are equivalent pixels at a 16px root. Current CSS exposes `text-2xs` 10/14, `text-xs` 11.52/16, `text-sm` 13/20 and `text-base` 14/22 (`src/styles.css:386-400`).
+Use Figtree Variable for interface and transcript prose and Geist Mono Variable for code, shortcuts, and aligned numeric data. Keep lengths in `rem` and unitless line heights where proportion matters. Table values are equivalent pixels at a 16px root. Current CSS exposes `text-2xs` 10/14, `text-xs` 11.52/16, `text-sm` 13/20 and `text-base` 14/22 (`src/styles.css:392-406`).
 
 | Interface role | Adoption target (size / line / weight) | First consumers |
 | --- | --- | --- |
@@ -95,13 +95,13 @@ Use Figtree Variable for interface and transcript prose and Geist Mono Variable 
 | Dialog title | 18 / 24 / 600 | Close and launch overlays. |
 | Numeric metadata | 11 / 16 / 400 mono, tabular figures | Dense aligned numbers, time and keyboard hints. |
 
-Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.55` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:431-525`).
+Keep transcript typography separate from control labels. The composer prompt uses 16/24 and the channel prose uses 14px at `1.55` line height. Inline code scales with its text. Multi-line code has its own frame and size. Preserve these in the first component batches and check them as a separate reading family (`src/components/Composer.tsx:285`, `src/components/ChannelView.tsx:161`, `src/styles.css:437-531`).
 
 ## Spacing, radii, and size
 
 Use the Mercury spacing steps of 2, 4, 6, 8, 12, 16, 20, 24 and 32px at the default root size. The roles are 2 for stacked rows and segmented track insets, 4 for chip groups and menu panel insets, 6 for compact detail gaps, 8 for icon-to-label spacing and compact gutters, 12 for pane and composer insets, 16 for primary gutters, and 20–32 for progressively larger groups and panels. Name the shared scale in the styling layer and use roles for geometry tied to a component family. Preserve wider transcript gutters and responsive lane limits as layout values. Allow measured exceptions for alignment and placement, such as the composer's unequal top and bottom padding. Keep single-pixel edges in CSS pixels.
 
-Use 4px for key hints and pills, 6px for segment thumbs, compact rows, buttons and chips, 8px for segmented tracks, search-style inputs and desktop popovers, and 10px for dialogs and drawers. Threads declares the generic 6/8/10 steps in `src/styles.css:371-373`. The refined Threads surface roles (2026-12-17) are 16px agent/peer bubble, 18px operator bubble, 20px composer, 14px popup, and 10px sidebar row/code frame. Monograms are circular, as are state dots. The generic steps remain unchanged.
+Use 4px for key hints and pills, 6px for segment thumbs, compact rows, buttons and chips, 8px for segmented tracks, search-style inputs and desktop popovers, and 10px for dialogs and drawers. Threads declares the generic 6/8/10 steps in `src/styles.css:377-379`. The refined Threads surface roles (2026-12-17) are 16px agent/peer bubble, 18px operator bubble, 20px composer, 14px popup, and 10px sidebar row/code frame. Monograms are circular, as are state dots. The generic steps remain unchanged.
 
 | Role | Current Threads | Adoption target |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ Current geometry is in `src/components/ViewerHeader.tsx:70-88`, `src/components/
 | `--x-composer-shadow` | `0 6px 20px -10px rgb(15 15 20 / 0.12)` | `0 6px 22px -10px rgb(0 0 0 / 0.38)` | Composer borderless edge, resting. |
 | `--x-composer-shadow-focus` | `0 8px 24px -10px rgb(15 15 20 / 0.16)` | `0 8px 26px -10px rgb(0 0 0 / 0.48)` | Composer borderless edge, focused. |
 
-Read the shadow definitions at `src/styles.css:110-139` and `src/styles.css:195-202`. The composer and footer retain their explicit elevation recipes. Mercury's PDF page shadow has no corresponding surface.
+Read the shadow definitions at `src/styles.css:116-145` and `src/styles.css:201-208`. The composer and footer retain their explicit elevation recipes. Mercury's PDF page shadow has no corresponding surface.
 
 - **Shell and rows.** Background separates the main pane and the sidebar. One-line rows and action rows share a leading glyph slot and a text gutter. Nested rows add the tree indent. Selected rows use a wash and a readable weight. The status column stays aligned when labels truncate or row actions appear.
 - **Segmented controls.** HalfSwitch, ViewerHeader and SystemFooter share `src/shell/segmented.ts`. The control track has 2px padding and gap. The surface thumb has a 1px hairline and a 6px label inset so the settings groups fit the default sidebar width. Resting labels use muted ink. Selected labels use ink at weight 500. Each control keeps its own semantic roles and keyboard behaviour.

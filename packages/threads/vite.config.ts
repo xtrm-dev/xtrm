@@ -36,10 +36,11 @@ export default defineConfig({
     },
   },
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
-  server: { host: "127.0.0.1", port: 5199, strictPort: true, fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), fileURLToPath(new URL("../xtrm-app/src/refs", import.meta.url)), fileURLToPath(new URL("../xtrm-app/src/inspector", import.meta.url))] } },
+  server: { host: "127.0.0.1", port: 5199, strictPort: true, fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), fileURLToPath(new URL("../xtrm-app", import.meta.url))] } },
   preview: { host: "127.0.0.1", port: 5199, strictPort: true },
 })
