@@ -74,7 +74,7 @@ export const MermaidFrame = memo(function MermaidFrame({ source }: { source: str
   }, [near, source, epoch])
 
   return (
-    <div ref={host} className="xtrm-code xtrm-diagram my-[0.7rem] overflow-hidden rounded-md leading-snug">
+    <div ref={host} className="xtrm-code xtrm-diagram my-[0.7rem] overflow-hidden rounded-[var(--thread-radius-code)] leading-snug">
       <div
         data-action-row="code"
         className="flex items-center justify-between gap-2 pt-1 pr-1 pl-3 whitespace-nowrap select-none"

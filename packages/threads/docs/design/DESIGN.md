@@ -325,8 +325,9 @@ The spacing scale is the 8px system the operator supplied as a density guide
 
 Generic radii stay at 6/8/10px (`src/styles.css:371-373`). The 2026-12-17 operator ruling refines
 surface roles: agent/Intercom/specialist 16px, operator 18px (joined corners 6px), composer 20px,
-popup 14px, sidebar row and code frame 10px. Shared avatar monograms are circular (50% radius)
-at their existing dimensions; badges and inline code keep 4px. Compact controls retain their original radius.
+popup 14px, sidebar row and code frame (including Mermaid diagram frames) 10px. Shared avatar monograms
+(including stopped-turn monograms) are circular (50% radius) at their existing dimensions; badges and
+inline code keep 4px. Compact controls retain their original radius.
 
 ### 4.4 Icon ladder
 

@@ -416,6 +416,7 @@ try {
       )
       assert.equal(await page.locator('[data-diagram="drawn"]').count(), 7, `${tag}: every parsable fence draws`)
       assert.equal(await page.locator('[data-diagram="failed"]').count(), 1, `${tag}: the broken fence is marked`)
+      assert.equal(await page.locator(".xtrm-diagram").first().evaluate((node) => getComputedStyle(node).borderTopLeftRadius), "10px", `${tag}: diagram frames share the code-frame radius`)
 
       const labels = await page.locator('[data-diagram="drawn"] svg').first().textContent()
       for (const word of ["operator", "a fence", "mermaid", "drawn", "source"]) {
