@@ -549,7 +549,7 @@
   /* Inside the agent's bubble the inline code chip needs a plane of its own: the bubble's grey sits within a
      couple of steps of --color-control, so the chip vanished (measured: #262626 chip on a #242426 bubble in
      dark, #efeff1 on #ececef in light). The code frame's plane is the one an inline chip already borrows. */
-  :is([data-agent-bubble], [data-fold-host="intercom"]) .xtrm-prose code:not(pre code) {
+  :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) .xtrm-prose code:not(pre code) {
     background: var(--x-agent-code);
     /* A chip a step off the bubble is thin (1.24:1 in dark); the hairline is what makes it a chip there. */
     border: 1px solid var(--x-border-muted);
@@ -1173,7 +1173,6 @@
   min-width: min(12rem, 65%);
   max-width: min(var(--x-agent-bubble-wide), calc(100% - 3.25rem));
 }
-.transcript-specialist-wrap { min-width: 0; }
 .transcript-message-column[data-delivery-failed] > .transcript-bubble-wrap {
   min-width: 0;
   max-width: min(65%, calc(100% - min(9rem, 48%)));
@@ -1202,7 +1201,7 @@
 .transcript-hover-time {
   position: absolute;
   inset-block-start: calc(100% + 1px);
-  inset-inline-end: 0;
+  inset-inline-end: var(--transcript-message-inset);
   color: var(--color-ink-muted);
   font-size: 0.625rem;
   line-height: 0.75rem;
@@ -1241,7 +1240,7 @@
 /* Transcript marks align to the sender's 16px line, not to the bubble edge.
    A 24px tile is centred on that line; lifecycle headers have their own 24px first line. */
 :root { --transcript-sender-inset: 0.75rem; }
-[data-agent-bubble], [data-fold-host="intercom"] {
+[data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"] {
   padding-block: var(--transcript-sender-inset);
 }
 [data-slot="agent-mark"][data-sender-layout="bubble"] {
@@ -1393,3 +1392,20 @@
 /* PR metadata never participates in inline geometry. Keep every state glyph in one slot. */
 .thread-pr-reference { white-space: nowrap; }
 .thread-pr-reference svg { width: .875rem; height: .875rem; }
+
+
+/* Centered operational events: no avatar or message surface. The two equal gutters
+   keep the summary on the chat lane's centre while the timestamp fades in. */
+.system-event-row { display: flex; flex-direction: column; align-items: center; min-width: 0; width: 100%; }
+.system-event-toggle { display: grid; grid-template-columns: minmax(0, 4.5rem) minmax(0, auto) minmax(0, 4.5rem); align-items: center; justify-content: center; width: 100%; min-height: 1.5rem; gap: .25rem; color: var(--color-ink-muted); font-size: .75rem; line-height: 1.4; text-align: center; border-radius: .25rem; }
+.system-event-summary { grid-column: 2; display: flex; align-items: center; justify-content: center; gap: .375rem; min-width: 0; }
+.system-event-time { grid-column: 3; white-space: nowrap; font-size: .625rem; font-variant-numeric: tabular-nums; justify-self: start; }
+.system-event-time, .system-event-chevron { opacity: 0; transition: opacity 100ms ease; }
+.system-event-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) :is(.system-event-time, .system-event-chevron) { opacity: 1; }
+.system-event-detail:not([hidden]) { display: flex; flex-direction: column; gap: .375rem; width: min(100%, 32rem); margin-block: .375rem; padding: .625rem .75rem; color: var(--color-ink-muted); background: var(--x-agent-bubble); border-radius: var(--radius-lg); font-size: .75rem; }
+@media (max-width: 639px) {
+  .system-event-toggle { grid-template-columns: minmax(0, 2.5rem) minmax(0, 1fr) minmax(0, 2.5rem); }
+  .system-event-time { font-size: .55rem; white-space: normal; }
+}
+@media (hover: none) { .system-event-chevron { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .system-event-time, .system-event-chevron { transition: none; } }

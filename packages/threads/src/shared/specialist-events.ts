@@ -15,8 +15,10 @@ export type SpecialistVerb =
   | "stopped"
   | "resumed"
   | "retried"
+  | "replied"
+  | "steered"
 
-/** The eight rows, in the design note's order. */
+/** Lifecycle facts followed by confirmed dispatcher communications. */
 export const SPECIALIST_VERBS: readonly SpecialistVerb[] = [
   "dispatched",
   "asked",
@@ -26,6 +28,8 @@ export const SPECIALIST_VERBS: readonly SpecialistVerb[] = [
   "stopped",
   "resumed",
   "retried",
+  "replied",
+  "steered",
 ]
 
 /**
@@ -37,6 +41,8 @@ export const AGENT_FIRST: ReadonlySet<SpecialistVerb> = new Set<SpecialistVerb>(
   "stopped",
   "resumed",
   "retried",
+  "replied",
+  "steered",
 ])
 
 export interface SpecialistEventRow {
@@ -70,6 +76,8 @@ export function specialistEventStatus(verb: SpecialistVerb): AgentStatus {
     case "dispatched":
     case "resumed":
     case "retried":
+    case "replied":
+    case "steered":
       return "working"
     case "asked":
     case "escalated":
@@ -88,21 +96,15 @@ export function specialistEventWord(row: SpecialistEventRow): string {
   return row.live && row.verb === "dispatched" ? "running" : row.verb
 }
 
-/**
- * The header's reading order (operator, 2026-12-12): the specialist comes first on every row, with
- * its role chip and its activation id, then the arrow and the dispatcher. The activation id
- * therefore always sits on the party it belongs to, not at the far end of the line, and a
- * dispatcher never precedes the name the row is about.
- */
+/** Message parties are the actual sender and recipient. Legacy lifecycle callers retain the
+ * specialist-first representation; the centered event uses the acting verb instead. */
 export interface SpecialistParties {
-  /** Always the specialist: the row is the specialist's message (§4.1). */
   lead: string
-  /** The dispatcher, or "" when the transcript recorded none: no arrow to nobody. */
   to: string
 }
 
 export function specialistParties(row: SpecialistEventRow): SpecialistParties {
-  return { lead: row.specialist, to: row.dispatcher }
+  return specialistMessageFromDispatcher(row) ? { lead: row.dispatcher || "Dispatcher", to: row.specialist } : { lead: row.specialist, to: row.dispatcher }
 }
 
 /**
@@ -111,15 +113,15 @@ export function specialistParties(row: SpecialistEventRow): SpecialistParties {
  * still open the same read-only view (§5).
  */
 export function specialistEventOpens(row: SpecialistEventRow): boolean {
-  return row.verb === "dispatched" || row.verb === "asked" || row.verb === "escalated" || row.live === true
+  return row.verb === "dispatched" || row.verb === "asked" || row.verb === "escalated" || row.verb === "replied" || row.verb === "steered" || row.live === true
 }
 
 /** `act:` plus the first eight characters of the runtime id: the header's identity (§4.1, `act:9a61d0c4`). */
 export { shortActivationId } from "./specialists.ts"
 
-/** The body the row draws in its bubble: the full ask, escalation or error. The other five verbs carry none. */
+/** Actual message prose or a recorded failure reason. */
 export function specialistEventBody(row: SpecialistEventRow): string | undefined {
-  if (row.verb !== "asked" && row.verb !== "escalated" && row.verb !== "failed") return undefined
+  if (row.verb !== "asked" && row.verb !== "escalated" && row.verb !== "failed" && row.verb !== "replied" && row.verb !== "steered") return undefined
   const body = (row.body ?? "").trim()
   return body || undefined
 }
@@ -127,4 +129,16 @@ export function specialistEventBody(row: SpecialistEventRow): string | undefined
 /** Two rows describe the same activation: a fold may join them when nothing sits between them. */
 export function sameActivation(a: SpecialistEventRow, b: SpecialistEventRow): boolean {
   return a.activationId === b.activationId && a.paneId === b.paneId
+}
+
+
+/** Failed activations are lifecycle facts, with the recorded reason in their details.
+ * An actual ask/escalation must never be swallowed by a folded lifecycle group. */
+export function specialistIsMessage(row: SpecialistEventRow): boolean {
+  return (row.verb === "asked" || row.verb === "escalated" || row.verb === "replied" || row.verb === "steered") && Boolean(specialistEventBody(row))
+}
+
+/** Only successful dispatcher reply/steer tool results produce these outbound messages. */
+export function specialistMessageFromDispatcher(row: SpecialistEventRow): boolean {
+  return row.verb === "replied" || row.verb === "steered"
 }

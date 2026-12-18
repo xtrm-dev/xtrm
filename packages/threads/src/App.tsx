@@ -36,6 +36,7 @@ import { splitPresence, specialistPresence } from "@/lib/presence"
 import { displayAgentName } from "@/lib/format"
 import { replyBarAgent, replyIdFor } from "@/lib/reply"
 import { specialistRowsChanged, specialistTimeline } from "@/lib/specialist-events"
+import { externalSystemTimeline } from "@/lib/system-events"
 import { channelTimeline } from "@/lib/thread"
 import {
   agentsInScope,
@@ -698,15 +699,15 @@ export default function App() {
   // (docs/design/specialist-events.md §6: no extra request). A payload from another session is
   // ignored, like the events above it.
   const specialistRows = useMemo(
-    () => scopedBranch?.specialists ?? [],
-    [scopedBranch],
+    () => (scopedBranch?.specialists ?? []).filter(row => agents.some(agent => agent.paneId === row.paneId)),
+    [scopedBranch, agents],
   )
 
   // One timeline for the thread, its presence line and the delivery rows. ChannelView must not
   // rebuild it during an unchanged poll. Specialist rows join at their own timestamps (§5).
   const timeline = useMemo(
-    () => specialistTimeline(channelTimeline(scopeEvents, echoView.visible, echoView.keys), specialistRows),
-    [scopeEvents, echoView, specialistRows],
+    () => specialistTimeline(externalSystemTimeline(channelTimeline(scopeEvents, echoView.visible, echoView.keys), agents, scopeEvents, specialistRows), specialistRows),
+    [scopeEvents, echoView, specialistRows, agents],
   )
 
   // The composer addresses one agent of the scope: the one picked, else the pane itself or the
@@ -1332,3 +1333,4 @@ export default function App() {
     </ConsoleShell>
   )
 }
+

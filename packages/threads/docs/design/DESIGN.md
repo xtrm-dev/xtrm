@@ -609,8 +609,9 @@ The operator bubble is navy with white ink; the recipient is always readable or 
 via its tooltip. A normal bubble caps at 80% of the lane and leaves enough room for the lateral
 rail; a failed delivery can narrow the bubble to fit the persistent reason beside the X.
 No permanent time/action footer remains. Actions reveal on pointer hover or keyboard focus,
-and touch surfaces keep them available. The outgoing timestamp is positioned below the bubble;
-the inter-message gap is 0.875rem, not a row reserved for metadata.
+and touch surfaces keep them available. The outgoing timestamp is positioned below the bubble,
+right-aligned with the message text inset rather than the bubble's outer edge; the inter-message
+gap is 0.875rem, not a row reserved for metadata.
 
 ### 6.5 Delivery marks
 
@@ -1236,7 +1237,7 @@ This decision supersedes the phase 01 permanent action footer, not delivery sema
 the reading scale. Agent turns (including activation transcripts), Intercom and specialist
 prose share the centered lateral rail. Incoming timestamps are retained in the sender
 header. Operator recipients stay inside the bubble, with fixed delivery marks and
-the hover-only time below. A failed send keeps the entire reason beside the X, never
+the hover-only time below, aligned with the message text inset. A failed send keeps the entire reason beside the X, never
 behind hover. Specialist lifecycle verb/work and activation navigation remain operational
 metadata; compact lifecycle groups retain their event timestamps. Reply never borrows
 the recipient's identity for an Intercom sender; specialist activation transcripts do not
@@ -1386,3 +1387,35 @@ The dispatcher row's specialist count no longer reserves its 3.5ch slot at rest.
 zero width (and the wrapper gap collapses with it) so the disclosure chevron sits beside the agent
 name when the row is unfocused; row hover or `focus-within` reveals the count between the name and
 the chevron. `specialists-check.mjs` asserts no rest gap and a visible count on hover/focus.
+
+### 2026-12-17 — System events and peer message parity
+
+Supersedes the lifecycle-as-agent-message rendering in `specialist-events.md` and the
+specialist footer exception in the lateral transcript actions decision. Actual prose
+(Intercom in either direction, a specialist ask/escalation, and a dispatcher reply/steer
+confirmed by its native result) uses `PeerMessageBubble`:
+verified sender/recipient, inset header and timestamp, Markdown, same width/surface/mark,
+three-line fold, and centered hover actions. An activation is opened with its own control,
+not a Reply action addressed to its dispatcher. The activation worktree's verified origin
+provides the reference scope; an unknown origin never inherits the dispatcher's repo.
+
+Lifecycle facts use `SystemEventRow`: centered label and state glyph, no avatar or message
+bubble, hover/focus timestamp without reflow, expandable source details. A failure's reason
+remains visible in summary and complete in details. Consecutive lifecycle-only rows can
+fold; actual prose never folds into a group. Wake placement and source timestamps remain
+unchanged. Standalone local context compactions and routine Substrate entries are hidden
+until More activity; in-turn compactions stay in their work run.
+
+The discovery cache attaches verified activity to each agent via linked Substrate PRs,
+its activations' linked PRs, and an exact head branch in the verified GitHub origin.
+GitHub REST supplies original creation/merge/close/review/transition clocks and actual
+actors. Approval and changes requested are not verdicts: PASS/FAIL requires the published
+PR Review Verdict block to identify the PR and the review's exact commit. An older reviewed
+head is labeled as such. Substrate events use the journal entry ID, participant/activation
+and timestamp (not the issue's updated time). The focused scope deduplicates source IDs
+and excludes facts before each pane's loaded history. Reads are background-only, cached for
+60 seconds, limited to four concurrent jobs, bounded to eight linked PRs and 64 events per
+agent; source failures retain the last successful PR facts. In-memory association history
+is bounded and does not survive a server restart. GitHub reviews/timeline use bounded
+first and last pages; no invented events for unavailable records. Repository-wide pushes and CI
+checks are intentionally not projected in this first cut.

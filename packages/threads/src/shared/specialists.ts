@@ -55,6 +55,8 @@ export interface SpecialistActivation {
   sessionFile: string | null
   sessionId: string | null
   worktree: string | null
+  /** Verified origin of the activation worktree, never inherited from its dispatcher. */
+  githubRepo?: string | null
   model: string | null
   thinkingLevel: string | null
   turns: number
@@ -255,3 +257,4 @@ export function orderActivations<T extends { askedAt: number | null; phase: Acti
   const rank = (row: T): number => (row.askedAt ? 0 : row.phase === "running" || row.phase === "starting" || row.phase === "stopping" ? 1 : 2)
   return [...rows].sort((a, b) => rank(a) - rank(b) || a.dispatchedAt - b.dispatchedAt)
 }
+

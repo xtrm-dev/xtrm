@@ -1,3 +1,4 @@
+import { attachSystemActivity, resetSystemActivity } from "./system-activity.ts"
 import type { IssueNow, ViewerSession } from "../src/shared/types.ts"
 import { issueInfo, journalFeed, livePrState, mainRootOf, projects, type FeedEntry, type GhPrState, type IssueClaim, type IssueInfo, type IssuePr } from "./pickers.ts"
 
@@ -17,7 +18,7 @@ function refreshMs(): number {
 }
 const PROJECT_TTL_MS = 5 * 60_000
 
-type Presence = { byHolder: Map<string, IssueNow>; byActivation: Map<string, IssueNow> }
+type Presence = { byHolder: Map<string, IssueNow>; byActivation: Map<string, IssueNow>; feed?: FeedEntry[] }
 
 let snapshot: { at: number; value: Presence | null } = { at: 0, value: null }
 let refreshing: Promise<void> | null = null
@@ -25,6 +26,7 @@ let projectCache: { at: number; id: string | null } = { at: 0, id: null }
 
 /** Tests: forget the snapshot, the project lookup and the in-flight refresh. */
 export function resetIssuePresence(): void {
+  resetSystemActivity()
   snapshot = { at: 0, value: null }
   refreshing = null
   projectCache = { at: 0, id: null }
@@ -135,7 +137,7 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
     if (!byActivation.has(activation)) byActivation.set(activation, earlier)
   }
 
-  return { byHolder, byActivation }
+  return { byHolder, byActivation, feed }
 }
 
 function refresh(extraRefs: readonly string[]): Promise<void> {
@@ -169,6 +171,7 @@ function attach(sessions: readonly ViewerSession[], presence: Presence): void {
       }
     }
   }
+  attachSystemActivity(sessions, presence.feed ?? [])
 }
 
 /**
@@ -197,3 +200,4 @@ export async function applyIssuePresence(sessions: readonly ViewerSession[]): Pr
   void refresh(extraRefs)
   attach(sessions, snapshot.value)
 }
+

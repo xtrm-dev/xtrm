@@ -1,4 +1,5 @@
 import type { OptimisticMessage } from "@/lib/optimistic"
+import type { SystemEvent } from "../shared/system-events.ts"
 import type { SpecialistEventRow } from "@/shared/specialist-events"
 import type { TurnEffect, ViewerEvent, ViewerPart } from "@/shared/types"
 
@@ -560,6 +561,15 @@ export function dedupeIntercoms(
  */
 export type ChannelItem =
   | {
+      kind: "system"
+      id: string
+      at: number
+      agentId: string
+      agentName: string
+      seq: number
+      system: SystemEvent
+    }
+  | {
       kind: "user"
       id: string
       at: number
@@ -796,3 +806,4 @@ export function turnDuration(turn: Turn): number {
 export function activitySignature(turn: Turn): string {
   return turn.activity.map((item) => `${item.kind}:${item.key}:${item.isError ? 1 : 0}`).join("|")
 }
+

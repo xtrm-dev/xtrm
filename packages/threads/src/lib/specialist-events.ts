@@ -1,7 +1,7 @@
 // Relative with the extension: the node tests load this module without the @ alias.
 import { compareChannelItems, type ChannelItem } from "./thread.ts"
 import type { TimelineItem } from "./presence.ts"
-import { sameActivation, type SpecialistEventRow } from "../shared/specialist-events.ts"
+import { sameActivation, specialistIsMessage, type SpecialistEventRow } from "../shared/specialist-events.ts"
 
 /**
  * The specialist lifecycle in the thread (docs/design/specialist-events.md §5).
@@ -95,12 +95,12 @@ function fold(items: ChannelItem[]): ChannelItem[] {
     run = []
   }
   for (const item of items) {
-    if (item.kind === "specialist" && (run.length === 0 || sameActivation(run[run.length - 1], item.row))) {
+    if (item.kind === "specialist" && !specialistIsMessage(item.row) && (run.length === 0 || sameActivation(run[run.length - 1], item.row))) {
       run.push(item.row)
       continue
     }
     flush()
-    if (item.kind === "specialist") {
+    if (item.kind === "specialist" && !specialistIsMessage(item.row)) {
       run.push(item.row)
       continue
     }
@@ -147,3 +147,4 @@ export function specialistRowsChanged(
     )
   })
 }
+

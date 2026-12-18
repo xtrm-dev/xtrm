@@ -776,7 +776,9 @@ export async function discoverAsync(): Promise<Discovery> {
   await applyHostStatus(found.sessions)
   for (const session of found.sessions) {
     for (const agent of session.agents) {
-      if (agent.specialists) agent.specialists = finalizeHostStatus(agent.specialists)
+      if (agent.specialists) agent.specialists = finalizeHostStatus(agent.specialists).map(activation => ({
+        ...activation, githubRepo: activation.worktree ? githubRepoOf(activation.worktree) : null,
+      }))
     }
   }
   // What each pane holds or last journaled in Substrate (the sidebar's third line): last snapshot only.
@@ -793,4 +795,5 @@ export function defaultSession(sessions: ViewerSession[]): string | null {
   const defaults = sessions.filter((session) => session.defaultSocket !== false)
   return (defaults.find((session) => session.name === "xx") ?? defaults[0])?.name ?? null
 }
+
 

@@ -113,12 +113,12 @@ function turn(over: { id: string; start: number; agentId?: string; anchor?: numb
   return value as unknown as ChannelItem
 }
 
-test("rows carry the runtime's eight verbs and their dots", () => {
+test("rows carry lifecycle and confirmed communication verbs and their dots", () => {
   assert.deepEqual(
     SPECIALIST_VERBS,
-    ["dispatched", "asked", "escalated", "finished", "failed", "stopped", "resumed", "retried"],
+    ["dispatched", "asked", "escalated", "finished", "failed", "stopped", "resumed", "retried", "replied", "steered"],
   )
-  assert.deepEqual([...AGENT_FIRST].sort(), ["dispatched", "resumed", "retried", "stopped"])
+  assert.deepEqual([...AGENT_FIRST].sort(), ["dispatched", "replied", "resumed", "retried", "steered", "stopped"])
   assert.equal(specialistEventStatus("dispatched"), "working")
   assert.equal(specialistEventStatus("retried"), "working")
   assert.equal(specialistEventStatus("asked"), "attention")
@@ -128,10 +128,12 @@ test("rows carry the runtime's eight verbs and their dots", () => {
   assert.equal(specialistEventStatus("stopped"), "unknown")
 })
 
-test("the specialist leads every row; the dispatcher is the address, never the subject", () => {
+test("specialist lifecycle/asks keep specialist-first identity; replies and steering reverse the parties", () => {
   // The operator's reading order (2026-12-12): role, name, activation id, then the dispatcher.
   assert.deepEqual(specialistParties(row({ verb: "dispatched" })), { lead: "pr-reviewer", to: "corefix" })
   assert.deepEqual(specialistParties(row({ verb: "asked" })), { lead: "pr-reviewer", to: "corefix" })
+  assert.deepEqual(specialistParties(row({ verb: "replied" })), { lead: "corefix", to: "pr-reviewer" })
+  assert.deepEqual(specialistParties(row({ verb: "steered" })), { lead: "corefix", to: "pr-reviewer" })
   // No dispatcher name in the payload: the row still reads, with no arrow to nobody.
   assert.deepEqual(specialistParties(row({ verb: "finished", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
   assert.deepEqual(specialistParties(row({ verb: "stopped", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
@@ -163,7 +165,7 @@ test("the live row says running; every other row says its verb", () => {
   assert.equal(specialistEventWord(row({ verb: "asked", live: true })), "asked")
 })
 
-test("only asked, escalated and failed carry a body for the bubble", () => {
+test("prose messages and failure reasons carry a body", () => {
   const asked = row({
     verb: "asked",
     body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger.",
@@ -774,4 +776,19 @@ test("the fold line uses the row grammar: specialist-first, no verb", () => {
   assert.deepEqual(specialistParties(row({ verb: "asked" })), { lead: "pr-reviewer", to: "corefix" })
   // Same fallback rule as a row: without a dispatcher there is no arrow and no invented name.
   assert.deepEqual(specialistParties(row({ verb: "asked", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
+})
+
+
+
+test("confirmed reply and steer results project dispatcher prose; refusals and duplicate deliveries do not", () => {
+  const entries = piEntries().slice(0, 3)
+  const call = (id: string, name: string, args: Record<string, unknown>, second: number) => ({ type: "assistant", timestamp: at(second), message: { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] } })
+  const result = (id: string, payload: Record<string, unknown>, second: number) => ({ type: "toolResult", timestamp: at(second), message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: JSON.stringify(payload) }] } })
+  const answer = { status: "answered", activation_id: "act:aaa", message_id: "msg:1" }
+  entries.push(call("reply", "specialist_reply", { body: "Use the host image", message_id: "ask:1" }, 65), result("reply", answer, 66), result("reply", answer, 67),
+    call("steer", "specialist_steer", { activation_id: "act:aaa", message: "Check the pinned SHA" }, 70), result("steer", { status: "steered", activation_id: "act:aaa" }, 71),
+    call("refused", "specialist_reply", { body: "Never delivered", message_id: "ask:2" }, 75), result("refused", { status: "error", activation_id: "act:aaa" }, 76))
+  const rows = scanTranscriptRows(entries, "pi")
+  const messages = rows.filter(row => row.verb === "replied" || row.verb === "steered")
+  assert.deepEqual(messages.map(row => [row.verb, row.body, row.at]), [["replied", "Use the host image", ms(66)], ["steered", "Check the pinned SHA", ms(71)]])
 })
