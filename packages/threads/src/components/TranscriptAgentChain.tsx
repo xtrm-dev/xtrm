@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { isShortcutSuppressed } from "@/shell/layout"
 
-const RAIL_GAP = 9
-const ELBOW_RADIUS = 4
+const ELBOW_RADIUS = 10
 
 interface ChainGeometry {
   key: string
   points: number
   spine: string
   branches: string[]
+  radius: number
 }
 
 function messageKey(el: Element | null): string | null {
@@ -30,32 +30,40 @@ function interactive(target: EventTarget | null): boolean {
 }
 
 function sameGeometry(a: ChainGeometry, b: ChainGeometry): boolean {
-  return a.key === b.key && a.points === b.points && a.spine === b.spine && a.branches.length === b.branches.length && a.branches.every((path, index) => path === b.branches[index])
+  return a.key === b.key && a.points === b.points && a.spine === b.spine && a.radius === b.radius && a.branches.length === b.branches.length && a.branches.every((path, index) => path === b.branches[index])
 }
 
 function measureChain(content: HTMLElement, key: string): ChainGeometry | null {
   const contentBox = content.getBoundingClientRect()
-  const marks = Array.from(content.querySelectorAll<HTMLElement>("[data-transcript-agent-key]"))
-    .filter((root) => root.dataset.transcriptAgentKey === key)
-    .map((root) => root.querySelector<HTMLElement>('[data-slot="agent-mark"]'))
-    .filter((mark): mark is HTMLElement => !!mark)
-    .map((mark) => {
-      const box = mark.getBoundingClientRect()
-      return { left: box.left - contentBox.left, centerY: box.top - contentBox.top + box.height / 2, width: box.width, height: box.height }
-    })
-    .filter((mark) => mark.width > 0 && mark.height > 0)
-    .sort((a, b) => a.centerY - b.centerY)
+  const marks: Array<{ left: number; centerY: number; width: number; height: number; run: number }> = []
+  for (const root of Array.from(content.querySelectorAll<HTMLElement>("[data-transcript-agent-key]"))) {
+    if (root.dataset.transcriptAgentKey !== key) continue
+    const mark = root.querySelector<HTMLElement>('[data-slot="agent-mark"]')
+    if (!mark) continue
+    const box = mark.getBoundingClientRect()
+    const bubble = root.querySelector<HTMLElement>(".transcript-bubble-wrap")?.getBoundingClientRect()
+    const left = box.left - contentBox.left
+    // The branch runs left by the avatar width plus the gap from the avatar's right edge to its bubble.
+    const bubbleLeft = bubble ? bubble.left - contentBox.left : left + box.width + 12
+    const run = bubbleLeft - left
+    if (box.width <= 0 || box.height <= 0 || !Number.isFinite(run) || run <= 0) continue
+    marks.push({ left, centerY: box.top - contentBox.top + box.height / 2, width: box.width, height: box.height, run })
+  }
+  marks.sort((a, b) => a.centerY - b.centerY)
 
   if (marks.length < 2) return null
 
-  const railX = Math.min(...marks.map((mark) => mark.left)) - RAIL_GAP
-  const elbowX = railX + ELBOW_RADIUS
+  const minLeft = Math.min(...marks.map((mark) => mark.left))
+  const railX = Math.max(0, Math.min(...marks.map((mark) => mark.left - mark.run)))
+  const span = minLeft - railX
+  const radius = Math.max(1, Math.min(ELBOW_RADIUS, span / 3))
+  const elbowX = railX + radius
   const branch = (mark: (typeof marks)[number]) => {
-    const joinY = mark.centerY + ELBOW_RADIUS
+    const joinY = mark.centerY + radius
     return `M ${railX.toFixed(2)} ${joinY.toFixed(2)} Q ${railX.toFixed(2)} ${mark.centerY.toFixed(2)} ${elbowX.toFixed(2)} ${mark.centerY.toFixed(2)} L ${mark.left.toFixed(2)} ${mark.centerY.toFixed(2)}`
   }
-  const spine = `M ${railX.toFixed(2)} ${(marks[0].centerY + ELBOW_RADIUS).toFixed(2)} L ${railX.toFixed(2)} ${(marks[marks.length - 1].centerY + ELBOW_RADIUS).toFixed(2)}`
-  return { key, points: marks.length, spine, branches: marks.map(branch) }
+  const spine = `M ${railX.toFixed(2)} ${(marks[0].centerY + radius).toFixed(2)} L ${railX.toFixed(2)} ${(marks[marks.length - 1].centerY + radius).toFixed(2)}`
+  return { key, points: marks.length, spine, branches: marks.map(branch), radius }
 }
 
 /**
@@ -188,6 +196,7 @@ export function TranscriptAgentChain({ scopeKey }: { scopeKey: string }) {
       data-testid="transcript-agent-chain"
       data-agent-key={active ?? undefined}
       data-agent-points={shown?.points ?? undefined}
+      data-agent-chain-radius={shown?.radius ?? undefined}
       data-pinned={active && pinned === active ? "true" : undefined}
       aria-hidden="true"
     >
