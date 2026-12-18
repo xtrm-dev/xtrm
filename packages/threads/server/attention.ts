@@ -273,9 +273,13 @@ function startRead(
     .then((screen) => {
       if (readEpoch !== epoch) return
       if ((generations.get(key) ?? 0) !== readGeneration) return
+      // A failed capture (timeout, tmux error, gone pane) must not poison the cache at a later clock
+      // second: while a dialog waits the activity clock is frozen, so a cached null would suppress
+      // every retry. Leave the previous read untouched and let the next tick try again.
+      if (screen === null) return
       lastRead.set(key, {
         at: now,
-        prompt: screen === null ? null : detectPermissionPrompt(screen, agent.provider),
+        prompt: detectPermissionPrompt(screen, agent.provider),
       })
     })
     .finally(() => {
