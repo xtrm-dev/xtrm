@@ -85,6 +85,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const sepStyle = sep ? getComputedStyle(sep) : null
         const issue = metadata?.querySelector("[data-testid=pane-row-issue-pill]")
         const issueStyle = issue ? getComputedStyle(issue) : null
+        const issueAfterRepo = !issue || !repo || (repo.compareDocumentPosition(issue) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        const issueInLead = !issue || !!metadata?.firstElementChild?.contains(issue)
         const titleEl = row.querySelector("[data-testid=pane-row-issue-title]")
         const titleStyle = titleEl ? getComputedStyle(titleEl) : null
         const metaStyle = metadata ? getComputedStyle(metadata) : null
@@ -142,6 +144,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
             font: parseFloat(issueStyle.fontSize),
           } : null,
           hasIssueRef: !!issue,
+          issueAfterRepo,
+          issueInLead,
           issueTitle: {
             present: !!titleEl,
             empty: titleEl ? !(titleEl.textContent || "").trim() : false,
@@ -189,6 +193,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " an unavailable issue title draws no line and no placeholder", dots.every((d) => !d.issueTitle.empty && !d.placeholderTitle) && dots.some((d) => !d.issueTitle.present), JSON.stringify(dots.filter((d) => d.issueTitle.empty || d.placeholderTitle).slice(0, 2).map((d) => d.rowLabel)))
     const issueVisible = dots.filter((d) => d.issueStyle?.visible)
     check(tag + " the issue reference is plain mono in the muted ink, no pill or background", issueVisible.length === 0 || issueVisible.every((d) => d.issueStyle.mono && d.issueStyle.ink === d.issueStyle.wantInk && /rgba\(0, 0, 0, 0\)|transparent/.test(d.issueStyle.bg) && d.issueStyle.pad === "0px" && d.issueStyle.border === "0px"), JSON.stringify(issueVisible.slice(0, 2).map((d) => d.issueStyle)))
+    check(tag + " the issue reference follows the repository in the leading group", dots.every((d) => !d.hasIssueRef || (d.issueAfterRepo && d.issueInLead)), JSON.stringify(dots.filter((d) => d.hasIssueRef).slice(0, 2).map((d) => [d.issueAfterRepo, d.issueInLead])))
     check(tag + " activity is the trailing identity slot", dots.every((d) => d.activityTop))
     const withDot = dots.filter((d) => d.hasDot), withoutDot = dots.filter((d) => !d.hasDot)
     check(tag + " every pane row's dot is labelled and titled with its state", withDot.length > 0 && withDot.every((d) => d.label && d.known && d.title === d.label), JSON.stringify(withDot.slice(0, 2)))
