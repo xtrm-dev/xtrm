@@ -84,15 +84,26 @@ export function TranscriptAgentChain({ scopeKey }: { scopeKey: string }) {
       setHovered(root ? messageKey(root) : null)
     }
     const clearHover = () => setHovered(null)
+    let pressedWithSelection = false
+    const onPointerDown = (event: PointerEvent) => {
+      const root = messageSurface(event.target)
+      const selection = window.getSelection()
+      pressedWithSelection = !!(root && selection && !selection.isCollapsed && selection.toString().trim() && selection.anchorNode && selection.focusNode && root.contains(selection.anchorNode) && root.contains(selection.focusNode))
+    }
     const onClick = (event: MouseEvent) => {
       if (event.button !== 0 || event.defaultPrevented) return
       const target = event.target instanceof Element ? event.target : null
       const root = messageSurface(target)
       if (!root) {
+        pressedWithSelection = false
         setPinned(null)
         return
       }
       if (interactive(target)) return
+      if (pressedWithSelection) {
+        pressedWithSelection = false
+        return
+      }
       const selection = window.getSelection()
       if (selection && !selection.isCollapsed && selection.toString().trim() && selection.anchorNode && root.contains(selection.anchorNode)) return
       const key = messageKey(root)
@@ -105,12 +116,14 @@ export function TranscriptAgentChain({ scopeKey }: { scopeKey: string }) {
     content.addEventListener("pointerover", onOver)
     content.addEventListener("pointerleave", clearHover)
     content.addEventListener("pointercancel", clearHover)
+    document.addEventListener("pointerdown", onPointerDown, true)
     document.addEventListener("click", onClick)
     document.addEventListener("keydown", onKey)
     return () => {
       content.removeEventListener("pointerover", onOver)
       content.removeEventListener("pointerleave", clearHover)
       content.removeEventListener("pointercancel", clearHover)
+      document.removeEventListener("pointerdown", onPointerDown, true)
       document.removeEventListener("click", onClick)
       document.removeEventListener("keydown", onKey)
     }

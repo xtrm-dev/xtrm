@@ -304,6 +304,63 @@ try {
     await page.waitForFunction(() => !document.querySelector('[data-testid="transcript-agent-chain"]')?.querySelector("path"))
     assert.equal(await chain.locator("[data-agent-chain-branch]").count(), 0, `${label}: clicking the pinned message again clears the chain`)
 
+    const pinned = () => page.evaluate(() => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute("data-pinned") === "true")
+    const chainGone = () => page.waitForFunction(() => !document.querySelector('[data-testid="transcript-agent-chain"]')?.querySelector("path"))
+    const pinAlpha = async () => {
+      await alphaBubble.hover()
+      await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
+      await alphaBubble.click({ position: { x: 4, y: 4 } })
+      await page.waitForFunction(() => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute("data-pinned") === "true")
+    }
+
+    await pinAlpha()
+    await page.evaluate(() => document.querySelector('[data-testid="top-bar"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+    await page.mouse.move(1, 1)
+    await chainGone()
+    assert.ok(!(await pinned()), `${label}: clicking outside clears the pinned chain`)
+
+    await pinAlpha()
+    await page.keyboard.press("Escape")
+    await page.mouse.move(1, 1)
+    await chainGone()
+    assert.ok(!(await pinned()), `${label}: Escape clears the pinned chain`)
+
+    const prose = alphaBubble.locator(".xtrm-prose").first()
+    await prose.scrollIntoViewIfNeeded()
+    await page.mouse.move(1, 1)
+    const proseBox = await prose.boundingBox()
+    assert.ok(proseBox && proseBox.width > 40, `${label}: agent prose is measurable for selection`)
+    const selectY = proseBox.y + Math.min(16, proseBox.height / 2)
+    await page.mouse.move(proseBox.x + 4, selectY)
+    await page.mouse.down()
+    await page.mouse.move(proseBox.x + Math.min(proseBox.width - 4, 120), selectY, { steps: 8 })
+    await page.mouse.up()
+    await page.waitForTimeout(120)
+    assert.ok(await page.evaluate(() => (window.getSelection()?.toString().trim().length ?? 0) > 0), `${label}: drag-select creates a non-collapsed selection`)
+    assert.ok(!(await pinned()), `${label}: drag-select does not pin the chain`)
+    const selectionPoint = await page.evaluate(() => {
+      const selection = window.getSelection()
+      if (!selection || !selection.rangeCount) return null
+      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      return { x: Math.max(1, rect.left + Math.min(12, rect.width / 2)), y: rect.top + rect.height / 2 }
+    })
+    assert.ok(selectionPoint, `${label}: text selection has a click target`)
+    await page.mouse.click(selectionPoint.x, selectionPoint.y)
+    await page.waitForTimeout(120)
+    assert.ok(!(await pinned()), `${label}: clicking a selected message does not pin the chain`)
+    await page.mouse.move(1, 1)
+    await chainGone()
+
+    await alphaBubble.hover()
+    await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
+    const control = alphaBubble.locator("a.thread-reference").first()
+    assert.ok(await control.count() > 0, `${label}: interactive reference inside the agent bubble exists`)
+    await control.evaluate((node) => node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })))
+    await page.waitForTimeout(80)
+    assert.ok(!(await pinned()), `${label}: clicking an interactive control inside the bubble does not pin the chain`)
+    await page.mouse.move(1, 1)
+    await chainGone()
+
     // Folded (default): long user messages show the fold control.
     let rows = await measure(page)
     assertOneLine(rows, `${label} folded`)
