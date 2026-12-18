@@ -82,7 +82,9 @@ async function inkBand(page, selector, mode) {
         }
       }
       const bg = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number)
-      const columnFrom = mode === "text" ? Math.round(width * 0.03) : 6
+      // The 24px floor clears the 20px composer surface radius at narrow widths (390px: 3% is only ~11px),
+      // where the rounded corner exposes the canvas and would otherwise register as ink in the focused state.
+      const columnFrom = mode === "text" ? Math.max(24, Math.round(width * 0.03)) : 6
       const columnTo = mode === "text" ? Math.round(width * 0.62) : width - 6
       const rowFrom = mode === "text" ? 0 : 4
       const rowTo = mode === "text" ? height : height - 4
