@@ -295,7 +295,7 @@ try {
     assert.ok(Math.abs(chainState.railX - chainState.railEndX) <= 0.2, `${label}: spine is vertical`)
     assert.equal(chainState.strokeWidth, "1px", `${label}: chain stroke is slim`)
     assert.equal(chainState.fill, "none", `${label}: chain is an open stroke`)
-    assert.notEqual(chainState.dash, "none", `${label}: chain is dashed`)
+    assert.equal(chainState.dash, "none", `${label}: chain is solid`)
     assert.match(chainState.stroke, /rgba?\(|color\(/, `${label}: chain uses a dimmed palette ink`)
     assert.ok(chainState.strokeAlpha !== null && chainState.strokeAlpha <= 0.12, `${label}: chain stroke is dimmed and transparent (${chainState.strokeAlpha})`)
 

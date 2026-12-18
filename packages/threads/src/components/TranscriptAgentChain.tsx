@@ -67,7 +67,7 @@ function measureChain(content: HTMLElement, key: string): ChainGeometry | null {
 }
 
 /**
- * Hovering an agent message draws a dashed thread between every loaded message from that sender.
+ * Hovering an agent message draws a solid thread between every loaded message from that sender.
  * The SVG is measured from the rendered agent marks, so it follows the transcript across wraps,
  * folds, resize and earlier-history loads. Clicking a bubble pins the chain.
  */
