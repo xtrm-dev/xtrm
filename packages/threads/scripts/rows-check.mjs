@@ -251,10 +251,15 @@ try {
       const svgRect = svg.getBoundingClientRect()
       const branches = [...node.querySelectorAll("[data-agent-chain-branch]")]
       const spine = node.querySelector("[data-agent-chain-spine]")
-      const marks = [...content.querySelectorAll(`[data-transcript-agent-key="${targetKey}"] [data-slot="agent-mark"]`)].map((mark) => {
+      const marks = [...content.querySelectorAll(`[data-transcript-agent-key="${targetKey}"]`)].map((root) => {
+        const mark = root.querySelector('[data-slot="agent-mark"]')
+        if (!mark) return null
         const box = mark.getBoundingClientRect()
-        return { left: box.left - contentRect.left, centerY: box.top - contentRect.top + box.height / 2, width: box.width }
-      }).sort((a, b) => a.centerY - b.centerY)
+        const bubble = root.querySelector(".transcript-bubble-wrap")?.getBoundingClientRect()
+        const left = box.left - contentRect.left
+        const bubbleLeft = bubble ? bubble.left - contentRect.left : null
+        return { left, centerY: box.top - contentRect.top + box.height / 2, width: box.width, bubbleLeft, run: bubbleLeft === null ? null : bubbleLeft - left }
+      }).filter(Boolean).sort((a, b) => a.centerY - b.centerY)
       const ends = branches.map((path) => {
         const point = path.getPointAtLength(path.getTotalLength())
         return { x: point.x + svgRect.left - contentRect.left, y: point.y + svgRect.top - contentRect.top }
@@ -262,11 +267,15 @@ try {
       const start = spine.getPointAtLength(0)
       const end = spine.getPointAtLength(spine.getTotalLength())
       const style = getComputedStyle(branches[0])
+      const slashAlpha = style.stroke.match(/\/\s*([0-9.]+)\s*\)/)
+      const rgbaAlpha = style.stroke.match(/^rgba?\([^)]*,\s*([0-9.]+)\)$/)
+      const strokeAlpha = slashAlpha ? Number(slashAlpha[1]) : rgbaAlpha ? Number(rgbaAlpha[1]) : null
       return {
         key: node.getAttribute("data-agent-key"), points: Number(node.getAttribute("data-agent-points")), pinned: node.getAttribute("data-pinned"),
+        radius: Number(node.getAttribute("data-agent-chain-radius")), hasCurve: branches.every((path) => /Q/.test(path.getAttribute("d") || "")),
         branches: branches.length, marks, ends, railX: start.x, railEndX: end.x,
         fitted: Math.abs(svgRect.left - contentRect.left) <= 1 && Math.abs(svgRect.top - contentRect.top) <= 1 && Math.abs(svgRect.width - contentRect.width) <= 1 && Math.abs(svgRect.height - contentRect.height) <= 1,
-        dash: style.strokeDasharray, strokeWidth: style.strokeWidth, fill: style.fill, stroke: style.stroke,
+        dash: style.strokeDasharray, strokeWidth: style.strokeWidth, fill: style.fill, stroke: style.stroke, strokeAlpha,
       }
     }, key)
     let chainState = await chainGeometry(alphaKey)
@@ -275,12 +284,15 @@ try {
     assert.equal(chainState.marks.length, 3, `${label}: three sender marks measured`)
     assert.ok(chainState.fitted, `${label}: chain overlay fits the transcript content box`)
     assert.ok(chainState.ends.every((end, index) => Math.abs(end.x - chainState.marks[index].left) <= 0.8 && Math.abs(end.y - chainState.marks[index].centerY) <= 0.8), `${label}: branches terminate on the avatar circles ${JSON.stringify([chainState.ends, chainState.marks])}`)
-    assert.ok(chainState.railX <= Math.min(...chainState.marks.map((mark) => mark.left)) - 8 && chainState.railX >= Math.min(...chainState.marks.map((mark) => mark.left)) - 10, `${label}: rail sits in the left gutter`)
+    const expectedRail = Math.max(0, Math.min(...chainState.marks.map((mark) => mark.run === null ? mark.left : mark.left - mark.run)))
+    assert.ok(Math.abs(chainState.railX - expectedRail) <= 1, `${label}: rail sits one avatar-plus-bubble-gap left of the avatar ${JSON.stringify({ railX: chainState.railX, expectedRail, marks: chainState.marks })}`)
+    assert.ok(chainState.hasCurve && chainState.radius >= (width >= 640 ? 8 : 3.5), `${label}: rounded elbow is visibly curved (${chainState.radius}px)`)
     assert.ok(Math.abs(chainState.railX - chainState.railEndX) <= 0.2, `${label}: spine is vertical`)
     assert.equal(chainState.strokeWidth, "1px", `${label}: chain stroke is slim`)
     assert.equal(chainState.fill, "none", `${label}: chain is an open stroke`)
     assert.notEqual(chainState.dash, "none", `${label}: chain is dashed`)
     assert.match(chainState.stroke, /rgba?\(|color\(/, `${label}: chain uses a dimmed palette ink`)
+    assert.ok(chainState.strokeAlpha !== null && chainState.strokeAlpha <= 0.12, `${label}: chain stroke is dimmed and transparent (${chainState.strokeAlpha})`)
 
     const betaKey = "agent:%2"
     const betaBubble = page.locator(`[data-transcript-agent-key="${betaKey}"] [data-agent-bubble]`).first()
