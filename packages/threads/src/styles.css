@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@source "../../xtrm-app/src/github";
+@source "../../xtrm-app/src/issues";
+@source "../../xtrm-app/src/ui";
+@source "../../xtrm-app/src/refs";
+@source "../../xtrm-app/src/shell";
+@source "../../xtrm-app/src/inspector";
 
 /*
  * Two faces, latin only (XTRM-1067). The packages ship eight subsets each; the viewer reads English
@@ -1144,7 +1150,7 @@
    The repository truncates in place and keeps its name; at the narrowest sidebars the issue
    reference yields, so the provider, role, repository and the PR glyph with its number stay. */
 @container agent-row (max-width: 11rem) {
-  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"] { display: none; }
+  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"], [data-testid="pane-row-repo-issue-dot"], [data-testid="specialist-row-repo-issue-dot"] { display: none; }
 }
 /* Very narrow indented rows: preserve the name and status before elapsed metadata. */
 @container agent-row (max-width: 9rem) {
@@ -1420,4 +1426,140 @@
   --thread-radius-sidebar-row: 10px;
   --thread-radius-code: 10px;
   --thread-radius-avatar: 50%;
+}
+
+/* Contextual inspector: floating changes no transcript geometry; pinning consumes a column. */
+.thread-inspector-frame { position: relative; display: flex; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+.thread-inspector-chat { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; }
+.thread-inspector { display: flex; flex-direction: column; min-width: 0; min-height: 0; color: var(--color-ink); font-size: .75rem; }
+.thread-inspector[data-mode="floating"] {
+  position: absolute; z-index: 15; top: .5rem; right: .75rem; width: min(25rem, calc(100% - 1.5rem));
+  max-height: calc(100% - var(--thread-composer-height, 0px) - 1.25rem); height: auto; overflow: hidden; border: 1px solid var(--color-border-muted);
+  border-radius: 1rem; background: color-mix(in srgb, var(--color-raised) 85%, transparent);
+  backdrop-filter: blur(20px) saturate(115%); box-shadow: 0 12px 40px rgb(0 0 0 / .24);
+}
+/* A selected entity opens the richer Console body; the floating panel grows toward half the chat
+   width and stops above the measured composer region without taking column space. */
+.thread-inspector[data-mode="floating"][data-detail="true"] {
+  top: .5rem; right: .75rem; bottom: calc(var(--thread-composer-height, 0px) + .75rem);
+  width: min(50%, 44rem); max-height: none; height: auto;
+  background: color-mix(in srgb, var(--color-raised) 92%, transparent);
+}
+.thread-inspector[data-mode="pinned"] { width: min(25rem, 42%); flex: 0 0 min(25rem, 42%); overflow: hidden; border-left: 1px solid var(--color-border-muted); background: var(--color-canvas); }
+.thread-inspector-header { display: flex; align-items: center; flex: none; gap: .25rem; min-height: 2.75rem; padding: 0 .625rem 0 .875rem; border-bottom: 1px solid var(--color-border-subtle); }
+.thread-inspector-icon { width: 1.8rem; height: 1.8rem; display: grid; place-items: center; flex: none; border-radius: .5rem; color: var(--color-ink-muted); }
+.thread-inspector-icon:hover,.thread-inspector-icon[aria-pressed="true"] { color: var(--color-ink); background: var(--color-hover); }
+.thread-inspector-icon > span { font-size: 1.3rem; line-height: 1; }
+.thread-inspector-body { overflow-y: auto; min-height: 0; padding: .75rem; scrollbar-width: thin; overscroll-behavior: contain; }
+.thread-inspector-scope { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--color-ink-muted); font-size: .6875rem; margin-bottom: .5rem; }
+.thread-inspector-agent { display: flex; align-items: center; gap: .5rem; background: color-mix(in srgb, var(--color-ink) 4%, transparent); border-radius: .75rem; padding: .625rem; min-width: 0; }
+.thread-inspector-section { margin-top: .9rem; }
+.thread-inspector-section h3 { color: var(--color-ink-muted); font-weight: normal; font-size: .6875rem; padding: 0 .25rem .25rem; }
+.thread-inspector-section h3 span { color: var(--color-ink-faint); }
+.thread-inspector-row { display: flex; align-items: center; gap: .45rem; width: 100%; min-width: 0; text-align: left; padding: .375rem .3rem; min-height: 1.9rem; border-radius: .5rem; }
+button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-ink) 6%, transparent); }
+.thread-inspector-row-text { min-width: 0; flex: 1; line-height: 1.4; }
+.thread-inspector-row-text > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-inspector-row-sub,.thread-inspector-age { color: var(--color-ink-muted); font-size: .6875rem; }
+.thread-inspector-age { flex: none; font-variant-numeric: tabular-nums; }
+.thread-inspector-tree { padding-left: .85rem; margin-left: .65rem; }
+.thread-inspector-child { position: relative; }
+.thread-inspector-child::before { content: ""; position: absolute; pointer-events: none; left: -.85rem; top: -.5rem; height: calc(50% + .5rem); width: .75rem; border-left: 1px solid var(--color-border-strong); border-bottom: 1px solid var(--color-border-strong); border-bottom-left-radius: .45rem; }
+.thread-inspector-child:not(:last-child)::after { content: ""; position: absolute; pointer-events: none; left: -.85rem; top: 50%; bottom: -1px; border-left: 1px solid var(--color-border-strong); }
+.thread-inspector-empty,.thread-inspector-loading { padding: .25rem .35rem; color: var(--color-ink-muted); font-size: .6875rem; }
+.thread-inspector-plain { border-radius: .375rem; padding: .25rem .4rem; color: var(--color-ink-muted); font-size: .6875rem; }
+.thread-inspector-plain:hover { background: var(--color-hover); color: var(--color-ink); }
+.thread-inspector-detail-title { display: flex; flex-direction: column; gap: .3rem; overflow-wrap: anywhere; }
+.thread-inspector-detail-title h2 { font-size: 1rem; font-weight: 600; line-height: 1.35; }
+.thread-inspector-detail-section { display: flex; flex-direction: column; gap: .4rem; margin-top: 1rem; }
+.thread-inspector-detail-section h3 { font-weight: 500; color: var(--color-ink-muted); font-size: .75rem; }
+.thread-inspector-fields { display: flex; flex-direction: column; gap: .35rem; }
+.thread-inspector-fields > div { display: flex; justify-content: space-between; gap: .75rem; }
+.thread-inspector-fields dt { color: var(--color-ink-muted); flex: none; }
+.thread-inspector-fields dd { text-align: right; overflow-wrap: anywhere; }
+.thread-inspector-contract,.thread-inspector-entry { background: color-mix(in srgb, var(--color-ink) 4%, transparent); border-radius: .5rem; padding: .5rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.thread-inspector-contract h4 { font-size: .6875rem; color: var(--color-ink-muted); margin-bottom: .25rem; }
+.thread-inspector-contract ul { list-style: disc; padding-left: 1rem; }
+@media (max-width: 767px) {
+  .thread-inspector[data-mode="pinned"] { position: absolute; z-index: 15; inset: 0 0 0 auto; width: min(25rem, 100%); background: var(--color-raised); }
+  .thread-inspector[data-mode="floating"][data-detail="true"] {
+    left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem);
+  }
+}
+
+/* Collapsed inspector: a one-row rounded summary trigger at the floating-panel anchor, narrower
+   than the panel and clear of the top bar. Hover/focus deepens the local glass without a scrim. */
+.thread-inspector-summary {
+  position: absolute;
+  z-index: 15;
+  top: .5rem;
+  right: .75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  max-width: calc(100% - 1.5rem);
+  min-height: 2rem;
+  overflow: hidden;
+  padding: .4rem .65rem;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-raised) 86%, transparent);
+  color: var(--color-ink);
+  font-size: .6875rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 28px rgb(0 0 0 / .2);
+  -webkit-backdrop-filter: blur(20px) saturate(115%);
+  backdrop-filter: blur(20px) saturate(115%);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.thread-inspector-summary:hover {
+  border-color: var(--color-border-strong);
+  background: color-mix(in srgb, var(--color-raised) 94%, transparent);
+  box-shadow: 0 14px 40px rgb(0 0 0 / .27);
+}
+.thread-inspector-summary:active { background: var(--color-raised); }
+.thread-inspector-summary:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 2px; }
+.thread-inspector-summary-mark { display: inline-flex; flex: none; color: var(--color-ink-muted); }
+.thread-inspector-summary:hover .thread-inspector-summary-mark { color: var(--color-ink); }
+.thread-inspector-summary-metrics { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; overflow: hidden; }
+.thread-inspector-summary-metric { display: inline-flex; flex: none; align-items: center; gap: .2rem; color: var(--color-ink-muted); }
+.thread-inspector-summary-metric > span { color: var(--color-ink); font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .thread-inspector-summary { top: .5rem; right: .5rem; max-width: calc(100% - 1rem); }
+}
+
+/* Agent message thread: a slim dashed rail in the avatar gutter links every loaded message from
+   the hovered or pinned sender. Geometry is measured from the rendered agent marks; the overlay
+   never receives pointer events and never moves the transcript. */
+.transcript-agent-chain {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+}
+.transcript-agent-chain-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.transcript-agent-chain-stroke path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--color-border-strong) 78%, transparent);
+  stroke-width: 1px;
+  stroke-dasharray: 3px 4px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+[data-testid="transcript-agent-chain"][data-pinned="true"] .transcript-agent-chain-stroke path {
+  stroke: color-mix(in srgb, var(--color-border-strong) 92%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-agent-chain-stroke path { transition: none; }
 }

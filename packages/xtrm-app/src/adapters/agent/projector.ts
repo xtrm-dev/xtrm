@@ -117,7 +117,8 @@ export class AgentProjector {
   readonly sessions = new Map<string, SessionProjection>();
 
   /** Retained Frames per session; history projection keeps every Frame (Infinity). */
-  constructor(private readonly maxFrames = MAX_FRAMES) {}
+  private readonly maxFrames: number;
+  constructor(maxFrames = MAX_FRAMES) { this.maxFrames = maxFrames; }
 
   /** Apply one host event message; returns the session id it changed. */
   apply(message: HostEventMessage): string {

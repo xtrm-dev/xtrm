@@ -9,8 +9,10 @@ import { OperatorRequests } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
-import { modShortcut, useSidebarLayout } from "@/shell/layout"
+import { isShortcutSuppressed, modShortcut, useSidebarLayout } from "@/shell/layout"
 import { ViewerHeader } from "@/components/ViewerHeader"
+import { InspectorDock, type InspectorMode } from "@/components/inspector/InspectorDock"
+import type { InspectorRef } from "@/lib/inspector-overview"
 import { laneValue, loadWidth, saveWidth } from "@/lib/chat-width"
 import {
   MessageScroller,
@@ -60,7 +62,7 @@ import {
 } from "@/lib/scope"
 import { legacyThreadReadKeys, threadReadKey } from "@/lib/readstate"
 import { THEME_KEY, writeStored } from "@/lib/storage"
-import { mergeLive, specialistRowKey } from "@/lib/tree"
+import { mergeLive, mergeThreadMeta, specialistRowKey } from "@/lib/tree"
 import type { ParentPane, SessionsPayload, ThreadMeta, ThreadPayload, ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
 
 /**
@@ -152,6 +154,16 @@ export default function App() {
   const [chainView, setChainView] = useState<{ requested: boolean; run: string | null; step: string | null }>(initialChain)
   const chainOpen = chainView.requested
   const [scope, setScope] = useState<Scope | null>(null)
+  const [inspectorMode, setInspectorMode] = useState<InspectorMode>("collapsed")
+  const [inspectorLastMode, setInspectorLastMode] = useState<Exclude<InspectorMode, "collapsed">>("floating")
+  const [lockedInspector, setLockedInspector] = useState<{ scope: Scope; agents: ViewerAgent[]; timeline: ReturnType<typeof channelTimeline> } | null>(null)
+  const [inspectorSelection, setInspectorSelection] = useState<{ key: string; ref: InspectorRef } | null>(null)
+  const changeInspectorMode = useCallback((mode: InspectorMode) => {
+    setInspectorMode(mode)
+    if (mode !== "collapsed") setInspectorLastMode(mode)
+  }, [])
+  const openInspector = useCallback(() => changeInspectorMode(inspectorLastMode), [changeInspectorMode, inspectorLastMode])
+
   const [targetPaneId, setTargetPaneId] = useState<string | null>(null)
   // The agent a Reply click aimed the composer at (XTRM-1045); the composer shows its bar.
   const [replyPaneId, setReplyPaneId] = useState<string | null>(null)
@@ -297,14 +309,7 @@ export default function App() {
       agents: payload.agents,
       capturedAt: payload.capturedAt,
     }
-    setMeta((previous) =>
-      previous &&
-      previous.session === nextMeta.session &&
-      previous.serverId === nextMeta.serverId &&
-      previous.version === nextMeta.version
-        ? previous
-        : nextMeta,
-    )
+    setMeta((previous) => mergeThreadMeta(previous, nextMeta))
     if (advanceScope) observe(mergeLive(sessionsRef.current, payload.session, nextMeta))
     setThreadError(null)
   }
@@ -726,6 +731,65 @@ export default function App() {
     return [...new Set(candidates.map(agentInstanceKey))].map((key) => live.get(key)!).filter(Boolean)
   }, [agents, localAgents, target, readOnly, controlReady])
   const trail = useMemo(() => scopeTrail(scope, agents), [scope, agents])
+  // The focus lock is independent of panel presentation. Host + socket are part of the key.
+  const selectedActivationAgent = useMemo(() => {
+    if (!activationView) return null
+    const location = activationView.location
+    const owner = location && liveSessions.find(s => s.name === location.session && s.host === location.host && s.tmuxServer === location.tmuxServer && s.serverId === location.serverId && s.generation === location.generation)
+      ?.agents.find(a => a.paneId === activationView.paneId)
+    const activation = owner?.specialists?.find(a => a.id === activationView.id)
+    return owner && activation ? { owner, activation } : null
+  }, [activationView, liveSessions])
+  const scopeIdentity = (s: Scope | null) => s ? JSON.stringify([s.host, s.tmuxServer, scopeRowKey(s)]) : "none"
+  const specialistFocus = !lockedInspector && selectedActivationAgent ? { activation: selectedActivationAgent.activation, dispatcher: selectedActivationAgent.owner.name } : null
+  const inspectorFocus = lockedInspector?.scope ?? scope
+  const liveFocusKey = scopeIdentity(scope)
+  const inspectorFocusKey = specialistFocus ? JSON.stringify([liveFocusKey, activationView?.key]) : scopeIdentity(inspectorFocus)
+  const inspectorDetached = !!lockedInspector && inspectorFocusKey !== liveFocusKey
+  const inspectorAgents = useMemo(() => {
+    if (lockedInspector && inspectorDetached) {
+      const live = agentsInScope(liveSessions, lockedInspector.scope)
+      const keys = new Set(lockedInspector.agents.map(a => JSON.stringify([agentInstanceKey(a), a.panePid])))
+      return live.filter(a => keys.has(JSON.stringify([agentInstanceKey(a), a.panePid])))
+    }
+    if (activationView && !lockedInspector) {
+      if (!selectedActivationAgent) return []
+      const { owner, activation } = selectedActivationAgent
+      // An activation is not a second pane: use its own work association, never the dispatcher's issue.
+      return [{ ...owner, name: activation.specialist, issue: activation.work, issueNow: activation.issueNow, specialists: [activation], systemEvents: [] }]
+    }
+    return agents
+  }, [lockedInspector, inspectorDetached, agents, liveSessions, activationView, selectedActivationAgent])
+  const inspectorTimeline = lockedInspector && inspectorDetached ? (inspectorAgents.length ? lockedInspector.timeline : []) : activationView && !lockedInspector ? [] : timeline
+  const inspectorLabel = specialistFocus ? `${specialistFocus.dispatcher} / ${specialistFocus.activation.specialist}` :
+    inspectorFocus ? scopeTrail(inspectorFocus, inspectorAgents).map(c => c.label).join(" / ") : ""
+  const inspectorTarget = inspectorSelection?.key === inspectorFocusKey ? inspectorSelection.ref : null
+  const inspectorEnabled = !!scope && !graphOpen && !chainOpen && !draft
+  const toggleInspector = useCallback(() => {
+    changeInspectorMode(inspectorMode === "collapsed" ? inspectorLastMode : "collapsed")
+  }, [changeInspectorMode, inspectorMode, inspectorLastMode])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "i") return
+      if (!inspectorEnabled || isShortcutSuppressed(event.target)) return
+      event.preventDefault()
+      toggleInspector()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [inspectorEnabled, toggleInspector])
+  const inspectReference = (ref: InspectorRef) => {
+    setInspectorSelection({ key: inspectorFocusKey, ref })
+    if (inspectorMode === "collapsed") changeInspectorMode(inspectorLastMode)
+  }
+  useEffect(() => {
+    if (lockedInspector && !inspectorDetached && !activationView && (lockedInspector.timeline !== timeline || lockedInspector.agents !== agents))
+      setLockedInspector(current => current ? { ...current, timeline, agents } : null)
+  }, [lockedInspector, inspectorDetached, timeline, agents, activationView])
+  const toggleInspectorLock = () => {
+    if (lockedInspector) { setLockedInspector(null); setInspectorSelection(null) }
+    else if (scope && !activationView) setLockedInspector({ scope, agents, timeline })
+  }
 
   // The running agents of the scope, shown by the presence line above the composer (XTRM-1035).
   const presence = useMemo(
@@ -1115,6 +1179,7 @@ export default function App() {
         sidebarOpen={shell.open}
         onOpenSidebar={() => shell.setOpen(true)}
         onNewThread={controlReady ? () => openDraft(defaultPlacement(readOnly ? null : scope)) : undefined}
+        inspector={inspectorEnabled ? { expanded: inspectorMode !== "collapsed", onToggle: toggleInspector } : undefined}
       />}
 
       {transport.notice ? (
@@ -1174,7 +1239,9 @@ export default function App() {
         </div>
       ) : null}
 
-      {chainOpen || graphOpen ? null : draft ? (
+      {chainOpen || graphOpen ? null : <div className="thread-inspector-frame" data-thread-inspector-frame="">
+      <div className="thread-inspector-chat">
+      {draft ? (
         <Suspense fallback={<div data-testid="draft-loading" className="flex-1" />}>
           <NewThreadDraft
             draft={draft}
@@ -1264,7 +1331,7 @@ export default function App() {
                   <MessageScrollerContent
                     className={
                       view === "channel"
-                        ? "xtrm-lane-padded mx-auto w-full gap-3.5 px-3 pt-5 pb-8 sm:px-12"
+                        ? "xtrm-lane-padded relative mx-auto w-full gap-3.5 px-3 pt-5 pb-8 sm:px-12"
                         : "mx-auto w-full max-w-5xl gap-3 px-4 pt-0 pb-8 sm:px-5"
                     }
                   >
@@ -1293,6 +1360,7 @@ export default function App() {
                             earlierLoading={earlierLoading}
                             onLoadEarlier={() => void loadEarlier()}
                             onReply={replyToAgent}
+                            onInspectReference={inspectReference}
                             onOpenActivation={(paneId, id) => {
                               const agent = agents.find((agent) => agent.paneId === paneId)
                               if (agent) openActivation(agent, id)
@@ -1330,6 +1398,15 @@ export default function App() {
           </div>
         </ChatComposerLayout>
       )}
+      </div>
+      {inspectorEnabled && <InspectorDock
+        mode={inspectorMode} onMode={changeInspectorMode} onOpen={openInspector} locked={!!lockedInspector} onLock={toggleInspectorLock}
+        agents={inspectorAgents} timeline={inspectorTimeline} scopeLabel={inspectorLabel} scopeKey={inspectorFocusKey}
+        localHost={localHostId} target={inspectorTarget} onInspect={inspectReference} onBack={() => setInspectorSelection(null)}
+        detached={inspectorDetached} specialistFocus={specialistFocus}
+        onOpenActivation={(agent, id) => { setInspectorSelection(null); openActivation(agent, id) }}
+      />}
+      </div>}
     </ConsoleShell>
   )
 }

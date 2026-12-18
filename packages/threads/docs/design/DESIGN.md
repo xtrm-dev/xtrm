@@ -44,15 +44,15 @@ contrast audit), `docs/design/t3code-chat-audit.md` (the restyle audit), `docs/d
    `Replied` only when a later turn settled (`src/lib/delivery.ts:13-49`).
 4. **The reader's place is not disturbed.** No layout animation, no row that changes height when it
    enters the viewport, no scroll that fights the reader's own gesture
-   (`src/styles.css:722-723`, `src/lib/stick.ts:8`).
+   (`src/styles.css:728-729`, `src/lib/stick.ts:8`).
 5. **Motion carries meaning or it does not happen.** Opacity and a translate of at most 4px, nothing
    that changes layout, and every animation has a `prefers-reduced-motion` branch
-   (console-ui-system.md §18; `src/styles.css:726-760`, `:792-802`).
+   (console-ui-system.md §18; `src/styles.css:732-766`, `:792-802`).
 6. **A word can leave the screen, never the accessibility tree.** The sidebar dropped the state word in
    favour of the dot; the word stayed as the dot's `aria-label`, its tooltip and part of the row's label
    (XTRM-1048; `src/lib/status-dot.ts:71-90`).
 7. **Every value is a token.** No component holds a raw colour; the `@theme` block is the only bridge
-   from `--x-*` to utility classes (`src/styles.css:297-387`).
+   from `--x-*` to utility classes (`src/styles.css:303-393`).
 8. **Quiet by default.** Chrome does not shout: metadata reveals on hover except where the operator
    ruled that it reads at rest, and the transcript itself is the only loud element.
 
@@ -95,8 +95,8 @@ chunk (`:51`).
 | status dot: one table for every surface | `src/lib/status-dot.ts:13-90` |
 | presence model: live entries, stopped rows, split | `src/lib/presence.ts` |
 | read state: last seen, new-since index | `src/lib/readstate.ts:69-103` |
-| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:1057-1078` |
-| palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:216-273` |
+| chat width: presets, custom, one lane variable | `src/lib/chat-width.ts:12-18`, `src/styles.css:1063-1084` |
+| palette: five palettes, soft-text layer | `src/lib/palette.ts`, `src/styles.css:222-279` |
 | composer: target row, agent menu, reply bar, send | `src/components/Composer.tsx`, `src/lib/composer-meta.ts`, `src/lib/reply.ts:14-41` |
 | scroll policy: follow, pin on send, anchors | `src/lib/stick.ts:8`, `src/components/ui/message-scroller.tsx` |
 
@@ -135,7 +135,7 @@ cascade as the implementation baseline.
 
 ### 4.1 Colour: five palettes, one token set
 
-All colour is a CSS variable on `:root` (`src/styles.css:34-144` light, `:129-180` dark), exposed to
+All colour is a CSS variable on `:root` (`src/styles.css:40-150` light, `:129-180` dark), exposed to
 Tailwind v4 through `@theme` so no component holds a raw colour (`:271-357`). A palette is a set of
 region assignments and, for Desktop, plane values; a theme is light or dark; a soft-text variant is a
 text-only layer on top of a base palette.
@@ -144,12 +144,12 @@ Five palettes ship: **Threads** (default), **Threads · soft text**, **Console**
 and **Desktop** (`src/lib/palette.ts:15-17`; operator ruling 2026-11-26, §10). The header's Colours
 control sets `data-palette` on `<html>` and the choice persists in `localStorage`; a theme sets
 `data-theme`; a soft-text palette keeps its base's `data-palette` and adds `data-text="soft"`
-(`src/lib/palette.ts`, `src/styles.css:260-269`). A switch rewrites variables only: no component fork,
+(`src/lib/palette.ts`, `src/styles.css:266-275`). A switch rewrites variables only: no component fork,
 no reload, no scroll change.
 
 #### 4.1.1 Threads — the full token set
 
-Every token below is declared in `src/styles.css:34-144` (light) and `:129-180` (dark).
+Every token below is declared in `src/styles.css:40-150` (light) and `:129-180` (dark).
 
 | token | light | dark | role |
 |---|---|---|---|
@@ -207,7 +207,7 @@ identical. The viewer draws no rail.
 
 #### 4.1.2 Region roles — which plane each region wears
 
-Region roles are the one indirection that makes a palette a palette (`src/styles.css:124-142`,
+Region roles are the one indirection that makes a palette a palette (`src/styles.css:130-148`,
 `:169-181`). A component asks for a role, never for `--x-surface`.
 
 | role | Threads | Console | Desktop |
@@ -230,7 +230,7 @@ step and the drop shadow are its only separation, and focus either rises a plane
 #### 4.1.3 Console — differences from Threads
 
 The console palette changes assignments and the dark sidebar only; every other token already equals the
-console's (`src/styles.css:216-223`). Light: canvas becomes the surface `#ffffff`, the composer steps up
+console's (`src/styles.css:222-229`). Light: canvas becomes the surface `#ffffff`, the composer steps up
 to `#ffffff` with a barely visible hairline (`--x-border-muted`), inset panels become `--x-control`
 `#efeff1`, and the code frame becomes the deep plane `#f4f4f5`. Dark: sidebar `#232323`, canvas
 `#151515`, composer `#1e1e1e` with no hairline, inset `#262626`, code `#0d0d0d`.
@@ -238,7 +238,7 @@ to `#ffffff` with a barely visible hairline (`--x-border-muted`), inset panels b
 #### 4.1.4 Desktop — the operator's Claude Desktop values
 
 Desktop is dark-only and replaces planes and text roles; region assignments stay the Threads ones
-(`src/styles.css:232-249`). In the light theme no block matches, so Desktop in light is the Threads light
+(`src/styles.css:238-255`). In the light theme no block matches, so Desktop in light is the Threads light
 set.
 
 | token | value |
@@ -260,12 +260,12 @@ Not supplied by the operator and therefore inherited from the dark base, marked 
 `docs/design/palette-console.md`: `--x-border-muted`, `--x-border-subtle`, `--x-border-strong`,
 `--x-ink-faint`, `--x-hover`, `--x-pressed`, `--x-accent`, `--x-danger`. The danger value above is the
 one inference that changed: `#f07171` measured 4.1:1 on the focused composer fill `#383838`, so the
-palette uses `#f58f8f` at 5.1:1 (`src/styles.css:247`).
+palette uses `#f58f8f` at 5.1:1 (`src/styles.css:253`).
 
 #### 4.1.5 Soft text — one text-only layer
 
 A soft-text palette keeps its base's surfaces, borders and accents and overrides five ink variables
-only (`src/styles.css:260-269`; `test/palette.test.ts` holds the block to that list). Dark only.
+only (`src/styles.css:266-275`; `test/palette.test.ts` holds the block to that list). Dark only.
 
 | token | value | role |
 |---|---|---|
@@ -286,7 +286,7 @@ control, and Desktop's selected row lifts it to `#c8c8c8` (5.73:1) like muted te
 ### 4.2 Type scale
 
 Four steps plus one sub-step, all in `rem` so they follow the operator's root size
-(`src/styles.css:379-386`). The console's ladder is console-ui-system.md §3.3; the viewer instantiated
+(`src/styles.css:385-392`). The console's ladder is console-ui-system.md §3.3; the viewer instantiated
 it at these values.
 
 | class | size | line height | px at a 16px root | use in the viewer |
@@ -303,7 +303,7 @@ textarea (`src/components/Composer.tsx:237`). The under-row is one step down at 
 the prompt reads as the subject and the target as its caption.
 
 Headings inside rendered markdown: `1.25rem`, `1.125rem`, `1rem`, `0.875rem` with weight 600
-(`src/styles.css:449-466`). Code: `0.85em` inline, `0.75rem`/`1.15rem` in a frame (`:465-484`).
+(`src/styles.css:455-472`). Code: `0.85em` inline, `0.75rem`/`1.15rem` in a frame (`:465-484`).
 
 ### 4.3 Spacing and radii
 
@@ -320,10 +320,10 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `4px` vertically on a pane or specialist row | `src/components/sidebar/geometry.ts` |
-| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1057-1078` |
+| thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1063-1084` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
-Generic radii stay at 6/8/10px (`src/styles.css:371-373`). The 2026-12-17 operator ruling refines
+Generic radii stay at 6/8/10px (`src/styles.css:377-379`). The 2026-12-17 operator ruling refines
 surface roles: agent/Intercom/specialist 16px, operator 18px (joined corners 6px), composer 20px,
 popup 14px, sidebar row and code frame (including Mermaid diagram frames) 10px. Shared avatar monograms
 (including stopped-turn monograms) are circular (50% radius) at their existing dimensions; badges and
@@ -350,7 +350,7 @@ type error, not a runtime fallback.
 
 ### 4.5 Motion
 
-Every animation, its reason, and its reduced-motion branch. All of it is in `src/styles.css:726-760` and
+Every animation, its reason, and its reduced-motion branch. All of it is in `src/styles.css:732-766` and
 `:792-802`; the rules are console-ui-system.md §18.
 
 | name | timing | carries | reduced motion |
@@ -366,7 +366,7 @@ Every animation, its reason, and its reduced-motion branch. All of it is in `src
 | fold fade | static mask, 4rem eased stops | the cut of a folded message | none needed (not motion) |
 
 The fold fade is a mask, not an overlay colour, so no colour has to match the bubble or card behind it
-and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:856-869`). Its stops are eased over
+and the cut has no visible edge (`.xtrm-fold-fade`, `src/styles.css:862-875`). Its stops are eased over
 `4rem`: `0.92`, `0.74`, `0.48`, `0.22`, `0.06`, transparent.
 
 ### 4.6 Status colour
@@ -421,7 +421,7 @@ payload carries a real start — a specialist activation's `dispatchedAt` (`RowE
 ### 5.2 The reading lane
 
 One variable drives the thread, the composer and the presence line, so they always align
-(`src/styles.css:1057-1078`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
+(`src/styles.css:1063-1084`): `--chat-lane`, set from `src/lib/chat-width.ts`. Thread content carries its
 own `3rem` side padding, so its box is the lane plus `6rem` and its text column equals the lane. Below
 `640px` the lane is the full column and the setting has no effect. Presets: Comfortable `46rem`
 (default), Wide `72rem`, Full, and a custom value from `36rem` up to the Full width
@@ -461,6 +461,7 @@ Purpose: the tree of sessions, windows and panes, and the scope picker.
 States: expanded or collapsed plane; overlay on a narrow screen; selected scope; focused row; hovered
 row; and a per-agent status dot with the seven states of §4.6, `idle` and `waiting` drawing nothing.
 
+Tree rows keep a 4px interline so adjacent hover and selected fills stay distinct rather than merging.
 Rows: a session or window row is one 28px line — name, chevron, and on hover the row's own `+`; a window
 with one pane has
 no row of its own. A pane row has a 20px identity/status line, a 16px issue-title line when a
@@ -476,9 +477,10 @@ the line is omitted entirely (never a placeholder). A missing title never adds h
 The last line uses text-xs in ink-muted: a 10px neutral provider glyph immediately before the role, the
 role at regular weight in muted ink, a muted middle dot, and the repository name
 truncating. The folder glyph is gone. The specialist count, when present, sits between the agent name
-and the disclosure chevron on row hover or focus-within, with no reserved slot at rest; then the
-Substrate key, a plain compact monospaced muted-ink reference (no pill or background), and finally the
-linked PR, right-aligned at the row's edge with its state-colored glyph and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
+and the disclosure chevron on row hover or focus-within, with no reserved slot at rest; the Substrate
+key follows the repository in the leading group after the same muted middle dot as the plain compact
+monospaced muted-ink reference (no pill or background), and only the linked PR takes the trailing edge, right-aligned with its
+state-colored glyph and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
 not brand colors. A claim/journal association is not a lifecycle state. PR glyph color comes from the
 existing state tokens; the number uses readable muted ink at `text-2xs`, matching the Substrate
 key so the two references share one size. Existing PR links remain usable.
@@ -489,8 +491,8 @@ provider-specific breakpoint or extra backend lookup is introduced.
 Every role is regular weight in muted ink; transcript chips and marks retain the role colours.
 Specialist hierarchy, menus, launcher and host rules remain unchanged. Specialist rows follow the same grammar where applicable: status mark and real elapsed
 duration (from `dispatchedAt`) on line 1, the issue title in the same text-xs ink-muted single line on
-line 2 when present, and model · repository with the plain issue reference and the PR last on the
-metadata line.
+line 2 when present, and model · repository · plain issue reference with only the PR at the trailing
+edge of the metadata line.
 
 The tree is keyboard operable with roving focus: one `treeitem` per row, Arrow keys move, and the row's
 accessible name includes the provider, associated issue when known, native state and host words.
@@ -603,7 +605,7 @@ States:
 | seen | double check in `ink-muted` | same |
 | replied | double check in `accent-ink` | same |
 | not sent | reason and danger X together in the left rail; dismiss on hover or focus | same |
-| folded | clamped at `11rem` with the eased mask; the fold control remains inside the bubble | `src/styles.css:871-875` |
+| folded | clamped at `11rem` with the eased mask; the fold control remains inside the bubble | `src/styles.css:877-881` |
 | joined | consecutive operator messages retain the joined-corner shape | `src/components/ChannelView.tsx` |
 
 The operator bubble is navy with white ink; the recipient is always readable or available in full
@@ -719,6 +721,20 @@ and across the palettes. That breadth is the point: a journey's actor circles we
 still mermaid's chartreuse and lawn green for one round because the gate drew only a flowchart, and a
 chartreuse circle is invisible to a test that reads one frame.
 
+### 6.6b Agent message chain
+
+Hovering an agent turn, an Intercom message, or a specialist prose bubble draws a slim dashed rail in
+the left avatar gutter. It links every loaded message from that sender to the previous message from
+the same sender, using a rounded elbow into each 24px `AgentMark` avatar. The stroke is 1px, dashed
+with round caps, and uses a dimmed `--color-border-strong` mix; a pinned chain strengthens the same
+token. Clicking a message pins its chain after the pointer leaves; clicking the same message again,
+clicking outside, or pressing Escape clears the pin. Copy, Reply, rich-reference controls, and active
+text selection never toggle the pin. The overlay is a pointer-transparent SVG measured from rendered
+avatar marks against the positioned transcript content; ResizeObserver, MutationObserver, and window
+resize keep it aligned through wraps, folds, viewport changes, and earlier-history loads without
+changing row geometry. `scripts/rows-check.mjs` asserts the dashed 1px stroke, gutter rail, avatar
+endpoints, sender scoping, pin persistence, and second-click toggle.
+
 ### 6.7 Intercom cards
 
 Purpose: peer traffic shown as a card, not folded into tool noise (`README.md:177`).
@@ -808,7 +824,7 @@ Geometry: a 56px one-line box that grows to `max-h-52` (`208px`), no border and 
 state, a fill one step above the canvas, a slight drop shadow, `16px/24px` prompt, a 32px bare send glyph
 at the box's bottom right, and an empty attach slot on the left for a control that does not exist yet
 (`src/components/Composer.tsx:225-319`). The box carries `--x-composer-fill`, `--x-composer-focus`,
-`--x-composer-shadow` and `--x-composer-shadow-focus` (`src/styles.css:131-139`; `.xtrm-composer-box`, `src/styles.css:907-922`), so
+`--x-composer-shadow` and `--x-composer-shadow-focus` (`src/styles.css:137-145`; `.xtrm-composer-box`, `src/styles.css:913-928`), so
 a palette decides the step, the elevation and the focus signal without touching the component.
 
 The two controls are bare glyphs (XTRM-1149). Send is a `16px` `CornerDownLeftIcon` — a return arrow, the
@@ -890,7 +906,7 @@ items and a custom field (`:104-142`); menus are buttons with `aria-expanded` th
 toggles the sidebar; Escape clears the reply bar, then the draft, then closes an open menu.
 
 **Focus.** One global `:focus-visible` rule draws a 2px accent ring with a 1px offset
-(`src/styles.css:414-416`). No component removes an outline without replacing it: the resize handle
+(`src/styles.css:420-422`). No component removes an outline without replacing it: the resize handle
 replaces it with an accent line on its own edge (`src/shell/resizable.tsx:160`), the composer with its
 inset ring. Collapsing the sidebar moves focus to the reopen button, so focus is never lost.
 
@@ -914,11 +930,11 @@ stay at full opacity, the shimmer and fades stop, the metadata transition is rem
 still distinguishes every state.
 
 **Pointer.** A coarse pointer reveals row metadata at rest (`@media (pointer: coarse)`,
-`src/styles.css:827-831`), because hover does not exist there. The resize handle is `8px` wide with a
+`src/styles.css:833-837`), because hover does not exist there. The resize handle is `8px` wide with a
 `16px` keyboard step; the composer's send button is `32px`; no transcript row is a pointer target.
 
 **Motion and layout stability.** No row changes height on entering the viewport — `content-visibility` is
-deliberately not used (`src/styles.css:718-719`). The scroller owns anchoring: rows are indexed once per
+deliberately not used (`src/styles.css:724-725`). The scroller owns anchoring: rows are indexed once per
 mutation, offsets are cached, and a reader's position is restored by index rather than by pixel.
 
 ## 8. Performance
@@ -959,7 +975,7 @@ re-measuring.
 
 The app chunk grew from `307.21 kB` to `325.51 kB` (`96.45 kB` to `102.24 kB` gzip) because the frame, the
 token bridge and the fence detection are ordinary code. The fonts are two `@font-face` rules against the pinned fontsource
-packages (`src/styles.css:9-23`): Figtree Variable 300–900 and Geist Mono Variable 100–900, latin only.
+packages (`src/styles.css:15-29`): Figtree Variable 300–900 and Geist Mono Variable 100–900, latin only.
 The viewer reads English tmux and agent text, so the four latin-ext and cyrillic faces were 58 kB of build
 weight for nothing.
 
@@ -1420,3 +1436,40 @@ agent; source failures retain the last successful PR facts. In-memory associatio
 is bounded and does not survive a server restart. GitHub reviews/timeline use bounded
 first and last pages; no invented events for unavailable records. Repository-wide pushes and CI
 checks are intentionally not projected in this first cut.
+
+### 2026-12-17 — Contextual inspector: Console bodies and expanded floating detail
+
+The contextual inspector reuses the Console entity bodies rather than restating their data:
+`PullPanelBody` and `IssueViewBody` are presentational components extracted from the Console
+`PullPanel` and `IssueView`; Console keeps ownership of queries, mutations, journal paging and
+Jira, while Threads lazy-loads the same bodies from the inspector detail endpoints with
+`canWrite=false`. Threads supplies the host reference boundary (`ReferenceHostProvider`) using
+the existing transcript reference chips, and the bodies keep Threads' dock chrome, focus lock,
+Escape handling and read-only scope. A clicked reference inside a body inspects that entity in
+the same panel; writing controls remain disabled.
+
+A floating inspector with no selected entity keeps the compact overview, capped by the same
+measured footer height so a long overview scrolls inside the panel and never covers the composer.
+When an entity is selected in floating mode, the panel grows to `min(50%, 44rem)`, stays
+right-anchored under the top bar's inset, and ends above the composer region using the measured
+footer height (`--thread-composer-height`, published by `ChatComposerLayout`). It remains overlaid with the
+localized raised glass fill (92%) and blur; the chat lane never resizes for floating mode.
+Mobile uses a full-width inset panel anchored above the composer. Pinned mode keeps its
+original column width and behavior. `scripts/specialists-events-check.mjs` verifies the expanded
+floating width, composer clearance, rich PR and issue bodies before the existing pin/collapse
+checks.
+
+### 2026-12-18 — Collapsed inspector summary trigger
+
+When the inspector is collapsed, Threads shows a narrow one-row rounded summary trigger at the
+floating panel's top-right anchor instead of leaving the top-bar panel icon as the only entry
+point. The top-bar icon remains as a duplicate. The trigger summarizes the same scope data as
+the open overview: agent count, current-work issues, open and merged PRs (plus draft/closed or
+unknown PR states when present), specialist count and recent-event count, using the inspector's
+icon vocabulary with full counts in `aria-label` and `title`. It shares the localized raised
+glass, radius and shadow; hover/focus deepens the glass and border without a scrim. Clicking it
+restores the inspector's last open mode (floating or pinned). `Ctrl/Cmd+I` toggles the inspector
+from anywhere outside editable fields, dialogs, menus and listboxes; the top-bar icon tooltip
+shows the shortcut. `scripts/specialists-events-check.mjs` covers the collapsed geometry,
+summary counts, hover affordance, click-to-open and Ctrl+I behavior across desktop/mobile and
+light/dark.

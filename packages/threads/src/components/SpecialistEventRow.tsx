@@ -8,6 +8,7 @@ import { SystemEventRow } from "@/components/SystemEventRow"
 import { fullDate } from "@/lib/format"
 import { Icon, type IconName } from "@/shell/icon"
 import { specialistEventBody, specialistEventStatus, specialistEventWord, specialistIsMessage, specialistMessageFromDispatcher, specialistParties, shortActivationId, type SpecialistEventRow as Row, type SpecialistVerb } from "@/shared/specialist-events"
+import { agentInstanceKey } from "@/shared/agent-key"
 import type { ViewerAgent } from "@/shared/types"
 
 const LIFECYCLE: Record<SpecialistVerb, { label: string; icon: IconName; tone?: string }> = {
@@ -55,9 +56,10 @@ export function SpecialistEventLine({ row, onOpen, dispatcher, onReply, compact 
   const body = specialistEventBody(row)
   const outbound = specialistMessageFromDispatcher(row)
   const { lead: from, to } = specialistParties(row)
+  const senderKey = outbound ? (dispatcher ? `agent:${agentInstanceKey(dispatcher)}` : `name:${from.trim().toLowerCase()}`) : `specialist:${row.activationId}`
   if (specialistIsMessage(row) && body) return <div data-specialist-verb={row.verb} data-specialist-row="">
     <ReferenceScope repository={outbound ? dispatcher?.githubRepo : messageRepository(row, dispatcher)}>
-      <PeerMessageBubble kind="specialist" from={from} senderRole={outbound ? dispatcher?.role : undefined} at={row.at} body={body} actions={outbound && dispatcher && onReply ? <ReplyButton agent={dispatcher} name={from} onReply={onReply} /> : null}
+      <PeerMessageBubble kind="specialist" from={from} senderRole={outbound ? dispatcher?.role : undefined} senderKey={senderKey} at={row.at} body={body} actions={outbound && dispatcher && onReply ? <ReplyButton agent={dispatcher} name={from} onReply={onReply} /> : null}
         header={<span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
           <span data-specialist-name="" data-transcript-sender="" className="font-medium text-ink" title={outbound ? "Dispatcher" : `Specialist · ${shortActivationId(row.activationId)}`}>{from}</span>
           <StatusDot status={specialistEventStatus(row.verb)} label={specialistEventWord(row)} />

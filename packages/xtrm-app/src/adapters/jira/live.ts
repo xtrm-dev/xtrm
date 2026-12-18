@@ -4,9 +4,7 @@ import {
   type JiraBinding,
   type JiraBindingsReason,
   type JiraIssue,
-  type JiraLinks,
   type JiraMissingReason,
-  type JiraSearchPage,
 } from "./types.ts";
 
 // Wire shapes of the read-only Jira bridge (server/jira-api.ts). Only the fields read here; the

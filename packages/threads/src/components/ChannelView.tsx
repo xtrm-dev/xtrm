@@ -1,3 +1,4 @@
+import type { InspectorRef } from "@/lib/inspector-overview"
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Icon } from "@/shell/icon"
@@ -9,6 +10,7 @@ import { SpecialistEventGroup, SpecialistEventLine } from "@/components/Speciali
 import { ExternalSystemEvent } from "@/components/SystemEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
+import { TranscriptAgentChain } from "@/components/TranscriptAgentChain"
 import { ReferenceScope } from "@/components/ReferenceScope"
 import { indexIntercomAuthors } from "@/lib/intercom-author"
 import { Shimmer } from "@/components/Shimmer"
@@ -31,6 +33,7 @@ import { specialistIsMessage, type SpecialistEventRow } from "@/shared/specialis
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
 import { turnBlocks } from "@/lib/fold"
 import { cn } from "@/lib/utils"
+import { agentInstanceKey } from "@/shared/agent-key"
 import type { AgentStatus, ViewerAgent, ViewerEvent } from "@/shared/types"
 
 export { ReplyButton } from "@/components/TranscriptMessageActions"
@@ -172,6 +175,7 @@ export const TurnView = memo(function TurnView({
   agentLabel,
   transcriptIdentity,
   session,
+  senderKey,
   onReply,
 }: {
   turn: Turn
@@ -179,6 +183,7 @@ export const TurnView = memo(function TurnView({
   agentLabel?: string
   transcriptIdentity?: { name: string; role: string; status: AgentStatus; activationLabel: string }
   session: string
+  senderKey?: string
   onReply?: (agent: ViewerAgent) => void
 }) {
   if (import.meta.env.DEV) {
@@ -193,7 +198,7 @@ export const TurnView = memo(function TurnView({
   const blocks = turnBlocks(turn)
 
   return (
-    <div className="viewer-turn group/row flex flex-col gap-4">
+    <div className="viewer-turn group/row flex flex-col gap-4" data-transcript-agent-key={senderKey}>
       <Message align="start" className="gap-3">
         <AgentMark name={name} role={role} sender="bubble" />
         <MessageContent>
@@ -297,6 +302,7 @@ export function ChannelView({
   onLoadEarlier,
   onReply,
   onOpenActivation,
+  onInspectReference,
 }: {
   /** Built once in App: the channel, inline cards, operator rows and optimistic rows. */
   timeline: ChannelItem[]
@@ -319,6 +325,7 @@ export function ChannelView({
   onReply?: (agent: ViewerAgent) => void
   /** Opens a specialist activation read-only (docs/design/specialist-events.md §5). */
   onOpenActivation?: (paneId: string, activationId: string) => void
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   // Running turns live in the presence line above the composer (XTRM-1035): the thread shows
   // settled work, and a turn whose agent stopped shows as a stopped row.
@@ -434,6 +441,11 @@ export function ChannelView({
         // A received peer message belongs to its verified sender, never to the recording pane.
         const peerAuthor = item.kind === "intercom" ? intercomAuthor(item.event) : undefined
         const author = item.kind === "turn" ? byId.get(item.turn.agentId) : item.kind === "stopped" ? byId.get(item.agentId) : peerAuthor
+        const senderKey = item.kind === "turn"
+          ? (author ? `agent:${agentInstanceKey(author)}` : `name:${item.turn.agentName.trim().toLowerCase()}`)
+          : item.kind === "intercom"
+            ? (peerAuthor ? `agent:${agentInstanceKey(peerAuthor)}` : `name:${(item.event.intercom?.from ?? "").trim().toLowerCase()}`)
+            : undefined
         return (
           <MessageScrollerItem
             key={item.id}
@@ -449,7 +461,7 @@ export function ChannelView({
                   agent={byId.get(item.turn.agentId)}
                   agentLabel={agentLabels.get(item.turn.agentId)}
                   session={session}
-
+                  senderKey={senderKey}
                   onReply={onReply}
                 />
               ) : item.kind === "stopped" ? (
@@ -465,13 +477,13 @@ export function ChannelView({
                   joinsBelow={joinsBelow}
                 />
               ) : item.kind === "intercom" ? (
-                <IntercomCard event={item.event} senderRole={peerAuthor?.role} sender={peerAuthor} onReply={onReply} />
+                <IntercomCard event={item.event} senderRole={peerAuthor?.role} sender={peerAuthor} senderKey={senderKey} onReply={onReply} />
               ) : item.kind === "specialist" ? (
                 <SpecialistEventLine row={item.row} onOpen={openActivation} dispatcher={byId.get(item.row.paneId)} onReply={onReply} />
               ) : item.kind === "specialist-group" ? (
                 <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
               ) : item.kind === "system" ? (
-                <ExternalSystemEvent event={item.system} />
+                <ExternalSystemEvent event={item.system} onInspect={onInspectReference} />
               ) : (
                 <UserMessage
                   event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
@@ -489,6 +501,7 @@ export function ChannelView({
           </MessageScrollerItem>
         )
       })}
+      <TranscriptAgentChain scopeKey={readKey} />
     </>
   )
 }

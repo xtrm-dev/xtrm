@@ -407,6 +407,31 @@ async function open(width, height, theme) {
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
     // Protocol 0: the gate reads the polled API, not the host stream, so the mock stays a single request.
     if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
+    if (url.pathname === "/api/references/inspector/links") return json({ ref: url.searchParams.get("ref"), links: [] })
+    if (url.pathname === "/api/references/inspector/pr") {
+      const ref = url.searchParams.get("ref")
+      const number = Number(ref.split("#").at(-1))
+      const [repo] = ref.split("#")
+      return json({ number, title: "Align message layout", author: "author", headBranch: "xt/events", baseBranch: "main",
+        state: "merged", draft: false, checks: "passing", review: "approved", reviewCount: 1, additions: 1, deletions: 1,
+        changedFiles: 1, comments: 0, updatedAt: new Date(NOW).toISOString(), createdAt: new Date(NOW - 490_000).toISOString(),
+        url: `https://github.com/${repo}/pull/${number}`, body: "System event mapping\n\n**Bold detail** and @issue:DEMO-7.\n\n- first item", mergeable: null, mergeableState: null, commits: 1,
+        reviews: [], conversationComments: [], reviewComments: [], files: [], unavailableSections: [] })
+    }
+    if (url.pathname === "/api/references/inspector/issue") {
+      const ref = url.searchParams.get("ref")
+      return json({ id: "iss_demo7", ref, locator: "DEMO-7", title: "Verify transcript previews", kind: "task", lifecycle: "open", revision: 3, priority: 1, scrutiny: "HIGH",
+        createdAt: NOW - 4 * 86_400_000, updatedAt: NOW - 3_600_000, lastActivityAt: NOW - 3_600_000, eventCount: 1, pointerCount: 0, primaryPr: null,
+        attestation: "current", contractComplete: true, dispatchable: false, parentRef: "DEMO-1", parentLocator: "DEMO-1", childCount: 0, childrenDone: 0,
+        blockedBy: ["DEMO-6"], readiness: "blocked", projectId: "prj_demo", readinessState: "blocked", dispatchable: false, reasons: ["blocked"],
+        contract: { problem: "**Rich issue** body with @issue:DEMO-1.", success: "Rich issue result.", scope: [], nonGoals: [], constraints: [], validation: [], output: [], references: [], raw: { problem: "**Rich issue** body with @issue:DEMO-1.", success: "Rich issue result.", scrutiny: "HIGH" } },
+        claim: null, closure: { closed: false, closedAt: null, reason: null, closureId: null, outcome: null, actor: null, session: null, revision: null, contractHash: null },
+        parent: { id: "iss_demo1", ref: "DEMO-1", locator: "DEMO-1", title: "Blocked parent", lifecycle: "open", kind: "task" },
+        children: [], blockers: [{ id: "iss_demo6", ref: "DEMO-6", locator: "DEMO-6", title: "Blocker", lifecycle: "open", kind: "task" }], release: null,
+        journal: [], journalError: null, journalPaging: null, journalTotal: 0,
+        provenance: { attestation: null, claims: [], bindings: [], receipts: [], checkpoints: [], commits: [], prs: [], externalBindings: [] },
+        pullRequests: [], linkEvents: [], linkGate: { mode: "manual", manual: { verdict: "pass", codes: [] } } })
+    }
     if (url.pathname === "/api/references/pr") {
       await pullsReady
       const ref = url.searchParams.get("ref")
@@ -508,8 +533,84 @@ for (const [width, height] of [
     check(`${tag}: specialist prose resolves the same rich PR references`, await page.locator('[data-specialist-bubble] [data-pr-number="43"]').count() === 1)
     check(`${tag}: GitHub opened, PASS and merged survive as separate events`, (await page.locator('[data-system-event="pr.opened"]').count()) === 1 && (await page.locator('[data-system-event="review.pass"]').count()) === 1 && (await page.locator('[data-system-event="pr.merged"]').count()) === 1)
     const pass = page.locator('[data-system-event="review.pass"]')
+    const laneBefore = await page.locator(".thread-inspector-chat").boundingBox()
     await pass.locator('.system-event-toggle').click()
     check(`${tag}: review detail includes reviewed SHA and actual reviewer`, (await pass.innerText()).includes("a".repeat(40)) && (await pass.innerText()).includes("reviewer"))
+    const inspector = page.getByTestId("thread-inspector")
+    await inspector.getByRole("heading", { name: "Align message layout" }).waitFor()
+    check(`${tag}: event opens the canonical PR read model in floating inspector`, await inspector.getAttribute("data-mode") === "floating")
+    const laneFloating = await page.locator(".thread-inspector-chat").boundingBox()
+    check(`${tag}: floating inspector never resizes the chat lane`, Math.abs(laneBefore.width - laneFloating.width) <= 1)
+    const rich = await inspector.locator(".xtrm-prose strong").allTextContents()
+    check(`${tag}: detail renders the Console PR body with rich Markdown`, rich.includes("Bold detail") && await inspector.getByText("Description", { exact: true }).count() === 1 && await inspector.getByText("Files changed", { exact: false }).count() >= 1, JSON.stringify(rich))
+    const detailLayout = await page.evaluate(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height, top: r.top, bottom: r.bottom } }
+      const frame = document.querySelector("[data-thread-inspector-frame]")
+      const inspector = document.querySelector('[data-testid="thread-inspector"]')
+      const composer = document.querySelector("[data-chat-composer-region]")
+      return { frame: box(frame), inspector: box(inspector), composer: box(composer), composerHeight: getComputedStyle(frame).getPropertyValue("--thread-composer-height") }
+    })
+    const expectedWidth = width >= 768 ? Math.min(detailLayout.frame.width * 0.5, 44 * 16) : detailLayout.frame.width - 16
+    check(`${tag}: floating detail expands toward half the chat width`, Math.abs(detailLayout.inspector.width - expectedWidth) <= 2, JSON.stringify(detailLayout))
+    check(`${tag}: floating detail clears the composer without covering it`, detailLayout.inspector.bottom <= detailLayout.composer.top + 1 && detailLayout.composer.top - detailLayout.inspector.bottom <= 16 && detailLayout.inspector.height > 250, JSON.stringify(detailLayout))
+    check(`${tag}: composer height is published for the floating detail`, Math.abs(parseFloat(detailLayout.composerHeight) - Math.ceil(detailLayout.composer.height)) <= 1, JSON.stringify(detailLayout))
+    await inspector.locator('[data-reference="@issue:DEMO-7"]').first().click()
+    await inspector.getByRole("heading", { name: "Verify transcript previews" }).waitFor()
+    const issueRich = await inspector.locator(".xtrm-prose strong").allTextContents()
+    check(`${tag}: reference opens the rich Console issue body in the floating inspector`, issueRich.includes("Rich issue") && await inspector.getByText("Read-only: Substrate writes are disabled for this source.").count() === 1 && await inspector.getByText("Journal", { exact: true }).count() >= 1, JSON.stringify(issueRich))
+    await inspector.getByRole("button", { name: "Back to overview" }).click()
+    check(`${tag}: inspector overview shows scoped agents`, await inspector.getByTestId("inspector-agent").count() === agents.length)
+    const overviewLong = await inspector.evaluate((node) => {
+      const body = node.querySelector(".thread-inspector-body")
+      const filler = document.createElement("div")
+      filler.style.cssText = "height: 2000px; flex: none;"
+      body.appendChild(filler)
+      const panel = node.getBoundingClientRect()
+      const composer = document.querySelector("[data-chat-composer-region]").getBoundingClientRect()
+      const scrollHeight = body.scrollHeight, clientHeight = body.clientHeight
+      filler.remove()
+      return { bottom: panel.bottom, composerTop: composer.top, scrollHeight, clientHeight }
+    })
+    check(`${tag}: floating overview caps a long list above the composer and scrolls inside`, overviewLong.bottom <= overviewLong.composerTop + 1 && overviewLong.scrollHeight > overviewLong.clientHeight, JSON.stringify(overviewLong))
+    await inspector.getByTestId("inspector-lock").click()
+    check(`${tag}: focus lock independent of layout`, await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
+    await inspector.getByTestId("inspector-pin").click()
+    check(`${tag}: inspector pins independently of focus lock`, await inspector.getAttribute("data-mode") === "pinned" && await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
+    if (width >= 768) {
+      const lanePinned = await page.locator(".thread-inspector-chat").boundingBox()
+      check(`${tag}: pinned inspector consumes a real column`, lanePinned.width < laneBefore.width - 100)
+    }
+    await inspector.getByTestId("inspector-lock").click()
+    await inspector.getByTestId("inspector-pin").click()
+    await inspector.getByRole("button", { name: "Collapse inspector" }).click()
+    check(`${tag}: collapsed inspector leaves no overlay`, await inspector.count() === 0)
+    const summaryButton = page.getByTestId("inspector-summary")
+    await summaryButton.waitFor()
+    const summaryMetrics = await summaryButton.evaluate((node) => Object.fromEntries([...node.querySelectorAll("[data-summary-metric]")].map((el) => [el.getAttribute("data-summary-metric"), el.textContent?.trim() ?? ""])))
+    const summaryGeometry = await summaryButton.evaluate((node) => {
+      const rect = node.getBoundingClientRect(), frame = document.querySelector("[data-thread-inspector-frame]").getBoundingClientRect(), style = getComputedStyle(node)
+      return { width: rect.width, height: rect.height, top: rect.top, right: rect.right, frameTop: frame.top, frameRight: frame.right, radius: style.borderRadius, overflowX: style.overflowX }
+    })
+    check(`${tag}: collapsed inspector leaves a one-row rounded summary trigger at top right`, summaryGeometry.height <= 40 && summaryGeometry.radius === "16px" && summaryGeometry.width < detailLayout.inspector.width && summaryGeometry.frameRight - summaryGeometry.right <= 16 && summaryGeometry.top - summaryGeometry.frameTop <= 16 && summaryGeometry.overflowX === "hidden", JSON.stringify(summaryGeometry))
+    check(`${tag}: summary reports open agents and PR states`, summaryMetrics.agents === "2" && summaryMetrics.open === "0" && summaryMetrics.merged === "1", JSON.stringify(summaryMetrics))
+    check(`${tag}: duplicate top-bar inspector icon remains`, await page.getByTestId("inspector-toggle").count() === 1)
+    const summaryRest = await summaryButton.evaluate((node) => { const style = getComputedStyle(node); return { bg: style.backgroundColor, shadow: style.boxShadow, border: style.borderColor } })
+    await summaryButton.hover()
+    await page.waitForTimeout(180)
+    const summaryHover = await summaryButton.evaluate((node) => { const style = getComputedStyle(node); return { bg: style.backgroundColor, shadow: style.boxShadow, border: style.borderColor } })
+    check(`${tag}: summary shows a hover affordance`, summaryRest.bg !== summaryHover.bg || summaryRest.shadow !== summaryHover.shadow || summaryRest.border !== summaryHover.border, JSON.stringify([summaryRest, summaryHover]))
+    await summaryButton.click()
+    await inspector.waitFor()
+    check(`${tag}: clicking collapsed summary opens the inspector`, await inspector.getAttribute("data-mode") === "floating")
+    await inspector.getByRole("button", { name: "Collapse inspector" }).click()
+    await summaryButton.waitFor()
+    await page.keyboard.press("Control+I")
+    await inspector.waitFor()
+    check(`${tag}: Ctrl+I opens the inspector`, await inspector.getAttribute("data-mode") === "floating")
+    await page.keyboard.press("Control+I")
+    await inspector.waitFor({ state: "detached" })
+    check(`${tag}: Ctrl+I toggles back to the collapsed summary`, await summaryButton.count() === 1)
+    // The existing expanded source fact stays available after the inspector closes.
     await pass.locator('.system-event-toggle').click()
     check(`${tag}: checkpoints hidden until More activity`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 0)
     await page.getByRole('button', { name: 'More activity' }).click()

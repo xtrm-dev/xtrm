@@ -9,10 +9,11 @@ import { clock, fullDate } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 /** A message between two parties, regardless of which transport recorded it. */
-export function PeerMessageBubble({ kind, from, senderRole, at, body, header, footer, actions, className }: {
+export function PeerMessageBubble({ kind, from, senderRole, senderKey, at, body, header, footer, actions, className }: {
   kind: "intercom" | "specialist"
   from: string
   senderRole?: string | null
+  senderKey?: string
   at: number
   body: string
   header: ReactNode
@@ -21,7 +22,7 @@ export function PeerMessageBubble({ kind, from, senderRole, at, body, header, fo
   className?: string
 }) {
   return (
-    <Message align="start" className={cn("gap-3", className)} data-slot={kind === "intercom" ? "intercom-card" : "specialist-message"}>
+    <Message align="start" className={cn("gap-3", className)} data-slot={kind === "intercom" ? "intercom-card" : "specialist-message"} data-transcript-agent-key={senderKey}>
       <AgentMark name={from} role={senderRole} sender="bubble" />
       <MessageContent className="items-start">
         <TranscriptMessageColumn>

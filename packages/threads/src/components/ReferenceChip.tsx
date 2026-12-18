@@ -14,7 +14,7 @@ const PR = {
   merged: { icon: "prMerged", tone: "text-pr-merged", label: "Merged" },
 } as const
 
-export function ReferenceChip({ reference, fallback }: { reference: ContextReference; fallback: ReactNode }) {
+export function ReferenceChip({ reference, fallback, onInspect }: { reference: ContextReference; fallback: ReactNode; onInspect?: (reference: ContextReference) => void }) {
   const repo = useReferenceRepository()
   const id = JSON.stringify([reference.kind, reference.ref, repo])
   const [result, setResult] = useState<{ id: string; value: ResolvedReference | null } | null>(null)
@@ -47,7 +47,17 @@ export function ReferenceChip({ reference, fallback }: { reference: ContextRefer
         <a className="thread-reference thread-pr-reference" data-reference={formatReference({ kind: "pr", ref: identity })}
           data-pr-number={number} data-pr-state={pull ? state.label.toLowerCase() : "unknown"} href={href} target="_blank" rel="noreferrer noopener"
           aria-label={`Pull request ${identity} · ${state.label}${pull ? " · " + pull.title : ""}`}
-          onClick={(event) => event.stopPropagation()}>
+          onClick={(event) => {
+            event.stopPropagation()
+            if (onInspect && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
+              event.preventDefault()
+              onInspect({ kind: "pr", ref: identity })
+            }
+          }}
+          onAuxClick={(event) => {
+            if (!onInspect || event.button !== 1) return
+            event.preventDefault(); event.stopPropagation(); window.open(href, "_blank", "noreferrer")
+          }}>
           {contents}
         </a>
       </HoverCard.Trigger>
@@ -68,7 +78,7 @@ export function ReferenceChip({ reference, fallback }: { reference: ContextRefer
       <span className="thread-reference-key">{value.key}</span><Icon name="open" size="micro" className="text-ink-muted" />
     </a>
   }
-  return <SubstrateReferenceChip issue={value.issue} />
+  return <SubstrateReferenceChip issue={value.issue} onInspect={onInspect} reference={reference} />
 }
 
 /** Same compact preview in hover and in the existing click-open read-only popover. */
@@ -92,15 +102,15 @@ function SubstratePreview({ issue }: { issue: IssueRow }) {
 
 const ISSUE_PREVIEW_CLASS = "z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-[var(--thread-radius-popup)] bg-raised p-3 text-xs text-ink shadow-float"
 
-function SubstrateReferenceChip({ issue }: { issue: IssueRow }) {
+function SubstrateReferenceChip({ issue, onInspect, reference }: { issue: IssueRow; onInspect?: (reference: ContextReference) => void; reference: ContextReference }) {
   const [clicked, setClicked] = useState(false)
   const [hovered, setHovered] = useState(false)
   const label = `${issue.ref} · ${issue.title} · ${STATUS_LABEL[issueStatusId(issue)]}`
-  return <Popover.Root open={clicked} onOpenChange={(open) => { setClicked(open); setHovered(false) }}>
+  return <Popover.Root open={clicked} onOpenChange={(open) => { if (onInspect) return; setClicked(open); setHovered(false) }}>
     <HoverCard.Root open={hovered && !clicked} onOpenChange={(open) => { if (!clicked) setHovered(open) }} openDelay={250} closeDelay={100}>
       <HoverCard.Trigger asChild>
         <Popover.Trigger type="button" className="thread-reference" data-reference={`@issue:${issue.ref}`}
-          aria-label={label} onClick={(event) => event.stopPropagation()}>
+          aria-label={label} onClick={(event) => { event.stopPropagation(); if (onInspect) onInspect(reference) }}>
           {issue.locator && issue.locator !== issue.ref ? <span className="thread-reference-repo">{issue.locator}</span> : null}
           <span className="thread-reference-key">{issue.ref}</span>
         </Popover.Trigger>

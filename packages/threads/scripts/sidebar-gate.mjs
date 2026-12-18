@@ -43,13 +43,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const r = rows.map((e) => e.getBoundingClientRect())
       const uniq = (els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10))]
       const groups = rows.filter((e) => !e.hasAttribute("data-provider") && !e.hasAttribute("data-activation")), leaves = rows.filter((e) => e.hasAttribute("data-provider")), specialists = rows.filter((e) => e.hasAttribute("data-activation"))
-      return { rowRadii: rows.map((row) => getComputedStyle(row).borderTopLeftRadius), groupHs: uniq(groups), paneHs: uniq(leaves), paneGeometry: leaves.map((e) => ({ h: e.getBoundingClientRect().height, assigned: !!e.querySelector("[data-testid=pane-row-issue-title]") })), specialistHeight: specialists.reduce((n, e) => n + e.getBoundingClientRect().height, 0), railLines: document.querySelectorAll('[data-testid=sidebar] [role=tree] .border-l').length, nGroups: groups.length, n: rows.length, hs: [...new Set(r.map((x) => Math.round(x.height * 10) / 10))], contiguous: r.every((x, i) => i === 0 || Math.abs(x.top - r[i - 1].bottom) < 0.6), levels: [...new Set(rows.map((e) => e.getAttribute("aria-level")))].sort(), windowsRows: rows.filter((e) => e.getAttribute("aria-level") === "2" && e.hasAttribute("aria-expanded")).length, panes: leaves.length, groupCounts: groups.every((e) => /\d+ agents/.test(e.getAttribute("aria-label"))), total: r.length ? Math.round(r.at(-1).bottom - r[0].top) : 0, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }
+      return { rowRadii: rows.map((row) => getComputedStyle(row).borderTopLeftRadius), groupHs: uniq(groups), paneHs: uniq(leaves), paneGeometry: leaves.map((e) => ({ h: e.getBoundingClientRect().height, assigned: !!e.querySelector("[data-testid=pane-row-issue-title]") })), specialistHeight: specialists.reduce((n, e) => n + e.getBoundingClientRect().height, 0), railLines: document.querySelectorAll('[data-testid=sidebar] [role=tree] .border-l').length, nGroups: groups.length, n: rows.length, hs: [...new Set(r.map((x) => Math.round(x.height * 10) / 10))], spaced: r.every((x, i) => i === 0 || Math.abs((x.top - r[i - 1].bottom) - 4) < 0.6), levels: [...new Set(rows.map((e) => e.getAttribute("aria-level")))].sort(), windowsRows: rows.filter((e) => e.getAttribute("aria-level") === "2" && e.hasAttribute("aria-expanded")).length, panes: leaves.length, groupCounts: groups.every((e) => /\d+ agents/.test(e.getAttribute("aria-label"))), total: r.length ? Math.round(r.at(-1).bottom - r[0].top) : 0, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }
     })
     check(tag + " sidebar rows use the 10px surface radius", g.rowRadii.length > 0 && g.rowRadii.every(radius => radius === "10px"), JSON.stringify(g.rowRadii))
     check(tag + " session and window rows are one 28px line", g.groupHs.length === 1 && g.groupHs[0] === 28, JSON.stringify(g.groupHs))
     check(tag + " pane rows are 44px without a title / 60px with one", g.paneGeometry.length > 0 && g.paneGeometry.every((row) => Math.abs(row.h - (row.assigned ? 60 : 44)) < 0.6), JSON.stringify(g.paneGeometry))
-    check(tag + " rows are contiguous and draw no rail lines", g.contiguous && g.railLines === 0, "rails " + g.railLines)
-    check(tag + " tree height " + g.total + "px for " + g.panes + " agents", g.total <= g.nGroups * 28 + g.paneGeometry.reduce((n, row) => n + (row.assigned ? 60 : 44), 0) + g.specialistHeight + 1)
+    check(tag + " rows keep a 4px interline and draw no rail lines", g.spaced && g.railLines === 0, "rails " + g.railLines)
+    check(tag + " tree height " + g.total + "px for " + g.panes + " agents", g.total <= g.nGroups * 28 + g.paneGeometry.reduce((n, row) => n + (row.assigned ? 60 : 44), 0) + g.specialistHeight + (g.n - 1) * 4 + 1)
     check(tag + " group rows carry counts", g.groupCounts)
     // The activity slot carries the state; metadata never repeats it. Every pane row's
     // dot is labelled and titled with the state word, the row's aria-label carries the same word, and
@@ -83,8 +83,12 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const repo = metadata?.querySelector("[data-testid=pane-row-repo]")
         const sep = metadata?.querySelector('[data-testid="pane-row-role-dot"]')
         const sepStyle = sep ? getComputedStyle(sep) : null
+        const repoIssueSep = metadata?.querySelector("[data-testid=pane-row-repo-issue-dot]")
+        const repoIssueSepStyle = repoIssueSep ? getComputedStyle(repoIssueSep) : null
         const issue = metadata?.querySelector("[data-testid=pane-row-issue-pill]")
         const issueStyle = issue ? getComputedStyle(issue) : null
+        const issueAfterRepo = !issue || !repo || (repo.compareDocumentPosition(issue) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        const issueInLead = !issue || !!metadata?.firstElementChild?.contains(issue)
         const titleEl = row.querySelector("[data-testid=pane-row-issue-title]")
         const titleStyle = titleEl ? getComputedStyle(titleEl) : null
         const metaStyle = metadata ? getComputedStyle(metadata) : null
@@ -130,6 +134,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           separatorColor: sep ? rgbKey(sepStyle.color) : null,
           wantSeparatorColor: tokenKey(row, "--color-ink-faint"),
           expectsSeparator: !!(role && repo),
+          repoIssueSeparator: {
+            present: !!repoIssueSep,
+            expected: !!(repo && issue),
+            text: repoIssueSep ? (repoIssueSep.textContent || "").trim() : null,
+            color: repoIssueSep ? rgbKey(repoIssueSepStyle.color) : null,
+            wantColor: tokenKey(row, "--color-ink-faint"),
+          },
           repoHasGraphic: !!repo?.querySelector("svg"),
           issueStyle: issue && issueStyle ? {
             visible: issueStyle.display !== "none",
@@ -142,6 +153,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
             font: parseFloat(issueStyle.fontSize),
           } : null,
           hasIssueRef: !!issue,
+          issueAfterRepo,
+          issueInLead,
           issueTitle: {
             present: !!titleEl,
             empty: titleEl ? !(titleEl.textContent || "").trim() : false,
@@ -182,6 +195,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " at least one row proves a readable PR number last", dots.some((d) => d.prNumber && /^#\d+/.test(d.prNumber.text) && d.prLast), JSON.stringify(dots.filter((d) => d.prNumber).slice(0, 2).map((d) => d.prNumber)))
     check(tag + " PR number and Substrate key share the metadata key size", dots.every((d) => !d.prNumber || !d.issueStyle || Math.abs(d.prNumber.font - d.issueStyle.font) < 0.05), JSON.stringify(dots.filter((d) => d.prNumber).map((d) => ({ pr: d.prNumber.font, issue: d.issueStyle?.font }))))
     check(tag + " the role and repository are separated by a muted middle dot, no folder glyph", dots.every((d) => d.hasSeparator === d.expectsSeparator && (!d.hasSeparator || (d.separatorText === "·" && d.separatorColor === d.wantSeparatorColor)) && !d.repoHasGraphic), JSON.stringify(dots.slice(0, 2).map((d) => ({ sep: d.separatorText, color: d.separatorColor, want: d.wantSeparatorColor, folder: d.repoHasGraphic }))))
+    check(tag + " the repository and issue reference are separated by a muted middle dot", dots.every((d) => d.repoIssueSeparator.present === d.repoIssueSeparator.expected && (!d.repoIssueSeparator.present || (d.repoIssueSeparator.text === "·" && d.repoIssueSeparator.color === d.repoIssueSeparator.wantColor))), JSON.stringify(dots.slice(0, 2).map((d) => d.repoIssueSeparator)))
     check(tag + " the agent name and role use regular weight and the role uses neutral metadata ink", dots.every((d) => d.nameWeight === "400" && (d.roleWeight === null || d.roleWeight === "400") && (d.roleColor === null || d.roleColor === d.roleWantColor)), JSON.stringify(dots.slice(0, 3).map((d) => [d.nameWeight, d.roleWeight, d.roleColor, d.roleWantColor])))
     check(tag + " the status slot carries marks only, no status words or last-write age", dots.every((d) => d.activityText === "" && !d.activityHasAge), JSON.stringify([...new Set(dots.map((d) => d.activityText))].slice(0, 3)))
     const titled = dots.filter((d) => d.issueTitle.present)
@@ -189,6 +203,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " an unavailable issue title draws no line and no placeholder", dots.every((d) => !d.issueTitle.empty && !d.placeholderTitle) && dots.some((d) => !d.issueTitle.present), JSON.stringify(dots.filter((d) => d.issueTitle.empty || d.placeholderTitle).slice(0, 2).map((d) => d.rowLabel)))
     const issueVisible = dots.filter((d) => d.issueStyle?.visible)
     check(tag + " the issue reference is plain mono in the muted ink, no pill or background", issueVisible.length === 0 || issueVisible.every((d) => d.issueStyle.mono && d.issueStyle.ink === d.issueStyle.wantInk && /rgba\(0, 0, 0, 0\)|transparent/.test(d.issueStyle.bg) && d.issueStyle.pad === "0px" && d.issueStyle.border === "0px"), JSON.stringify(issueVisible.slice(0, 2).map((d) => d.issueStyle)))
+    check(tag + " the issue reference follows the repository in the leading group", dots.every((d) => !d.hasIssueRef || (d.issueAfterRepo && d.issueInLead)), JSON.stringify(dots.filter((d) => d.hasIssueRef).slice(0, 2).map((d) => [d.issueAfterRepo, d.issueInLead])))
     check(tag + " activity is the trailing identity slot", dots.every((d) => d.activityTop))
     const withDot = dots.filter((d) => d.hasDot), withoutDot = dots.filter((d) => !d.hasDot)
     check(tag + " every pane row's dot is labelled and titled with its state", withDot.length > 0 && withDot.every((d) => d.label && d.known && d.title === d.label), JSON.stringify(withDot.slice(0, 2)))

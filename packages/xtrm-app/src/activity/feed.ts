@@ -2,7 +2,7 @@
 // error, never a partial array: the surface renders a failed source as its own
 // inline state instead of silently dropping its rows.
 
-import type { GithubAdapter, GithubIssueSummary, PullRequestSummary, SubstrateAdapter } from "../adapters/types.ts";
+import type { GithubAdapter, SubstrateAdapter } from "../adapters/types.ts";
 import { journalFeedRows } from "./substrate.ts";
 import { githubIssueRow, pullConversationRows, pullRow } from "./github.ts";
 import { pushRows } from "./push.ts";
@@ -23,13 +23,6 @@ export interface FeedContext {
   /** Bridge base path, so tests can point at a stub. */
   bridge?: string;
   fetchImpl?: typeof fetch;
-}
-
-async function bridgeJson<T>(path: string, fetchImpl: typeof fetch, bridge: string): Promise<T> {
-  const res = await fetchImpl(`${bridge}${path}`);
-  const body = (await res.json()) as { ok?: boolean; error?: string } & T;
-  if (body.ok === false) throw new Error(body.error ?? `bridge refused ${path}`);
-  return body;
 }
 
 /** Substrate: the project-wide journal feed plus one status row per issue. */

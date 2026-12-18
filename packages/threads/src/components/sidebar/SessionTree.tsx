@@ -321,8 +321,7 @@ function PaneRowBody({
           {issueTitle}
         </span>
       ) : null}
-      {/* Provider, role and repository lead; the issue reference and the PR sit at the trailing edge,
-          the PR always last. */}
+      {/* Provider, role, repository and issue reference lead; only the PR takes the trailing edge. */}
       <span data-testid="pane-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
         <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           <ProviderGlyph provider={agent.provider} />
@@ -333,16 +332,17 @@ function PaneRowBody({
               {agent.repo}
             </span>
           ) : null}
+          {agent.repo && issueRef ? <span data-testid="pane-row-repo-issue-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {issueRef ? (
+            <span
+              data-testid="pane-row-issue-pill"
+              title={`${issueRef} — ${issueSource}${issueTitle ? " · " + issueTitle : ""}`}
+              className="min-w-0 max-w-[7rem] shrink-0 truncate font-mono text-2xs font-normal text-ink-muted"
+            >
+              {issueRef}
+            </span>
+          ) : null}
         </span>
-        {issueRef ? (
-          <span
-            data-testid="pane-row-issue-pill"
-            title={`${issueRef} — ${issueSource}${issueTitle ? " · " + issueTitle : ""}`}
-            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-normal text-ink-muted"
-          >
-            {issueRef}
-          </span>
-        ) : null}
         {agent.issueNow?.pr ? <PrBadge pr={agent.issueNow.pr} testId="pane-pr-pill" /> : null}
       </span>
     </span>
@@ -371,8 +371,8 @@ function SpecialistActivitySlot({ activation }: { activation: SpecialistActivati
 /**
  * A specialist activation in the pane row's own grammar (§5.3, operator 2026-12-12 and 2026-12-15): the
  * specialist, its activation id and its status slot on the first line, the Substrate issue title when
- * present on the second, and the model · repository with the issue reference and PR on the metadata
- * line. No role word: the row is a specialist's, and saying so on every row of the nest is repetition.
+ * present on the second, and the model · repository with the issue reference beside it and the PR on
+ * the metadata line. No role word: the row is a specialist's, and saying so on every row of the nest is repetition.
  * The id is secondary metadata: compact muted mono, with the full identifier in its tooltip.
  */
 function SpecialistRowBody({ node }: { node: SpecialistNode }) {
@@ -409,16 +409,17 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
               {repo}
             </span>
           ) : null}
+          {repo && activation.issueNow ? <span data-testid="specialist-row-repo-issue-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {activation.issueNow ? (
+            <span
+              data-testid="specialist-row-issue-pill"
+              title={activation.issueNow.ref}
+              className="min-w-0 max-w-[7rem] shrink-0 truncate font-mono text-2xs font-normal text-ink-muted"
+            >
+              {activation.issueNow.ref}
+            </span>
+          ) : null}
         </span>
-        {activation.issueNow ? (
-          <span
-            data-testid="specialist-row-issue-pill"
-            title={activation.issueNow.ref}
-            className="min-w-0 max-w-[7rem] truncate font-mono text-2xs font-normal text-ink-muted"
-          >
-            {activation.issueNow.ref}
-          </span>
-        ) : null}
         {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
       </span>
     </span>
@@ -569,7 +570,7 @@ export function SessionTree({
   const slot = draftRow ? draftSlot(rows, draftRow.placement) : null
 
   return (
-    <div role="tree" aria-label="tmux sessions" className="flex flex-col">
+    <div role="tree" aria-label="tmux sessions" className="flex flex-col gap-1">
       {rows.map((row) => {
         const node = row.node
         // A specialist activation row (design note §5.3, §5.8): the pane row's anatomy, selected as its

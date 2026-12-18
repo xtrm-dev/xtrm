@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import type { ArtifactRecord, Closure, IssueDetail } from "../adapters/index.tsx";
 import { parseProvenancePr } from "../github/pr.ts";
 import { ReferenceChip } from "../refs/references.tsx";
-import { useShell } from "../shell/context.tsx";
 import { Card } from "../ui/card.tsx";
 import { Icon } from "../ui/icon.tsx";
 import { Fields, PART_LABEL_COLUMN } from "../ui/drawer.tsx";
@@ -55,10 +54,9 @@ export function commitUrl(repoFullName: string, sha: string) {
   return `https://github.com/${repoFullName}/commit/${sha}`;
 }
 
-function CommitLink({ sha }: { sha: string }) {
-  const { repo } = useShell();
+function CommitLink({ sha, repo }: { sha: string; repo: string }) {
   return (
-    <a href={commitUrl(repo.fullName, sha)} target="_blank" rel="noreferrer" title={sha} className="inline-flex items-center gap-1 font-mono text-xs text-accent-ink hover:underline">
+    <a href={commitUrl(repo, sha)} target="_blank" rel="noreferrer" title={sha} className="inline-flex items-center gap-1 font-mono text-xs text-accent-ink hover:underline">
       {sha.slice(0, 10)}
       <Icon name="external" size="xs" />
     </a>
@@ -96,11 +94,10 @@ export function ClosureCard({ closure, issue }: { closure: Closure; issue: Issue
   );
 }
 
-export function ProvenanceTab({ issue, onJumpToJournal }: { issue: IssueDetail; onJumpToJournal: (sequence: number) => void }) {
+export function ProvenanceTab({ issue, repo, onJumpToJournal }: { issue: IssueDetail; repo: string; onJumpToJournal: (sequence: number) => void }) {
   const p = issue.provenance;
-  const { repo } = useShell();
   const a = p.attestation;
-  const prRefs = p.prs.map((raw) => ({ raw, ref: parseProvenancePr(raw, repo.fullName) }));
+  const prRefs = p.prs.map((raw) => ({ raw, ref: parseProvenancePr(raw, repo) }));
   const claims = [...p.claims].sort((x, y) => (y.acquiredAt ?? 0) - (x.acquiredAt ?? 0));
 
   return (
@@ -183,7 +180,7 @@ export function ProvenanceTab({ issue, onJumpToJournal }: { issue: IssueDetail; 
                   ["Attempt", id("attempt", b.attemptId)],
                   ["Session", id("session", b.sessionId)],
                   ["Workspace", id("workspace", b.workspace)],
-                  ["Base commit", b.baseCommit ? <CommitLink sha={b.baseCommit} /> : <None>Not recorded</None>],
+                  ["Base commit", b.baseCommit ? <CommitLink sha={b.baseCommit} repo={repo} /> : <None>Not recorded</None>],
                   ["Binding", id("binding", b.id)],
                 ]}
               />
@@ -204,7 +201,7 @@ export function ProvenanceTab({ issue, onJumpToJournal }: { issue: IssueDetail; 
               </div>
               <KV
                 rows={[
-                  ["Commit", r.commitSha ? <CommitLink sha={r.commitSha} /> : <None>Not linked</None>],
+                  ["Commit", r.commitSha ? <CommitLink sha={r.commitSha} repo={repo} /> : <None>Not linked</None>],
                   [
                     "Checkpoint",
                     r.checkpointSequence != null ? (
@@ -253,7 +250,7 @@ export function ProvenanceTab({ issue, onJumpToJournal }: { issue: IssueDetail; 
         {p.commits.length ? (
           <span className="flex flex-wrap gap-x-3 gap-y-1">
             {p.commits.map((sha) => (
-              <CommitLink key={sha} sha={sha} />
+              <CommitLink key={sha} sha={sha} repo={repo} />
             ))}
           </span>
         ) : (
