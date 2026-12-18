@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { isShortcutSuppressed } from "@/shell/layout"
 
-const ELBOW_RADIUS = 10
+const ELBOW_RADIUS = 8
 
 interface ChainGeometry {
   key: string
@@ -43,9 +43,9 @@ function measureChain(content: HTMLElement, key: string): ChainGeometry | null {
     const box = mark.getBoundingClientRect()
     const bubble = root.querySelector<HTMLElement>(".transcript-bubble-wrap")?.getBoundingClientRect()
     const left = box.left - contentBox.left
-    // The branch runs left by the avatar width plus the gap from the avatar's right edge to its bubble.
+    // The branch runs left by the avatar width, capped by the rendered distance to the bubble.
     const bubbleLeft = bubble ? bubble.left - contentBox.left : left + box.width + 12
-    const run = bubbleLeft - left
+    const run = Math.min(bubbleLeft - left, box.width)
     if (box.width <= 0 || box.height <= 0 || !Number.isFinite(run) || run <= 0) continue
     marks.push({ left, centerY: box.top - contentBox.top + box.height / 2, width: box.width, height: box.height, run })
   }
@@ -59,10 +59,10 @@ function measureChain(content: HTMLElement, key: string): ChainGeometry | null {
   const radius = Math.max(1, Math.min(ELBOW_RADIUS, span / 3))
   const elbowX = railX + radius
   const branch = (mark: (typeof marks)[number]) => {
-    const joinY = mark.centerY + radius
+    const joinY = mark.centerY - radius
     return `M ${railX.toFixed(2)} ${joinY.toFixed(2)} Q ${railX.toFixed(2)} ${mark.centerY.toFixed(2)} ${elbowX.toFixed(2)} ${mark.centerY.toFixed(2)} L ${mark.left.toFixed(2)} ${mark.centerY.toFixed(2)}`
   }
-  const spine = `M ${railX.toFixed(2)} ${(marks[0].centerY + radius).toFixed(2)} L ${railX.toFixed(2)} ${(marks[marks.length - 1].centerY + radius).toFixed(2)}`
+  const spine = `M ${railX.toFixed(2)} ${(marks[0].centerY - radius).toFixed(2)} L ${railX.toFixed(2)} ${(marks[marks.length - 1].centerY - radius).toFixed(2)}`
   return { key, points: marks.length, spine, branches: marks.map(branch), radius }
 }
 
