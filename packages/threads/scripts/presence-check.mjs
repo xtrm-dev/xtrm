@@ -228,7 +228,7 @@ function assertPanelAttached(geometry, label) {
   assert.equal(geometry.shellStyle?.radius, "0px", `${label}: the panel shell carries no independent outer radius`)
   assert.ok(shadowAlpha(geometry.shellStyle?.shadow) === 0, `${label}: the panel shell paints no second shadow`)
   assert.ok(shadowAlpha(geometry.surfaceStyle?.shadow) > 0, `${label}: the shared dock surface owns the elevation`)
-  assert.equal(geometry.surfaceStyle?.radius, "10px", `${label}: only the outer dock surface is rounded`)
+  assert.equal(geometry.surfaceStyle?.radius, "20px", `${label}: only the outer dock surface is rounded`)
 }
 
 async function waitOptionFocus(page) {

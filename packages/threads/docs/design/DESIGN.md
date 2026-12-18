@@ -323,10 +323,11 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1057-1078` |
 | chat lane | `46rem` default, `72rem` wide, custom from `36rem`, Full | `src/lib/chat-width.ts:12-18` |
 
-Radii come from three tokens (`src/styles.css:343-349`): `--radius-sm` 6px, `--radius-md` 8px,
-`--radius-lg` 10px. In use: sidebar rows and menu items 8px; the operator bubble, the composer box, the
-popover panels and the shell's diagram card 10px; chips, buttons and code chips 6px. The operator ruled
-the bubble and composer radius at 10px against t3code's 16px (XTRM-1024 seq2).
+Generic radii stay at 6/8/10px (`src/styles.css:371-373`). The 2026-12-17 operator ruling refines
+surface roles: agent/Intercom/specialist 16px, operator 18px (joined corners 6px), composer 20px,
+popup 14px, sidebar row and code frame (including Mermaid diagram frames) 10px. Shared avatar monograms
+(including stopped-turn monograms) are circular (50% radius) at their existing dimensions; badges and
+inline code keep 4px. Compact controls retain their original radius.
 
 ### 4.4 Icon ladder
 
@@ -1066,7 +1067,7 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | 2026-11-25 | A read-only `tmux capture-pane` may detect permission prompts; nothing may send keys for them | XTRM-1024 seq3 |
 | 2026-11-25 | Interrupt and approve/deny are shown, never clicked | XTRM-1024 seq3 |
 | 2026-11-25 | Restyle = the t3code audit's top ten plus delivery state, new-since divider, quiet hint, failure roll-up; the contrast fix is ink-faint → ink-muted for text | XTRM-1024 seq3 |
-| 2026-11-25 | The user bubble and the composer radius is 10px, not t3code's 16px | XTRM-1024 seq2 |
+| 2026-11-25 | The user bubble and composer radius was 10px (superseded by the 2026-12-17 surface-radius ruling) | XTRM-1024 seq2 |
 | 2026-11-25 | 24px tool rows are a documented transcript exception | XTRM-1024 seq2 |
 | 2026-11-25 | The viewer sits in the console shell, built from console primitives, with the console's values | XTRM-1044 |
 | 2026-11-25 | Palettes stay as themes and switch at the top; the operator decides which stays | XTRM-1024 seq13 |
@@ -1359,7 +1360,7 @@ the canonical inspector lands in phase 05. No new inspector, composer mentions, 
 
 `src/components/ComposerDock.tsx` introduces one shared dock boundary around presence,
 operator requests, and the composer input inside `ChatComposerLayout`. The decorative
-`[data-composer-dock-surface]` owns the outer `rounded-lg` radius, composer fill (88% rest,
+`[data-composer-dock-surface]` owns the outer 20px composer radius, composer fill (88% rest,
 92% focused), backdrop blur (12px light / 16px dark), elevation, and focus lift. Collapsed
 presence remains transparent and is excluded from the filled surface; an expanded attached
 panel or visible request extends the same surface upward with square, gapless internal joins.

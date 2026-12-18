@@ -106,7 +106,7 @@ function RequestCard({ entry, canAnswer, feedback, onAnswer, onOpen }: {
             <Popover.Trigger type="button" aria-label="More approval options" disabled={!!feedback} className={cn(actionClass,"bg-control text-ink hover:bg-hover")}><EllipsisIcon className="size-4" aria-hidden /></Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner side="top" align="end" sideOffset={6} className="z-50">
-                <Popover.Popup className="presence-surface flex max-w-[min(22rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border border-line p-1.5 shadow-float">
+                <Popover.Popup className="presence-surface flex max-w-[min(22rem,calc(100vw-2rem))] flex-col gap-1 rounded-[var(--thread-radius-popup)] border border-line p-1.5 shadow-float">
                   {secondary.map((option) => (
                     <button key={option.action} type="button" disabled={disabled(option)} onClick={() => onAnswer(option.action)}
                       className={cn(actionClass,"justify-start text-left wrap-break-word hover:bg-hover", option.action === "stop" ? "text-danger" : "text-ink")}>{option.label}</button>

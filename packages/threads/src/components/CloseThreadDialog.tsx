@@ -254,7 +254,7 @@ export function CloseThreadDialog({
           data-testid="close-dialog"
           data-agent-status={agentStatus}
           style={{ top: "11vh", width: "min(32rem, calc(100vw - 32px))", maxHeight: "80vh" }}
-          className="fixed left-1/2 z-50 flex -translate-x-1/2 flex-col overflow-hidden rounded-lg bg-raised text-sm text-ink shadow-float outline-none"
+          className="fixed left-1/2 z-50 flex -translate-x-1/2 flex-col overflow-hidden rounded-[var(--thread-radius-popup)] bg-raised text-sm text-ink shadow-float outline-none"
         >
           <div className="shrink-0 px-4 pt-3.5 pb-2.5">
             <Dialog.Title className="text-sm font-medium text-ink">Close {name}</Dialog.Title>
@@ -500,7 +500,7 @@ function DiscardConfirm({
         <AlertDialog.Popup
           data-testid="discard-confirm"
           style={{ top: "18vh", width: "min(27.5rem, calc(100vw - 32px))", maxHeight: "70vh" }}
-          className="fixed left-1/2 z-[61] flex -translate-x-1/2 flex-col overflow-hidden rounded-lg bg-raised text-sm text-ink shadow-float outline-none"
+          className="fixed left-1/2 z-[61] flex -translate-x-1/2 flex-col overflow-hidden rounded-[var(--thread-radius-popup)] bg-raised text-sm text-ink shadow-float outline-none"
         >
           <div className="shrink-0 px-4 pt-3.5 pb-2.5">
             <AlertDialog.Title className="text-sm font-medium">

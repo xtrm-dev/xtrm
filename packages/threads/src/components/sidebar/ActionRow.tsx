@@ -4,7 +4,7 @@ import { Icon, type IconName } from "@/shell/icon"
 /**
  * One full-width action row under the Sessions header: a leading glyph and a label, one 28px row.
  *
- * The geometry is the tree's own (geometry.ts `ROW_BASE`/`ROW_ONE_LINE`: h-7, px-2, gap-1.5, rounded-md,
+ * The geometry is the tree's own (geometry.ts `ROW_BASE`/`ROW_ONE_LINE`: h-7, px-2, gap-1.5, Threads row radius,
  * the hover and focus fill); labels use the regular reading weight of the chat and tree.
  *
  * Unlike the "+" and the graph button it replaces (both `tabIndex={-1}` pointer affordances), this row is
@@ -31,7 +31,7 @@ export function ActionRow({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "mx-1 flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-normal text-read outline-none transition-colors hover:bg-hover focus-visible:bg-hover",
+        "mx-1 flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--thread-radius-sidebar-row)] px-2 text-sm font-normal text-read outline-none transition-colors hover:bg-hover focus-visible:bg-hover",
         pressed && "bg-pressed",
       )}
     >

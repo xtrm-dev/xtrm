@@ -22,7 +22,7 @@ export function StoppedTurn({
   return (
     <div className="viewer-turn flex flex-col gap-4" data-presence-stopped="">
       <Message align="start" className="gap-3">
-        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-control font-mono text-2xs text-ink-muted">
+        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-[var(--thread-radius-avatar)] bg-control font-mono text-2xs text-ink-muted">
           {monogram(name)}
         </div>
         <MessageContent className="gap-1.5">

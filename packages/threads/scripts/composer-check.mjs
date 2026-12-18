@@ -82,7 +82,9 @@ async function inkBand(page, selector, mode) {
         }
       }
       const bg = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number)
-      const columnFrom = mode === "text" ? Math.round(width * 0.03) : 6
+      // The 24px floor clears the 20px composer surface radius at narrow widths (390px: 3% is only ~11px),
+      // where the rounded corner exposes the canvas and would otherwise register as ink in the focused state.
+      const columnFrom = mode === "text" ? Math.max(24, Math.round(width * 0.03)) : 6
       const columnTo = mode === "text" ? Math.round(width * 0.62) : width - 6
       const rowFrom = mode === "text" ? 0 : 4
       const rowTo = mode === "text" ? height : height - 4
@@ -385,7 +387,7 @@ try {
       assert.equal(rest.hasInset, false, `${label}: the rest state has no inset ring (${rest.shadow})`)
       assert.ok(restAlpha > 0, `${label}: a drop shadow sits behind the dock (alpha ${restAlpha})`)
       assert.deepEqual(rest.shadows, ["surface"], `${label}: exactly one outer shadow is rendered at rest (${rest.shadows.join(",")})`)
-      assert.equal(rest.surfaceRadius, "10px", `${label}: the dock uses the rounded-lg outer radius (${rest.surfaceRadius})`)
+      assert.equal(rest.surfaceRadius, "20px", `${label}: the dock uses the composer surface radius (${rest.surfaceRadius})`)
       assert.equal(rest.boxShadow, "none", `${label}: the inner composer box has no shadow at rest (${rest.boxShadow})`)
 
       // 3. Focus changes the plane, not the outline: no border, no ring, and a visible difference.

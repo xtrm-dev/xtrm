@@ -214,6 +214,12 @@ try {
     const incoming = page.locator('[data-agent-bubble]').first()
     assert.ok(await incoming.locator('[data-transcript-header-time]').isVisible(), "agent time is fixed inside the header")
     const peer = page.locator('[data-fold-host=intercom]').first()
+    const radius = (node) => getComputedStyle(node).borderTopLeftRadius
+    assert.equal(await incoming.evaluate(radius), "16px", `${label}: agent bubble radius`)
+    assert.equal(await peer.evaluate(radius), "16px", `${label}: Intercom bubble radius`)
+    assert.equal(await wrap.locator('[data-fold-host="user"]').evaluate(radius), "18px", `${label}: outgoing bubble radius`)
+    assert.equal(await page.locator('[data-slot="agent-mark"]').first().evaluate(radius), "50%", `${label}: circular avatar`)
+    assert.equal(await page.locator('[data-code-frame]').first().evaluate(radius), "10px", `${label}: code block radius`)
     assert.ok(await peer.locator('[data-transcript-header-time]').isVisible(), "Intercom time remains in the header")
     const peerColumn = peer.locator("xpath=../..")
     assert.equal(await peerColumn.getByRole("button", { name: "Reply to agent-alpha" }).count(), 1, "verified peer author gets Reply")

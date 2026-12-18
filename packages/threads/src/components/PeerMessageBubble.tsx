@@ -27,7 +27,7 @@ export function PeerMessageBubble({ kind, from, senderRole, at, body, header, fo
         <TranscriptMessageColumn>
           <TranscriptMessageWrap>
             <div data-fold-host={kind} data-specialist-bubble={kind === "specialist" ? "" : undefined}
-              className="transcript-message-surface w-full min-w-0 rounded-lg bg-[var(--x-agent-bubble)] px-3">
+              className="transcript-message-surface w-full min-w-0 rounded-[var(--thread-radius-agent)] bg-[var(--x-agent-bubble)] px-3">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {header}
                 <time data-transcript-header-time="" title={fullDate(at)} className="ml-auto shrink-0 text-2xs tabular text-ink-muted">{clock(at)}</time>

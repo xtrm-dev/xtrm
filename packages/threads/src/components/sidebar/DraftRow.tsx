@@ -14,7 +14,7 @@ export function DraftRow({ level = 1, state = "idle" }: { level?: 1 | 2 | 3; sta
       data-draft-level={level}
       data-draft-state={state}
       aria-hidden="true"
-      className="mx-1 mb-0.5 flex h-8 items-center gap-2 rounded-md border border-dashed border-border-strong pl-3 text-sm text-ink-muted"
+      className="mx-1 mb-0.5 flex h-8 items-center gap-2 rounded-[var(--thread-radius-sidebar-row)] border border-dashed border-border-strong pl-3 text-sm text-ink-muted"
       style={{ marginLeft: `calc(0.25rem + ${(level - 1) * INDENT_REM}rem)` }}
     >
       <span

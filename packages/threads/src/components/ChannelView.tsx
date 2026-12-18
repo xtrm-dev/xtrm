@@ -84,7 +84,7 @@ function AgentBubble({ children }: { children: ReactNode }) {
   return (
     <div
       data-agent-bubble=""
-      className="transcript-message-surface flex w-full min-w-0 flex-col gap-2 rounded-lg bg-[var(--x-agent-bubble)]"
+      className="transcript-message-surface flex w-full min-w-0 flex-col gap-2 rounded-[var(--thread-radius-agent)] bg-[var(--x-agent-bubble)]"
     >
       {children}
     </div>
@@ -129,7 +129,7 @@ export const UserMessage = memo(function UserMessage({
                 data-fold-host="user"
                 className={cn(
                   // The operator surface keeps its own contrasting ink in every theme.
-                  "transcript-message-surface transcript-prose w-full rounded-lg border-0 bg-[var(--x-operator-bubble)]! py-3 whitespace-pre-wrap text-[var(--x-operator-ink)]!",
+                  "transcript-message-surface transcript-prose w-full rounded-[var(--thread-radius-operator)] border-0 bg-[var(--x-operator-bubble)]! py-3 whitespace-pre-wrap text-[var(--x-operator-ink)]!",
                   joinsAbove && "rounded-tr-sm",
                   joinsBelow && "rounded-br-sm",
                 )}
