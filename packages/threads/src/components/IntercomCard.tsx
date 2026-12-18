@@ -13,12 +13,14 @@ export function IntercomCard({
   event,
   senderRole,
   sender,
+  senderKey,
   onReply,
   className,
 }: {
   event: ViewerEvent
   senderRole?: string | null
   sender?: ViewerAgent
+  senderKey?: string
   onReply?: (agent: ViewerAgent) => void
   className?: string
 }) {
@@ -48,7 +50,7 @@ export function IntercomCard({
   const hasFooter = Boolean(meta.expectsReply)
 
   return (
-    <PeerMessageBubble kind="intercom" from={meta.from} senderRole={senderRole} at={event.at} body={body} className={className}
+    <PeerMessageBubble kind="intercom" from={meta.from} senderRole={senderRole} senderKey={senderKey} at={event.at} body={body} className={className}
       header={<>
         <span data-transcript-sender="" className="min-w-0 truncate text-xs font-medium text-ink">{meta.from}</span>
         <ArrowRightIcon className="size-3 shrink-0 text-ink-muted" aria-hidden />

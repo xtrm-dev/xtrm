@@ -721,6 +721,20 @@ and across the palettes. That breadth is the point: a journey's actor circles we
 still mermaid's chartreuse and lawn green for one round because the gate drew only a flowchart, and a
 chartreuse circle is invisible to a test that reads one frame.
 
+### 6.6b Agent message chain
+
+Hovering an agent turn, an Intercom message, or a specialist prose bubble draws a slim dashed rail in
+the left avatar gutter. It links every loaded message from that sender to the previous message from
+the same sender, using a rounded elbow into each 24px `AgentMark` avatar. The stroke is 1px, dashed
+with round caps, and uses a dimmed `--color-border-strong` mix; a pinned chain strengthens the same
+token. Clicking a message pins its chain after the pointer leaves; clicking the same message again,
+clicking outside, or pressing Escape clears the pin. Copy, Reply, rich-reference controls, and active
+text selection never toggle the pin. The overlay is a pointer-transparent SVG measured from rendered
+avatar marks against the positioned transcript content; ResizeObserver, MutationObserver, and window
+resize keep it aligned through wraps, folds, viewport changes, and earlier-history loads without
+changing row geometry. `scripts/rows-check.mjs` asserts the dashed 1px stroke, gutter rail, avatar
+endpoints, sender scoping, pin persistence, and second-click toggle.
+
 ### 6.7 Intercom cards
 
 Purpose: peer traffic shown as a card, not folded into tool noise (`README.md:177`).

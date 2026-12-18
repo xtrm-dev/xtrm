@@ -1529,3 +1529,37 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
 @media (max-width: 767px) {
   .thread-inspector-summary { top: .5rem; right: .5rem; max-width: calc(100% - 1rem); }
 }
+
+/* Agent message thread: a slim dashed rail in the avatar gutter links every loaded message from
+   the hovered or pinned sender. Geometry is measured from the rendered agent marks; the overlay
+   never receives pointer events and never moves the transcript. */
+.transcript-agent-chain {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+}
+.transcript-agent-chain-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.transcript-agent-chain-stroke path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--color-border-strong) 78%, transparent);
+  stroke-width: 1px;
+  stroke-dasharray: 3px 4px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+[data-testid="transcript-agent-chain"][data-pinned="true"] .transcript-agent-chain-stroke path {
+  stroke: color-mix(in srgb, var(--color-border-strong) 92%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-agent-chain-stroke path { transition: none; }
+}

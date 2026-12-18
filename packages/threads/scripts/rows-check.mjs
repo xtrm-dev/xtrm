@@ -234,6 +234,76 @@ try {
     assert.equal(await page.locator('[data-reference="@jira:DEMO-23"]').count(), 2)
     assert.equal(await page.locator('code [data-reference]').count(), 0)
 
+    // Agent message chain: hovering a sender links every loaded message from that sender.
+    const chain = page.getByTestId("transcript-agent-chain")
+    const alphaKey = "agent:%1"
+    const alphaBubble = page.locator(`[data-transcript-agent-key="${alphaKey}"] [data-agent-bubble]`).first()
+    await alphaBubble.scrollIntoViewIfNeeded()
+    await page.mouse.move(1, 1)
+    await page.waitForTimeout(120)
+    assert.equal(await chain.locator("[data-agent-chain-branch]").count(), 0, `${label}: chain hidden at rest`)
+    await alphaBubble.hover()
+    await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
+    const chainGeometry = (key) => chain.evaluate((node, targetKey) => {
+      const content = node.parentElement
+      const contentRect = content.getBoundingClientRect()
+      const svg = node.querySelector("svg")
+      const svgRect = svg.getBoundingClientRect()
+      const branches = [...node.querySelectorAll("[data-agent-chain-branch]")]
+      const spine = node.querySelector("[data-agent-chain-spine]")
+      const marks = [...content.querySelectorAll(`[data-transcript-agent-key="${targetKey}"] [data-slot="agent-mark"]`)].map((mark) => {
+        const box = mark.getBoundingClientRect()
+        return { left: box.left - contentRect.left, centerY: box.top - contentRect.top + box.height / 2, width: box.width }
+      }).sort((a, b) => a.centerY - b.centerY)
+      const ends = branches.map((path) => {
+        const point = path.getPointAtLength(path.getTotalLength())
+        return { x: point.x + svgRect.left - contentRect.left, y: point.y + svgRect.top - contentRect.top }
+      })
+      const start = spine.getPointAtLength(0)
+      const end = spine.getPointAtLength(spine.getTotalLength())
+      const style = getComputedStyle(branches[0])
+      return {
+        key: node.getAttribute("data-agent-key"), points: Number(node.getAttribute("data-agent-points")), pinned: node.getAttribute("data-pinned"),
+        branches: branches.length, marks, ends, railX: start.x, railEndX: end.x,
+        fitted: Math.abs(svgRect.left - contentRect.left) <= 1 && Math.abs(svgRect.top - contentRect.top) <= 1 && Math.abs(svgRect.width - contentRect.width) <= 1 && Math.abs(svgRect.height - contentRect.height) <= 1,
+        dash: style.strokeDasharray, strokeWidth: style.strokeWidth, fill: style.fill, stroke: style.stroke,
+      }
+    }, key)
+    let chainState = await chainGeometry(alphaKey)
+    assert.equal(chainState.points, 3, `${label}: alpha chain covers two turns and the received peer message`)
+    assert.equal(chainState.branches, 3, `${label}: one curved branch per sender mark`)
+    assert.equal(chainState.marks.length, 3, `${label}: three sender marks measured`)
+    assert.ok(chainState.fitted, `${label}: chain overlay fits the transcript content box`)
+    assert.ok(chainState.ends.every((end, index) => Math.abs(end.x - chainState.marks[index].left) <= 0.8 && Math.abs(end.y - chainState.marks[index].centerY) <= 0.8), `${label}: branches terminate on the avatar circles ${JSON.stringify([chainState.ends, chainState.marks])}`)
+    assert.ok(chainState.railX <= Math.min(...chainState.marks.map((mark) => mark.left)) - 8 && chainState.railX >= Math.min(...chainState.marks.map((mark) => mark.left)) - 10, `${label}: rail sits in the left gutter`)
+    assert.ok(Math.abs(chainState.railX - chainState.railEndX) <= 0.2, `${label}: spine is vertical`)
+    assert.equal(chainState.strokeWidth, "1px", `${label}: chain stroke is slim`)
+    assert.equal(chainState.fill, "none", `${label}: chain is an open stroke`)
+    assert.notEqual(chainState.dash, "none", `${label}: chain is dashed`)
+    assert.match(chainState.stroke, /rgba?\(|color\(/, `${label}: chain uses a dimmed palette ink`)
+
+    const betaKey = "agent:%2"
+    const betaBubble = page.locator(`[data-transcript-agent-key="${betaKey}"] [data-agent-bubble]`).first()
+    await betaBubble.hover()
+    await page.waitForFunction((key) => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute('data-agent-key') === key && document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute('data-agent-points') === '2', betaKey)
+    chainState = await chainGeometry(betaKey)
+    assert.equal(chainState.points, 2, `${label}: beta chain covers only beta's two turns`)
+    assert.equal(chainState.branches, 2, `${label}: beta chain has two branches`)
+
+    await alphaBubble.hover()
+    await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
+    await alphaBubble.click({ position: { x: 4, y: 4 } })
+    await page.waitForFunction(() => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute('data-pinned') === 'true')
+    await page.mouse.move(1, 1)
+    await page.waitForTimeout(120)
+    chainState = await chainGeometry(alphaKey)
+    assert.equal(chainState.pinned, "true", `${label}: click pins the chain after pointer leave`)
+    assert.equal(chainState.branches, 3, `${label}: pinned chain stays complete after pointer leave`)
+    await alphaBubble.click({ position: { x: 4, y: 4 } })
+    await page.mouse.move(1, 1)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="transcript-agent-chain"]')?.querySelector("path"))
+    assert.equal(await chain.locator("[data-agent-chain-branch]").count(), 0, `${label}: clicking the pinned message again clears the chain`)
+
     // Folded (default): long user messages show the fold control.
     let rows = await measure(page)
     assertOneLine(rows, `${label} folded`)
