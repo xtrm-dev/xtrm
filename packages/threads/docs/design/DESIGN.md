@@ -461,6 +461,7 @@ Purpose: the tree of sessions, windows and panes, and the scope picker.
 States: expanded or collapsed plane; overlay on a narrow screen; selected scope; focused row; hovered
 row; and a per-agent status dot with the seven states of §4.6, `idle` and `waiting` drawing nothing.
 
+Tree rows keep a 4px interline so adjacent hover and selected fills stay distinct rather than merging.
 Rows: a session or window row is one 28px line — name, chevron, and on hover the row's own `+`; a window
 with one pane has
 no row of its own. A pane row has a 20px identity/status line, a 16px issue-title line when a

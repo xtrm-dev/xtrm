@@ -569,7 +569,7 @@ export function SessionTree({
   const slot = draftRow ? draftSlot(rows, draftRow.placement) : null
 
   return (
-    <div role="tree" aria-label="tmux sessions" className="flex flex-col">
+    <div role="tree" aria-label="tmux sessions" className="flex flex-col gap-1">
       {rows.map((row) => {
         const node = row.node
         // A specialist activation row (design note §5.3, §5.8): the pane row's anatomy, selected as its
