@@ -158,7 +158,7 @@ Every token below is declared in `src/styles.css:40-150` (light) and `:129-180` 
 | `--x-surface` | `#ffffff` | `#151515` | cards, composer, quiet panels |
 | `--x-raised` | `#ffffff` | `#1e1e1e` | popovers, presence panel |
 | `--x-control` | `#efeff1` | `#262626` | controls, code chips |
-| `--x-operator-bubble` | `#263c59` | `#173e76` (Threads dark override) | operator message surface, desaturated navy in every theme with white operator ink; contrast checked by the existing gate |
+| `--x-operator-bubble` | `#009fe5` | `#009fe5` (Threads dark override) | operator message surface, operator-selected blue in every theme with white operator ink |
 | `--x-agent-bubble` | `#ececef` | `#2a2a2a` | the agent's prose bubble (operator's experiment, 2026-12-12): a neutral grey per theme, held to 4.5:1 or better for every ink the prose can print; capped at `--x-agent-bubble-wide` `75%` of the content column. Dark is a plain grey on purpose: `#242426` read as the control plane, a blue-leaning neutral read as blue |
 | `--x-agent-code` | `#ffffff` | `#414141` | the inline code pill inside that bubble, the operator's value: a step off the bubble and lighter than it in dark (the code well `#151515` punched a hole), with a hairline, because a 1.2:1 step is thin on its own |
 | `--x-segment` | `--x-surface` | `--x-surface` | selected segment: surface on a control track, ringed in `--x-border-muted` (Mercury Library `.ml-seg`) |
@@ -317,7 +317,7 @@ The spacing scale is the 8px system the operator supplied as a density guide
 | composer text padding | `3.25px` above the line, `4.75px` below (optical centring, XTRM-1087) | `src/components/Composer.tsx:261` |
 | composer box, empty | `56px`: `12px` + a `32px` textarea (line `24px` + `8px`) + `12px` | `src/components/Composer.tsx:254` |
 | composer send button | `32px` hit area, `16px` bare glyph in the github tone (no fill, no box), `12px` above the box's bottom edge, centred on the text line | `src/components/Composer.tsx:308-319` |
-| composer under-row | `6px` below the box, `12px` between items, right edge at the send button's right edge | `src/components/Composer.tsx:267-269` |
+| composer under-row | `6px` below the box, `12px` between items, left at the 12px text inset, right edge at the send glyph's right edge (20px inset) | `src/components/Composer.tsx` |
 | composer stop control | `32px` hit area beside send, a bare `14px` outline square in ink (no fill, no box), drawn only while the target works; Esc in an empty box is the same action | `src/components/Composer.tsx:290-306` |
 | sidebar row padding | `8px` horizontally on the tree, `4px` vertically on a pane or specialist row | `src/components/sidebar/geometry.ts` |
 | thread content padding | `3rem` on a wide screen (`sm:px-12`) | `src/styles.css:1063-1084` |
@@ -608,7 +608,7 @@ States:
 | folded | clamped at `11rem` with the eased mask; the fold control remains inside the bubble | `src/styles.css:877-881` |
 | joined | consecutive operator messages retain the joined-corner shape | `src/components/ChannelView.tsx` |
 
-The operator bubble is navy with white ink; the recipient is always readable or available in full
+The operator bubble is #009fe5 blue with white ink; the recipient is always readable or available in full
 via its tooltip. A normal bubble caps at 80% of the lane and leaves enough room for the lateral
 rail; a failed delivery can narrow the bubble to fit the persistent reason beside the X.
 No permanent time/action footer remains. Actions reveal on pointer hover or keyboard focus,
@@ -1186,7 +1186,7 @@ Operator rulings that shape the app, with the durable record. "seq" is a journal
 | turn | one agent response cycle: opened by a record, moved by steps, settled, aborted or failed |
 | 2026-11-30 | Narration renders inline between runs, not folded: an agent's own words are not tool noise, and a turn that narrates now shows what it said. |
 | 2026-11-30 | A peer message caps at 80% like the operator bubble: full width read as a panel, not a message. |
-| 2026-12-12 | The operator's own message bubble is one navy (`--x-operator-bubble` `#173e76`) with white ink in every theme and palette; its text no longer follows `--x-read`. |
+| 2026-12-18 | The operator's own message bubble is one blue (`--x-operator-bubble` `#009fe5`) with white ink in every theme and palette; its text no longer follows `--x-read`. |
 | 2026-12-12 | Experiment (operator): the agent's prose and reply sit in a grey bubble capped at 75% of the column, with every ink checked against that grey in `scripts/contrast-check.mjs`. |
 | 2026-12-15 | The bubble now holds the whole response, sender line (name, role chip, dot) first, then narration, activity runs and the reply in one column at one left edge; tool lines drop a step to `text-xs` (11.52 px). The turn's `AgentMark` tile takes its role's own token — `--x-role-manager` blue, `--x-role-lead` green, `--x-role-worker` grey, white monogram — and its monogram is Figtree normal weight (not the mono face), centred on the sender line inside the bubble (`mt-2`, measured centre delta 0); any other role keeps the specialist chip's `bg-control` pair (operator). | XTRM-1301 |
 | 2026-12-15 | The sidebar gains the agent's issue when Substrate knows it: the **id as a grayscale pill on line 1** after the name, the **title alone on line 2** at `text-sm text-read` truncated at the dot column (live claim, else last journaled, sticky until replaced; `server/issue-presence.ts`); 48 → 68 px only on rows that carry it. | XTRM-1301 |
@@ -1240,9 +1240,10 @@ routing and accessibility identity preserved); retain full names where short lab
 in the channel. The timestamp, reply/copy and delivery actions remain visible and one line.
 Prose uses 0.875rem / 1.55, paragraph gap 0.625rem, adjacent list item gap 0.25rem. The
 sidebar row scale is unchanged. Normal channel group gap is 1.25rem; specialist consecutive
-row separation remains 0.5rem. Operator bubble is desaturated navy #263c59, white ink.
-Composer target/model/effort use the existing metadata scale, not prose size. Input and send
-geometry are unchanged. Shared segmented track and thumb corners are refined without
+row separation remains 0.5rem. Operator bubble is #009fe5 blue with white ink.
+Composer model/context/effort, `@ to mention`, and target use the chat text scale (`text-base`, 14px),
+with model and context/effort before the target selector so the target chevron ends at the send
+glyph's right edge (20px inset) and long model names are not capped. Input and send geometry are unchanged. Shared segmented track and thumb corners are refined without
 changing the 28/24px dimensions, focus behavior or palette contrast roles.
 
 Scope boundary: no composer overlay/scroll changes, no activation transcript migration,
@@ -1276,8 +1277,8 @@ No scrollTop writer is added. Reserve the complete inset plus the existing 2rem 
 position Scroll to end above the overlay. Disable the old bottom mask only in overlay mode.
 
 The composer surface retains its existing tokens, shape, input/send geometry and focus shadow.
-On supporting engines use 88% fill (92% focused), 12px light / 16px dark local backdrop blur,
-and a canvas gradient behind the footer. Opaque fallback for unsupported blur and reduced
+On supporting engines use a midpoint of the raised and composer planes (85% rest, 92% focused),
+the inspector's 20px local backdrop blur at 115% saturation, and a canvas gradient only below the dock for the under-row. Opaque fallback for unsupported blur and reduced
 transparency; permission prompts retain an opaque plane. No global backdrop filter, new theme
 or settings key. Presence drop-up retains its existing portalled interaction and glass styling.
 Background jobs, specialist parity and rich references are outside this phase. The browser
@@ -1378,8 +1379,8 @@ the canonical inspector lands in phase 05. No new inspector, composer mentions, 
 
 `src/components/ComposerDock.tsx` introduces one shared dock boundary around presence,
 operator requests, and the composer input inside `ChatComposerLayout`. The decorative
-`[data-composer-dock-surface]` owns the outer 20px composer radius, composer fill (88% rest,
-92% focused), backdrop blur (12px light / 16px dark), elevation, and focus lift. Collapsed
+`[data-composer-dock-surface]` owns the outer 20px composer radius, a midpoint raised/composer fill (85% rest,
+92% focused), backdrop blur (20px, 115% saturation, matching the floating inspector), elevation, and focus lift. Collapsed
 presence remains transparent and is excluded from the filled surface; an expanded attached
 panel or visible request extends the same surface upward with square, gapless internal joins.
 The panel is the opt-in attached `ExpandPopover` variant and remains portalled, inert in its

@@ -273,7 +273,7 @@ test("the sidebar plane blocks come after the palettes and set only the sidebar 
 test("Threads dark chat uses the operator-approved blue and Desktop composer fills", () => {
   const chat = tokens(block(':root[data-palette="threads"][data-theme="dark"] {'))
   assert.equal(chat.canvas, "#181818")
-  assert.equal(chat["operator-bubble"], "#173e76")
+  assert.equal(chat["operator-bubble"], "#009fe5")
   assert.equal(chat["operator-ink"], "#ffffff")
   assert.equal(chat["composer-fill"], "#333333")
   assert.equal(chat["composer-focus"], "#383838")

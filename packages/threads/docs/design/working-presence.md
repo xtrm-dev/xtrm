@@ -97,8 +97,8 @@ On desktop, activating the line opens the existing `ExpandPopover` with `side="t
 The attached panel shares the composer dock's width and the outer glass surface: one rounded
 surface extends from the top of the expanded panel through the trigger and any attached request
 into the composer. The panel shell and trigger paint no independent fill, shadow, radius, or
-border. The dock surface uses the existing composer fill (88% rest, 92% focused), 12px light /
-16px dark backdrop blur, and focus elevation; unsupported browsers and reduced-transparency
+border. The dock surface uses the midpoint of the raised and composer planes (85% rest, 92% focused),
+20px backdrop blur at 115% saturation, and focus elevation; unsupported browsers and reduced-transparency
 preferences use the opaque fallback. No blur is applied to the surrounding application. The
 earlier static frames [D7]–[D8] illustrate the content, not the current desktop geometry.
 

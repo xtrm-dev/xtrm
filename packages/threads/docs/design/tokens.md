@@ -41,7 +41,7 @@ The base values and aliases are in `src/styles.css:40-154` and `src/styles.css:1
 | --- | --- |
 | Console, light and dark | `--x-canvas` → `--x-surface`<br>`--x-composer-fill` and `--x-composer-focus` → `--x-raised`<br>`--x-inset` → `--x-control`<br>`--x-code` → `--x-deep`<br>`--x-code-edge` → `--x-border-muted`. |
 | Console dark fallback sidebar | `--x-sidebar` = `#232323`. The explicit sidebar switch takes precedence. |
-| Threads dark chat roles | `--x-canvas` = `#181818`<br>`--x-composer-fill` = `#333333`<br>`--x-composer-focus` = `#383838`<br>`--x-operator-bubble` = `#173e76`<br>`--x-operator-ink` = `#ffffff`<br>`--x-danger` = `#f58f8f`. |
+| Threads dark chat roles | `--x-canvas` = `#181818`<br>`--x-composer-fill` = `#333333`<br>`--x-composer-focus` = `#383838`<br>`--x-operator-bubble` = `#009fe5`<br>`--x-operator-ink` = `#ffffff`<br>`--x-danger` = `#f58f8f`. |
 | Desktop dark | `--x-deep` = `#1f1f1f`<br>`--x-sidebar` = `#242424`<br>`--x-surface` and `--x-raised` = `#333333`<br>`--x-control` and `--x-border` = `#383838`<br>`--x-selected` = `#454545`<br>`--x-danger` = `#f58f8f`<br>`--x-composer-focus` → `--x-control`<br>`--x-code` → `--x-deep`<br>`--x-code-edge` → `--x-border`. |
 | Soft dark, including the Desktop preset | `--x-ink` = `#e4e4e4`<br>`--x-read` = `#c8c8c8`<br>`--x-ink-muted` = `#a1a1a1`<br>`--x-ink-muted-selected` = `#c8c8c8`<br>`--x-icon-ink` = `#8e8e8e`. |
 | Explicit sidebar dark | Threads `#151515`, Console `#232323`, both with `--x-selected` → `--x-hover`. Desktop `#242424` with `--x-selected` = `#454545`. Desktop's selected sidebar rows set both muted ink and icon ink to `#c8c8c8` for either text tone. |

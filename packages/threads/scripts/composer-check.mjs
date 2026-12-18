@@ -123,7 +123,7 @@ const read = (page) =>
     const group = document.querySelector("[data-composer-target-meta]")
     const model = document.querySelector("[data-composer-target-model]")
     const effort = document.querySelector("[data-composer-target-effort]")
-    const selector = group?.querySelector("button")
+    const selector = under?.querySelector("button[aria-expanded]")
     const controls = document.querySelector("[data-composer-controls]")
     const attach = document.querySelector("[data-composer-attach-slot]")
     const send = controls?.querySelector("button")
@@ -170,6 +170,10 @@ const read = (page) =>
       groupLeft: groupRect ? Math.round(groupRect.left * 10) / 10 : null,
       selectorText: selector?.innerText.replace(/\s+/g, " ").trim() ?? null,
       selectorSize: selector ? getComputedStyle(selector).fontSize : null,
+      hintSize: hint ? getComputedStyle(hint).fontSize : null,
+      order: group ? [...group.children].filter((node) => !node.hasAttribute("data-composer-menu")).map((node) => node.hasAttribute("data-composer-context") ? "model" : node.hasAttribute("data-composer-target-effort") ? "effort" : node.matches("button[aria-expanded]") ? "target" : node.tagName) : [],
+      targetRight: selector ? Math.round(selector.getBoundingClientRect().right * 10) / 10 : null,
+      modelTruncated: model ? model.scrollWidth > model.clientWidth + 1 : null,
       promptSize: getComputedStyle(input).fontSize,
       model: model?.innerText.trim() ?? null,
       modelSize: model ? getComputedStyle(model).fontSize : null,
@@ -181,6 +185,7 @@ const read = (page) =>
       sendInsideBox: sendRect ? sendRect.bottom <= boxRect.bottom + 0.5 && sendRect.right <= boxRect.right + 0.5 : false,
       sendW: Math.round(sendRect.width * 10) / 10,
       sendH: Math.round(sendRect.height * 10) / 10,
+      glyphRight: glyphRect ? Math.round(glyphRect.right * 10) / 10 : null,
       glyph: glyphRect ? Math.round(glyphRect.width * 10) / 10 : null,
       sendRightInset: Math.round((boxRect.right - sendRect.right) * 10) / 10,
       // The textarea spans the box and owns its own padding, so the text starts at its paddingLeft.
@@ -376,7 +381,7 @@ try {
         : { canvas: "rgb(244, 244, 245)", fill: "rgb(255, 255, 255)" }
       assert.equal(rest.canvas, want.canvas, `${label}: the ${theme} Threads canvas is applied (${rest.canvas})`)
       if (rest.overlay) {
-        assert.match(rest.fill, /\/ 0\.88\)$/, `${label}: the overlay composer uses the 88% glass fill (${rest.fill})`)
+        assert.match(rest.fill, /\/ 0\.85\)$/, `${label}: the overlay composer uses the 85% glass fill (${rest.fill})`)
       } else {
         assert.equal(rest.fill, want.fill, `${label}: the ${theme} composer fill is applied (${rest.fill})`)
       }
@@ -422,9 +427,8 @@ try {
       assert.ok(Math.abs(focused.sendCentre - focused.lineCentre) <= 1, `${label}: send is centred on the text line (${focused.sendCentre} vs ${focused.lineCentre})`)
       assert.ok(Math.abs(focused.sendRightInset - focused.textLeftInset) <= 1, `${label}: send's right inset equals the text's left inset (${focused.sendRightInset} vs ${focused.textLeftInset})`)
 
-      // 5. The under-row: right-aligned, the target, its model, its bare effort at 13px, 12px apart.
-      // The selector is the only under-row button with aria-expanded: when the menu is open its rows
-      // also live inside [data-composer-target-meta] and come first in the DOM (XTRM-1056 follow-up).
+      // 5. The under-row: right-aligned, model + context, bare effort, then the target at 14px (chat text size),
+      // 12px apart. The target selector ends the row at the send button's right edge.
       const to = page.locator("[data-composer-under-row] button[aria-expanded]")
       const pick = async (name) => {
         await to.click()
@@ -436,14 +440,18 @@ try {
       assert.ok(pi.selectorText?.includes(PI.name), `${label}: the selector names the target (${pi.selectorText})`)
       assert.equal(pi.model, "anthropic/claude-sonnet-4-5", `${label}: the model shows`)
       assert.equal(pi.effort, "high", `${label}: the effort shows as the bare level`)
-      assert.ok(Math.abs(parseFloat(pi.selectorSize) - 11.52) < 0.1, `${label}: the selector uses the metadata scale (${pi.selectorSize})`)
-      assert.ok(Math.abs(parseFloat(pi.modelSize) - 11.52) < 0.1, `${label}: the model uses the metadata scale (${pi.modelSize})`)
-      assert.ok(Math.abs(parseFloat(pi.effortSize) - 11.52) < 0.1, `${label}: the effort uses the metadata scale (${pi.effortSize})`)
-      // 6. The under-row's right edge meets the send button's right edge, not the box's outer edge.
-      assert.ok(Math.abs(pi.underRight - (pi.boxRight - pi.sendRightInset)) <= 1, `${label}: the under-row ends at the send's right edge (${pi.underRight} vs ${Math.round((pi.boxRight - pi.sendRightInset) * 10) / 10})`)
+      assert.deepEqual(pi.order, ["model", "effort", "target"], `${label}: model/context and effort lead, target ends the row`)
+      assert.ok(Math.abs(pi.targetRight - pi.underRight) <= 1, `${label}: the target selector ends at the row's right edge`)
+      assert.equal(pi.modelTruncated, false, `${label}: the model name is not cut (${pi.model})`)
+      assert.ok(Math.abs(parseFloat(pi.selectorSize) - 14) < 0.1, `${label}: the selector uses the chat text size (${pi.selectorSize})`)
+      assert.ok(Math.abs(parseFloat(pi.modelSize) - 14) < 0.1, `${label}: the model uses the chat text size (${pi.modelSize})`)
+      assert.ok(Math.abs(parseFloat(pi.effortSize) - 14) < 0.1, `${label}: the effort uses the chat text size (${pi.effortSize})`)
+      // 6. The target chevron ends at the send glyph's right edge (20px inset), not the hit box edge (12px).
+      assert.ok(Math.abs(pi.underRight - pi.glyphRight) <= 1, `${label}: the target chevron ends at the send glyph's right edge (${pi.underRight} vs ${pi.glyphRight})`)
       // The hint sits on the row's left edge, so it takes the same 12px inset the box gives its text.
       if (width >= 700) {
         assert.ok(Math.abs(pi.hintLeft - (pi.boxLeft + 12)) <= 1, `${label}: the hint starts on the box's text inset (${pi.hintLeft} vs ${Math.round((pi.boxLeft + 12) * 10) / 10})`)
+        assert.ok(Math.abs(parseFloat(pi.hintSize) - 14) < 0.1, `${label}: the hint uses the chat text size (${pi.hintSize})`)
       }
       // On a narrow viewport the row's own width nearly fills the lane, so the right edge is the test.
       if (width >= 700) {
