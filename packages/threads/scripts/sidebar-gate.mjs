@@ -83,6 +83,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const repo = metadata?.querySelector("[data-testid=pane-row-repo]")
         const sep = metadata?.querySelector('[data-testid="pane-row-role-dot"]')
         const sepStyle = sep ? getComputedStyle(sep) : null
+        const repoIssueSep = metadata?.querySelector("[data-testid=pane-row-repo-issue-dot]")
+        const repoIssueSepStyle = repoIssueSep ? getComputedStyle(repoIssueSep) : null
         const issue = metadata?.querySelector("[data-testid=pane-row-issue-pill]")
         const issueStyle = issue ? getComputedStyle(issue) : null
         const issueAfterRepo = !issue || !repo || (repo.compareDocumentPosition(issue) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
@@ -132,6 +134,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           separatorColor: sep ? rgbKey(sepStyle.color) : null,
           wantSeparatorColor: tokenKey(row, "--color-ink-faint"),
           expectsSeparator: !!(role && repo),
+          repoIssueSeparator: {
+            present: !!repoIssueSep,
+            expected: !!(repo && issue),
+            text: repoIssueSep ? (repoIssueSep.textContent || "").trim() : null,
+            color: repoIssueSep ? rgbKey(repoIssueSepStyle.color) : null,
+            wantColor: tokenKey(row, "--color-ink-faint"),
+          },
           repoHasGraphic: !!repo?.querySelector("svg"),
           issueStyle: issue && issueStyle ? {
             visible: issueStyle.display !== "none",
@@ -186,6 +195,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " at least one row proves a readable PR number last", dots.some((d) => d.prNumber && /^#\d+/.test(d.prNumber.text) && d.prLast), JSON.stringify(dots.filter((d) => d.prNumber).slice(0, 2).map((d) => d.prNumber)))
     check(tag + " PR number and Substrate key share the metadata key size", dots.every((d) => !d.prNumber || !d.issueStyle || Math.abs(d.prNumber.font - d.issueStyle.font) < 0.05), JSON.stringify(dots.filter((d) => d.prNumber).map((d) => ({ pr: d.prNumber.font, issue: d.issueStyle?.font }))))
     check(tag + " the role and repository are separated by a muted middle dot, no folder glyph", dots.every((d) => d.hasSeparator === d.expectsSeparator && (!d.hasSeparator || (d.separatorText === "·" && d.separatorColor === d.wantSeparatorColor)) && !d.repoHasGraphic), JSON.stringify(dots.slice(0, 2).map((d) => ({ sep: d.separatorText, color: d.separatorColor, want: d.wantSeparatorColor, folder: d.repoHasGraphic }))))
+    check(tag + " the repository and issue reference are separated by a muted middle dot", dots.every((d) => d.repoIssueSeparator.present === d.repoIssueSeparator.expected && (!d.repoIssueSeparator.present || (d.repoIssueSeparator.text === "·" && d.repoIssueSeparator.color === d.repoIssueSeparator.wantColor))), JSON.stringify(dots.slice(0, 2).map((d) => d.repoIssueSeparator)))
     check(tag + " the agent name and role use regular weight and the role uses neutral metadata ink", dots.every((d) => d.nameWeight === "400" && (d.roleWeight === null || d.roleWeight === "400") && (d.roleColor === null || d.roleColor === d.roleWantColor)), JSON.stringify(dots.slice(0, 3).map((d) => [d.nameWeight, d.roleWeight, d.roleColor, d.roleWantColor])))
     check(tag + " the status slot carries marks only, no status words or last-write age", dots.every((d) => d.activityText === "" && !d.activityHasAge), JSON.stringify([...new Set(dots.map((d) => d.activityText))].slice(0, 3)))
     const titled = dots.filter((d) => d.issueTitle.present)

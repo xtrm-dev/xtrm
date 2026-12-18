@@ -1150,7 +1150,7 @@
    The repository truncates in place and keeps its name; at the narrowest sidebars the issue
    reference yields, so the provider, role, repository and the PR glyph with its number stay. */
 @container agent-row (max-width: 11rem) {
-  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"] { display: none; }
+  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"], [data-testid="pane-row-repo-issue-dot"], [data-testid="specialist-row-repo-issue-dot"] { display: none; }
 }
 /* Very narrow indented rows: preserve the name and status before elapsed metadata. */
 @container agent-row (max-width: 9rem) {

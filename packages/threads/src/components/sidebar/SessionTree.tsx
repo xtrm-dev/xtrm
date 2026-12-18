@@ -332,6 +332,7 @@ function PaneRowBody({
               {agent.repo}
             </span>
           ) : null}
+          {agent.repo && issueRef ? <span data-testid="pane-row-repo-issue-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
           {issueRef ? (
             <span
               data-testid="pane-row-issue-pill"
@@ -408,6 +409,7 @@ function SpecialistRowBody({ node }: { node: SpecialistNode }) {
               {repo}
             </span>
           ) : null}
+          {repo && activation.issueNow ? <span data-testid="specialist-row-repo-issue-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
           {activation.issueNow ? (
             <span
               data-testid="specialist-row-issue-pill"

@@ -478,8 +478,8 @@ The last line uses text-xs in ink-muted: a 10px neutral provider glyph immediate
 role at regular weight in muted ink, a muted middle dot, and the repository name
 truncating. The folder glyph is gone. The specialist count, when present, sits between the agent name
 and the disclosure chevron on row hover or focus-within, with no reserved slot at rest; the Substrate
-key follows the repository in the leading group as a plain compact monospaced muted-ink reference (no
-pill or background), and only the linked PR takes the trailing edge, right-aligned with its
+key follows the repository in the leading group after the same muted middle dot as the plain compact
+monospaced muted-ink reference (no pill or background), and only the linked PR takes the trailing edge, right-aligned with its
 state-colored glyph and readable number. Pi and Claude use T3 Code's SVG geometry with Threads' icon-ink and currentColor,
 not brand colors. A claim/journal association is not a lifecycle state. PR glyph color comes from the
 existing state tokens; the number uses readable muted ink at `text-2xs`, matching the Substrate
@@ -491,8 +491,8 @@ provider-specific breakpoint or extra backend lookup is introduced.
 Every role is regular weight in muted ink; transcript chips and marks retain the role colours.
 Specialist hierarchy, menus, launcher and host rules remain unchanged. Specialist rows follow the same grammar where applicable: status mark and real elapsed
 duration (from `dispatchedAt`) on line 1, the issue title in the same text-xs ink-muted single line on
-line 2 when present, and model · repository with the plain issue reference beside it and only the PR
-at the trailing edge of the metadata line.
+line 2 when present, and model · repository · plain issue reference with only the PR at the trailing
+edge of the metadata line.
 
 The tree is keyboard operable with roving focus: one `treeitem` per row, Arrow keys move, and the row's
 accessible name includes the provider, associated issue when known, native state and host words.
