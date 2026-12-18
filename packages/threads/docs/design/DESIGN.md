@@ -767,7 +767,8 @@ waiting. A gated command blocks its agent, so the card follows the prompt rather
 first live test showed a prompt raised in the terminal and never surfaced, because another agent was in
 view. The pane is read after 0.5 s of silence and at most every 0.8 s (was 5 s and then 1.2 s): a dialog waits for input, so it is silent the
 moment it opens, and the slower guard delivered the card after the operator had already answered in the
-terminal. The card carries the
+terminal. A failed or timed-out pane capture is not cached: a waiting dialog freezes `window_activity`, so
+caching a failed read at a later clock second would suppress retries and lose the alert. The card carries the
 tool, the command the prompt is about, and four answers: `Allow`, `Always`, `Deny`, `Deny & stop`
 (`src/components/PermissionCard.tsx`, mounted in `src/App.tsx`).
 
