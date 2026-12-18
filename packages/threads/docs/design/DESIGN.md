@@ -723,17 +723,17 @@ chartreuse circle is invisible to a test that reads one frame.
 
 ### 6.6b Agent message chain
 
-Hovering an agent turn, an Intercom message, or a specialist prose bubble draws a slim dashed rail in
+Hovering an agent turn, an Intercom message, or a specialist prose bubble draws a slim solid rail in
 the left avatar gutter. It links every loaded message from that sender to the previous message from
 the same sender, running left by the measured 24px avatar width capped by the rendered bubble
 distance (clamped to the content edge on narrow lanes), with a visible up-to-8px rounded elbow that
-curves upward from each `AgentMark` avatar into the rail. The stroke is 1px, dashed with round caps, and uses a more transparent
+curves upward from each `AgentMark` avatar into the rail. The stroke is 1px, solid with round caps, and uses a more transparent
 `--color-border-strong` mix (50% hover, 72% pinned). Clicking a message pins its chain after the pointer leaves; clicking the same message again,
 clicking outside, or pressing Escape clears the pin. Copy, Reply, rich-reference controls, and active
 text selection never toggle the pin. The overlay is a pointer-transparent SVG measured from rendered
 avatar marks against the positioned transcript content; ResizeObserver, MutationObserver, and window
 resize keep it aligned through wraps, folds, viewport changes, and earlier-history loads without
-changing row geometry. `scripts/rows-check.mjs` asserts the dashed dimmed 1px stroke, measured
+changing row geometry. `scripts/rows-check.mjs` asserts the solid dimmed 1px stroke, measured
 avatar-width gutter run, visible upward-curving elbow, avatar endpoints, sender scoping, pin persistence, and clear paths.
 
 ### 6.7 Intercom cards
