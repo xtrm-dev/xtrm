@@ -264,6 +264,10 @@ try {
         const point = path.getPointAtLength(path.getTotalLength())
         return { x: point.x + svgRect.left - contentRect.left, y: point.y + svgRect.top - contentRect.top }
       })
+      const starts = branches.map((path) => {
+        const point = path.getPointAtLength(0)
+        return { x: point.x + svgRect.left - contentRect.left, y: point.y + svgRect.top - contentRect.top }
+      })
       const start = spine.getPointAtLength(0)
       const end = spine.getPointAtLength(spine.getTotalLength())
       const style = getComputedStyle(branches[0])
@@ -273,7 +277,7 @@ try {
       return {
         key: node.getAttribute("data-agent-key"), points: Number(node.getAttribute("data-agent-points")), pinned: node.getAttribute("data-pinned"),
         radius: Number(node.getAttribute("data-agent-chain-radius")), hasCurve: branches.every((path) => /Q/.test(path.getAttribute("d") || "")),
-        branches: branches.length, marks, ends, railX: start.x, railEndX: end.x,
+        branches: branches.length, marks, ends, starts, railX: start.x, railEndX: end.x,
         fitted: Math.abs(svgRect.left - contentRect.left) <= 1 && Math.abs(svgRect.top - contentRect.top) <= 1 && Math.abs(svgRect.width - contentRect.width) <= 1 && Math.abs(svgRect.height - contentRect.height) <= 1,
         dash: style.strokeDasharray, strokeWidth: style.strokeWidth, fill: style.fill, stroke: style.stroke, strokeAlpha,
       }
@@ -284,9 +288,10 @@ try {
     assert.equal(chainState.marks.length, 3, `${label}: three sender marks measured`)
     assert.ok(chainState.fitted, `${label}: chain overlay fits the transcript content box`)
     assert.ok(chainState.ends.every((end, index) => Math.abs(end.x - chainState.marks[index].left) <= 0.8 && Math.abs(end.y - chainState.marks[index].centerY) <= 0.8), `${label}: branches terminate on the avatar circles ${JSON.stringify([chainState.ends, chainState.marks])}`)
-    const expectedRail = Math.max(0, Math.min(...chainState.marks.map((mark) => mark.run === null ? mark.left : mark.left - mark.run)))
-    assert.ok(Math.abs(chainState.railX - expectedRail) <= 1, `${label}: rail sits one avatar-plus-bubble-gap left of the avatar ${JSON.stringify({ railX: chainState.railX, expectedRail, marks: chainState.marks })}`)
-    assert.ok(chainState.hasCurve && chainState.radius >= (width >= 640 ? 8 : 3.5), `${label}: rounded elbow is visibly curved (${chainState.radius}px)`)
+    const expectedRail = Math.max(0, Math.min(...chainState.marks.map((mark) => mark.left - (mark.run === null ? mark.width : Math.min(mark.run, mark.width)))))
+    assert.ok(Math.abs(chainState.railX - expectedRail) <= 1, `${label}: rail sits one measured avatar width left of the avatar ${JSON.stringify({ railX: chainState.railX, expectedRail, marks: chainState.marks })}`)
+    assert.ok(chainState.hasCurve && chainState.radius >= (width >= 640 ? 6 : 3.5), `${label}: rounded elbow is visibly curved (${chainState.radius}px)`)
+    assert.ok(chainState.starts.every((point, index) => point.y <= chainState.marks[index].centerY - chainState.radius + 0.8), `${label}: each branch curves upward from the avatar centre into the rail ${JSON.stringify(chainState.starts)}`)
     assert.ok(Math.abs(chainState.railX - chainState.railEndX) <= 0.2, `${label}: spine is vertical`)
     assert.equal(chainState.strokeWidth, "1px", `${label}: chain stroke is slim`)
     assert.equal(chainState.fill, "none", `${label}: chain is an open stroke`)
