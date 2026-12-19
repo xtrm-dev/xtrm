@@ -297,7 +297,7 @@ try {
         assert.equal(opened.inset, openBefore.inset, "opening presence leaves the measured footer inset unchanged")
         assert.equal(opened.line.top, openBefore.line.top, "opening presence does not move the presence trigger")
         assertPanelAttached(opened, `${label} open`)
-        assert.equal(opened.surfaceStyle?.filter, "blur(20px) saturate(115%)", "the shared dock surface samples the transcript with the inspector glass blur")
+        assert.equal(opened.surfaceStyle?.filter, "blur(20px) saturate(1.15)", "the shared dock surface samples the transcript with the inspector glass blur")
         assert.equal(
           await page.locator("[data-expand-popover-header] .presence-mark").first().evaluate((el) => getComputedStyle(el).getPropertyValue("--presence-mark-ring").trim()),
           "transparent",

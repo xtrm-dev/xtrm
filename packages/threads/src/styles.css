@@ -1343,10 +1343,6 @@
     -webkit-backdrop-filter: blur(20px) saturate(115%);
     backdrop-filter: blur(20px) saturate(115%);
   }
-  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
-    -webkit-backdrop-filter: blur(20px) saturate(115%);
-    backdrop-filter: blur(20px) saturate(115%);
-  }
   [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
     background: color-mix(in srgb, color-mix(in srgb, var(--color-raised) 50%, var(--x-composer-focus) 50%) 92%, transparent);
   }
