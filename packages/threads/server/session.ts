@@ -584,7 +584,10 @@ function metaDetail(entry: Raw): { kind: EventKind; summary: string; text?: stri
     const capped = cap(text, TEXT_CAP)
     const details = detailsText(entry.details)
     const hidden = entry.display === false
-    const body = [capped.text, details ? `details:\n${details}` : ""].filter(Boolean).join("\n\n")
+    const joined = [capped.text, details ? `details:\n${details}` : ""].filter(Boolean).join("\n\n")
+    // The combined notice body keeps the TEXT_CAP bound: text alone may already sit at it,
+    // and details must not push a lite() branch payload past it (XTRM-1359 LOW).
+    const body = cap(joined, TEXT_CAP).text
     return {
       kind: "notice",
       summary: `${hidden ? "hidden notice" : "notice"} · ${firstLine(text || details || "")}`,

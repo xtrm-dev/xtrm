@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 
 import { CodeBlock } from "@/components/CodeBlock"
 import { Markdown } from "@/components/Markdown"
-import type { ViewerEvent, ViewerPart } from "@/shared/types"
+import { shownDetailText, type ViewerEvent, type ViewerPart } from "@/shared/types"
 import { cn } from "@/lib/utils"
 
 function pretty(value: string | undefined): string {
@@ -40,14 +40,8 @@ function Part({ part }: { part: ViewerPart }) {
   return null
 }
 
-/** The server writes detailText capped at RAW_CAP (6,000); the client keeps the same bound. */
-const DETAIL_CAP = 6000
-
 function DetailText({ text }: { text: string }) {
-  const shown =
-    text.length > DETAIL_CAP
-      ? `${text.slice(0, DETAIL_CAP)}\n… truncated (${text.length - DETAIL_CAP} more characters)`
-      : text
+  const shown = shownDetailText(text)
   return (
     <div className="flex flex-col gap-1">
       <div className="text-2xs font-medium tracking-wide text-ink-muted uppercase">Details</div>

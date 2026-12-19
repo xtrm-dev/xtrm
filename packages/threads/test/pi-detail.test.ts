@@ -179,6 +179,29 @@ test("a Pi custom_message keeps details, and a display:false message says so", (
   assert.match(hidden.summary, /^hidden notice · /)
 })
 
+test("a Pi custom_message notice body stays within TEXT_CAP including details", () => {
+  const event = normalizeEvent(
+    {
+      type: "custom_message",
+      customType: "task_notification",
+      content: "a".repeat(19_000),
+      display: true,
+      details: { blob: "b".repeat(8_000) },
+      id: "mcap",
+      parentId: null,
+      timestamp: "2026-12-15T00:00:00.000Z",
+    },
+    AGENT,
+    1,
+    true,
+  )
+  assert.equal(event.kind, "notice")
+  const text = event.text ?? ""
+  assert.ok(text.length > 20_000 && text.length < 20_100, `combined body within TEXT_CAP plus marker, got ${text.length}`)
+  assert.match(text, /\n… \[truncated \d+ chars\]$/)
+  assert.equal(text.match(/truncated/g)?.length, 1, "exactly one truncation marker")
+})
+
 test("a Pi system message shows sections and toolsAdded", () => {
   const event = normalizeEvent(
     {
