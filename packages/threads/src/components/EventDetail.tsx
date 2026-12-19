@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 
 import { CodeBlock } from "@/components/CodeBlock"
 import { Markdown } from "@/components/Markdown"
+import type { InspectorRef } from "@/lib/inspector-overview"
 import type { ViewerEvent, ViewerPart } from "@/shared/types"
 import { cn } from "@/lib/utils"
 
@@ -26,7 +27,7 @@ function Thinking({ part }: { part: ViewerPart }) {
   )
 }
 
-function Part({ part }: { part: ViewerPart }) {
+function Part({ part, onInspectReference }: { part: ViewerPart; onInspectReference?: (ref: InspectorRef) => void }) {
   if (part.type === "thinking") return <Thinking part={part} />
   if (part.type === "tool-call") {
     return (
@@ -36,7 +37,7 @@ function Part({ part }: { part: ViewerPart }) {
       </div>
     )
   }
-  if (part.type === "text" && part.text) return <Markdown text={part.text} />
+  if (part.type === "text" && part.text) return <Markdown text={part.text} onInspectReference={onInspectReference} />
   return null
 }
 
@@ -58,7 +59,7 @@ function DetailText({ text }: { text: string }) {
   )
 }
 
-export function EventBody({ event, className }: { event: ViewerEvent; className?: string }) {
+export function EventBody({ event, className, onInspectReference }: { event: ViewerEvent; className?: string; onInspectReference?: (ref: InspectorRef) => void }) {
   let body: ReactNode = null
 
   if (event.kind === "user") {
@@ -67,11 +68,11 @@ export function EventBody({ event, className }: { event: ViewerEvent; className?
     body = event.parts?.length ? (
       <div className="flex flex-col gap-1">
         {event.parts.map((part, index) => (
-          <Part key={`${part.type}:${part.toolCallId ?? index}`} part={part} />
+          <Part key={`${part.type}:${part.toolCallId ?? index}`} part={part} onInspectReference={onInspectReference} />
         ))}
       </div>
     ) : (
-      <Markdown text={event.text ?? event.summary} />
+      <Markdown text={event.text ?? event.summary} onInspectReference={onInspectReference} />
     )
   } else if (event.kind === "tool-result") {
     body = (
@@ -106,7 +107,7 @@ export function EventBody({ event, className }: { event: ViewerEvent; className?
               <span>{meta.direction}</span>
               {meta.expectsReply ? <span className="text-accent">reply requested</span> : null}
             </div>
-            <Markdown text={meta.body} />
+            <Markdown text={meta.body} onInspectReference={onInspectReference} />
             {meta.failed && meta.error ? (
               <div className="text-2xs text-danger">{meta.error}</div>
             ) : null}
@@ -132,7 +133,7 @@ export function EventBody({ event, className }: { event: ViewerEvent; className?
           <span className="uppercase tracking-wide">{meta.direction}</span>
           {meta.expectsReply ? <span className="text-accent">reply requested</span> : null}
         </div>
-        <Markdown text={meta.body || event.text || event.summary} />
+        <Markdown text={meta.body || event.text || event.summary} onInspectReference={onInspectReference} />
         {meta.failed && meta.error ? (
           <div className="text-2xs text-danger">{meta.error}</div>
         ) : null}

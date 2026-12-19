@@ -721,20 +721,19 @@ and across the palettes. That breadth is the point: a journey's actor circles we
 still mermaid's chartreuse and lawn green for one round because the gate drew only a flowchart, and a
 chartreuse circle is invisible to a test that reads one frame.
 
-### 6.6b Agent message chain
+### 6.6b Agent message highlighting
 
-Hovering an agent turn, an Intercom message, or a specialist prose bubble draws a slim solid rail in
-the left avatar gutter. It links every loaded message from that sender to the previous message from
-the same sender, running left by the measured 24px avatar width capped by the rendered bubble
-distance (clamped to the content edge on narrow lanes), with a visible up-to-8px rounded elbow that
-curves upward from each `AgentMark` avatar into the rail. The stroke is 1px, solid with round caps, and uses a more transparent
-`--color-border-strong` mix (50% hover, 72% pinned). Clicking a message pins its chain after the pointer leaves; clicking the same message again,
-clicking outside, or pressing Escape clears the pin. Copy, Reply, rich-reference controls, and active
-text selection never toggle the pin. The overlay is a pointer-transparent SVG measured from rendered
-avatar marks against the positioned transcript content; ResizeObserver, MutationObserver, and window
-resize keep it aligned through wraps, folds, viewport changes, and earlier-history loads without
-changing row geometry. `scripts/rows-check.mjs` asserts the solid dimmed 1px stroke, measured
-avatar-width gutter run, visible upward-curving elbow, avatar endpoints, sender scoping, pin persistence, and clear paths.
+There are no chain lines in the avatar gutter. Clicking a non-interactive part of an agent turn, an
+Intercom message, or a specialist prose bubble pins the sender: the clicked message's surface gets a
+strong accent outline and tint (`data-agent-highlight="selected"`), and every other loaded message
+from the same sender gets the same accent treatment at matched strength, so they stay findable while
+scrolling. Hover highlights nothing. Clicking the same sender again, clicking outside any message, or
+pressing Escape clears the pin; Copy, Reply, rich-reference controls, and active text selection never
+toggle it. The highlight is outline/tint only (no layout shift, no geometry measurement); a
+MutationObserver reapplies it when earlier history prepends rows, and the selected marker follows the
+clicked element itself, not its position. `scripts/rows-check.mjs` asserts hover is a no-op, the
+selected/matched counts per sender, sender switching, pin persistence after pointer leave, and every
+clear path.
 
 ### 6.7 Intercom cards
 
@@ -1457,10 +1456,29 @@ When an entity is selected in floating mode, the panel grows to `min(50%, 44rem)
 right-anchored under the top bar's inset, and ends above the composer region using the measured
 footer height (`--thread-composer-height`, published by `ChatComposerLayout`). It remains overlaid with the
 localized raised glass fill (92%) and blur; the chat lane never resizes for floating mode.
-Mobile uses a full-width inset panel anchored above the composer. Pinned mode keeps its
-original column width and behavior. `scripts/specialists-events-check.mjs` verifies the expanded
+Mobile uses a full-width inset panel anchored above the composer. `scripts/specialists-events-check.mjs` verifies the expanded
 floating width, composer clearance, rich PR and issue bodies before the existing pin/collapse
 checks.
+
+### 2026-12-19 — Pinned inspector: reserved-space floating card, drag resize, expanding detail
+
+Pinned mode no longer is a separate canvas column. A static wrapper reserves the column
+width in flow (card width plus the right inset) so the chat lane shrinks by exactly that
+space, while the card itself is absolutely positioned against the frame with the floating
+glass treatment (raised fill, 1rem radius, border, shadow, top/right/bottom insets) beside
+the user-message right edge. The reserved lane width changes only when the column width
+changes. A handle on the card's left edge drags horizontally (drag left widens, pointer
+capture, no easing), is keyboard-operable as a separator (arrows step 16px, Home/End jump to
+the clamps), and is clamped to 272px..min(44rem, 60% of the frame); the column width persists
+in the shared layout storage object next to the sidebar fields (validated, clamped restore).
+Opening a PR or issue detail in pinned mode expands the card leftwards over the chat to the
+floating-detail geometry (`min(50%, 44rem)`, bottom clear of the composer) without reflowing
+the lane; a header toggle (`aria-pressed`) returns the detail to column width. The handle
+follows the card's current left edge and resizes the column in overview/narrow detail and
+only the card in wide detail. Narrow viewports keep the absolute pinned overlay with no
+handle. `scripts/specialists-events-check.mjs` verifies the reservation geometry, drag and
+keyboard resizing, clamps, persistence, detail expansion with an unchanged lane, and the
+toggle.
 
 ### 2026-12-18 — Collapsed inspector summary trigger
 

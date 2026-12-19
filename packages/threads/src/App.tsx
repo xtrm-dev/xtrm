@@ -9,7 +9,7 @@ import { OperatorRequests } from "@/components/PermissionCard"
 import { PresenceLine } from "@/components/presence/PresenceLine"
 import { Sidebar } from "@/components/sidebar/Sidebar"
 import { ConsoleShell } from "@/shell/ConsoleShell"
-import { isShortcutSuppressed, modShortcut, useSidebarLayout } from "@/shell/layout"
+import { isShortcutSuppressed, modShortcut, useInspectorWidth, useSidebarLayout } from "@/shell/layout"
 import { ViewerHeader } from "@/components/ViewerHeader"
 import { InspectorDock, type InspectorMode } from "@/components/inspector/InspectorDock"
 import type { InspectorRef } from "@/lib/inspector-overview"
@@ -154,6 +154,7 @@ export default function App() {
   const [chainView, setChainView] = useState<{ requested: boolean; run: string | null; step: string | null }>(initialChain)
   const chainOpen = chainView.requested
   const [scope, setScope] = useState<Scope | null>(null)
+  const [inspectorWidth, setInspectorWidth] = useInspectorWidth()
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("collapsed")
   const [inspectorLastMode, setInspectorLastMode] = useState<Exclude<InspectorMode, "collapsed">>("floating")
   const [lockedInspector, setLockedInspector] = useState<{ scope: Scope; agents: ViewerAgent[]; timeline: ReturnType<typeof channelTimeline> } | null>(null)
@@ -778,10 +779,10 @@ export default function App() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [inspectorEnabled, toggleInspector])
-  const inspectReference = (ref: InspectorRef) => {
+  const inspectReference = useCallback((ref: InspectorRef) => {
     setInspectorSelection({ key: inspectorFocusKey, ref })
     if (inspectorMode === "collapsed") changeInspectorMode(inspectorLastMode)
-  }
+  }, [inspectorFocusKey, inspectorMode, changeInspectorMode, inspectorLastMode])
   useEffect(() => {
     if (lockedInspector && !inspectorDetached && !activationView && (lockedInspector.timeline !== timeline || lockedInspector.agents !== agents))
       setLockedInspector(current => current ? { ...current, timeline, agents } : null)
@@ -1384,6 +1385,7 @@ export default function App() {
                             skipped={scopedAll.skipped}
                             earlierLoading={earlierLoading}
                             onLoadEarlier={() => void loadEarlier()}
+                            onInspectReference={inspectReference}
                           />
                         </DetailIdentity.Provider>
                       </Suspense>
@@ -1402,7 +1404,7 @@ export default function App() {
       {inspectorEnabled && <InspectorDock
         mode={inspectorMode} onMode={changeInspectorMode} onOpen={openInspector} locked={!!lockedInspector} onLock={toggleInspectorLock}
         agents={inspectorAgents} timeline={inspectorTimeline} scopeLabel={inspectorLabel} scopeKey={inspectorFocusKey}
-        localHost={localHostId} target={inspectorTarget} onInspect={inspectReference} onBack={() => setInspectorSelection(null)}
+        localHost={localHostId} target={inspectorTarget} onInspect={inspectReference} onBack={() => setInspectorSelection(null)} width={inspectorWidth} onWidthChange={setInspectorWidth}
         detached={inspectorDetached} specialistFocus={specialistFocus}
         onOpenActivation={(agent, id) => { setInspectorSelection(null); openActivation(agent, id) }}
       />}

@@ -234,113 +234,67 @@ try {
     assert.equal(await page.locator('[data-reference="@jira:DEMO-23"]').count(), 2)
     assert.equal(await page.locator('code [data-reference]').count(), 0)
 
-    // Agent message chain: hovering a sender links every loaded message from that sender.
-    const chain = page.getByTestId("transcript-agent-chain")
+    // Agent message highlight (XTRM-1350): no chain lines. Clicking a sender's message
+    // accent-highlights it (selected) and every loaded message from that sender (matched).
+    const highlight = page.getByTestId("agent-message-highlight")
     const alphaKey = "agent:%1"
     const alphaBubble = page.locator(`[data-transcript-agent-key="${alphaKey}"] [data-agent-bubble]`).first()
+    const highlightedValues = (key) => page.evaluate((targetKey) => [...document.querySelectorAll(`[data-transcript-agent-key="${targetKey}"]`)].map((root) => root.getAttribute("data-agent-highlight")), key)
+    const pinned = () => page.evaluate(() => document.querySelector('[data-testid="agent-message-highlight"]')?.getAttribute("data-pinned") === "true")
+    const highlightsGone = () => page.waitForFunction(() => !document.querySelector("[data-agent-highlight]"))
     await alphaBubble.scrollIntoViewIfNeeded()
     await page.mouse.move(1, 1)
     await page.waitForTimeout(120)
-    assert.equal(await chain.locator("[data-agent-chain-branch]").count(), 0, `${label}: chain hidden at rest`)
+    assert.equal(await page.locator("[data-agent-highlight]").count(), 0, `${label}: nothing highlighted at rest`)
+    assert.equal(await page.locator("[data-testid='transcript-agent-chain']").count(), 0, `${label}: the far-left chain lines are gone`)
     await alphaBubble.hover()
-    await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
-    const chainGeometry = (key) => chain.evaluate((node, targetKey) => {
-      const content = node.parentElement
-      const contentRect = content.getBoundingClientRect()
-      const svg = node.querySelector("svg")
-      const svgRect = svg.getBoundingClientRect()
-      const branches = [...node.querySelectorAll("[data-agent-chain-branch]")]
-      const spine = node.querySelector("[data-agent-chain-spine]")
-      const marks = [...content.querySelectorAll(`[data-transcript-agent-key="${targetKey}"]`)].map((root) => {
-        const mark = root.querySelector('[data-slot="agent-mark"]')
-        if (!mark) return null
-        const box = mark.getBoundingClientRect()
-        const bubble = root.querySelector(".transcript-bubble-wrap")?.getBoundingClientRect()
-        const left = box.left - contentRect.left
-        const bubbleLeft = bubble ? bubble.left - contentRect.left : null
-        return { left, centerY: box.top - contentRect.top + box.height / 2, width: box.width, bubbleLeft, run: bubbleLeft === null ? null : bubbleLeft - left }
-      }).filter(Boolean).sort((a, b) => a.centerY - b.centerY)
-      const ends = branches.map((path) => {
-        const point = path.getPointAtLength(path.getTotalLength())
-        return { x: point.x + svgRect.left - contentRect.left, y: point.y + svgRect.top - contentRect.top }
-      })
-      const starts = branches.map((path) => {
-        const point = path.getPointAtLength(0)
-        return { x: point.x + svgRect.left - contentRect.left, y: point.y + svgRect.top - contentRect.top }
-      })
-      const start = spine.getPointAtLength(0)
-      const end = spine.getPointAtLength(spine.getTotalLength())
-      const style = getComputedStyle(branches[0])
-      const slashAlpha = style.stroke.match(/\/\s*([0-9.]+)\s*\)/)
-      const rgbaAlpha = style.stroke.match(/^rgba?\([^)]*,\s*([0-9.]+)\)$/)
-      const strokeAlpha = slashAlpha ? Number(slashAlpha[1]) : rgbaAlpha ? Number(rgbaAlpha[1]) : null
-      return {
-        key: node.getAttribute("data-agent-key"), points: Number(node.getAttribute("data-agent-points")), pinned: node.getAttribute("data-pinned"),
-        radius: Number(node.getAttribute("data-agent-chain-radius")), hasCurve: branches.every((path) => /Q/.test(path.getAttribute("d") || "")),
-        branches: branches.length, marks, ends, starts, railX: start.x, railEndX: end.x,
-        fitted: Math.abs(svgRect.left - contentRect.left) <= 1 && Math.abs(svgRect.top - contentRect.top) <= 1 && Math.abs(svgRect.width - contentRect.width) <= 1 && Math.abs(svgRect.height - contentRect.height) <= 1,
-        dash: style.strokeDasharray, strokeWidth: style.strokeWidth, fill: style.fill, stroke: style.stroke, strokeAlpha,
-      }
-    }, key)
-    let chainState = await chainGeometry(alphaKey)
-    assert.equal(chainState.points, 3, `${label}: alpha chain covers two turns and the received peer message`)
-    assert.equal(chainState.branches, 3, `${label}: one curved branch per sender mark`)
-    assert.equal(chainState.marks.length, 3, `${label}: three sender marks measured`)
-    assert.ok(chainState.fitted, `${label}: chain overlay fits the transcript content box`)
-    assert.ok(chainState.ends.every((end, index) => Math.abs(end.x - chainState.marks[index].left) <= 0.8 && Math.abs(end.y - chainState.marks[index].centerY) <= 0.8), `${label}: branches terminate on the avatar circles ${JSON.stringify([chainState.ends, chainState.marks])}`)
-    const expectedRail = Math.max(0, Math.min(...chainState.marks.map((mark) => mark.left - (mark.run === null ? mark.width : Math.min(mark.run, mark.width)))))
-    assert.ok(Math.abs(chainState.railX - expectedRail) <= 1, `${label}: rail sits one measured avatar width left of the avatar ${JSON.stringify({ railX: chainState.railX, expectedRail, marks: chainState.marks })}`)
-    assert.ok(chainState.hasCurve && chainState.radius >= (width >= 640 ? 6 : 3.5), `${label}: rounded elbow is visibly curved (${chainState.radius}px)`)
-    assert.ok(chainState.starts.every((point, index) => point.y <= chainState.marks[index].centerY - chainState.radius + 0.8), `${label}: each branch curves upward from the avatar centre into the rail ${JSON.stringify(chainState.starts)}`)
-    assert.ok(Math.abs(chainState.railX - chainState.railEndX) <= 0.2, `${label}: spine is vertical`)
-    assert.equal(chainState.strokeWidth, "1px", `${label}: chain stroke is slim`)
-    assert.equal(chainState.fill, "none", `${label}: chain is an open stroke`)
-    assert.equal(chainState.dash, "none", `${label}: chain is solid`)
-    assert.match(chainState.stroke, /rgba?\(|color\(/, `${label}: chain uses a dimmed palette ink`)
-    assert.ok(chainState.strokeAlpha !== null && chainState.strokeAlpha <= 0.12, `${label}: chain stroke is dimmed and transparent (${chainState.strokeAlpha})`)
+    await page.waitForTimeout(120)
+    assert.equal(await page.locator("[data-agent-highlight]").count(), 0, `${label}: hover alone highlights nothing`)
+    await alphaBubble.click({ position: { x: 4, y: 4 } })
+    await page.waitForFunction(() => document.querySelector('[data-testid="agent-message-highlight"]')?.getAttribute("data-pinned") === "true")
+    let values = await highlightedValues(alphaKey)
+    assert.equal(values.length, 3, `${label}: alpha covers two turns and the received peer message`)
+    assert.equal(values.filter((value) => value === "selected").length, 1, `${label}: exactly the clicked message is selected`)
+    assert.equal(values[0], "selected", `${label}: the clicked (first alpha) message carries the selected highlight`)
+    assert.equal(values.filter((value) => value === "matched").length, 2, `${label}: every other alpha message is matched`)
+    assert.equal(await page.locator("[data-agent-chain-branch], [data-agent-chain-spine]").count(), 0, `${label}: no chain line paths are drawn`)
+    const surfaceStyle = await alphaBubble.evaluate((node) => { const s = getComputedStyle(node); return { outline: s.outlineStyle, shadow: s.boxShadow } })
+    assert.ok(surfaceStyle.outline !== "none" && surfaceStyle.shadow !== "none", `${label}: selected surface shows accent outline and tint ${JSON.stringify(surfaceStyle)}`)
 
     const betaKey = "agent:%2"
     const betaBubble = page.locator(`[data-transcript-agent-key="${betaKey}"] [data-agent-bubble]`).first()
-    await betaBubble.hover()
-    await page.waitForFunction((key) => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute('data-agent-key') === key && document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute('data-agent-points') === '2', betaKey)
-    chainState = await chainGeometry(betaKey)
-    assert.equal(chainState.points, 2, `${label}: beta chain covers only beta's two turns`)
-    assert.equal(chainState.branches, 2, `${label}: beta chain has two branches`)
+    await betaBubble.click({ position: { x: 4, y: 4 } })
+    values = await highlightedValues(betaKey)
+    assert.equal(values.length, 2, `${label}: beta covers only beta's two turns`)
+    assert.equal(values.filter((value) => value === "selected").length, 1, `${label}: beta click selects the clicked beta message`)
+    assert.equal((await highlightedValues(alphaKey)).filter(Boolean).length, 0, `${label}: switching sender clears the previous highlight`)
 
-    await alphaBubble.hover()
-    await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
-    await alphaBubble.click({ position: { x: 4, y: 4 } })
-    await page.waitForFunction(() => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute('data-pinned') === 'true')
+    const pinAlpha = async () => {
+      await alphaBubble.click({ position: { x: 4, y: 4 } })
+      await page.waitForFunction(() => document.querySelector('[data-testid="agent-message-highlight"]')?.getAttribute("data-pinned") === "true")
+    }
+    await pinAlpha()
     await page.mouse.move(1, 1)
     await page.waitForTimeout(120)
-    chainState = await chainGeometry(alphaKey)
-    assert.equal(chainState.pinned, "true", `${label}: click pins the chain after pointer leave`)
-    assert.equal(chainState.branches, 3, `${label}: pinned chain stays complete after pointer leave`)
+    values = await highlightedValues(alphaKey)
+    assert.ok(await pinned(), `${label}: click pins the highlight after pointer leave`)
+    assert.equal(values.filter(Boolean).length, 3, `${label}: pinned highlight stays complete after pointer leave`)
     await alphaBubble.click({ position: { x: 4, y: 4 } })
     await page.mouse.move(1, 1)
-    await page.waitForFunction(() => !document.querySelector('[data-testid="transcript-agent-chain"]')?.querySelector("path"))
-    assert.equal(await chain.locator("[data-agent-chain-branch]").count(), 0, `${label}: clicking the pinned message again clears the chain`)
-
-    const pinned = () => page.evaluate(() => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute("data-pinned") === "true")
-    const chainGone = () => page.waitForFunction(() => !document.querySelector('[data-testid="transcript-agent-chain"]')?.querySelector("path"))
-    const pinAlpha = async () => {
-      await alphaBubble.hover()
-      await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
-      await alphaBubble.click({ position: { x: 4, y: 4 } })
-      await page.waitForFunction(() => document.querySelector('[data-testid="transcript-agent-chain"]')?.getAttribute("data-pinned") === "true")
-    }
+    await highlightsGone()
+    assert.equal(await page.locator("[data-agent-highlight]").count(), 0, `${label}: clicking the pinned sender again clears the highlight`)
 
     await pinAlpha()
     await page.evaluate(() => document.querySelector('[data-testid="top-bar"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true })))
     await page.mouse.move(1, 1)
-    await chainGone()
-    assert.ok(!(await pinned()), `${label}: clicking outside clears the pinned chain`)
+    await highlightsGone()
+    assert.ok(!(await pinned()), `${label}: clicking outside clears the pinned highlight`)
 
     await pinAlpha()
     await page.keyboard.press("Escape")
     await page.mouse.move(1, 1)
-    await chainGone()
-    assert.ok(!(await pinned()), `${label}: Escape clears the pinned chain`)
+    await highlightsGone()
+    assert.ok(!(await pinned()), `${label}: Escape clears the pinned highlight`)
 
     const prose = alphaBubble.locator(".xtrm-prose").first()
     await prose.scrollIntoViewIfNeeded()
@@ -354,7 +308,7 @@ try {
     await page.mouse.up()
     await page.waitForTimeout(120)
     assert.ok(await page.evaluate(() => (window.getSelection()?.toString().trim().length ?? 0) > 0), `${label}: drag-select creates a non-collapsed selection`)
-    assert.ok(!(await pinned()), `${label}: drag-select does not pin the chain`)
+    assert.ok(!(await pinned()), `${label}: drag-select does not pin the highlight`)
     const selectionPoint = await page.evaluate(() => {
       const selection = window.getSelection()
       if (!selection || !selection.rangeCount) return null
@@ -364,19 +318,22 @@ try {
     assert.ok(selectionPoint, `${label}: text selection has a click target`)
     await page.mouse.click(selectionPoint.x, selectionPoint.y)
     await page.waitForTimeout(120)
-    assert.ok(!(await pinned()), `${label}: clicking a selected message does not pin the chain`)
+    assert.ok(!(await pinned()), `${label}: clicking a selected message does not pin the highlight`)
     await page.mouse.move(1, 1)
-    await chainGone()
+    await highlightsGone()
 
-    await alphaBubble.hover()
-    await chain.locator(`[data-agent-chain-key="${alphaKey}"]`).waitFor({ state: "attached" })
+    await alphaBubble.scrollIntoViewIfNeeded()
     const control = alphaBubble.locator("a.thread-reference").first()
     assert.ok(await control.count() > 0, `${label}: interactive reference inside the agent bubble exists`)
     await control.evaluate((node) => node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })))
     await page.waitForTimeout(80)
-    assert.ok(!(await pinned()), `${label}: clicking an interactive control inside the bubble does not pin the chain`)
+    assert.ok(!(await pinned()), `${label}: clicking an interactive control inside the bubble does not pin the highlight`)
     await page.mouse.move(1, 1)
-    await chainGone()
+    await highlightsGone()
+    // The reference click above opens the inspector detail (XTRM-1346); collapse it so
+    // its floating panel does not cover the fold controls below.
+    const openedInspector = page.getByTestId("thread-inspector")
+    if (await openedInspector.count()) await openedInspector.getByRole("button", { name: "Collapse inspector" }).click()
 
     // Folded (default): long user messages show the fold control.
     let rows = await measure(page)

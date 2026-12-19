@@ -9,6 +9,7 @@ import { SkippedRecords } from "@/components/SkippedRecords"
 import { useDetail } from "@/lib/details"
 import { clockWithSeconds, dayKey, dayLabel } from "@/lib/format"
 import { indexIntercomAuthors } from "@/lib/intercom-author"
+import type { InspectorRef } from "@/lib/inspector-overview"
 import type { ThreadPayload, ViewerAgent, ViewerEvent } from "@/shared/types"
 import { intercomPairKey } from "@/lib/thread"
 import { cn } from "@/lib/utils"
@@ -28,10 +29,12 @@ function EventRow({
   event,
   session,
   paired,
+  onInspectReference,
 }: {
   event: ViewerEvent
   session: string
   paired: boolean
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   const [open, setOpen] = useState(false)
   const detail = useDetail(session, event.agentId, event.seq, open, event.chunkEnd)
@@ -80,7 +83,7 @@ function EventRow({
           ) : detail.error ? (
             <div className="text-2xs text-danger">{detail.error}</div>
           ) : (
-            <EventBody event={detail.event ?? event} />
+            <EventBody event={detail.event ?? event} onInspectReference={onInspectReference} />
           )}
         </div>
       ) : null}
@@ -98,6 +101,7 @@ export function AllEventsView({
   unreadableEarlier = false,
   skipped,
   onLoadEarlier,
+  onInspectReference,
 }: {
   events: ViewerEvent[]
   agents: ViewerAgent[]
@@ -110,6 +114,7 @@ export function AllEventsView({
   /** Records the server had to step over because no window can hold them. */
   skipped?: ThreadPayload["skipped"]
   onLoadEarlier?: () => void
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   const [filter, setFilter] = useState<string>("all")
 
@@ -216,7 +221,7 @@ export function AllEventsView({
                   </div>
                 ) : null}
                 <ReferenceScope repository={event.kind === "intercom" ? intercomAuthor(event)?.githubRepo : agents.find((agent) => agent.id === event.agentId)?.githubRepo}>
-                  <EventRow event={event} session={session} paired={paired.has(event.id)} />
+                  <EventRow event={event} session={session} paired={paired.has(event.id)} onInspectReference={onInspectReference} />
                 </ReferenceScope>
               </Fragment>
             )

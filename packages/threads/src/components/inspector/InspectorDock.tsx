@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 import { AgentMark } from "@/components/AgentMark"
 import { RoleChip } from "@/components/RoleChip"
 import { SidebarDot } from "@/components/sidebar/SidebarDot"
@@ -12,7 +12,7 @@ import { activationStatus, activationVerb, shortActivationId, type SpecialistAct
 import type { ViewerAgent } from "@/shared/types"
 import type { SystemEvent } from "@/shared/system-events"
 import { Icon, type IconName } from "@/shell/icon"
-import { modShortcut } from "@/shell/layout"
+import { clampInspectorWidth, inspectorWidthMax, modShortcut, useNarrow } from "@/shell/layout"
 import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
 import { inspectorLinks } from "./detail-api"
 
@@ -110,16 +110,25 @@ function EventRow({ event, onInspect }: { event: SystemEvent; onInspect: (ref: I
     primary={`${ref} · ${SYSTEM_LABEL[event.kind]}${event.previousHead ? " · previous revision" : ""}`} secondary={event.actor ?? undefined} at={event.at}
     onClick={target ? () => onInspect(target) : undefined} />
 }
-export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, timeline, scopeLabel, scopeKey, localHost, target, onInspect, onBack, onOpenActivation, detached, specialistFocus }: {
+export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, timeline, scopeLabel, scopeKey, localHost, target, onInspect, onBack, onOpenActivation, detached, specialistFocus, width, onWidthChange }: {
   mode: InspectorMode; onMode: (mode: InspectorMode) => void; onOpen: () => void; locked: boolean; onLock: () => void;
   agents: readonly ViewerAgent[]; timeline: readonly ChannelItem[]; scopeLabel: string; scopeKey: string; localHost: string | null;
   target: InspectorRef | null; onInspect: (ref: InspectorRef) => void; onBack: () => void;
-  onOpenActivation: (agent: ViewerAgent, activationId: string) => void; detached: boolean; specialistFocus?: { activation: SpecialistActivation; dispatcher: string } | null
+  onOpenActivation: (agent: ViewerAgent, activationId: string) => void; detached: boolean; specialistFocus?: { activation: SpecialistActivation; dispatcher: string } | null;
+  width: number; onWidthChange: (width: number) => void
 }) {
   const baseline = useMemo(() => inspectorOverview(agents, timeline), [agents, timeline])
   const wanted = baseline.issues.slice(0, 8).map(i => i.ref).sort().join(",")
   const [results, setResults] = useState<{ key: string; links: InspectorLinks[] } | null>(null)
   const [expandedActivity, setExpandedActivity] = useState(false)
+  // Pinned detail expansion (XTRM-1348): a detail opens wide over the chat; the toggle
+  // returns it to column width. detailWidth is the dragged wide width (null = CSS default).
+  const [detailWide, setDetailWide] = useState(true)
+  const [detailWidth, setDetailWidth] = useState<number | null>(null)
+  const [resizing, setResizing] = useState(false)
+  const asideRef = useRef<HTMLElement>(null)
+  const dragRef = useRef<{ x: number; width: number } | null>(null)
+  const narrow = useNarrow()
   const bodyRef = useRef<HTMLDivElement>(null)
   const overviewScroll = useRef(0)
   useEffect(() => {
@@ -136,6 +145,7 @@ export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, ti
   const summary = useMemo(() => inspectorSummary(overview), [overview])
   useEffect(() => { setExpandedActivity(false); overviewScroll.current = 0; if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [scopeKey])
   const targetKey = target ? `${target.kind}:${target.ref}` : ""
+  useEffect(() => { setDetailWide(true); setDetailWidth(null) }, [targetKey])
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = targetKey ? 0 : overviewScroll.current }, [targetKey])
   useEffect(() => {
     if (mode === "collapsed") return
@@ -187,11 +197,48 @@ export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, ti
     )
   }
   const inspect = (ref: InspectorRef) => { if (!target && bodyRef.current) overviewScroll.current = bodyRef.current.scrollTop; onInspect(ref) }
+  // Pinned resize (XTRM-1348): the card is right-anchored, so dragging its left edge left widens.
+  // Overview/narrow detail resizes the reserved column; a wide detail resizes only itself.
+  const pinned = mode === "pinned"
+  const wide = pinned && !!target && detailWide && !narrow
+  const frameWidth = () => asideRef.current?.closest<HTMLElement>("[data-thread-inspector-frame]")?.clientWidth ?? window.innerWidth
+  const applyWidth = (desired: number) => {
+    const fw = frameWidth()
+    if (wide) setDetailWidth(clampInspectorWidth(desired, fw, width))
+    else onWidthChange(clampInspectorWidth(desired, fw))
+  }
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = { x: event.clientX, width: asideRef.current?.getBoundingClientRect().width ?? width }
+    setResizing(true)
+  }
+  const onResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragRef.current
+    if (!start) return
+    applyWidth(start.width + (start.x - event.clientX))
+  }
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    setResizing(false)
+  }
+  const onResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const current = asideRef.current?.getBoundingClientRect().width ?? width
+    const next = event.key === "ArrowLeft" ? current + 16 : event.key === "ArrowRight" ? current - 16 : event.key === "Home" ? (wide ? width : 0) : event.key === "End" ? Number.MAX_SAFE_INTEGER : null
+    if (next === null) return
+    event.preventDefault()
+    applyWidth(next)
+  }
   const linkedIssues = target?.kind === "pr" ? [...new Set(overview.issues.flatMap(i => i.pulls.filter(p => p.ref.toLowerCase() === target.ref.toLowerCase()).flatMap(p => p.issueRefs)))] : []
-  return <aside id="thread-inspector" data-testid="thread-inspector" data-mode={mode} data-detail={target ? "true" : "false"} className="thread-inspector" aria-label="Inspector">
+  const card = <aside ref={asideRef} id="thread-inspector" data-testid="thread-inspector" data-mode={mode} data-detail={target ? "true" : "false"} data-expanded={pinned && target ? String(detailWide) : undefined} className="thread-inspector" aria-label="Inspector" style={pinned && !narrow ? { width: wide ? (detailWidth ?? undefined) : width } : undefined}>
+    {pinned && !narrow && <div className="thread-inspector-resize" data-testid="inspector-resize-handle" data-dragging={resizing || undefined} role="separator" aria-label="Resize inspector" aria-orientation="vertical" aria-valuemin={wide ? width : 272} aria-valuemax={inspectorWidthMax(frameWidth())} aria-valuenow={wide ? (detailWidth ?? width) : width} tabIndex={0} onPointerDown={onResizePointerDown} onPointerMove={onResizePointerMove} onPointerUp={endResize} onPointerCancel={endResize} onKeyDown={onResizeKeyDown} />}
     <header className="thread-inspector-header">
       {target && <button className="thread-inspector-icon" type="button" title="Back to overview" aria-label="Back to overview" onClick={onBack}><span aria-hidden>‹</span></button>}
       <span className="min-w-0 flex-1 truncate font-medium">{target ? target.kind === "pr" ? "Pull request" : "Substrate issue" : "Inspector"}</span>
+      {target && pinned && !narrow && <button className="thread-inspector-icon" type="button" data-testid="inspector-expand" aria-pressed={detailWide} aria-label={detailWide ? "Show detail at column width" : "Expand detail"} title={detailWide ? "Show detail at column width" : "Expand detail"} onClick={() => setDetailWide(v => !v)}><Icon name={detailWide ? "shrink" : "expand"} size="xs" /></button>}
       <button className="thread-inspector-icon" type="button" disabled={!!specialistFocus} data-testid="inspector-lock" aria-label={locked ? "Follow focused thread" : "Lock current focus"} title={locked ? "Follow focused thread" : "Lock current focus"} aria-pressed={locked} onClick={onLock}><Icon name={locked ? "lock" : "lockOpen"} size="xs" /></button>
       <button className="thread-inspector-icon" type="button" data-testid="inspector-pin" aria-label={mode === "pinned" ? "Float inspector" : "Pin inspector as column"} title={mode === "pinned" ? "Float inspector" : "Pin inspector as column"} aria-pressed={mode === "pinned"} onClick={() => onMode(mode === "pinned" ? "floating" : "pinned")}><Icon name="panelRight" size="sm" /></button>
       <button className="thread-inspector-icon" type="button" aria-label="Collapse inspector" title="Collapse inspector" onClick={() => onMode("collapsed")}><Icon name="close" size="sm" /></button>
@@ -215,4 +262,8 @@ export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, ti
       </>}
     </div>
   </aside>
+  // Pinned reserves the column layout space in a static wrapper; the card itself is
+  // absolutely positioned against the frame, so a wide detail can grow left over the
+  // chat without reflowing the lane (XTRM-1348).
+  return pinned && !narrow ? <div className="thread-inspector-reserved" style={{ width: width + 12 }}>{card}</div> : card
 }

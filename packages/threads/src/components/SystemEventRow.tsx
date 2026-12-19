@@ -62,7 +62,7 @@ export function ExternalSystemEvent({ event, onInspect }: { event: SystemEvent; 
     summary={<><span className={cn("font-medium", pr ? view.tone : "text-ink")}>{pr ? `PR ${short}` : short}</span> {view.label}{event.previousHead ? " · previous revision" : ""}</>}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-ink">{event.title ?? event.ref}</span>
-      {!runtime ? <ReferenceChip reference={{ kind: pr ? "pr" : "issue", ref: event.ref }} fallback={short} /> : null}
+      {!runtime ? <ReferenceChip reference={{ kind: pr ? "pr" : "issue", ref: event.ref }} fallback={short} onInspect={onInspect ? (ref) => { if (ref.kind === "pr" || ref.kind === "issue") onInspect({ kind: ref.kind, ref: ref.ref }) } : undefined} /> : null}
     </div>
     <div>{pr ? "GitHub" : runtime ? "Runtime" : "Substrate"} · {event.actor ?? "Actor not recorded"} · {fullDate(event.at)}</div>
     {event.commit ? <div className="break-all font-mono">Reviewed {event.commit}</div> : null}

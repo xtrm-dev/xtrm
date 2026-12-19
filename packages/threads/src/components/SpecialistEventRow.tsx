@@ -9,6 +9,7 @@ import { fullDate } from "@/lib/format"
 import { Icon, type IconName } from "@/shell/icon"
 import { specialistEventBody, specialistEventStatus, specialistEventWord, specialistIsMessage, specialistMessageFromDispatcher, specialistParties, shortActivationId, type SpecialistEventRow as Row, type SpecialistVerb } from "@/shared/specialist-events"
 import { agentInstanceKey } from "@/shared/agent-key"
+import type { InspectorRef } from "@/lib/inspector-overview"
 import type { ViewerAgent } from "@/shared/types"
 
 const LIFECYCLE: Record<SpecialistVerb, { label: string; icon: IconName; tone?: string }> = {
@@ -32,10 +33,10 @@ function ActivationLink({ row, onOpen, compact = false }: { row: Row; onOpen?: (
   </button> : <span className="font-mono text-2xs">{shortActivationId(row.activationId)}</span>
 }
 
-function SpecialistDetails({ row, onOpen }: { row: Row; onOpen?: (row: Row) => void }) {
+function SpecialistDetails({ row, onOpen, onInspectReference }: { row: Row; onOpen?: (row: Row) => void; onInspectReference?: (ref: InspectorRef) => void }) {
   return <>
     <div>{row.specialist}{row.dispatcher ? ` · ${row.dispatcher}` : ""} · {fullDate(row.at)}</div>
-    {row.work ? <ReferenceChip reference={{ kind: "issue", ref: row.work }} fallback={row.work} /> : null}
+    {row.work ? <ReferenceChip reference={{ kind: "issue", ref: row.work }} fallback={row.work} onInspect={onInspectReference ? (ref) => { if (ref.kind === "pr" || ref.kind === "issue") onInspectReference({ kind: ref.kind, ref: ref.ref }) } : undefined} /> : null}
     <div className="flex flex-wrap items-center gap-2"><span className="font-mono">{shortActivationId(row.activationId)}</span><ActivationLink row={row} onOpen={onOpen} /></div>
     {specialistEventBody(row) ? <div className="whitespace-pre-wrap wrap-break-word text-danger">{specialistEventBody(row)}</div> : null}
   </>
@@ -49,8 +50,8 @@ function messageRepository(row: Row, dispatcher?: ViewerAgent): string | null {
   return null
 }
 
-export function SpecialistEventLine({ row, onOpen, dispatcher, onReply, compact = false }: {
-  row: Row; onOpen?: (row: Row) => void; dispatcher?: ViewerAgent; onReply?: (agent: ViewerAgent) => void; compact?: boolean
+export function SpecialistEventLine({ row, onOpen, dispatcher, onReply, compact = false, onInspectReference }: {
+  row: Row; onOpen?: (row: Row) => void; dispatcher?: ViewerAgent; onReply?: (agent: ViewerAgent) => void; compact?: boolean; onInspectReference?: (ref: InspectorRef) => void
 }) {
   const view = LIFECYCLE[row.verb]
   const body = specialistEventBody(row)
@@ -59,7 +60,7 @@ export function SpecialistEventLine({ row, onOpen, dispatcher, onReply, compact 
   const senderKey = outbound ? (dispatcher ? `agent:${agentInstanceKey(dispatcher)}` : `name:${from.trim().toLowerCase()}`) : `specialist:${row.activationId}`
   if (specialistIsMessage(row) && body) return <div data-specialist-verb={row.verb} data-specialist-row="">
     <ReferenceScope repository={outbound ? dispatcher?.githubRepo : messageRepository(row, dispatcher)}>
-      <PeerMessageBubble kind="specialist" from={from} senderRole={outbound ? dispatcher?.role : undefined} senderKey={senderKey} at={row.at} body={body} actions={outbound && dispatcher && onReply ? <ReplyButton agent={dispatcher} name={from} onReply={onReply} /> : null}
+      <PeerMessageBubble kind="specialist" from={from} senderRole={outbound ? dispatcher?.role : undefined} senderKey={senderKey} at={row.at} body={body} onInspectReference={onInspectReference} actions={outbound && dispatcher && onReply ? <ReplyButton agent={dispatcher} name={from} onReply={onReply} /> : null}
         header={<span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
           <span data-specialist-name="" data-transcript-sender="" className="font-medium text-ink" title={outbound ? "Dispatcher" : `Specialist · ${shortActivationId(row.activationId)}`}>{from}</span>
           <StatusDot status={specialistEventStatus(row.verb)} label={specialistEventWord(row)} />
@@ -74,18 +75,18 @@ export function SpecialistEventLine({ row, onOpen, dispatcher, onReply, compact 
   return <div data-specialist-verb={row.verb} data-specialist-compact={compact ? "" : undefined} data-specialist-live={row.live ? "" : undefined} data-specialist-row="">
     <SystemEventRow kind={`specialist.${row.verb}`} at={row.at} icon={view.icon} tone={view.tone}
       summary={<>{dispatch && row.dispatcher ? `${row.dispatcher} ${view.label} ` : null}<span className="font-medium text-ink">{row.specialist}</span>{!dispatch || !row.dispatcher ? ` ${view.label}` : null}{row.work ? ` · ${row.work}` : null}{row.live ? " · running" : null}{row.verb === "failed" && body ? <span className="text-danger"> · {body.split("\n")[0].slice(0, 100)}</span> : null}</>}>
-      <SpecialistDetails row={row} onOpen={onOpen} />
+      <SpecialistDetails row={row} onOpen={onOpen} onInspectReference={onInspectReference} />
     </SystemEventRow>
   </div>
 }
 
 /** Only consecutive lifecycle facts can fold; actual messages remain standalone. */
-export function SpecialistEventGroup({ rows, onOpen }: { rows: Row[]; onOpen?: (row: Row) => void }) {
+export function SpecialistEventGroup({ rows, onOpen, onInspectReference }: { rows: Row[]; onOpen?: (row: Row) => void; onInspectReference?: (ref: InspectorRef) => void }) {
   if (!rows.length) return null
   const first = rows[0]!, last = rows[rows.length - 1]!
   return <div data-specialist-group="">
     <SystemEventRow kind="specialist.group" at={last.at} icon="network" summary={<><span className="font-medium text-ink">{first.specialist}</span> · {rows.length} events{first.work ? ` · ${first.work}` : null}</>}>
-      {rows.map(row => <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} compact />)}
+      {rows.map(row => <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} compact onInspectReference={onInspectReference} />)}
     </SystemEventRow>
   </div>
 }

@@ -48,8 +48,14 @@ function live(claim: IssueClaim | null, now: number): claim is IssueClaim {
 async function projectFor(): Promise<string | null> {
   if (Date.now() - projectCache.at < PROJECT_TTL_MS) return projectCache.id
   const root = await mainRootOf(process.cwd()).catch(() => null)
-  const all = await projects().catch(() => [])
-  const hit = all.find((project) => root !== null && project.gitRoots.includes(root))
+  if (root === null) return null // lookup failed: do not cache the failure for PROJECT_TTL_MS; the picker backoff governs retry
+  let all: Awaited<ReturnType<typeof projects>>
+  try {
+    all = await projects()
+  } catch {
+    return null // same: a failed read is not a "no matching project" answer worth caching for 5 min
+  }
+  const hit = all.find((project) => project.gitRoots.includes(root))
   projectCache = { at: Date.now(), id: hit?.id ?? null }
   return projectCache.id
 }

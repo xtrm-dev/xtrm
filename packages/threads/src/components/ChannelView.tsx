@@ -10,7 +10,7 @@ import { SpecialistEventGroup, SpecialistEventLine } from "@/components/Speciali
 import { ExternalSystemEvent } from "@/components/SystemEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
-import { TranscriptAgentChain } from "@/components/TranscriptAgentChain"
+import { AgentMessageHighlight } from "@/components/AgentMessageHighlight"
 import { ReferenceScope } from "@/components/ReferenceScope"
 import { indexIntercomAuthors } from "@/lib/intercom-author"
 import { Shimmer } from "@/components/Shimmer"
@@ -177,6 +177,7 @@ export const TurnView = memo(function TurnView({
   session,
   senderKey,
   onReply,
+  onInspectReference,
 }: {
   turn: Turn
   agent: ViewerAgent | undefined
@@ -185,6 +186,7 @@ export const TurnView = memo(function TurnView({
   session: string
   senderKey?: string
   onReply?: (agent: ViewerAgent) => void
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   if (import.meta.env.DEV) {
     const w = window as Window & { __turnRenders?: number }
@@ -218,7 +220,7 @@ export const TurnView = memo(function TurnView({
 
                 {blocks.map((block) =>
                   block.kind === "prose" ? (
-                    <Markdown key={block.key} text={block.text} />
+                    <Markdown key={block.key} text={block.text} onInspectReference={onInspectReference} />
                   ) : (
                     <ActivityRun
                       key={block.key}
@@ -243,7 +245,7 @@ export const TurnView = memo(function TurnView({
                 {transcriptIdentity && !turn.pending && !turn.final ? <div className="text-xs text-ink-muted">{turn.stopped ?? (turn.local ? "Recorded activity" : "No final reply recorded")}</div> : null}
                 {turn.final ? (
                   finalText ? (
-                    <Markdown text={finalText} />
+                    <Markdown text={finalText} onInspectReference={onInspectReference} />
                   ) : (
                     <div className="text-xs text-ink-muted">
                       {turn.final.stopReason === "error"
@@ -463,6 +465,7 @@ export function ChannelView({
                   session={session}
                   senderKey={senderKey}
                   onReply={onReply}
+                  onInspectReference={onInspectReference}
                 />
               ) : item.kind === "stopped" ? (
                 <StoppedTurn item={item} agent={byId.get(item.agentId)} session={session} />
@@ -477,11 +480,11 @@ export function ChannelView({
                   joinsBelow={joinsBelow}
                 />
               ) : item.kind === "intercom" ? (
-                <IntercomCard event={item.event} senderRole={peerAuthor?.role} sender={peerAuthor} senderKey={senderKey} onReply={onReply} />
+                <IntercomCard event={item.event} senderRole={peerAuthor?.role} sender={peerAuthor} senderKey={senderKey} onReply={onReply} onInspectReference={onInspectReference} />
               ) : item.kind === "specialist" ? (
-                <SpecialistEventLine row={item.row} onOpen={openActivation} dispatcher={byId.get(item.row.paneId)} onReply={onReply} />
+                <SpecialistEventLine row={item.row} onOpen={openActivation} dispatcher={byId.get(item.row.paneId)} onReply={onReply} onInspectReference={onInspectReference} />
               ) : item.kind === "specialist-group" ? (
-                <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
+                <SpecialistEventGroup rows={item.rows} onOpen={openActivation} onInspectReference={onInspectReference} />
               ) : item.kind === "system" ? (
                 <ExternalSystemEvent event={item.system} onInspect={onInspectReference} />
               ) : (
@@ -501,7 +504,7 @@ export function ChannelView({
           </MessageScrollerItem>
         )
       })}
-      <TranscriptAgentChain scopeKey={readKey} />
+      <AgentMessageHighlight scopeKey={readKey} />
     </>
   )
 }

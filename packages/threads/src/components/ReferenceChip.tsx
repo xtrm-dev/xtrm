@@ -78,7 +78,9 @@ export function ReferenceChip({ reference, fallback, onInspect }: { reference: C
       <span className="thread-reference-key">{value.key}</span><Icon name="open" size="micro" className="text-ink-muted" />
     </a>
   }
-  return <SubstrateReferenceChip issue={value.issue} onInspect={onInspect} reference={reference} />
+  // Only a verified Substrate issue reaches here, so a bare `key` reference inspects
+  // as the canonical issue, not as the provider-unknown prose form.
+  return <SubstrateReferenceChip issue={value.issue} onInspect={onInspect} />
 }
 
 /** Same compact preview in hover and in the existing click-open read-only popover. */
@@ -102,7 +104,7 @@ function SubstratePreview({ issue }: { issue: IssueRow }) {
 
 const ISSUE_PREVIEW_CLASS = "z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-[var(--thread-radius-popup)] bg-raised p-3 text-xs text-ink shadow-float"
 
-function SubstrateReferenceChip({ issue, onInspect, reference }: { issue: IssueRow; onInspect?: (reference: ContextReference) => void; reference: ContextReference }) {
+function SubstrateReferenceChip({ issue, onInspect }: { issue: IssueRow; onInspect?: (reference: ContextReference) => void }) {
   const [clicked, setClicked] = useState(false)
   const [hovered, setHovered] = useState(false)
   const label = `${issue.ref} · ${issue.title} · ${STATUS_LABEL[issueStatusId(issue)]}`
@@ -110,7 +112,7 @@ function SubstrateReferenceChip({ issue, onInspect, reference }: { issue: IssueR
     <HoverCard.Root open={hovered && !clicked} onOpenChange={(open) => { if (!clicked) setHovered(open) }} openDelay={250} closeDelay={100}>
       <HoverCard.Trigger asChild>
         <Popover.Trigger type="button" className="thread-reference" data-reference={`@issue:${issue.ref}`}
-          aria-label={label} onClick={(event) => { event.stopPropagation(); if (onInspect) onInspect(reference) }}>
+          aria-label={label} onClick={(event) => { event.stopPropagation(); if (onInspect) onInspect({ kind: "issue", ref: issue.ref }) }}>
           {issue.locator && issue.locator !== issue.ref ? <span className="thread-reference-repo">{issue.locator}</span> : null}
           <span className="thread-reference-key">{issue.ref}</span>
         </Popover.Trigger>
