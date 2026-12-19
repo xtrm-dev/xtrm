@@ -212,8 +212,32 @@ test("plugin and task-notification queue entries are not operator rows", () => {
   assert.equal(eventsOf(file).filter((event) => event.kind === "user").length, 0)
 })
 
-test("a queue-delivered monitor-event is a wake notice, not an operator row or a duplicate", () => {
+test("an attachment-only queue-delivered monitor-event is a wake notice, not an operator row", () => {
   const file = fileOf("monitor-queue")
+  dropClaudeCache(file)
+  const wake = "<monitor-event>server restarted</monitor-event>"
+  write(file, [
+    { ...enqueue, content: wake },
+    { ...remove, content: wake },
+    {
+      type: "attachment",
+      uuid: "attach-monitor",
+      parentUuid: "queue-1",
+      timestamp: LATER,
+      sessionId: "11111111-2222-3333-4444-555555555555",
+      attachment: { type: "queued_command", source_uuid: "queue-1", delivery_id: "delivery-monitor", commandMode: "prompt", prompt: wake },
+    },
+  ])
+  const events = eventsOf(file)
+  assert.equal(events.filter((event) => event.kind === "user").length, 0, "no operator user row from the queue path")
+  const notices = events.filter((event) => event.kind === "notice")
+  assert.equal(notices.length, 1, "the attachment alone emits exactly one wake notice")
+  assert.equal(notices[0].effect, "open")
+  assert.match(notices[0].text ?? "", /server restarted/)
+})
+
+test("a plain wake record after its queued attachment delivery does not duplicate the notice", () => {
+  const file = fileOf("monitor-queue-dedup")
   dropClaudeCache(file)
   const wake = "<monitor-event>server restarted</monitor-event>"
   write(file, [
@@ -235,9 +259,9 @@ test("a queue-delivered monitor-event is a wake notice, not an operator row or a
     },
   ])
   const events = eventsOf(file)
-  assert.equal(events.filter((event) => event.kind === "user").length, 0, "no operator user row from the queue path")
+  assert.equal(events.filter((event) => event.kind === "user").length, 0)
   const notices = events.filter((event) => event.kind === "notice")
-  assert.equal(notices.length, 1, "exactly one wake notice, no duplicate")
+  assert.equal(notices.length, 1, "attachment delivery plus plain record is one wake, not two")
   assert.equal(notices[0].effect, "open")
 })
 

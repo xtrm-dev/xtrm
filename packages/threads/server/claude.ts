@@ -834,6 +834,19 @@ function ingestUserText(state: ClaudeState, record: Raw, raw: string, sidechain:
       : WAKE.test(text) && record.isMeta !== true
         ? { ...entry, _wake: true }
         : entry
+    // A plain wake record that follows its queued_command attachment delivery is the
+    // same wake, not a second one: the attachment already emitted it (XTRM-1360).
+    if (
+      (flagged as Raw)._wake === true &&
+      state.entries.some(
+        (existing) =>
+          existing._fromQueuedAttachment === true &&
+          existing._wake === true &&
+          queuedText(asString(existing._text) ?? "") === queuedText(body),
+      )
+    ) {
+      return
+    }
     addEntry(state, flagged, record, sidechain)
     return
   }
@@ -1079,6 +1092,19 @@ function ingest(state: ClaudeState, record: Raw): void {
           ingestUserText(state, record, prompt, sidechain, "")
         } else if (operatorQueuedText(prompt)) {
           deliverQueued(state, record, prompt, sidechain)
+        } else if (WAKE.test(prompt)) {
+          // A wake delivered only as a queued_command attachment must still emit its
+          // notice; returning silently here dropped attachment-only wakes (XTRM-1360).
+          consumeQueued(state, prompt)
+          if (!state.entries.some((entry) => entry._wake === true && queuedText(asString(entry._text) ?? "") === queuedText(prompt))) {
+            ingestUserText(state, record, prompt, sidechain, "")
+            const added = state.entries[state.entries.length - 1]
+            if (added && added._wake === true) {
+              added._fromQueuedAttachment = true
+              const index = state.entries.indexOf(added)
+              if (index >= 0) state.versions[index] += 1
+            }
+          }
         }
         return
       }
