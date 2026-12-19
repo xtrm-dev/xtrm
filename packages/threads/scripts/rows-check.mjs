@@ -258,8 +258,29 @@ try {
     assert.equal(values[0], "selected", `${label}: the clicked (first alpha) message carries the selected highlight`)
     assert.equal(values.filter((value) => value === "matched").length, 2, `${label}: every other alpha message is matched`)
     assert.equal(await page.locator("[data-agent-chain-branch], [data-agent-chain-spine]").count(), 0, `${label}: no chain line paths are drawn`)
-    const surfaceStyle = await alphaBubble.evaluate((node) => { const s = getComputedStyle(node); return { outline: s.outlineStyle, shadow: s.boxShadow } })
-    assert.ok(surfaceStyle.shadow !== "none" && /inset/.test(surfaceStyle.shadow) && surfaceStyle.outline === "none", `${label}: selected surface shows an inset accent ring on its own edge, no offset outline ${JSON.stringify(surfaceStyle)}`)
+    // The ring is one inset shadow layer on the surface's own edge; the tint is a
+    // second inset layer with a huge spread. Assert each layer's spread, not just
+    // "some inset shadow", so deleting the ring layer (tint only) fails this gate.
+    const shadowLayers = (shadow) => {
+      const layers = []
+      let depth = 0, start = 0
+      for (let i = 0; i < shadow.length; i++) {
+        if (shadow[i] === "(") depth++
+        else if (shadow[i] === ")") depth--
+        else if (shadow[i] === "," && depth === 0) { layers.push(shadow.slice(start, i).trim()); start = i + 1 }
+      }
+      layers.push(shadow.slice(start).trim())
+      return layers.filter(Boolean)
+    }
+    const hasInsetRing = (shadow, spreadPx) =>
+      shadowLayers(shadow).some((layer) => /\binset\b/.test(layer) && new RegExp(`\\b0(?:px)?\\s+0(?:px)?\\s+0(?:px)?\\s+${spreadPx}px\\b`).test(layer))
+    const surfaceStyleOf = async (bubble) => bubble.evaluate((node) => { const s = getComputedStyle(node); return { outline: s.outlineStyle, shadow: s.boxShadow } })
+    const selectedStyle = await surfaceStyleOf(alphaBubble)
+    assert.ok(hasInsetRing(selectedStyle.shadow, 2) && selectedStyle.outline === "none", `${label}: selected surface shows a 2px inset accent ring on its own edge, no offset outline ${JSON.stringify(selectedStyle)}`)
+    const alphaMatchedBubble = page.locator(`[data-transcript-agent-key="${alphaKey}"][data-agent-highlight="matched"] [data-agent-bubble]`).first()
+    assert.equal(await alphaMatchedBubble.count(), 1, `${label}: a matched alpha agent bubble exists to measure`)
+    const matchedStyle = await surfaceStyleOf(alphaMatchedBubble)
+    assert.ok(hasInsetRing(matchedStyle.shadow, 1) && !hasInsetRing(matchedStyle.shadow, 2) && matchedStyle.outline === "none", `${label}: matched surface shows a 1px inset accent ring on its own edge, no offset outline ${JSON.stringify(matchedStyle)}`)
 
     const betaKey = "agent:%2"
     const betaBubble = page.locator(`[data-transcript-agent-key="${betaKey}"] [data-agent-bubble]`).first()
