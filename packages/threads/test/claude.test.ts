@@ -300,6 +300,8 @@ test("a wake notification is a visible notice that opens a turn; an interrupt st
   writeFileSync(
     file,
     line("w1", "<task-notification>build finished</task-notification>", "2026-12-12T13:00:00.000Z") +
+      // No origin and no isMeta: the bare monitor-event wrapper alone must classify as a wake (XTRM-1359 F1).
+      line("w2", "<monitor-event>server restarted</monitor-event>", "2026-12-12T13:00:00.500Z") +
       line("i1", "[Request interrupted by user]", "2026-12-12T13:00:01.000Z"),
   )
   const events = eventsOf(file)
@@ -307,12 +309,33 @@ test("a wake notification is a visible notice that opens a turn; an interrupt st
   assert.ok(wake, "the wake is a notice")
   assert.equal(wake?.effect, "open")
   assert.match(wake?.text ?? "", /build finished/)
+  const monitor = events.find((event) => (event.text ?? "").includes("server restarted"))
+  assert.ok(monitor, "the monitor-event wake is present")
+  assert.equal(monitor?.kind, "notice", "a bare monitor-event renders as a notice, not a user row")
+  assert.equal(monitor?.effect, "open")
   const interrupt = events.find((event) => event.effect === "abort")
   assert.ok(interrupt, "the interrupt keeps abort")
   const notice = channelTurns(events)
     .flatMap((turn) => turn.activity)
     .find((item) => item.kind === "notice")
   assert.ok(notice, "the Channel gets a notice activity item")
+})
+
+test("a Claude assistant reply carries no Pi model-only detailText", () => {
+  const file = join(SCRATCH, "assistant-model.jsonl")
+  writeFileSync(
+    file,
+    `${JSON.stringify({
+      type: "assistant",
+      uuid: "u-model",
+      timestamp: "2026-12-12T13:00:00.000Z",
+      message: { id: "m1", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn", content: [{ type: "text", text: "done" }] },
+    })}\n`,
+  )
+  const event = eventsOf(file)[0]
+  assert.equal(event?.kind, "assistant")
+  assert.equal(event?.detailText, undefined, "the Pi assistantDetail model line must not leak onto Claude replies")
+  assert.equal(parseClaudeFile(file).model, "claude-opus-5-5", "the parsed model still comes from ingestAssistant")
 })
 
 test("a tool_result made of tool_reference blocks renders readable text", () => {
@@ -365,6 +388,9 @@ test("meaningful attachment types carry their body; other types stay one line", 
       record({ type: "compact_file_reference", displayPath: "docs/plan.md", filename: "/abs/docs/plan.md" }) +
       record({ type: "edited_text_file", filename: "/abs/edited.ts", snippet: "const x = 1" }) +
       record({ type: "file", filename: "/abs/scratch.py", content: { type: "text", file: { filePath: "/abs/scratch.py", content: "print(1)" } } }) +
+      record({ type: "invoked_skills", skills: [{ name: "brainstorming", path: "/skills/brainstorming/SKILL.md", content: "skill body line" }] }) +
+      record({ type: "task_status", taskId: "bg_1", taskType: "local_bash", status: "completed", description: "run the tests", deltaSummary: "2 files changed", outputFilePath: "/tmp/out.txt", shell: { command: "npm test" } }) +
+      record({ type: "goal_status", met: true, condition: "all tests pass" }) +
       record({ type: "hook_success", hookName: "SessionStart" }),
   )
   const events = eventsOf(file)
@@ -373,9 +399,36 @@ test("meaningful attachment types carry their body; other types stay one line", 
   assert.ok(withText("docs/plan.md"))
   assert.match(withText("const x = 1")?.text ?? "", /edited\.ts/)
   assert.match(withText("print(1)")?.text ?? "", /scratch\.py/)
+  assert.match(withText("brainstorming")?.text ?? "", /brainstorming \(\/skills\/brainstorming\/SKILL\.md\)/)
+  assert.match(withText("skill body line")?.text ?? "", /skill body line/)
+  assert.match(withText("bg_1")?.text ?? "", /task: bg_1 · local_bash · completed/)
+  assert.match(withText("bg_1")?.text ?? "", /description: run the tests/)
+  assert.match(withText("bg_1")?.text ?? "", /delta: 2 files changed/)
+  assert.match(withText("bg_1")?.text ?? "", /output: \/tmp\/out\.txt/)
+  assert.match(withText("bg_1")?.text ?? "", /command: npm test/)
+  assert.match(withText("all tests pass")?.text ?? "", /goal: met/)
+  assert.match(withText("all tests pass")?.text ?? "", /condition: all tests pass/)
   const quiet = events.find((event) => event.summary === "attachment · hook_success")
   assert.equal(quiet?.text, undefined)
-  assert.ok(events.every((event) => (event.text ?? "").length <= 6_000))
+  // cap() returns the 6,000-char slice plus its marker, so a capped text may exceed
+  // 6,000 by the marker alone and must carry exactly that marker (XTRM-1359 F2).
+  for (const event of events) {
+    const text = event.text ?? ""
+    assert.ok(text.length <= 6_100, `attachment text within cap plus marker, got ${text.length}`)
+    assert.ok(!/truncated \d+ chars\].*truncated/.test(text), "no double truncation marker")
+  }
+})
+
+test("an over-cap attachment body keeps the cap marker inside the bound", () => {
+  const file = join(SCRATCH, "attachment-big.jsonl")
+  writeFileSync(
+    file,
+    `${JSON.stringify({ type: "attachment", uuid: "a-big", timestamp: "2026-12-12T13:00:00.000Z", attachment: { type: "hook_additional_context", content: ["z".repeat(20_000)] } })}\n`,
+  )
+  const event = eventsOf(file)[0]
+  assert.ok((event?.text ?? "").length > 6_000 && (event?.text ?? "").length < 6_100, "cap slice plus marker")
+  assert.match(event?.text ?? "", /\n… \[truncated 14000 chars\]$/)
+  assert.equal(event?.truncated, true)
 })
 
 test("system subtypes show their structured fields in the meta text", () => {
@@ -388,7 +441,9 @@ test("system subtypes show their structured fields in the meta text", () => {
     record({ subtype: "turn_duration", durationMs: 1500, messageCount: 7 }) +
       record({ subtype: "stop_hook_summary", hookCount: 2, hookErrors: ["boom"], hookAdditionalContext: ["ctx line"], preventedContinuation: true }) +
       record({ subtype: "scheduled_task_fire", taskId: "t1", cron: "*/5 * * * *", prompt: "check the board" }) +
-      record({ subtype: "away_summary", content: "you asked for a sync", slug: "sync-plan" }),
+      record({ subtype: "away_summary", content: "you asked for a sync", slug: "sync-plan" }) +
+      record({ subtype: "informational", content: "heads up", tag: "t1", level: "warn" }) +
+      record({ subtype: "local_command", content: "/model opus", commandRun: "run-1", isDisplayOnly: true }),
   )
   const events = eventsOf(file)
   const textOf = (needle: string) => events.find((event) => (event.text ?? "").includes(needle))?.text ?? ""
@@ -396,6 +451,12 @@ test("system subtypes show their structured fields in the meta text", () => {
   assert.match(textOf("boom"), /prevented continuation: yes/)
   assert.match(textOf("check the board"), /cron: \*\/5/)
   assert.match(textOf("you asked for a sync"), /slug: sync-plan/)
+  assert.match(textOf("heads up"), /info: heads up/)
+  assert.match(textOf("heads up"), /tag: t1/)
+  assert.match(textOf("heads up"), /level: warn/)
+  assert.match(textOf("/model opus"), /command: \/model opus/)
+  assert.match(textOf("/model opus"), /run: run-1/)
+  assert.match(textOf("/model opus"), /display only: yes/)
 })
 
 test("pr-link and ai-title become meaningful meta rows; an unknown type keeps the bare default", () => {

@@ -230,6 +230,23 @@ export interface ViewerEvent {
   rawMissing?: boolean
 }
 
+/** The server writes detailText capped at RAW_CAP (6,000) plus its truncation marker. */
+export const DETAIL_TEXT_CAP = 6_000
+
+const SERVER_TRUNCATION_MARKER = /\n… \[truncated \d+ chars\]$/
+
+/**
+ * What the expanded row shows for a detailText value. A server-capped value already
+ * ends with the cap marker past the 6,000-char slice; re-slicing it would drop that
+ * marker and misreport the omitted count (XTRM-1359 LOW). Only an uncapped value
+ * longer than the cap is sliced here, with the true remainder.
+ */
+export function shownDetailText(text: string): string {
+  if (SERVER_TRUNCATION_MARKER.test(text)) return text
+  if (text.length <= DETAIL_TEXT_CAP) return text
+  return `${text.slice(0, DETAIL_TEXT_CAP)}\n… truncated (${text.length - DETAIL_TEXT_CAP} more characters)`
+}
+
 export interface ThreadMeta {
   session: string
   host?: string

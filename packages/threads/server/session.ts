@@ -582,10 +582,12 @@ function metaDetail(entry: Raw): { kind: EventKind; summary: string; text?: stri
   }
   if (type === "custom_message") {
     const text = contentText(entry.content)
-    const capped = cap(text, TEXT_CAP)
     const details = detailsText(entry.details)
     const hidden = entry.display === false
-    const body = [capped.text, details ? `details:\n${details}` : ""].filter(Boolean).join("\n\n")
+    // Join the raw text and details first, then cap once: capping the text first would let
+    // the outer slice consume the inner marker and misreport the omitted count (XTRM-1359).
+    const joined = [text, details ? `details:\n${details}` : ""].filter(Boolean).join("\n\n")
+    const body = cap(joined, TEXT_CAP).text
     return {
       kind: "notice",
       summary: `${hidden ? "hidden notice" : "notice"} · ${firstLine(text || details || "")}`,

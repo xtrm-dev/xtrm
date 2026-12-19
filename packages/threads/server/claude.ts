@@ -652,7 +652,7 @@ const LOCAL_OUTPUT = /^\s*<local-command-(?:stdout|stderr)\b/
 const LOCAL_CAVEAT = /^\s*<local-command-caveat\b/
 /** Injected notifications that wake the agent: each starts a turn, like a Pi wake-up notice. */
 const WAKE = /^\s*<(?:task-notification|monitor-event)\b/
-const INJECTED = /^\s*<(?:system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|user-prompt-submit-hook|task-notification|command-stdout)\b/
+const INJECTED = /^\s*<(?:system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|user-prompt-submit-hook|task-notification|monitor-event|command-stdout)\b/
 /** Bash mode: the operator runs a command in the pane; it is not an agent turn. */
 const BASH_INPUT = /^\s*<bash-input>([\s\S]*?)<\/bash-input>/
 const BASH_OUTPUT = /^\s*<bash-(stdout|stderr)\b/
@@ -698,7 +698,7 @@ function queuedText(value: string): string {
 function operatorQueuedText(text: string): boolean {
   const body = text.trim()
   if (!body) return false
-  return !/^(?:<(?:task-notification|system-reminder|cross-session-message|teammate-message|agent-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
+  return !/^(?:<(?:task-notification|monitor-event|system-reminder|cross-session-message|teammate-message|agent-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
 }
 
 function queueEntryId(at: unknown, text: string): string {
@@ -834,6 +834,19 @@ function ingestUserText(state: ClaudeState, record: Raw, raw: string, sidechain:
       : WAKE.test(text) && record.isMeta !== true
         ? { ...entry, _wake: true }
         : entry
+    // A plain wake record that follows its queued_command attachment delivery is the
+    // same wake, not a second one: the attachment already emitted it (XTRM-1360).
+    if (
+      (flagged as Raw)._wake === true &&
+      state.entries.some(
+        (existing) =>
+          existing._fromQueuedAttachment === true &&
+          existing._wake === true &&
+          queuedText(asString(existing._text) ?? "") === queuedText(body),
+      )
+    ) {
+      return
+    }
     addEntry(state, flagged, record, sidechain)
     return
   }
@@ -1079,6 +1092,19 @@ function ingest(state: ClaudeState, record: Raw): void {
           ingestUserText(state, record, prompt, sidechain, "")
         } else if (operatorQueuedText(prompt)) {
           deliverQueued(state, record, prompt, sidechain)
+        } else if (WAKE.test(prompt)) {
+          // A wake delivered only as a queued_command attachment must still emit its
+          // notice; returning silently here dropped attachment-only wakes (XTRM-1360).
+          consumeQueued(state, prompt)
+          if (!state.entries.some((entry) => entry._wake === true && queuedText(asString(entry._text) ?? "") === queuedText(prompt))) {
+            ingestUserText(state, record, prompt, sidechain, "")
+            const added = state.entries[state.entries.length - 1]
+            if (added && added._wake === true) {
+              added._fromQueuedAttachment = true
+              const index = state.entries.indexOf(added)
+              if (index >= 0) state.versions[index] += 1
+            }
+          }
         }
         return
       }
@@ -1239,6 +1265,12 @@ export function normalizeClaudeEvent(
       event.text = capped.text
       event.truncated = capped.truncated || undefined
     }
+  }
+  // Claude assistant entries carry only `model`, which the shared Pi assistantDetail would
+  // turn into a lone `model: …` Details block on every Claude reply (XTRM-1359 LOW). The Pi
+  // metadata block belongs to Pi entries; parsed.model still comes from ingestAssistant.
+  if (event.kind === "assistant" && event.detailText !== undefined && /^model: [^\n]+$/.test(event.detailText)) {
+    event.detailText = undefined
   }
   // The structured result Claude records beside the plain tool_result block (XTRM-1319).
   if (event.kind === "tool-result" && entry._toolUseResult !== undefined) {
