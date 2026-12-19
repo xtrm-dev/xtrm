@@ -98,7 +98,7 @@ function row(over: Partial<SpecialistEventRow> & { verb: SpecialistVerb }): Spec
   }
 }
 
-function turn(over: { id: string; start: number; agentId?: string; anchor?: number }): ChannelItem {
+function turn(over: { id: string; start: number; agentId?: string; anchor?: number; pending?: boolean }): ChannelItem {
   const value = {
     kind: "turn",
     // A production turn item is anchored at its settling event (`turnAnchor`), which can be well
@@ -108,7 +108,7 @@ function turn(over: { id: string; start: number; agentId?: string; anchor?: numb
     agentId: over.agentId ?? "%1",
     agentName: "corefix",
     seq: 1,
-    turn: { agentId: over.agentId ?? "%1", start: over.start, end: over.start + 5000, pending: false } as unknown as Turn,
+    turn: { agentId: over.agentId ?? "%1", start: over.start, end: over.start + 5000, pending: over.pending ?? false } as unknown as Turn,
   }
   return value as unknown as ChannelItem
 }
@@ -619,6 +619,25 @@ test("rows join the timeline at their own time, and a waking row sits above its 
   assert.deepEqual(
     other.map((item) => (item.kind === "specialist" ? `spec:${item.row.verb}` : item.id)),
     ["spec:asked", "t9"],
+  )
+})
+
+test("a waking row does not lift above a pending turn: the lift would strand it at the timeline end", () => {
+  // A pending turn sorts after every settled item (pendingRank) and splitPresence then extracts
+  // it to the presence line. Lifting the waking row above it would leave the row after every
+  // later settled item, hours out of order (observed live: rows at 2:51 PM below 5:27 PM turns).
+  const items = specialistTimeline(
+    [
+      turn({ id: "t1", start: ms(0) }),
+      turn({ id: "tPending", start: ms(59.7), anchor: ms(59.8), pending: true }),
+      turn({ id: "tLater", start: ms(3600), anchor: ms(3600) }),
+    ],
+    [row({ verb: "asked", id: "act:aaa:asked:9", at: ms(60), waking: true })],
+  )
+  assert.deepEqual(
+    items.map((item) => (item.kind === "specialist" ? `spec:${item.row.verb}` : item.id)),
+    ["t1", "spec:asked", "tLater", "tPending"],
+    "the row keeps its own time while its turn is pending",
   )
 })
 

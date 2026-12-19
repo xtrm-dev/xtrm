@@ -181,6 +181,43 @@ test("resettling a stopped row keeps a waking specialist row above the turn it w
   )
 })
 
+test("a waking specialist row keeps its chronological place when the turn it woke is still pending", () => {
+  // %1's pending turn is extracted to presence by the split. The waking row must not follow it
+  // to the end of the timeline (pending turns sort last pre-split): observed live, a 2:51 PM
+  // escalated row rendered below 5:27 PM turns for hours.
+  const events = [
+    prompt("%1", 1, s(10)),
+    tool("%1", 2, s(11)),
+    prompt("%2", 1, s(20)),
+    reply("%2", 2, s(25)),
+  ]
+  const agents = [agent("%1", { status: "quiet", statusNote: "no output for 2h" }), agent("%2", { status: "waiting" })]
+  const rows = [
+    {
+      id: "act:aaa:escalated:1",
+      activationId: "act:aaa",
+      verb: "escalated" as const,
+      specialist: "pr-reviewer",
+      work: "XTRM-1190",
+      paneId: "%1",
+      dispatcher: "corefix",
+      at: s(10.1),
+      waking: true,
+      body: "cannot post the review",
+    },
+  ]
+  const timeline = specialistTimeline(channelTimeline(events), rows)
+  const { timeline: settled, presence } = splitPresence(timeline, agents)
+  assert.deepEqual(presence.map((entry) => entry.agentId), ["%1"], "the pending turn is in presence")
+  assert.deepEqual(
+    settled.map((item) =>
+      item.kind === "specialist" ? `specialist:${item.row.verb}` : item.kind === "turn" ? `turn:${item.agentId}` : `${item.kind}:${item.agentId}`,
+    ),
+    ["user:%1", "specialist:escalated", "user:%2", "turn:%2"],
+    "the waking row stays at its own time, above the later settled turn",
+  )
+})
+
 test("an error, an unknown status and a vanished pane also stop a pending turn", () => {
   const events = [prompt("%1", 1, s(0)), tool("%1", 2, s(3)), prompt("%2", 1, s(1)), tool("%2", 2, s(2)), prompt("%3", 1, s(1)), tool("%3", 2, s(5))]
   const agents = [agent("%1", { status: "error", statusNote: "last turn failed" }), agent("%2", { status: "unknown", statusNote: null })]
