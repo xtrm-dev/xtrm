@@ -1549,17 +1549,15 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
   .thread-inspector-summary { top: .5rem; right: .5rem; max-width: calc(100% - 1rem); }
 }
 
-/* Clicked agent highlighting (XTRM-1350): clicking a message accent-highlights it
-   (selected, stronger) and every other loaded message from the same sender (matched),
-   so they stay findable while scrolling. Outline/tint only: no layout shift. The
-   descendant selectors outrank the passive-surface border/shadow:none rule above. */
+/* Clicked agent highlighting (XTRM-1350, ring fix XTRM-1352): clicking a message
+   accent-highlights it (selected, stronger) and every other loaded message from the
+   same sender (matched), so they stay findable while scrolling. The ring is an inset
+   shadow on the surface's own rounded edge — the surfaces carry no border, so an
+   offset outline read as a detached halo. No layout shift. The descendant selectors
+   outrank the passive-surface border/shadow:none rule above. */
 [data-agent-highlight="matched"] :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) {
-  outline: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
-  outline-offset: 1px;
-  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 65%, transparent), inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 7%, transparent);
 }
 [data-agent-highlight="selected"] :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) {
-  outline: 2px solid color-mix(in srgb, var(--color-accent-ink) 80%, transparent);
-  outline-offset: 1px;
-  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 13%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-accent-ink) 90%, transparent), inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 13%, transparent);
 }

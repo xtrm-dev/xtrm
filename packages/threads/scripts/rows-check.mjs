@@ -259,7 +259,7 @@ try {
     assert.equal(values.filter((value) => value === "matched").length, 2, `${label}: every other alpha message is matched`)
     assert.equal(await page.locator("[data-agent-chain-branch], [data-agent-chain-spine]").count(), 0, `${label}: no chain line paths are drawn`)
     const surfaceStyle = await alphaBubble.evaluate((node) => { const s = getComputedStyle(node); return { outline: s.outlineStyle, shadow: s.boxShadow } })
-    assert.ok(surfaceStyle.outline !== "none" && surfaceStyle.shadow !== "none", `${label}: selected surface shows accent outline and tint ${JSON.stringify(surfaceStyle)}`)
+    assert.ok(surfaceStyle.shadow !== "none" && /inset/.test(surfaceStyle.shadow) && surfaceStyle.outline === "none", `${label}: selected surface shows an inset accent ring on its own edge, no offset outline ${JSON.stringify(surfaceStyle)}`)
 
     const betaKey = "agent:%2"
     const betaBubble = page.locator(`[data-transcript-agent-key="${betaKey}"] [data-agent-bubble]`).first()
