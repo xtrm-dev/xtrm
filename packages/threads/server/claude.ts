@@ -698,7 +698,7 @@ function queuedText(value: string): string {
 function operatorQueuedText(text: string): boolean {
   const body = text.trim()
   if (!body) return false
-  return !/^(?:<(?:task-notification|system-reminder|cross-session-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
+  return !/^(?:<(?:task-notification|monitor-event|system-reminder|cross-session-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
 }
 
 function queueEntryId(at: unknown, text: string): string {

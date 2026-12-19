@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
-import { normalizeEvent } from "../server/session.ts"
+import { cap, normalizeEvent, RAW_CAP } from "../server/session.ts"
 
 const AGENT = { id: "%1", name: "worker" }
 
@@ -200,6 +200,31 @@ test("a Pi custom_message notice body stays within TEXT_CAP including details", 
   assert.ok(text.length > 20_000 && text.length < 20_100, `combined body within TEXT_CAP plus marker, got ${text.length}`)
   assert.match(text, /\n… \[truncated \d+ chars\]$/)
   assert.equal(text.match(/truncated/g)?.length, 1, "exactly one truncation marker")
+})
+
+test("a custom_message over TEXT_CAP with details caps once with the true omitted count", () => {
+  const details = { blob: "b".repeat(8_000) }
+  const event = normalizeEvent(
+    {
+      type: "custom_message",
+      customType: "task_notification",
+      content: "a".repeat(25_000),
+      display: true,
+      details,
+      id: "mcap2",
+      parentId: null,
+      timestamp: "2026-12-15T00:00:00.000Z",
+    },
+    AGENT,
+    1,
+    true,
+  )
+  const text = event.text ?? ""
+  const detailsText = cap(JSON.stringify(details, null, 2), RAW_CAP).text
+  const joinedLength = 25_000 + 2 + `details:\n${detailsText}`.length
+  assert.match(text, new RegExp(`\\n… \\[truncated ${joinedLength - 20_000} chars\\]$`), "single cap on the joined raw body")
+  assert.equal(text.match(/truncated/g)?.length, 1)
+  assert.ok(text.length < 20_100)
 })
 
 test("a Pi system message shows sections and toolsAdded", () => {

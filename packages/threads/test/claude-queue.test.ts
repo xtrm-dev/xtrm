@@ -212,6 +212,35 @@ test("plugin and task-notification queue entries are not operator rows", () => {
   assert.equal(eventsOf(file).filter((event) => event.kind === "user").length, 0)
 })
 
+test("a queue-delivered monitor-event is a wake notice, not an operator row or a duplicate", () => {
+  const file = fileOf("monitor-queue")
+  dropClaudeCache(file)
+  const wake = "<monitor-event>server restarted</monitor-event>"
+  write(file, [
+    { ...enqueue, content: wake },
+    { ...remove, content: wake },
+    {
+      type: "attachment",
+      uuid: "attach-monitor",
+      parentUuid: "queue-1",
+      timestamp: LATER,
+      sessionId: "11111111-2222-3333-4444-555555555555",
+      attachment: { type: "queued_command", source_uuid: "queue-1", delivery_id: "delivery-monitor", commandMode: "prompt", prompt: wake },
+    },
+    {
+      type: "user",
+      uuid: "wake-1",
+      timestamp: LATER,
+      message: { role: "user", content: wake },
+    },
+  ])
+  const events = eventsOf(file)
+  assert.equal(events.filter((event) => event.kind === "user").length, 0, "no operator user row from the queue path")
+  const notices = events.filter((event) => event.kind === "notice")
+  assert.equal(notices.length, 1, "exactly one wake notice, no duplicate")
+  assert.equal(notices[0].effect, "open")
+})
+
 test("an app send adopts the real queued row and keeps it through delivery", () => {
   const file = fileOf("app-send")
   dropClaudeCache(file)

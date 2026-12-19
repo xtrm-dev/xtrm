@@ -7,6 +7,8 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
+import ts from "typescript"
+
 import { handleApi, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { LOCAL_HOST_ID } from "../server/discover.ts"
 import { cap } from "../server/session.ts"
@@ -101,10 +103,42 @@ test("shownDetailText leaves a server-capped value intact and slices only uncapp
   assert.match(plain, /^y{6000}\n… truncated \(14000 more characters\)$/)
 })
 
-test("EventBody renders detailText through shownDetailText", () => {
-  const source = readFileSync(join(HERE, "..", "src", "components", "EventDetail.tsx"), "utf8")
-  assert.match(source, /shownDetailText\(text\)/, "DetailText uses the shared display cap")
-  assert.match(source, /event\.detailText \? <DetailText text=\{event\.detailText\} \/>/, "EventBody renders detailText when present")
+test("EventBody renders a server-capped detailText without re-truncating it", async () => {
+  // Node cannot import .tsx directly, so transpile the real component with the
+  // TypeScript compiler (a package devDependency), stub its presentational
+  // imports, and SSR-render it. This asserts rendered output, not source text.
+  const scratch = mkdtempSync(join(HERE, ".render-"))
+  try {
+    const source = readFileSync(join(HERE, "..", "src", "components", "EventDetail.tsx"), "utf8")
+    const transpiled = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+    }).outputText
+    writeFileSync(join(scratch, "CodeBlock.mjs"), "export function CodeBlock() { return null }\n")
+    writeFileSync(join(scratch, "Markdown.mjs"), "export function Markdown() { return null }\n")
+    writeFileSync(join(scratch, "utils.mjs"), "export function cn(...parts) { return parts.filter(Boolean).join(' ') }\n")
+    const rewritten = transpiled
+      .replace(/from\s+"@\/components\/CodeBlock"/, 'from "./CodeBlock.mjs"')
+      .replace(/from\s+"@\/components\/Markdown"/, 'from "./Markdown.mjs"')
+      .replace(/from\s+"@\/lib\/utils"/, 'from "./utils.mjs"')
+      .replace(/from\s+"@\/shared\/types"/, 'from "../../src/shared/types.ts"')
+    writeFileSync(join(scratch, "EventDetail.mjs"), rewritten)
+    const [{ EventBody }, React, { renderToString }] = await Promise.all([
+      import(join(scratch, "EventDetail.mjs")),
+      import("react"),
+      import("react-dom/server"),
+    ])
+    const serverCapped = cap("z".repeat(20_000), DETAIL_TEXT_CAP).text
+    const html = renderToString(
+      React.createElement(EventBody, {
+        event: { kind: "tool-result", summary: "result", detailText: serverCapped } as ViewerEvent,
+      }),
+    )
+    assert.match(html, /Details/, "the Details block renders")
+    assert.ok(html.includes("[truncated 14000 chars]"), "the server cap marker survives rendering")
+    assert.ok(!html.includes("more characters"), "no second client truncation is applied")
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })
 
 test("detailText is absent from /api/thread lite() and present from /api/event detailOf", async () => {
