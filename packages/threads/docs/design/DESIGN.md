@@ -723,13 +723,14 @@ chartreuse circle is invisible to a test that reads one frame.
 
 ### 6.6b Agent message highlighting
 
-There are no chain lines in the avatar gutter. Clicking a non-interactive part of an agent turn, an
-Intercom message, or a specialist prose bubble pins the sender: the clicked message's surface gets a
-strong accent outline and tint (`data-agent-highlight="selected"`), and every other loaded message
-from the same sender gets the same accent treatment at matched strength, so they stay findable while
-scrolling. Hover highlights nothing. Clicking the same sender again, clicking outside any message, or
-pressing Escape clears the pin; Copy, Reply, rich-reference controls, and active text selection never
-toggle it. The highlight is outline/tint only (no layout shift, no geometry measurement); a
+There are no chain lines in the avatar gutter. Clicking a non-interactive part of an agent turn, an Intercom
+message, or a specialist prose bubble pins the sender: the clicked message's surface gets a strong
+inset accent ring and tint on its own rounded edge (`data-agent-highlight="selected"`; inset, not an
+offset outline, because the surfaces carry no border for an outline to attach to), and every other
+loaded message from the same sender gets the same accent treatment at matched strength, so they stay
+findable while scrolling. Hover highlights nothing. Clicking the same sender again, clicking outside
+any message, or pressing Escape clears the pin; Copy, Reply, rich-reference controls, and active
+text selection never toggle it. The highlight is ring/tint only (no layout shift, no geometry measurement); a
 MutationObserver reapplies it when earlier history prepends rows, and the selected marker follows the
 clicked element itself, not its position. `scripts/rows-check.mjs` asserts hover is a no-op, the
 selected/matched counts per sender, sender switching, pin persistence after pointer leave, and every
