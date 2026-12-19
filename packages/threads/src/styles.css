@@ -1447,7 +1447,23 @@
   width: min(50%, 44rem); max-height: none; height: auto;
   background: color-mix(in srgb, var(--color-raised) 92%, transparent);
 }
-.thread-inspector[data-mode="pinned"] { width: min(25rem, 42%); flex: 0 0 min(25rem, 42%); overflow: hidden; border-left: 1px solid var(--color-border-muted); background: var(--color-canvas); }
+/* Pinned (XTRM-1348): a static wrapper reserves the column width in flow; the card is
+   absolutely positioned against the frame and keeps the floating glass treatment, so
+   there is no separate canvas area or seam. A wide detail grows left over the chat. */
+.thread-inspector-reserved { flex: 0 0 auto; min-height: 0; }
+.thread-inspector[data-mode="pinned"] {
+  position: absolute; z-index: 15; top: .5rem; right: .75rem; bottom: .75rem;
+  overflow: hidden; border: 1px solid var(--color-border-muted); border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-raised) 88%, transparent);
+  backdrop-filter: blur(20px) saturate(115%); box-shadow: 0 12px 40px rgb(0 0 0 / .24);
+}
+.thread-inspector[data-mode="pinned"][data-detail="true"][data-expanded="true"] {
+  width: min(50%, 44rem); bottom: calc(var(--thread-composer-height, 0px) + .75rem);
+  background: color-mix(in srgb, var(--color-raised) 92%, transparent);
+}
+.thread-inspector-resize { position: absolute; z-index: 20; left: 0; top: 0; bottom: 0; width: 10px; cursor: col-resize; touch-action: none; outline: none; }
+.thread-inspector-resize::before { content: ""; position: absolute; left: 0; top: .75rem; bottom: .75rem; width: 1px; background: transparent; transition: background-color .15s; }
+.thread-inspector-resize:hover::before, .thread-inspector-resize:focus-visible::before, .thread-inspector-resize[data-dragging]::before { background: var(--color-accent-ink); }
 .thread-inspector-header { display: flex; align-items: center; flex: none; gap: .25rem; min-height: 2.75rem; padding: 0 .625rem 0 .875rem; border-bottom: 1px solid var(--color-border-subtle); }
 .thread-inspector-icon { width: 1.8rem; height: 1.8rem; display: grid; place-items: center; flex: none; border-radius: .5rem; color: var(--color-ink-muted); }
 .thread-inspector-icon:hover,.thread-inspector-icon[aria-pressed="true"] { color: var(--color-ink); background: var(--color-hover); }
@@ -1483,7 +1499,8 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
 .thread-inspector-contract h4 { font-size: .6875rem; color: var(--color-ink-muted); margin-bottom: .25rem; }
 .thread-inspector-contract ul { list-style: disc; padding-left: 1rem; }
 @media (max-width: 767px) {
-  .thread-inspector[data-mode="pinned"] { position: absolute; z-index: 15; inset: 0 0 0 auto; width: min(25rem, 100%); background: var(--color-raised); }
+  .thread-inspector[data-mode="pinned"] { position: absolute; z-index: 15; top: .5rem; right: .5rem; bottom: .75rem; width: min(25rem, calc(100% - 1rem)); background: color-mix(in srgb, var(--color-raised) 92%, transparent); }
+  .thread-inspector[data-mode="pinned"][data-detail="true"][data-expanded="true"] { left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem); }
   .thread-inspector[data-mode="floating"][data-detail="true"] {
     left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem);
   }
@@ -1532,36 +1549,17 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
   .thread-inspector-summary { top: .5rem; right: .5rem; max-width: calc(100% - 1rem); }
 }
 
-/* Agent message thread: a slim solid rail in the avatar gutter links every loaded message from
-   the hovered or pinned sender. Geometry is measured from the rendered agent marks; the overlay
-   never receives pointer events and never moves the transcript. */
-.transcript-agent-chain {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  overflow: visible;
-  pointer-events: none;
+/* Clicked agent highlighting (XTRM-1350): clicking a message accent-highlights it
+   (selected, stronger) and every other loaded message from the same sender (matched),
+   so they stay findable while scrolling. Outline/tint only: no layout shift. The
+   descendant selectors outrank the passive-surface border/shadow:none rule above. */
+[data-agent-highlight="matched"] :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) {
+  outline: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+  outline-offset: 1px;
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 7%, transparent);
 }
-.transcript-agent-chain-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-.transcript-agent-chain-stroke path {
-  fill: none;
-  stroke: color-mix(in srgb, var(--color-border-strong) 50%, transparent);
-  stroke-width: 1px;
-  stroke-dasharray: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-[data-testid="transcript-agent-chain"][data-pinned="true"] .transcript-agent-chain-stroke path {
-  stroke: color-mix(in srgb, var(--color-border-strong) 72%, transparent);
-}
-@media (prefers-reduced-motion: reduce) {
-  .transcript-agent-chain-stroke path { transition: none; }
+[data-agent-highlight="selected"] :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) {
+  outline: 2px solid color-mix(in srgb, var(--color-accent-ink) 80%, transparent);
+  outline-offset: 1px;
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 13%, transparent);
 }

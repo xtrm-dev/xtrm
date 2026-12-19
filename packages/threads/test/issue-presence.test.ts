@@ -111,6 +111,58 @@ test("an issue that was shown stays after its claim expires and nothing replaces
   resetIssuePresence()
 })
 
+test("a failed project lookup is not cached for the project TTL: it retries after the picker backoff (XTRM-1349)", async (t) => {
+  // Start the mocked clock at the real time: presence compares against cache stamps initialised to 0.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const now = Date.now()
+  let listCalls = 0
+  let failing = true
+  overridePickerRun(async (file, args) => {
+    if (file === "git") return `${ROOT}/.git\n`
+    assert.equal(file, "sb")
+    const verb = args.slice(0, 2).join(" ")
+    if (verb === "project list") {
+      listCalls += 1
+      if (failing) throw new Error("sb unavailable")
+      return envelope([{ id: "prj_xtrm", prefix: "XTRM", name: "xtrm" }])
+    }
+    if (verb === "project links") return envelope({ links: [{ gitRoot: ROOT, projectId: "prj_xtrm" }] })
+    if (verb === "journal feed") return envelope({ entries: [{ issueRef: "XTRM-41", participantId: "held", activationId: null, createdAt: now - 1000 }] })
+    if (verb === "issue show") return envelope({ title: "Recovered", claim: { holder: "held", activationId: null, expiresAt: now + 3_600_000, releasedAt: null } })
+    throw new Error(`unexpected sb ${args.join(" ")}`)
+  })
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve)) }
+  try {
+    resetIssuePresence()
+    const sessions = session([{ name: "a", holder: "held" }] as never)
+    await applyIssuePresence(sessions)
+    assert.equal(sessions[0]!.agents[0]!.issueNow ?? null, null)
+    assert.equal(listCalls, 1)
+    // Past the 5 ms refresh window but inside the picker failure backoff: the background
+    // refresh re-asks presence, which re-asks the picker cache — still no new spawn.
+    t.mock.timers.tick(10)
+    await applyIssuePresence(sessions)
+    await flush()
+    assert.equal(listCalls, 1)
+    // Past the backoff window the fixed source is retried and picked up, not wedged for 5 min.
+    t.mock.timers.tick(46_000)
+    failing = false
+    let got: unknown = null
+    for (let i = 0; i < 20 && got === null; i += 1) {
+      const pass = session([{ name: "a", holder: "held" }] as never)
+      await applyIssuePresence(pass)
+      got = pass[0]!.agents[0]!.issueNow ?? null
+      if (got === null) await flush()
+    }
+    assert.deepEqual(got, { ref: "XTRM-41", title: "Recovered", state: "claim" })
+    assert.equal(listCalls, 2)
+  } finally {
+    t.mock.timers.reset()
+    overridePickerRun(null)
+    resetIssuePresence()
+  }
+})
+
 test("displayAgentName strips only the launcher's own repo-provider prefix", async () => {
   const { displayAgentName } = await import("../src/lib/format.ts")
   assert.equal(displayAgentName("market-data-xt-claude-MMD-6755-card-worker", "market-data", "claude"), "MMD-6755-card-worker")

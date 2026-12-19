@@ -2,6 +2,7 @@ import { ArrowRightIcon, CircleCheckIcon, CircleXIcon } from "lucide-react"
 
 import { ReplyButton } from "@/components/TranscriptMessageActions"
 import { PeerMessageBubble } from "@/components/PeerMessageBubble"
+import type { InspectorRef } from "@/lib/inspector-overview"
 import type { ViewerAgent, ViewerEvent } from "@/shared/types"
 import { cn } from "@/lib/utils"
 
@@ -16,6 +17,7 @@ export function IntercomCard({
   senderKey,
   onReply,
   className,
+  onInspectReference,
 }: {
   event: ViewerEvent
   senderRole?: string | null
@@ -23,6 +25,7 @@ export function IntercomCard({
   senderKey?: string
   onReply?: (agent: ViewerAgent) => void
   className?: string
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   const meta = event.intercom
   if (!meta) return null
@@ -50,7 +53,7 @@ export function IntercomCard({
   const hasFooter = Boolean(meta.expectsReply)
 
   return (
-    <PeerMessageBubble kind="intercom" from={meta.from} senderRole={senderRole} senderKey={senderKey} at={event.at} body={body} className={className}
+    <PeerMessageBubble kind="intercom" from={meta.from} senderRole={senderRole} senderKey={senderKey} at={event.at} body={body} className={className} onInspectReference={onInspectReference}
       header={<>
         <span data-transcript-sender="" className="min-w-0 truncate text-xs font-medium text-ink">{meta.from}</span>
         <ArrowRightIcon className="size-3 shrink-0 text-ink-muted" aria-hidden />

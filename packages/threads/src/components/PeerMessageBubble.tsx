@@ -6,10 +6,11 @@ import { CopyButton, TranscriptMessageRail } from "@/components/TranscriptMessag
 import { TranscriptMessageColumn, TranscriptMessageWrap } from "@/components/TranscriptMessageColumn"
 import { Message, MessageContent } from "@/components/ui/message"
 import { clock, fullDate } from "@/lib/format"
+import type { InspectorRef } from "@/lib/inspector-overview"
 import { cn } from "@/lib/utils"
 
 /** A message between two parties, regardless of which transport recorded it. */
-export function PeerMessageBubble({ kind, from, senderRole, senderKey, at, body, header, footer, actions, className }: {
+export function PeerMessageBubble({ kind, from, senderRole, senderKey, at, body, header, footer, actions, className, onInspectReference }: {
   kind: "intercom" | "specialist"
   from: string
   senderRole?: string | null
@@ -20,6 +21,7 @@ export function PeerMessageBubble({ kind, from, senderRole, senderKey, at, body,
   footer?: ReactNode
   actions?: ReactNode
   className?: string
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   return (
     <Message align="start" className={cn("gap-3", className)} data-slot={kind === "intercom" ? "intercom-card" : "specialist-message"} data-transcript-agent-key={senderKey}>
@@ -35,7 +37,7 @@ export function PeerMessageBubble({ kind, from, senderRole, senderKey, at, body,
               </div>
               <div className="mt-1.5">
                 <LineFold revision={body} slot={kind === "intercom" ? "intercom-body" : "specialist-body"}>
-                  <Markdown text={body} />
+                  <Markdown text={body} onInspectReference={onInspectReference} />
                 </LineFold>
               </div>
               {footer}

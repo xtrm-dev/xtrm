@@ -23,18 +23,59 @@ export function overridePickerRun(next: Run | null): void {
   caches.clear()
 }
 
-const caches = new Map<string, { at: number; value: Promise<unknown> }>()
+/** How long a failed load is remembered before the next caller may spawn again (XTRM-1349). */
+export const PICKER_FAILURE_BACKOFF_MS = 45_000
+/** Hard bound on distinct cache keys (per-ref / per-PR reads) retained by this module. */
+const MAX_CACHE_ENTRIES = 512
+
+type CacheEntry = { value: Promise<unknown>; pending: boolean; expiresAt: number }
+const caches = new Map<string, CacheEntry>()
+
+/**
+ * True single-flight + failure backoff (XTRM-1349):
+ * - While a load is in flight every caller for the key shares that one promise, however long it
+ *   takes — TTL is measured from settle, not from load start, so a slow ssh-backed page walk
+ *   (issues/journalFeed) cannot admit a duplicate load merely by outliving its TTL.
+ * - A success is then kept for `ttl`; a failure is kept (as the same rejected promise) for
+ *   PICKER_FAILURE_BACKOFF_MS, so pollers do not respawn a failing sb/gh on every tick, and a
+ *   fixed source is picked up once the backoff window passes.
+ */
 function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
   const hit = caches.get(key)
-  if (hit && Date.now() - hit.at < ttl) return hit.value as Promise<T>
-  const value = load()
-  caches.set(key, { at: Date.now(), value })
-  if (key.startsWith("inspector:")) {
-    const inspectorKeys = [...caches.keys()].filter(k => k.startsWith("inspector:"))
-    for (const old of inspectorKeys.slice(0, Math.max(0, inspectorKeys.length - 200))) caches.delete(old)
+  if (hit && (hit.pending || Date.now() < hit.expiresAt)) return hit.value as Promise<T>
+  let value: Promise<T>
+  try {
+    value = load()
+  } catch (error) {
+    value = Promise.reject(error)
   }
-  // A failure is not cached: the next picker open asks again.
-  value.catch(() => caches.delete(key))
+  const entry: CacheEntry = { value, pending: true, expiresAt: Number.POSITIVE_INFINITY }
+  caches.set(key, entry)
+  // Bound retained keys: evict oldest settled entries (never an in-flight load, never the new one).
+  while (caches.size > MAX_CACHE_ENTRIES) {
+    const oldest = [...caches.entries()].find(([k, e]) => k !== key && !e.pending)
+    if (!oldest) break
+    caches.delete(oldest[0])
+  }
+  if (key.startsWith("inspector:")) {
+    // Inspector payloads are the large ones: keep their tighter historical bound (200 settled keys).
+    const settled = [...caches.entries()].filter(([k, e]) => k.startsWith("inspector:") && k !== key && !e.pending)
+    for (const [old] of settled.slice(0, Math.max(0, settled.length - 199))) caches.delete(old)
+  }
+  value.then(
+    () => {
+      if (caches.get(key) === entry) {
+        entry.pending = false
+        entry.expiresAt = Date.now() + ttl
+      }
+    },
+    () => {
+      if (caches.get(key) === entry) {
+        entry.pending = false
+        entry.expiresAt = Date.now() + PICKER_FAILURE_BACKOFF_MS
+      }
+    },
+  )
   return value
 }
 
@@ -150,9 +191,13 @@ export function issues(project: string): Promise<PickerIssue[]> {
  * One key, for a key typed from another project or a repo with no project (§5.3 Issue picker 3, 4).
  * `sb issue show --json` carries no project id; the client compares the key's prefix with the project's.
  */
-export async function issueByRef(ref: string): Promise<PickerIssue> {
-  const row = unwrap<Record<string, any>>(await run("sb", ["issue", "show", ref, "--json"], SB_CWD))
-  return mapIssue({ ...row, humanRef: row.humanRef ?? ref, claimState: row.claim ? "held" : "none" })
+export function issueByRef(ref: string): Promise<PickerIssue> {
+  // Shares the inspector's `issue show` wire read (inspectorIssueWire, cached 60 s), so a ref the
+  // presence/inspector paths already read costs no second spawn here.
+  return cached(`issue-by-ref:${ref}`, 60_000, async () => {
+    const row = await inspectorIssueWire(ref) as unknown as Record<string, any>
+    return mapIssue({ ...row, humanRef: row.humanRef ?? ref, claimState: row.claim ? "held" : "none" })
+  })
 }
 
 export interface TopologyWindow {
@@ -378,43 +423,51 @@ export async function referenceIssue(ref: string): Promise<PickerIssue | null> {
 
 export interface PullActivityWire { pull: unknown; reviews: unknown[]; timeline: unknown[] }
 
-/** Bound the number of records and keep the original event clocks/actors from REST. */
-export async function pullActivity(repository: string, number: number): Promise<PullActivityWire> {
-  const path = `repos/${repository}/pulls/${number}`
-  const pull = JSON.parse(await run("gh", ["api", path], SB_CWD))
-  const readList = async (endpoint: string): Promise<unknown[]> => {
-    const read = async (page: number) => {
-      const raw = await run("gh", ["api", "--include", "--method", "GET", endpoint, "-f", "per_page=100", "-f", `page=${page}`], SB_CWD)
-      // `gh api --include` emits the HTTP header block before the JSON body.
-      const split = /^HTTP\/[^\n]+[\s\S]*?\r?\n\r?\n/.exec(raw)
-      const value = JSON.parse(split ? raw.slice(split[0].length) : raw)
-      if (!Array.isArray(value)) throw new Error("unexpected GitHub activity response")
-      const link = split?.[0].split(/\r?\n/).find(line => /^link:/i.test(line)) ?? ""
-      const lastUrl = /<([^>]+)>;\s*rel="last"/.exec(link)?.[1]
-      // Never follow a returned URL. Reuse the validated endpoint and only its numeric page.
-      const last = lastUrl ? Number(new URL(lastUrl).searchParams.get("page")) : 0
-      return { value: value as unknown[], last: Number.isSafeInteger(last) && last > page ? last : 0 }
+/** Bound the number of records and keep the original event clocks/actors from REST. Cached 30 s
+ * (success; failures take the shared backoff): one load is 3+ `gh api` spawns, so pollers must not
+ * repeat it, while 30 s stays under system-activity's own 60 s refresh gate so this cache never
+ * extends that cadence. */
+export function pullActivity(repository: string, number: number): Promise<PullActivityWire> {
+  return cached(`pull-activity:${repository.toLowerCase()}#${number}`, 30_000, async () => {
+    const path = `repos/${repository}/pulls/${number}`
+    const pull = JSON.parse(await run("gh", ["api", path], SB_CWD))
+    const readList = async (endpoint: string): Promise<unknown[]> => {
+      const read = async (page: number) => {
+        const raw = await run("gh", ["api", "--include", "--method", "GET", endpoint, "-f", "per_page=100", "-f", `page=${page}`], SB_CWD)
+        // `gh api --include` emits the HTTP header block before the JSON body.
+        const split = /^HTTP\/[^\n]+[\s\S]*?\r?\n\r?\n/.exec(raw)
+        const value = JSON.parse(split ? raw.slice(split[0].length) : raw)
+        if (!Array.isArray(value)) throw new Error("unexpected GitHub activity response")
+        const link = split?.[0].split(/\r?\n/).find(line => /^link:/i.test(line)) ?? ""
+        const lastUrl = /<([^>]+)>;\s*rel="last"/.exec(link)?.[1]
+        // Never follow a returned URL. Reuse the validated endpoint and only its numeric page.
+        const last = lastUrl ? Number(new URL(lastUrl).searchParams.get("page")) : 0
+        return { value: value as unknown[], last: Number.isSafeInteger(last) && last > page ? last : 0 }
+      }
+      const first = await read(1)
+      if (!first.last) return first.value
+      const tail = await read(first.last).catch(() => null)
+      return [...first.value, ...(tail?.value ?? [])]
     }
-    const first = await read(1)
-    if (!first.last) return first.value
-    const tail = await read(first.last).catch(() => null)
-    return [...first.value, ...(tail?.value ?? [])]
-  }
-  // A partial response still contributes the facts it proved; later reads enrich the same ids.
-  const reviews = await readList(`${path}/reviews`).catch(() => [])
-  const timeline = await readList(`repos/${repository}/issues/${number}/timeline`).catch(() => [])
-  return { pull, reviews, timeline }
+    // A partial response still contributes the facts it proved; later reads enrich the same ids.
+    const reviews = await readList(`${path}/reviews`).catch(() => [])
+    const timeline = await readList(`repos/${repository}/issues/${number}/timeline`).catch(() => [])
+    return { pull, reviews, timeline }
+  })
 }
 
 /** An exact branch in the verified origin, not merely a repository-wide association. Forks with
  * identical branch names cannot qualify. No transcript keyword or GitHub login is ownership. */
-export async function branchPulls(repository: string, branch: string): Promise<number[]> {
-  const owner = repository.split("/")[0]
-  const result = JSON.parse(await run("gh", ["api", "--method", "GET", `repos/${repository}/pulls`, "-f", `head=${owner}:${branch}`, "-f", "state=all", "-f", "per_page=20"], SB_CWD)) as unknown
-  if (!Array.isArray(result)) throw new Error("unexpected GitHub pulls response")
-  return result.flatMap(value => {
-    const pull = value as { number?: unknown; head?: { ref?: string; repo?: { full_name?: string } } }
-    return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && pull.head?.ref === branch && pull.head.repo?.full_name?.toLowerCase() === repository.toLowerCase() ? [pull.number] : []
+export function branchPulls(repository: string, branch: string): Promise<number[]> {
+  // 30 s success TTL, like pullActivity: under system-activity's 60 s gate (see above).
+  return cached(`branch-pulls:${repository.toLowerCase()}\n${branch}`, 30_000, async () => {
+    const owner = repository.split("/")[0]
+    const result = JSON.parse(await run("gh", ["api", "--method", "GET", `repos/${repository}/pulls`, "-f", `head=${owner}:${branch}`, "-f", "state=all", "-f", "per_page=20"], SB_CWD)) as unknown
+    if (!Array.isArray(result)) throw new Error("unexpected GitHub pulls response")
+    return result.flatMap(value => {
+      const pull = value as { number?: unknown; head?: { ref?: string; repo?: { full_name?: string } } }
+      return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && pull.head?.ref === branch && pull.head.repo?.full_name?.toLowerCase() === repository.toLowerCase() ? [pull.number] : []
+    })
   })
 }
 
