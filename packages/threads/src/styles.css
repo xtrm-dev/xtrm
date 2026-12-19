@@ -1450,7 +1450,9 @@
 /* Pinned (XTRM-1348): a static wrapper reserves the column width in flow; the card is
    absolutely positioned against the frame and keeps the floating glass treatment, so
    there is no separate canvas area or seam. A wide detail grows left over the chat. */
-.thread-inspector-reserved { flex: 0 0 auto; min-height: 0; }
+/* The reserved strip wears the chat canvas, not the shell/sidebar plane behind the
+   transparent frame (XTRM-1357), with the top-bar hairline carried across its top. */
+.thread-inspector-reserved { flex: 0 0 auto; min-height: 0; background: var(--color-canvas); border-top: 1px solid var(--color-border-muted); }
 .thread-inspector[data-mode="pinned"] {
   position: absolute; z-index: 15; top: .5rem; right: .75rem; bottom: .75rem;
   overflow: hidden; border: 1px solid var(--color-border-muted); border-radius: 1rem;

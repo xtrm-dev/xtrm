@@ -584,6 +584,14 @@ for (const [width, height] of [
       const pinnedLook = await inspector.evaluate((node) => { const s = getComputedStyle(node); return { radius: s.borderRadius, shadow: s.boxShadow } })
       check(`${tag}: pinned inspector keeps the floating card look on the chat canvas`, pinnedLook.radius === "16px" && pinnedLook.shadow !== "none", JSON.stringify(pinnedLook))
       check(`${tag}: pinned inspector reservation is card width plus the right inset`, Math.abs((laneBefore.width - lanePinned.width) - (cardBefore.width + 12)) <= 2, JSON.stringify({ laneBefore: laneBefore.width, lanePinned: lanePinned.width, card: cardBefore.width }))
+      const reservedPaint = await page.evaluate(() => {
+        const reserved = document.querySelector(".thread-inspector-reserved")
+        const canvas = document.querySelector("[data-chat-canvas]")
+        if (!reserved || !canvas) return null
+        const r = getComputedStyle(reserved), c = getComputedStyle(canvas)
+        return { reserved: r.backgroundColor, canvas: c.backgroundColor, borderTop: r.borderTopWidth }
+      })
+      check(`${tag}: reserved strip paints the chat canvas, not the shell plane behind it`, reservedPaint !== null && reservedPaint.reserved === reservedPaint.canvas && reservedPaint.borderTop === "1px", JSON.stringify(reservedPaint))
       const handle = inspector.getByTestId("inspector-resize-handle")
       check(`${tag}: pinned inspector shows a resize handle`, await handle.isVisible())
       // A detail opened in pinned mode expands left over the chat; the lane does not reflow.
