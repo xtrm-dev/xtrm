@@ -1438,7 +1438,7 @@
   position: absolute; z-index: 15; top: .5rem; right: .75rem; width: min(25rem, calc(100% - 1.5rem));
   max-height: calc(100% - var(--thread-composer-height, 0px) - 1.25rem); height: auto; overflow: hidden; border: 1px solid var(--color-border-muted);
   border-radius: 1rem; background: color-mix(in srgb, var(--color-raised) 85%, transparent);
-  backdrop-filter: blur(20px) saturate(115%); box-shadow: 0 12px 40px rgb(0 0 0 / .24);
+  backdrop-filter: blur(20px) saturate(115%); box-shadow: var(--x-composer-shadow);
 }
 /* A selected entity opens the richer Console body; the floating panel grows toward half the chat
    width and stops above the measured composer region without taking column space. */
@@ -1455,7 +1455,7 @@
   position: absolute; z-index: 15; top: .5rem; right: .75rem; bottom: .75rem;
   overflow: hidden; border: 1px solid var(--color-border-muted); border-radius: 1rem;
   background: color-mix(in srgb, var(--color-raised) 88%, transparent);
-  backdrop-filter: blur(20px) saturate(115%); box-shadow: 0 12px 40px rgb(0 0 0 / .24);
+  backdrop-filter: blur(20px) saturate(115%); box-shadow: var(--x-composer-shadow);
 }
 .thread-inspector[data-mode="pinned"][data-detail="true"][data-expanded="true"] {
   width: min(50%, 44rem); bottom: calc(var(--thread-composer-height, 0px) + .75rem);
@@ -1528,7 +1528,7 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 8px 28px rgb(0 0 0 / .2);
+  box-shadow: var(--x-composer-shadow);
   -webkit-backdrop-filter: blur(20px) saturate(115%);
   backdrop-filter: blur(20px) saturate(115%);
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
@@ -1536,7 +1536,7 @@ button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-i
 .thread-inspector-summary:hover {
   border-color: var(--color-border-strong);
   background: color-mix(in srgb, var(--color-raised) 94%, transparent);
-  box-shadow: 0 14px 40px rgb(0 0 0 / .27);
+  box-shadow: var(--x-composer-shadow-focus);
 }
 .thread-inspector-summary:active { background: var(--color-raised); }
 .thread-inspector-summary:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 2px; }
