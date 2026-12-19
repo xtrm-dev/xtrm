@@ -9,10 +9,10 @@ import { Icon } from "@/shell/icon"
 // MenuRow.tsx on idle, on the first pointer or focus in the sidebar, or on the first menu gesture.
 //
 // The console's menu anatomy (packages/xtrm-app/src/ui/menu.tsx OptionsMenu; design note XTRM-1078 §5.2):
-// popup min-w-48 rounded-lg bg-raised p-1 shadow-float, items h-8 rounded-md px-2, muted ink that turns
+// popup min-w-48 rounded-[var(--thread-radius-popup)] bg-raised p-1 shadow-float, items h-8 rounded-md px-2, muted ink that turns
 // to ink on highlight, a 14px muted glyph, and a right-aligned faint detail. On a narrow screen the
 // popup becomes a bottom sheet (styles.css, [data-row-menu]).
-const POPUP = "min-w-48 max-w-[min(22rem,calc(100vw-1rem))] rounded-lg bg-raised p-1 text-sm shadow-float outline-none"
+const POPUP = "min-w-48 max-w-[min(22rem,calc(100vw-1rem))] rounded-[var(--thread-radius-popup)] bg-raised p-1 text-sm shadow-float outline-none"
 const ITEM =
   "flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-ink-muted outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[popup-open]:bg-hover"
 const DETAIL = "ml-auto max-w-52 truncate pl-4 text-xs text-ink-faint"

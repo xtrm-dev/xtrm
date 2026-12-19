@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { basename, dirname, isAbsolute, resolve } from "node:path"
+import { githubOrigin } from "../src/lib/reference-syntax.ts"
 
 /**
  * The repository an agent works in, for the sidebar's metadata line. Agents mostly run in git
@@ -43,4 +44,21 @@ export function repoNameOf(cwd: string, git: GitCommonDir = gitCommonDir): strin
 
 export function clearRepoCache(): void {
   cache.clear()
+  originCache.clear()
+}
+
+const originCache = new Map<string, { at: number; repo: string | null }>()
+export function githubRepoOf(cwd: string): string | null {
+  if (!cwd) return null
+  const hit = originCache.get(cwd)
+  if (hit && Date.now() - hit.at < 60_000) return hit.repo
+  let repo: string | null = null
+  try {
+    repo = githubOrigin(execFileSync("git", ["-C", cwd, "remote", "get-url", "origin"], {
+      encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"],
+    }))
+  } catch { /* No verified origin; bare numbers remain prose. */ }
+  if (originCache.size >= 256) originCache.delete(originCache.keys().next().value!)
+  originCache.set(cwd, { at: Date.now(), repo })
+  return repo
 }

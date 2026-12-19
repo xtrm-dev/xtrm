@@ -5,7 +5,6 @@ import type {
   GithubIssueSummary,
   Release,
   RepoDocument,
-  RepoReportSummary,
   PullListState,
   PullRequestDetail,
   PullRequestSummary,

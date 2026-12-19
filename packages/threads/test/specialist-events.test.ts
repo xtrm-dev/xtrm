@@ -10,13 +10,12 @@ import type { ViewerAgent } from "../src/shared/types.ts"
 import type { ChannelItem, Turn } from "../src/lib/thread.ts"
 import {
   AGENT_FIRST,
-  groupTokens,
+  shortActivationId,
   specialistEventBody,
-  specialistEventDetail,
-  specialistEventExpandable,
+  specialistEventOpens,
   specialistEventStatus,
-  specialistEventTokens,
   specialistEventWord,
+  specialistParties,
   SPECIALIST_VERBS,
   type SpecialistEventRow,
   type SpecialistVerb,
@@ -114,12 +113,12 @@ function turn(over: { id: string; start: number; agentId?: string; anchor?: numb
   return value as unknown as ChannelItem
 }
 
-test("rows carry the runtime's eight verbs and their dots", () => {
+test("rows carry lifecycle and confirmed communication verbs and their dots", () => {
   assert.deepEqual(
     SPECIALIST_VERBS,
-    ["dispatched", "asked", "escalated", "finished", "failed", "stopped", "resumed", "retried"],
+    ["dispatched", "asked", "escalated", "finished", "failed", "stopped", "resumed", "retried", "replied", "steered"],
   )
-  assert.deepEqual([...AGENT_FIRST].sort(), ["dispatched", "resumed", "retried", "stopped"])
+  assert.deepEqual([...AGENT_FIRST].sort(), ["dispatched", "replied", "resumed", "retried", "steered", "stopped"])
   assert.equal(specialistEventStatus("dispatched"), "working")
   assert.equal(specialistEventStatus("retried"), "working")
   assert.equal(specialistEventStatus("asked"), "attention")
@@ -129,35 +128,35 @@ test("rows carry the runtime's eight verbs and their dots", () => {
   assert.equal(specialistEventStatus("stopped"), "unknown")
 })
 
-test("agent-first rows lead with the actor; specialist-first rows lead with the specialist", () => {
-  assert.deepEqual(
-    specialistEventTokens(row({ verb: "dispatched" })).map((token) => [token.role, token.text]),
-    [
-      ["lead", "corefix"],
-      ["verb", "dispatched"],
-      ["name", "pr-reviewer"],
-      ["work", "XTRM-1190"],
-    ],
-  )
-  assert.deepEqual(
-    specialistEventTokens(row({ verb: "asked" })).map((token) => [token.role, token.text]),
-    [
-      ["lead", "pr-reviewer"],
-      ["work", "XTRM-1190"],
-      ["arrow", "→"],
-      ["to", "corefix"],
-      ["verb", "asked"],
-    ],
-  )
-  // No dispatcher name in the payload: the row still reads, without an arrow to nobody.
-  assert.deepEqual(
-    specialistEventTokens(row({ verb: "finished", dispatcher: "" })).map((token) => token.text),
-    ["pr-reviewer", "XTRM-1190", "finished"],
-  )
-  assert.deepEqual(
-    specialistEventTokens(row({ verb: "stopped", dispatcher: "", work: "" })).map((token) => token.text),
-    ["pr-reviewer", "stopped"],
-  )
+test("specialist lifecycle/asks keep specialist-first identity; replies and steering reverse the parties", () => {
+  // The operator's reading order (2026-12-12): role, name, activation id, then the dispatcher.
+  assert.deepEqual(specialistParties(row({ verb: "dispatched" })), { lead: "pr-reviewer", to: "corefix" })
+  assert.deepEqual(specialistParties(row({ verb: "asked" })), { lead: "pr-reviewer", to: "corefix" })
+  assert.deepEqual(specialistParties(row({ verb: "replied" })), { lead: "corefix", to: "pr-reviewer" })
+  assert.deepEqual(specialistParties(row({ verb: "steered" })), { lead: "corefix", to: "pr-reviewer" })
+  // No dispatcher name in the payload: the row still reads, with no arrow to nobody.
+  assert.deepEqual(specialistParties(row({ verb: "finished", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
+  assert.deepEqual(specialistParties(row({ verb: "stopped", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
+})
+
+test("the chevron opens only where the event is still open", () => {
+  for (const verb of ["dispatched", "asked", "escalated"] as const) {
+    assert.equal(specialistEventOpens(row({ verb })), true, verb)
+  }
+  for (const verb of ["finished", "failed", "stopped"] as const) {
+    assert.equal(specialistEventOpens(row({ verb })), false, verb)
+    assert.equal(specialistEventOpens(row({ verb, live: true })), true, `${verb} as the live row`)
+  }
+  // A resume or a retry reopens a finished activation; the newest row of that run is the live row,
+  // so `dispatched / resumed / retried` carry the chevron through `live`, not through the verb (§4.1).
+  assert.equal(specialistEventOpens(row({ verb: "resumed" })), false)
+  assert.equal(specialistEventOpens(row({ verb: "resumed", live: true })), true)
+})
+
+test("the header prints the short activation id", () => {
+  assert.equal(shortActivationId("act:9a61d0c4-1f2e-4a5b-9c7d-0e1f2a3b4c5d"), "act:9a61d0c4")
+  assert.equal(shortActivationId("act:aaa"), "act:aaa")
+  assert.equal(shortActivationId("legacy-id"), "act:legacy-i")
 })
 
 test("the live row says running; every other row says its verb", () => {
@@ -166,26 +165,23 @@ test("the live row says running; every other row says its verb", () => {
   assert.equal(specialistEventWord(row({ verb: "asked", live: true })), "asked")
 })
 
-test("detail is the ask's first sentence or the failure's first line", () => {
+test("prose messages and failure reasons carry a body", () => {
   const asked = row({
     verb: "asked",
     body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger.",
   })
-  assert.equal(specialistEventDetail(asked), "The sandbox image is missing.")
-  assert.equal(specialistEventExpandable(asked), true)
   assert.equal(specialistEventBody(asked), asked.body)
 
-  const failed = row({ verb: "failed", body: "Timeout after 900 s\nat run (worker.ts:41)\n  at main (main.ts:3)" })
-  assert.equal(specialistEventDetail(failed), "Timeout after 900 s at run (worker.ts:41) at main (main.ts:3)".slice(0, 160))
-  assert.equal(specialistEventBody(failed), "Timeout after 900 s\nat run (worker.ts:41)\n  at main (main.ts:3)")
+  assert.equal(specialistEventBody(row({ verb: "escalated", body: "  the lease is held  " })), "the lease is held")
+  assert.equal(specialistEventBody(row({ verb: "asked", body: "   " })), undefined)
 
-  // A one-line failure has nothing more to open.
-  const short = row({ verb: "failed", body: "Quota window closed." })
-  assert.equal(specialistEventExpandable(short), false)
+  const failed = row({ verb: "failed", body: "Timeout after 900 s\nat run (worker.ts:41)" })
+  assert.equal(specialistEventBody(failed), "Timeout after 900 s\nat run (worker.ts:41)")
 
-  // Dispatch, resume, stop and finish carry no body.
-  assert.equal(specialistEventBody(row({ verb: "dispatched", body: "ignored" })), undefined)
-  assert.equal(specialistEventDetail(row({ verb: "finished" })), "")
+  // Dispatch, resume, retry, stop and finish record no prose: no bubble, no invented copy.
+  for (const verb of ["dispatched", "resumed", "retried", "finished", "stopped"] as const) {
+    assert.equal(specialistEventBody(row({ verb, body: "ignored" })), undefined, verb)
+  }
 })
 
 test("a Pi transcript yields one row per event, in time order", () => {
@@ -776,19 +772,23 @@ test("a poll that carries no event still offers the rows when they moved", () =>
   assert.equal(specialistRowsChanged(undefined, []), false)
 })
 
-test("the fold line uses the shared row grammar: specialist-first, work, arrow, no verb", () => {
-  assert.deepEqual(
-    groupTokens(row({ verb: "asked" })).map((token) => `${token.role}:${token.text}`),
-    ["lead:pr-reviewer", "work:XTRM-1190", "arrow:→", "to:corefix"],
-  )
+test("the fold line uses the row grammar: specialist-first, no verb", () => {
+  assert.deepEqual(specialistParties(row({ verb: "asked" })), { lead: "pr-reviewer", to: "corefix" })
   // Same fallback rule as a row: without a dispatcher there is no arrow and no invented name.
-  assert.deepEqual(
-    groupTokens(row({ verb: "asked", dispatcher: "" })).map((token) => token.role),
-    ["lead", "work"],
-  )
-  // The fold never says a verb: the count is its detail, and the rows inside carry the verbs.
-  assert.equal(
-    groupTokens(row({ verb: "dispatched" })).some((token) => token.role === "verb"),
-    false,
-  )
+  assert.deepEqual(specialistParties(row({ verb: "asked", dispatcher: "" })), { lead: "pr-reviewer", to: "" })
+})
+
+
+
+test("confirmed reply and steer results project dispatcher prose; refusals and duplicate deliveries do not", () => {
+  const entries = piEntries().slice(0, 3)
+  const call = (id: string, name: string, args: Record<string, unknown>, second: number) => ({ type: "assistant", timestamp: at(second), message: { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] } })
+  const result = (id: string, payload: Record<string, unknown>, second: number) => ({ type: "toolResult", timestamp: at(second), message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: JSON.stringify(payload) }] } })
+  const answer = { status: "answered", activation_id: "act:aaa", message_id: "msg:1" }
+  entries.push(call("reply", "specialist_reply", { body: "Use the host image", message_id: "ask:1" }, 65), result("reply", answer, 66), result("reply", answer, 67),
+    call("steer", "specialist_steer", { activation_id: "act:aaa", message: "Check the pinned SHA" }, 70), result("steer", { status: "steered", activation_id: "act:aaa" }, 71),
+    call("refused", "specialist_reply", { body: "Never delivered", message_id: "ask:2" }, 75), result("refused", { status: "error", activation_id: "act:aaa" }, 76))
+  const rows = scanTranscriptRows(entries, "pi")
+  const messages = rows.filter(row => row.verb === "replied" || row.verb === "steered")
+  assert.deepEqual(messages.map(row => [row.verb, row.body, row.at]), [["replied", "Use the host image", ms(66)], ["steered", "Check the pinned SHA", ms(71)]])
 })

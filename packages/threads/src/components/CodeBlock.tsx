@@ -32,7 +32,7 @@ export function CodeBlock({
   return (
     <div
       className={cn(
-        "group/code relative mt-1.5 overflow-hidden rounded-md bg-deep",
+        "group/code relative mt-1.5 overflow-hidden rounded-[var(--thread-radius-code)] bg-deep",
         tone === "error" ? "bg-danger/5" : "",
         className,
       )}
@@ -54,14 +54,14 @@ export function CodeBlock({
 
 /**
  * A fenced code block in assistant prose: frame, language label, wrap toggle and copy
- * (audit 3.6, goodie 10). Radius is rem-based `rounded-md` (8px), per the console doc.
+ * (audit 3.6, goodie 10). The code surface uses the Threads 10px code radius.
  */
 export function CodeFrame({ text, language }: { text: string; language?: string }) {
   const { copied, copy } = useCopy(text)
   const [wrap, setWrap] = useState(false)
 
   return (
-    <div className="xtrm-code my-[0.7rem] overflow-hidden rounded-md leading-snug">
+    <div data-code-frame="" className="xtrm-code my-[0.7rem] overflow-hidden rounded-[var(--thread-radius-code)] leading-snug">
       <div
         data-action-row="code"
         className="flex items-center justify-between gap-2 pt-1 pr-1 pl-3 whitespace-nowrap select-none"

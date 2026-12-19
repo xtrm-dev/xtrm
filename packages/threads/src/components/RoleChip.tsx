@@ -6,8 +6,8 @@ const SOLID: Record<string, string> = {
   worker: "bg-role-worker text-white",
 }
 
-function toneOf(role: string): "manager" | "lead" | "worker" | "specialist" {
-  const key = role.trim().toLowerCase()
+export function roleTone(role: string | null | undefined): "manager" | "lead" | "worker" | "specialist" {
+  const key = (role ?? "").trim().toLowerCase()
   if (key === "manager" || key === "coordinator") return "manager"
   if (key === "lead") return "lead"
   if (key === "worker") return "worker"
@@ -26,7 +26,7 @@ function labelOf(role: string): string {
 
 export function RoleChip({ role, className }: { role: string | null | undefined; className?: string }) {
   if (!role?.trim()) return null
-  const tone = toneOf(role)
+  const tone = roleTone(role)
   return (
     <span
       title={`Role: ${role}`}

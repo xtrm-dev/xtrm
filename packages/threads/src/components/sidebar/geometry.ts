@@ -23,21 +23,20 @@ export const DISCLOSURE = "size-3.5"
 
 /**
  * Row classes, from `Row` in xtrm-app src/ui/primitives.tsx: the shared anatomy
- * (gap-1.5 instead of gap-2.5, min-w-0, rounded-md, hover and focus fill) and the `sidebar` density (px-2).
+ * (gap-1.5 instead of gap-2.5, min-w-0, Threads row radius, hover and focus fill) and the `sidebar` density (px-2).
  */
 export const ROW_BASE =
-  "group/row relative flex min-w-0 items-center gap-1.5 rounded-md px-2 outline-none transition-colors cursor-default hover:bg-hover focus-visible:bg-hover"
+  "group/row relative flex min-w-0 items-center gap-1.5 rounded-[var(--thread-radius-sidebar-row)] px-2 outline-none transition-colors cursor-default hover:bg-hover focus-visible:bg-hover"
 
 /** Sidebar density height: h-7, 28px (design doc §4.2). Session and window rows are one line. */
 export const ROW_ONE_LINE = "h-7"
 
 /**
- * A two-line pane row is the ruled exception to the 32px list density (§4.2): the second line
- * is text-xs, the step §3.3 gives meta cells (XTRM-1057; the app's meta cells use it too). The row
- * grows to its content: 1.25rem + 1rem of line height + py-1.5 = 3rem (48px). Pane rows are
- * rounded-lg for a softer selection; groups stay one line.
+ * Pane and specialist rows use one 1.25rem identity/status line, an optional 1rem issue-title line,
+ * one 1rem metadata line and py-1. At a 16px root that is 44px without a title, 60px with one.
+ * Groups stay one line.
  */
-export const ROW_TWO_LINE = "items-start rounded-lg py-1.5"
+export const ROW_TWO_LINE = "items-start py-1"
 
 /** Selected row: the --x-selected fill alone (§3.1): the hover wash in Threads and Console, #454545 in Desktop. No accent marker: the operator asked for it removed. */
 export const ROW_SELECTED = "bg-selected text-ink"

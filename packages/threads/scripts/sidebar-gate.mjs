@@ -42,19 +42,20 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const rows = [...document.querySelectorAll('[role=treeitem]')]
       const r = rows.map((e) => e.getBoundingClientRect())
       const uniq = (els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10))]
-      const groups = rows.filter((e) => e.hasAttribute("aria-expanded")), leaves = rows.filter((e) => !e.hasAttribute("aria-expanded"))
-      return { groupHs: uniq(groups), paneHs: uniq(leaves), railLines: document.querySelectorAll('[data-testid=sidebar] [role=tree] .border-l').length, nGroups: groups.length, n: rows.length, hs: [...new Set(r.map((x) => Math.round(x.height * 10) / 10))], contiguous: r.every((x, i) => i === 0 || Math.abs(x.top - r[i - 1].bottom) < 0.6), levels: [...new Set(rows.map((e) => e.getAttribute("aria-level")))].sort(), windowsRows: rows.filter((e) => e.getAttribute("aria-level") === "2" && e.hasAttribute("aria-expanded")).length, panes: rows.filter((e) => !e.hasAttribute("aria-expanded")).length, groupCounts: rows.filter((e) => e.hasAttribute("aria-expanded")).every((e) => /\d+ agents/.test(e.getAttribute("aria-label"))), total: r.length ? Math.round(r.at(-1).bottom - r[0].top) : 0, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }
+      const groups = rows.filter((e) => !e.hasAttribute("data-provider") && !e.hasAttribute("data-activation")), leaves = rows.filter((e) => e.hasAttribute("data-provider")), specialists = rows.filter((e) => e.hasAttribute("data-activation"))
+      return { rowRadii: rows.map((row) => getComputedStyle(row).borderTopLeftRadius), groupHs: uniq(groups), paneHs: uniq(leaves), paneGeometry: leaves.map((e) => ({ h: e.getBoundingClientRect().height, assigned: !!e.querySelector("[data-testid=pane-row-issue-title]") })), specialistHeight: specialists.reduce((n, e) => n + e.getBoundingClientRect().height, 0), railLines: document.querySelectorAll('[data-testid=sidebar] [role=tree] .border-l').length, nGroups: groups.length, n: rows.length, hs: [...new Set(r.map((x) => Math.round(x.height * 10) / 10))], spaced: r.every((x, i) => i === 0 || Math.abs((x.top - r[i - 1].bottom) - 4) < 0.6), levels: [...new Set(rows.map((e) => e.getAttribute("aria-level")))].sort(), windowsRows: rows.filter((e) => e.getAttribute("aria-level") === "2" && e.hasAttribute("aria-expanded")).length, panes: leaves.length, groupCounts: groups.every((e) => /\d+ agents/.test(e.getAttribute("aria-label"))), total: r.length ? Math.round(r.at(-1).bottom - r[0].top) : 0, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }
     })
+    check(tag + " sidebar rows use the 10px surface radius", g.rowRadii.length > 0 && g.rowRadii.every(radius => radius === "10px"), JSON.stringify(g.rowRadii))
     check(tag + " session and window rows are one 28px line", g.groupHs.length === 1 && g.groupHs[0] === 28, JSON.stringify(g.groupHs))
-    check(tag + " pane rows are two lines, 48px (name, then role, runtime, repo)", g.paneHs.length === 1 && g.paneHs[0] === 48, JSON.stringify(g.paneHs))
-    check(tag + " rows are contiguous and draw no rail lines", g.contiguous && g.railLines === 0, "rails " + g.railLines)
-    check(tag + " tree height " + g.total + "px for " + g.panes + " agents", g.total <= g.nGroups * 28 + g.panes * 48 + 1)
+    check(tag + " pane rows are 44px without a title / 60px with one", g.paneGeometry.length > 0 && g.paneGeometry.every((row) => Math.abs(row.h - (row.assigned ? 60 : 44)) < 0.6), JSON.stringify(g.paneGeometry))
+    check(tag + " rows keep a 4px interline and draw no rail lines", g.spaced && g.railLines === 0, "rails " + g.railLines)
+    check(tag + " tree height " + g.total + "px for " + g.panes + " agents", g.total <= g.nGroups * 28 + g.paneGeometry.reduce((n, row) => n + (row.assigned ? 60 : 44), 0) + g.specialistHeight + (g.n - 1) * 4 + 1)
     check(tag + " group rows carry counts", g.groupCounts)
-    // XTRM-1048: the dot carries the state. Line 2 names role, repo and runtime only; every pane row's
+    // The activity slot carries the state; metadata never repeats it. Every pane row's
     // dot is labelled and titled with the state word, the row's aria-label carries the same word, and
     // every dot holds 3:1 against the sidebar it sits on (the non-text minimum).
-    // XTRM-1058: an idle or waiting agent draws no dot at all; the row keeps the dot's 14px slot empty
-    // so nothing shifts, and its label still says the state.
+    // XTRM-1058: an idle or waiting agent draws no dot at all. In the activity slot it draws no empty
+    // slot either, so its age or state word ends at the row's right edge; the row label still says the state.
     const dots = await p.evaluate(() => {
       // Colours are read through a canvas: the used value of a Tailwind v4 token can be oklch(), and the
       // canvas resolves any CSS colour to sRGB bytes, which is what a screenshot would show.
@@ -64,8 +65,36 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const plane = px(getComputedStyle(document.querySelector('[data-testid=sidebar]')).backgroundColor)
       const wordAtEnd = /(^|\s)(idle|running|working|quiet|waiting|error|failed|unknown|needs you)$/i
       const words = ['Working', 'Needs you', 'Quiet', 'Waiting', 'Failed', 'Idle', 'Unknown']
-      return [...document.querySelectorAll('[role=treeitem][aria-level="3"]')].map((row) => {
-        const line2 = (row.querySelector('[data-testid=pane-row-line2]')?.textContent || '').replace(/\s+/g, ' ').trim()
+      const rgbKey = (css) => { if (!css) return null; const c = px(css); return c.slice(0, 3).map((v, i) => Math.round(v * c[3] + plane[i] * (1 - c[3]))).join(",") }
+      const tokenKey = (row, name) => { const raw = getComputedStyle(row).getPropertyValue(name).trim(); return raw ? rgbKey(raw) : null }
+      return [...document.querySelectorAll('[role=treeitem][data-provider]')].map((row) => {
+        const metadata = row.querySelector("[data-testid=pane-row-line2]")
+        const line2 = (metadata?.textContent || "").replace(/\s+/g, " ").trim()
+        const provider = metadata?.querySelector("[data-testid=provider-glyph]")
+        const pr = metadata?.querySelector("[data-testid=pane-pr-pill]")
+        const identity = row.querySelector("[data-testid=pane-row-identity]")
+        const activity = identity?.querySelector("[data-testid=pane-row-activity]")
+        const providerBox = provider?.getBoundingClientRect()
+        const name = identity?.querySelector("span.truncate")
+        const nameStyle = name ? getComputedStyle(name) : null
+        const role = metadata?.querySelector("[data-testid=pane-role]")
+        const roleStyle = role ? getComputedStyle(role) : null
+        const roleToken = "--color-ink-muted"
+        const repo = metadata?.querySelector("[data-testid=pane-row-repo]")
+        const sep = metadata?.querySelector('[data-testid="pane-row-role-dot"]')
+        const sepStyle = sep ? getComputedStyle(sep) : null
+        const repoIssueSep = metadata?.querySelector("[data-testid=pane-row-repo-issue-dot]")
+        const repoIssueSepStyle = repoIssueSep ? getComputedStyle(repoIssueSep) : null
+        const issue = metadata?.querySelector("[data-testid=pane-row-issue-pill]")
+        const issueStyle = issue ? getComputedStyle(issue) : null
+        const issueAfterRepo = !issue || !repo || (repo.compareDocumentPosition(issue) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        const issueInLead = !issue || !!metadata?.firstElementChild?.contains(issue)
+        const titleEl = row.querySelector("[data-testid=pane-row-issue-title]")
+        const titleStyle = titleEl ? getComputedStyle(titleEl) : null
+        const metaStyle = metadata ? getComputedStyle(metadata) : null
+        const prNumber = pr?.querySelector("[data-testid=pr-number]") ?? null
+        const metaBox = metadata?.getBoundingClientRect() ?? null
+        const contentRight = metaBox ? metaBox.right - parseFloat(getComputedStyle(metadata.parentElement).paddingRight) : null
         const dot = row.querySelector('[data-testid=sidebar-dot]')
         const slot = row.querySelector('[data-testid=sidebar-dot-slot]')
         const mark = dot?.firstElementChild
@@ -79,8 +108,65 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
         const colour = [r, gg, b].map((v, i) => Math.round(v * a + plane[i] * (1 - a)))
         return {
           line2,
+          provider: provider?.getAttribute("data-provider-glyph") || "",
+          expectedProvider: row.getAttribute("data-provider"),
+          providerSize: providerBox ? [providerBox.width, providerBox.height] : null,
+          providerTitle: provider?.getAttribute("title") || "",
+          providerRight: providerBox ? providerBox.right : null,
+          providerInk: provider ? rgbKey(getComputedStyle(provider.querySelector("svg") ?? provider).color) : null,
+          wantProviderInk: tokenKey(row, "--color-icon-ink"),
+          roleLeft: role ? role.getBoundingClientRect().left : null,
+          roleWeight: roleStyle?.fontWeight ?? null,
+          roleColor: role ? rgbKey(roleStyle.color) : null,
+          roleWantColor: role ? tokenKey(row, roleToken) : null,
+          nameWeight: nameStyle?.fontWeight ?? null,
+          nameSize: nameStyle ? parseFloat(nameStyle.fontSize) : null,
+          prLast: !pr || metadata?.lastElementChild === pr,
+          prRightGap: pr && metaBox ? Math.round((contentRight - pr.getBoundingClientRect().right) * 10) / 10 : null,
+          prNumber: prNumber ? { display: getComputedStyle(prNumber).display, text: (prNumber.textContent || "").trim(), font: parseFloat(getComputedStyle(prNumber).fontSize) } : null,
+          activityTop: !!activity && identity?.lastElementChild === activity,
+          activityText: (activity?.textContent || "").trim(),
+          activityHasAge: !!row.querySelector("[data-testid=row-age]"),
+          assigned: !!titleEl,
           wordAtEnd: wordAtEnd.test(line2),
-          hasSeparator: line2.includes('·'),
+          hasSeparator: !!sep,
+          separatorText: sep ? (sep.textContent || "").trim() : null,
+          separatorColor: sep ? rgbKey(sepStyle.color) : null,
+          wantSeparatorColor: tokenKey(row, "--color-ink-faint"),
+          expectsSeparator: !!(role && repo),
+          repoIssueSeparator: {
+            present: !!repoIssueSep,
+            expected: !!(repo && issue),
+            text: repoIssueSep ? (repoIssueSep.textContent || "").trim() : null,
+            color: repoIssueSep ? rgbKey(repoIssueSepStyle.color) : null,
+            wantColor: tokenKey(row, "--color-ink-faint"),
+          },
+          repoHasGraphic: !!repo?.querySelector("svg"),
+          issueStyle: issue && issueStyle ? {
+            visible: issueStyle.display !== "none",
+            mono: /mono|Menlo|Consolas/i.test(issueStyle.fontFamily),
+            ink: rgbKey(issueStyle.color),
+            wantInk: tokenKey(row, "--color-ink-muted"),
+            bg: issueStyle.backgroundColor,
+            pad: issueStyle.paddingLeft,
+            border: issueStyle.borderLeftWidth,
+            font: parseFloat(issueStyle.fontSize),
+          } : null,
+          hasIssueRef: !!issue,
+          issueAfterRepo,
+          issueInLead,
+          issueTitle: {
+            present: !!titleEl,
+            empty: titleEl ? !(titleEl.textContent || "").trim() : false,
+            font: titleStyle ? parseFloat(titleStyle.fontSize) : null,
+            metaFont: metaStyle ? parseFloat(metaStyle.fontSize) : null,
+            ink: titleEl ? rgbKey(titleStyle.color) : null,
+            wantInk: titleEl ? tokenKey(row, "--color-ink-muted") : null,
+            whiteSpace: titleStyle?.whiteSpace ?? null,
+            overflow: titleStyle?.overflow ?? null,
+            textOverflow: titleStyle?.textOverflow ?? null,
+          },
+          placeholderTitle: [...row.querySelectorAll("*")].some((el) => el.children.length === 0 && (el.textContent || "").trim() === "Issue title unavailable"),
           label: dot?.getAttribute('aria-label') || '',
           title: dot?.getAttribute('title') || '',
           rowLabel: row.getAttribute('aria-label') || '',
@@ -92,13 +178,36 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           hasSlot: !!slot,
           slotBox: slot ? [slot.getBoundingClientRect().width, slot.getBoundingClientRect().height].map((v) => Math.round(v)) : null,
           rowH: Math.round(row.getBoundingClientRect().height * 10) / 10,
+          // Distance from the last visible activity element to the row's content edge (padding excluded).
+          activityRightGap: (() => {
+            if (!activity) return null
+            const visible = [...activity.children].filter((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).display !== "none")
+            const last = visible.at(-1)
+            if (!last) return null
+            const rowBox = row.getBoundingClientRect()
+            const contentRight = rowBox.right - parseFloat(getComputedStyle(row).paddingRight)
+            return Math.round((contentRight - last.getBoundingClientRect().right) * 10) / 10
+          })(),
         }
       })
     })
-    check(tag + " pane row line 2 names the role, the runtime and the repo, with no separator and no state", dots.length > 0 && dots.every((d) => d.line2.length > 0 && !d.wordAtEnd && !d.hasSeparator), JSON.stringify(dots.slice(0, 2).map((d) => d.line2)))
+    check(tag + " metadata uses the 10px icon-ink provider glyph before the role and the PR last", dots.length > 0 && dots.every((d) => d.provider === d.expectedProvider && d.providerTitle && d.providerSize?.every((x) => Math.abs(x - 10) < 0.6) && d.providerInk === d.wantProviderInk && (!d.roleLeft || (d.providerRight !== null && d.roleLeft - d.providerRight >= 0 && d.roleLeft - d.providerRight <= 6)) && d.prLast && (d.prRightGap === null || Math.abs(d.prRightGap) < 0.6) && (d.prNumber === null || d.prNumber.display !== "none") && !d.wordAtEnd), JSON.stringify(dots.slice(0, 2).map((d) => ({ p: d.provider, size: d.providerSize, ink: [d.providerInk, d.wantProviderInk], gap: d.prRightGap }))))
+    check(tag + " at least one row proves a readable PR number last", dots.some((d) => d.prNumber && /^#\d+/.test(d.prNumber.text) && d.prLast), JSON.stringify(dots.filter((d) => d.prNumber).slice(0, 2).map((d) => d.prNumber)))
+    check(tag + " PR number and Substrate key share the metadata key size", dots.every((d) => !d.prNumber || !d.issueStyle || Math.abs(d.prNumber.font - d.issueStyle.font) < 0.05), JSON.stringify(dots.filter((d) => d.prNumber).map((d) => ({ pr: d.prNumber.font, issue: d.issueStyle?.font }))))
+    check(tag + " the role and repository are separated by a muted middle dot, no folder glyph", dots.every((d) => d.hasSeparator === d.expectsSeparator && (!d.hasSeparator || (d.separatorText === "·" && d.separatorColor === d.wantSeparatorColor)) && !d.repoHasGraphic), JSON.stringify(dots.slice(0, 2).map((d) => ({ sep: d.separatorText, color: d.separatorColor, want: d.wantSeparatorColor, folder: d.repoHasGraphic }))))
+    check(tag + " the repository and issue reference are separated by a muted middle dot", dots.every((d) => d.repoIssueSeparator.present === d.repoIssueSeparator.expected && (!d.repoIssueSeparator.present || (d.repoIssueSeparator.text === "·" && d.repoIssueSeparator.color === d.repoIssueSeparator.wantColor))), JSON.stringify(dots.slice(0, 2).map((d) => d.repoIssueSeparator)))
+    check(tag + " the agent name and role use regular weight and the role uses neutral metadata ink", dots.every((d) => d.nameWeight === "400" && (d.roleWeight === null || d.roleWeight === "400") && (d.roleColor === null || d.roleColor === d.roleWantColor)), JSON.stringify(dots.slice(0, 3).map((d) => [d.nameWeight, d.roleWeight, d.roleColor, d.roleWantColor])))
+    check(tag + " the status slot carries marks only, no status words or last-write age", dots.every((d) => d.activityText === "" && !d.activityHasAge), JSON.stringify([...new Set(dots.map((d) => d.activityText))].slice(0, 3)))
+    const titled = dots.filter((d) => d.issueTitle.present)
+    check(tag + " the issue title line is text-xs ink-muted and one truncated line", titled.length > 0 && titled.every((d) => d.issueTitle.font !== null && d.issueTitle.metaFont !== null && Math.abs(d.issueTitle.font - d.issueTitle.metaFont) < 0.05 && d.issueTitle.ink === d.issueTitle.wantInk && d.issueTitle.whiteSpace === "nowrap" && d.issueTitle.overflow === "hidden" && d.issueTitle.textOverflow === "ellipsis"), JSON.stringify(titled.slice(0, 2).map((d) => d.issueTitle)))
+    check(tag + " an unavailable issue title draws no line and no placeholder", dots.every((d) => !d.issueTitle.empty && !d.placeholderTitle) && dots.some((d) => !d.issueTitle.present), JSON.stringify(dots.filter((d) => d.issueTitle.empty || d.placeholderTitle).slice(0, 2).map((d) => d.rowLabel)))
+    const issueVisible = dots.filter((d) => d.issueStyle?.visible)
+    check(tag + " the issue reference is plain mono in the muted ink, no pill or background", issueVisible.length === 0 || issueVisible.every((d) => d.issueStyle.mono && d.issueStyle.ink === d.issueStyle.wantInk && /rgba\(0, 0, 0, 0\)|transparent/.test(d.issueStyle.bg) && d.issueStyle.pad === "0px" && d.issueStyle.border === "0px"), JSON.stringify(issueVisible.slice(0, 2).map((d) => d.issueStyle)))
+    check(tag + " the issue reference follows the repository in the leading group", dots.every((d) => !d.hasIssueRef || (d.issueAfterRepo && d.issueInLead)), JSON.stringify(dots.filter((d) => d.hasIssueRef).slice(0, 2).map((d) => [d.issueAfterRepo, d.issueInLead])))
+    check(tag + " activity is the trailing identity slot", dots.every((d) => d.activityTop))
     const withDot = dots.filter((d) => d.hasDot), withoutDot = dots.filter((d) => !d.hasDot)
     check(tag + " every pane row's dot is labelled and titled with its state", withDot.length > 0 && withDot.every((d) => d.label && d.known && d.title === d.label), JSON.stringify(withDot.slice(0, 2)))
-    check(tag + " the row's aria-label carries the dot's state", withDot.length > 0 && withDot.every((d) => d.rowLabel.endsWith(', ' + d.label)), JSON.stringify(withDot.slice(0, 2).map((d) => d.rowLabel)))
+    check(tag + " the row's aria-label carries the dot's state", withDot.length > 0 && withDot.every((d) => d.rowLabel.includes(', ' + d.label)), JSON.stringify(withDot.slice(0, 2).map((d) => d.rowLabel)))
     check(tag + " every dot holds 3:1 against the sidebar", withDot.length > 0 && withDot.every((d) => d.contrast >= 3), Math.min(...withDot.map((d) => d.contrast)).toFixed(2))
     // The one row that is not a dot: `needs you` draws the permission card's own shield in danger, so
     // an approval request never looks like a working pulse (operator, 2026-12-01).
@@ -108,15 +217,21 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       needsYou.every((d) => d.mark === "shield") && withDot.filter((d) => d.mark === "shield").every((d) => d.label === "Needs you"),
       needsYou.length + " needs-you rows, marks " + JSON.stringify([...new Set(withDot.map((d) => d.mark))]),
     )
-    // XTRM-1058: idle and waiting bring no dot, and only those two; the slot stays so nothing shifts.
+    // XTRM-1058: idle and waiting bring no dot, and only those two; the inline activity slot draws no
+    // empty slot, so the age or state word ends at the row's right edge (operator, 2026-12-15).
     // The rule is read off the row label, not off the missing dot, so an idle row that wrongly drew a
     // dot still fails, and the count in the detail says whether this tree held an idle agent at all.
-    const idleLike = dots.filter((d) => /, (Idle|Waiting)$/.test(d.rowLabel))
+    const idleLike = dots.filter((d) => /, (Idle|Waiting)(?:,|$)/.test(d.rowLabel))
     check(tag + " every idle or waiting row draws no dot", idleLike.every((d) => !d.hasDot), idleLike.length + " idle rows " + JSON.stringify(idleLike.map((d) => d.rowLabel)))
-    check(tag + " a row without a dot keeps the dot's 14px slot empty", withoutDot.every((d) => d.hasSlot && d.slotBox[0] === 14 && d.slotBox[1] === 14), JSON.stringify(withoutDot.slice(0, 2).map((d) => d.slotBox)))
+    check(tag + " a row without a dot draws no slot and no status text", withoutDot.every((d) => !d.hasSlot && d.activityText === "" && (d.activityRightGap === null || Math.abs(d.activityRightGap) < 0.6)), JSON.stringify(withoutDot.slice(0, 2).map((d) => ({ slot: d.slotBox, gap: d.activityRightGap, text: d.activityText }))))
+    check(tag + " every dotted row's mark ends at the row's right edge", withDot.every((d) => d.activityRightGap === null || Math.abs(d.activityRightGap) < 0.6), JSON.stringify(withDot.slice(0, 2).map((d) => d.activityRightGap)))
     check(tag + " an idle row still names its state in the aria-label", idleLike.every((d) => d.label === '' || /Idle|Waiting/.test(d.label)), JSON.stringify(idleLike.slice(0, 2).map((d) => d.rowLabel)))
-    check(tag + " rows keep one height with and without a dot", new Set(dots.map((d) => d.rowH)).size === 1, JSON.stringify([...new Set(dots.map((d) => d.rowH))]))
-    check(tag + " one-pane windows add no row (window rows have 2+ agents)", await p.evaluate(() => [...document.querySelectorAll('[role=treeitem][aria-level="2"][aria-expanded]')].every((e) => Number(/(\d+) agents/.exec(e.getAttribute("aria-label"))[1]) >= 2)))
+    check(tag + " activity changes never alter the titled/untitled row height", dots.every((d) => Math.abs(d.rowH - (d.assigned ? 60 : 44)) < 0.6), JSON.stringify(dots.map((d) => d.rowH)))
+    check(tag + " one-pane windows add no row (window rows have 2+ agents)", await p.evaluate(() => {
+      // Pane rows with a specialist disclosure also carry aria-expanded; only window rows count here.
+      const groups = [...document.querySelectorAll('[role=treeitem][aria-level="2"][aria-expanded]:not([data-provider]):not([data-activation])')]
+      return groups.length > 0 && groups.every((e) => Number(/(\d+) agents/.exec(e.getAttribute("aria-label") || "")?.[1] ?? 0) >= 2)
+    }))
     // XTRM-1155: the host glyph. A row that speaks for a whole window (a window row, or the stand-in
     // row of a single-pane window) draws exactly one glyph; a pane row draws none inside a uniform
     // window, or its own when the window mixes hosts. The glyph paints in the row's chrome ink role and
@@ -184,6 +299,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
           host: glyph?.getAttribute("data-host") ?? null,
           ink: ink && base ? over(ink, base) : null,
           want: want && base ? over(want, base) : null,
+          nameWeight: name ? getComputedStyle(name).fontWeight : null,
           nameInk: nameInk && base ? over(nameInk, base) : null,
           wantName: wantName && base ? over(wantName, base) : null,
           contrast: ink && base ? ratio(over(ink, base), base) : null,
@@ -203,6 +319,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     check(tag + " a host glyph clears the 3:1 non-text minimum", marked.every((r) => r.contrast !== null && r.contrast >= 3), JSON.stringify(marked.slice(0, 3).map((r) => (r.contrast === null ? null : Number(r.contrast.toFixed(2))))))
     check(tag + " a host glyph fits inside the name's line", marked.every((r) => r.box && r.box[0] <= 16 && r.box[1] <= 16), JSON.stringify(marked.slice(0, 3).map((r) => r.box)))
     check(tag + " every sidebar name paints in its row's reading role", rgb.every((r) => same(r.nameInk, r.wantName)), JSON.stringify(rgb.slice(0, 2).map((r) => [r.nameInk, r.wantName])))
+    check(tag + " only the session name uses medium weight", rgb.every((r) => r.nameWeight === (r.level === "1" ? "500" : "400")), JSON.stringify(rgb.slice(0, 5).map((r) => [r.level, r.nameWeight])))
     check(tag + " every row with a host glyph names the host", marked.every((r) => /, (this machine|host \S+)$/.test(r.label)), JSON.stringify(marked.slice(0, 3).map((r) => r.label)))
     // The top bar is one row of the sidebar's table: 13px text in a 20px line box, every mark on the row's
     // centre line. The chrome buttons take the console's 16px glyph in a 28px box (operator, 2026-11-30); the
@@ -239,7 +356,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       return { h: +box.height.toFixed(1), svgs, crumbs, tabs, wsEntries }
     })
     // The sidebar's two action rows (operator, 2026-11-30): "+ New thread" and "Agent graph" are rows of
-    // their own under the header, in the console sidebar header's weight — not 20px affordances on the header.
+    // their own under the header, in regular reading weight — not 20px affordances on the header.
     const rows = await p.evaluate(() => {
       const read = (id) => {
         const el = document.querySelector(`[data-testid="${id}"]`)
@@ -280,7 +397,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     })
     const both = [rows.thread, rows.graph]
     check(tag + " the sidebar draws New thread and Agent graph as rows", both.every((r) => r && r.tag === "button"), JSON.stringify(rows))
-    check(tag + " each action row is a 28px row in the reading role", both.every((r) => r && r.h === 28 && r.font === "13px" && r.weight === "500" && r.ink === r.wantInk), JSON.stringify(both.map((r) => r && [r.h, r.font, r.weight, r.ink, r.wantInk])))
+    check(tag + " each action row is a 28px row in the reading role", both.every((r) => r && r.h === 28 && r.font === "13px" && r.weight === "400" && r.ink === r.wantInk), JSON.stringify(both.map((r) => r && [r.h, r.font, r.weight, r.ink, r.wantInk])))
     check(tag + " each action row leads with a 14px glyph", both.every((r) => r && r.glyph === 14), JSON.stringify(both.map((r) => r && r.glyph)))
     // Two rows above the Sessions header (operator ruling 2026-11-30), in reading order: New thread, then graph.
     check(tag + " both action rows sit above the Sessions header, which carries no button", both.every((r) => r && r.aboveHeader) && both.every((r) => r.headerHasButton === false), JSON.stringify(both.map((r) => r && [r.aboveHeader, r.headerHasButton])))
@@ -382,7 +499,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
     // The URL carries the tmux window id (w=%40N), not its index, so a renumbered window keeps its URL.
     check(tag + " window click: URL has the window id, window row selected", /^\?s=xx&w=%40\d+$/.test(await S_()) && (await sel()) === wk, (await S_()) + " " + wk)
     await open()
-    const pane = p.locator('[role=treeitem][aria-level="3"]').first(); const pk = await pane.getAttribute("data-key"); const pname = (await pane.getAttribute("aria-label")).split(",")[0]
+    const pane = p.locator('[role=treeitem][aria-level="3"]').first(); const pk = await pane.getAttribute("data-key"); const pname = (await pane.locator('[data-testid="pane-row-identity"] span.truncate').first().textContent())?.trim()
     await pane.click(); await p.waitForTimeout(1500)
     check(tag + " pane click: URL, header, selected row", /p=%25\d+/.test(await S_()) && (await title()) === pname && (await sel()) === pk, (await S_()) + " " + (await title()))
     const url = await S_()
@@ -428,6 +545,37 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const mainX = async () => Math.round((await p.locator('[data-testid="top-bar"]').boundingBox()).x)
       const stored = () => p.evaluate(() => JSON.parse(localStorage.getItem("xtrm.console.layout.v1") ?? "null"))
       check(tag + " expanded width is the console's 264", (await panelW()) === 264, String(await panelW()))
+      const fit = async () => p.evaluate(() => {
+        const side = document.querySelector("[data-testid=sidebar]"), sb = side.getBoundingClientRect()
+        const rows = [...document.querySelectorAll("[role=treeitem]")]
+        const bad = rows.filter((r) => r.getBoundingClientRect().right > sb.right + 0.6 || r.scrollWidth > r.clientWidth + 0.6)
+        const metas = [...document.querySelectorAll("[data-testid=pane-row-line2], [data-testid=specialist-row-line2], [data-testid=pane-row-identity], [data-testid=specialist-row-body] > span:first-child")].filter((m) => m.scrollWidth > m.clientWidth + 0.6)
+        const prs = [...document.querySelectorAll("[data-testid=pane-pr-pill], [data-testid=specialist-pr-pill]")].map((pr) => {
+          const meta = pr.closest("[data-testid=pane-row-line2], [data-testid=specialist-row-line2]")
+          const num = pr.querySelector("[data-testid=pr-number]")
+          return { last: meta?.lastElementChild === pr, num: !!num && getComputedStyle(num).display !== "none" && /^#\d+/.test((num.textContent || "").trim()) }
+        })
+        return { sideOverflow: side.scrollWidth - side.clientWidth, rows: bad.length, metas: metas.length, prs: prs.length, prOk: prs.every((x) => x.last && x.num) }
+      })
+      const frame = await p.evaluate(() => {
+        const canvas = document.querySelector("[data-chat-canvas]")
+        const header = document.querySelector('[data-testid="top-bar"]')
+        if (!canvas || !header) return null
+        const rect = canvas.getBoundingClientRect()
+        const style = getComputedStyle(canvas)
+        const edge = getComputedStyle(canvas, "::after")
+        return {
+          radius: style.borderTopLeftRadius,
+          headerOutside: !canvas.contains(header) && header.getBoundingClientRect().bottom <= rect.top + 0.6,
+          edge: edge.borderTopWidth,
+          pointer: edge.pointerEvents,
+          unclipped: style.overflow === "visible",
+          dockInside: canvas.contains(document.querySelector("[data-chat-composer-region]")),
+        }
+      })
+      check(tag + " chat frame preserves the breadcrumb and dock geometry", !!frame && frame.headerOutside && frame.dockInside && frame.unclipped && (tag.endsWith("dark") ? frame.radius === "12px" && frame.edge === "1px" && frame.pointer === "none" : frame.radius === "0px"), JSON.stringify(frame))
+      let f264 = await fit()
+      check(tag + " at 264px the sidebar does not overflow and every PR is last with its number", f264.sideOverflow === 0 && f264.rows === 0 && f264.metas === 0 && f264.prOk && f264.prs > 0, JSON.stringify(f264))
       check(tag + " console top switcher: Work, Threads selected", await p.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=half-switch] [role=radio]')]; return r.length === 2 && r[0].getAttribute("aria-label") === "Work" && r[1].getAttribute("aria-label") === "Threads" && r[1].getAttribute("aria-checked") === "true" }))
       // Chrome icon buttons: the console's 28px hit box with its 16px glyph (xtrm-app primitives.tsx:59-89, the
       // operator's 2026-11-30 ruling that the viewer's chrome matches the console's).
@@ -442,8 +590,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const triggerBox = await p.locator('[data-testid=system-footer] button').boundingBox()
       await p.locator('[data-testid=system-footer] button').click()
       await p.waitForTimeout(400)
-      const pop = await p.evaluate(() => { const panel = document.querySelector('[data-testid=settings-panel]'); if (!panel) return null; const r = panel.getBoundingClientRect(); const shell = panel.closest('[data-expand-popover]'); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), popW: shell ? Math.round(shell.getBoundingClientRect().width) : null, theme: !!panel.querySelector('[aria-label="Theme"]'), palette: !!panel.querySelector('[role=radiogroup][aria-label="Colours"]'), width: !!panel.querySelector('[aria-label="Chat width"]') } })
-      check(tag + " the settings popover opens upward, one trigger wide, with theme, palette and chat width", pop !== null && pop.theme && pop.palette && pop.width && pop.popW === Math.round(triggerBox.width) && pop.y + pop.h <= Math.round(triggerBox.y) + 2, JSON.stringify({ pop, triggerBox }))
+      const pop = await p.evaluate(() => { const panel = document.querySelector('[data-testid=settings-panel]'); if (!panel) return null; const r = panel.getBoundingClientRect(); const shell = panel.closest('[data-expand-popover]'); const surface = panel.closest('[data-expand-popover-shell]'); return { radius: surface ? getComputedStyle(surface).borderTopLeftRadius : null, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), popW: shell ? Math.round(shell.getBoundingClientRect().width) : null, theme: !!panel.querySelector('[aria-label="Theme"]'), palette: !!panel.querySelector('[role=radiogroup][aria-label="Colours"]'), width: !!panel.querySelector('[aria-label="Chat width"]') } })
+      check(tag + " the settings popover opens upward, one trigger wide, with theme, palette and chat width", pop !== null && pop.radius === "14px" && pop.theme && pop.palette && pop.width && pop.popW === Math.round(triggerBox.width) && pop.y + pop.h <= Math.round(triggerBox.y) + 2, JSON.stringify({ pop, triggerBox }))
       await p.keyboard.press("Escape")
       await p.waitForTimeout(300)
       // Operator: no right-edge border or hairline; the sidebar and the thread differ by background only.
@@ -502,7 +650,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) for (const theme of ["dark", "li
       const drag = async (dx) => { const bb = await sep.boundingBox(); const x = bb.x + bb.width / 2, y = bb.y + 300; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y, { steps: 8 }); await p.mouse.up(); await p.waitForTimeout(400) }
       await drag(60); check(tag + " drag +60 widens to 324", (await panelW()) === 324, String(await panelW()))
       await drag(-600); check(tag + " drag stops at the console minimum 220", (await panelW()) === 220, String(await panelW()))
+      const f220 = await fit()
+      check(tag + " at 220px the sidebar does not overflow and every PR is last with its number", f220.sideOverflow === 0 && f220.rows === 0 && f220.metas === 0 && f220.prOk && f220.prs > 0, JSON.stringify(f220))
       await drag(700); check(tag + " drag stops at the console maximum 360", (await panelW()) === 360, String(await panelW()))
+      const f360 = await fit()
+      check(tag + " at 360px the sidebar does not overflow and every PR is last with its number", f360.sideOverflow === 0 && f360.rows === 0 && f360.metas === 0 && f360.prOk && f360.prs > 0, JSON.stringify(f360))
       await drag(-90); const w2 = await panelW(); check(tag + " width persisted under the console's key", (await stored())?.sidebarWidth === w2, w2 + " " + JSON.stringify(await stored()))
       await sep.focus(); await p.keyboard.press("ArrowRight"); await p.waitForTimeout(300)
       check(tag + " resize handle is a labelled, keyboard-reachable separator (ArrowRight widens)", (await panelW()) > w2, w2 + " -> " + (await panelW()))

@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@source "../../xtrm-app/src/github";
+@source "../../xtrm-app/src/issues";
+@source "../../xtrm-app/src/ui";
+@source "../../xtrm-app/src/refs";
+@source "../../xtrm-app/src/shell";
+@source "../../xtrm-app/src/inspector";
 
 /*
  * Two faces, latin only (XTRM-1067). The packages ship eight subsets each; the viewer reads English
@@ -42,6 +48,17 @@
   --x-segment: var(--x-surface); /* Mercury composes a selected segment as surface on a control track */
   --x-hover: rgb(15 15 20 / 0.045);
   --x-pressed: rgb(15 15 20 / 0.08);
+  /* Operator message: the operator-selected #009fe5 blue with white ink in every theme. Role badges
+     and monograms retain their saturated role tokens; this refinement changes only the message surface. */
+  --x-operator-bubble: #009fe5;
+  --x-operator-ink: #ffffff;
+  /* The agent's own words in a bubble (operator's experiment, 2026-12-12). A neutral grey per theme, chosen
+     against every ink the prose can print — prose, muted meta, links, danger, code chips, table hairlines —
+     not against the canvas alone; `node scripts/contrast-check.mjs` holds it to the same 4.5/7 floors. */
+  --x-agent-bubble: #ececef;
+  /* The inline code chip inside that bubble: the code frame's plane in light (white, a step off the grey). */
+  --x-agent-code: #ffffff;
+  --x-agent-bubble-wide: 80%;
   --x-ink: #18181b;
   --x-ink-muted: #5f5f68;
   --x-ink-faint: #94949c;
@@ -78,6 +95,12 @@
   --x-diff-del: #c42b2b;
   /* A caution line (XTRM-1172 close dialog, F10): the design note's mockup amber. */
   --x-note: #b45309;
+  /* PR state marks (XTRM-1307, after t3code's pullRequestIcons): open emerald, draft zinc, closed red,
+     merged violet. Icon-only marks on the sidebar rows; contrast-check holds each to 3:1 as a mark. */
+  --x-pr-open: #059669;
+  --x-pr-draft: #71717a;
+  --x-pr-closed: #dc2626;
+  --x-pr-merged: #7c3aed;
   /* NavRail geometry (§4.1). Geometry only: the rail's hairline is --x-border-muted and its active
      marker is --x-accent, so Restraint rule 4 (no new colour, no new tint) holds in both themes.
      The two lengths are rem on purpose: the row padding, the nav icon and the child row height are
@@ -120,7 +143,7 @@
      0 1px 2px layer read as a hairline under the box). */
   --x-composer-shadow: 0 6px 20px -10px rgb(15 15 20 / 0.12);
   --x-composer-shadow-focus: 0 8px 24px -10px rgb(15 15 20 / 0.16);
-  --x-inset: var(--x-surface); /* quiet panels inside the thread: activity detail, intercom card */
+  --x-inset: var(--x-surface); /* quiet activity detail panels inside the thread */
   --x-code: var(--x-surface); /* rendered code frame */
   --x-code-edge: var(--x-border-muted);
   /* Reading colour (XTRM-1051): thread prose and the operator's bubbles. Threads and Console read in
@@ -135,7 +158,7 @@
   /* Dark ladder: the rail sits at #232323 and the raised plane at #1e1e1e, so a control that has to
      be readable against the rail (the sources strip at #1c1c1c) is seven steps below it, not two. */
   --x-deep: #0d0d0d;
-  --x-sidebar: #181818; /* operator, 2026-11-25: a quiet step from the #0d0d0d viewport (the console's is #232323) */
+  --x-sidebar: #181818; /* shared dark fallback; Threads overrides its own sidebar plane below */
   --x-surface: #151515;
   --x-raised: #1e1e1e;
   --x-control: #262626;
@@ -144,6 +167,11 @@
   --x-hover: rgb(255 255 255 / 0.03);
   --x-pressed: rgb(255 255 255 / 0.06);
   --x-ink: #ececef;
+  /* A plain grey, as the operator asked (2026-12-12): #242426 read as the control plane, a blue-leaning
+     neutral read as blue. #2a2a2a holds every dark ink — prose 12.17, muted 5.53, danger 4.99 — and the
+     inline code pill is the operator's #414141, lighter than the bubble: a well (#151515) read as a hole. */
+  --x-agent-bubble: #2a2a2a;
+  --x-agent-code: #414141;
   --x-ink-muted: #a0a0a8;
   --x-ink-faint: #6a6a72;
   --x-icon-ink: #a0a0a8; /* chrome marks follow the text tone; standard equals muted */
@@ -164,6 +192,10 @@
   --x-diff-add: #5ccb8a;
   --x-diff-del: #f07171;
   --x-note: #fbbf24;
+  --x-pr-open: #6ee7b7;
+  --x-pr-draft: #a1a1aa;
+  --x-pr-closed: #fca5a5;
+  --x-pr-merged: #c4b5fd;
   --x-role-manager-ink: #6b9bff;
   --x-role-lead-ink: #5ccb8a;
   --x-shadow-float: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.08);
@@ -187,7 +219,7 @@
 
 /* Console palette (XTRM-1046). The console's region assignments (packages/xtrm-app/src/shell/AppShell.tsx:82
    canvas bg-surface, :93 sidebar bg-sidebar; src/agent/Composer.tsx:279 composer bg-surface with a border;
-   src/styles.css:302-303 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-114).
+   src/styles.css:352-353 code frame bg-deep with border-muted) and its tokens (src/styles.css:14-143).
    Only the assignments and the dark sidebar differ from Threads; every other token already equals the console's. */
 :root[data-palette="console"] {
   --x-canvas: var(--x-surface);
@@ -248,15 +280,37 @@
   --x-icon-ink: #8e8e8e;
 }
 
+/* Threads dark chat roles: keep the other palettes and light mode unchanged. */
+:root[data-palette="threads"][data-theme="dark"] {
+  --x-canvas: #181818;
+  --x-composer-fill: #333333;
+  --x-composer-focus: #383838;
+  --x-operator-bubble: #009fe5;
+  --x-operator-ink: #ffffff;
+  --x-danger: #f58f8f;
+}
+
 /* Sidebar plane (operator, 2026-11-26): the sidebar's fill and selected row follow data-sidebar, set
    independently of the chat palette (data-palette). These blocks come after the palettes and match with the
    same specificity, so they win for these two variables only. Dark only: in the light theme every palette's
-   sidebar is #f4f4f5 and the selected row is the hover wash, so nothing here applies. Values: Threads #181818
+   sidebar is #f4f4f5 and the selected row is the hover wash, so nothing here applies. Values: Threads #151515
    (the dark ladder above), Console #232323 (console src/styles.css:79), Desktop #242424 with the #454545
    selected row (the Desktop block above). */
 :root[data-sidebar="threads"][data-theme="dark"] {
-  --x-sidebar: #181818;
+  --x-sidebar: #151515;
   --x-selected: var(--x-hover);
+}
+/* The settings drop-up is portaled, so its chrome roles must be available at the root. */
+:root[data-sidebar="threads"][data-theme="dark"] {
+  --x-strip: #272727;
+  --x-strip-open: #2d2d2d;
+  --x-shadow-strip: 0 2px 6px -2px rgb(0 0 0 / 0.22);
+  --x-shadow-strip-open: 0 6px 18px -6px rgb(0 0 0 / 0.38);
+}
+:root[data-sidebar="threads"][data-theme="dark"] [data-testid="half-switch"],
+:root[data-sidebar="threads"][data-theme="dark"] [aria-label^="Settings:"] {
+  --x-control: #272727;
+  --x-segment: #2d2d2d;
 }
 :root[data-sidebar="console"][data-theme="dark"] {
   --x-sidebar: #232323;
@@ -315,6 +369,10 @@
   --color-diff-add: var(--x-diff-add);
   --color-diff-del: var(--x-diff-del);
   --color-note: var(--x-note);
+  --color-pr-open: var(--x-pr-open);
+  --color-pr-draft: var(--x-pr-draft);
+  --color-pr-closed: var(--x-pr-closed);
+  --color-pr-merged: var(--x-pr-merged);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -362,6 +420,11 @@
   --text-sm--line-height: 1.25rem;
   --text-base: 0.875rem;
   --text-base--line-height: 1.375rem;
+  /* The sidebar row's primary label — session, window and pane names, the issue title — reads at the
+     chat body's own size and line height (`.xtrm-prose`), one scale for a name and a message
+     (operator, 2026-12-15; t3code's sidebar row uses the same `text-sm` as its chat markdown). */
+  --text-row: 0.875rem;
+  --text-row--line-height: 1.4;
 }
 
 @layer base {
@@ -396,12 +459,12 @@
 /* Rendered markdown and the rich editor share one prose style (Supernova-restrained). */
 @layer components {
   .xtrm-prose {
-    /* Transcript prose owns its scale (console-ui-system §3.3): 0.875rem, ink at 90%. Line height
-       1.4 since 2026-11-27 (operator): denser lines, structure carried by the paragraph and item
-       gaps below. rem only, so it follows the operator's 12px root. Audit 7. */
+    /* Transcript prose owns its scale: 0.875rem, ink at 90%, line height 1.55.
+       Keep reading density separate from the compact sidebar and tool rows. All lengths are rem
+       so the operator’s root font preference remains effective. */
     color: color-mix(in oklab, var(--color-ink) 90%, transparent);
     font-size: 0.875rem;
-    line-height: 1.4;
+    line-height: 1.55;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
@@ -417,7 +480,7 @@
   .xtrm-prose pre,
   .xtrm-prose blockquote,
   .xtrm-prose table {
-    margin: 0 0 0.7rem;
+    margin: 0 0 0.625rem;
   }
   .xtrm-prose h1,
   .xtrm-prose h2,
@@ -451,8 +514,8 @@
   .xtrm-prose ol {
     list-style: decimal;
   }
-  .xtrm-prose li {
-    margin: 0.1rem 0;
+  .xtrm-prose li + li {
+    margin-top: 0.25rem;
   }
   .xtrm-prose li::marker {
     color: var(--color-ink-muted);
@@ -473,7 +536,8 @@
   .xtrm-prose code {
     font-family: var(--font-mono);
     font-size: 0.85em;
-    padding: 0.1em 0.35em;
+    line-height: 1.2;
+    padding: 0 0.35em;
     border-radius: 4px;
     background: var(--color-control);
   }
@@ -482,13 +546,19 @@
     font-size: 0.75rem;
     line-height: 1.15rem;
     padding: 0.6rem 0.75rem;
-    border-radius: var(--radius-md);
+    border-radius: var(--thread-radius-code);
     background: var(--color-deep);
     /* A rendered `pre` carries no class, so it takes the thin-scrollbar treatment here rather than
        from `.thin-scrollbar`: same width and colour, declared where this container can hold them. */
     overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+  }
+  /* Inside the agent's bubble the inline code chip needs a plane of its own: the bubble's grey sits within a
+     couple of steps of --color-control, so the chip vanished (measured: #262626 chip on a #242426 bubble in
+     dark, #efeff1 on #ececef in light). The code frame's plane is the one an inline chip already borrows. */
+  :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) .xtrm-prose code:not(pre code) {
+    background: var(--x-agent-code);
+    /* A chip a step off the bubble is thin (1.24:1 in dark); the hairline is what makes it a chip there. */
+    border: 1px solid var(--x-border-muted);
   }
   .xtrm-prose pre code {
     padding: 0;
@@ -576,18 +646,47 @@
 
 /* Copied from xtrm-app src/styles.css: the sidebar scroller and the tabular counts. */
 @layer utilities {
-  .thin-scrollbar {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
-  }
+  /* `.thin-scrollbar` and `.scrollbar-thin` declare nothing here: the Firefox-only block below does, because
+     a standard `scrollbar-width` in Chromium is exactly what suppresses the 6 px `::-webkit-scrollbar` bar. */
+
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 }
 
-@utility scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-strong) transparent;
+/* Firefox-only thin bars (measured: Firefox has no ::-webkit-scrollbar, and EVERY Chromium — including
+   this repo's headless gate — ignores that pseudo-element the moment a standard `scrollbar-width` is set,
+   which is what happened when the bars were "always on" and wide). Kept at the top level: nesting
+   @supports inside a rule made Tailwind emit the bare declaration as well, guard and all. */
+/* Tailwind's CORE `scrollbar-thin` utility (in tailwindcss/dist/lib.js) sets a standard `scrollbar-width`,
+   and Chromium then ignores the 6 px `::-webkit-scrollbar` bar above — measured 10 px on the chat scroller
+   against 6 px everywhere else. Unlayered, so it beats the utilities layer; Firefox's own thin is
+   re-asserted immediately after, where a standard property is the only way it can size a bar. */
+.scrollbar-thin,
+.thin-scrollbar {
+  scrollbar-width: auto;
+}
+
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+}
+
+/* A scroller that draws the app's own thumb (`src/components/ui/overlay-scrollbar.tsx`): the native bar is
+   hidden in every engine. `scrollbar-width: none` is the one scrollbar declaration Ladybird honours
+   (measured: auto, thin and a custom colour all paint the same 9 px bar over the row; none removes it),
+   and this must sit AFTER the unlayered `*` block above — unlayered beats layered, whatever the
+   specificity, which is why the first attempt (inside `@layer utilities`) lost to it. */
+.overlay-scroll {
+  scrollbar-width: none;
+}
+.overlay-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 @utility scrollbar-none {
@@ -613,10 +712,29 @@
     -webkit-tap-highlight-color: transparent;
   }
   /* One scrollbar everywhere (operator, 2026-11-27): the thin, dim one the chat scroller uses.
-     `scrollbar-none` and `no-scrollbar` still hide their own. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+     `scrollbar-none` and `no-scrollbar` still hide their own.
+
+     Operator, 2026-12-12: the bars were "always on" and "very wide", and a selected sidebar row slid
+     under the bar. Both had one cause — Chromium was painting OVERLAY scrollbars (measured 0 px of layout
+     on the sidebar tree: clientWidth === offsetWidth), so the thumb floated above the rows, and thin is
+     10 px there. Styling `::-webkit-scrollbar` buys a real 6 px bar that takes its own space, so a row
+     ends before it. The standard properties are kept for Firefox, which has no ::-webkit-scrollbar, and
+     a standard `scrollbar-width` suppresses the pseudo-elements in Chromium — hence the @supports guard
+     rather than a plain declaration. */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-border-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--x-ink-faint);
   }
 }
 
@@ -642,11 +760,11 @@
 }
 
 @keyframes viewer-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1); }
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
 .viewer-pulse {
-  animation: viewer-pulse 1.6s ease-in-out infinite;
+  animation: viewer-pulse 2s steps(6) infinite;
 }
 
 /* ── Working presence (XTRM-1035) ── */
@@ -680,8 +798,7 @@
 /* Keep markdown tables from widening the thread column. */
 .xtrm-prose .md-table {
   overflow-x: auto;
-  margin: 0 0 0.7rem;
-  scrollbar-width: thin;
+  margin: 0 0 0.625rem;
 }
 .xtrm-prose .md-table > table {
   margin: 0;
@@ -770,6 +887,13 @@
   border: 1px solid var(--x-code-edge);
 }
 
+/* Threads dark fenced code shares the inline-code plane. Keep toolbar text readable on #414141;
+   scope this to Markdown fences, not tool output, diagrams or other chat palettes. */
+:root[data-palette="threads"][data-theme="dark"] .xtrm-code[data-code-frame] {
+  --x-code: var(--x-agent-code);
+  --x-ink-muted: #c8c8c8;
+}
+
 /* A drawn diagram (2026-12-04). The SVG is mermaid's own output, so the frame styles it from the
    outside: no intrinsic size fighting the lane (the render sets width/height attributes), a hairline
    box that scrolls at natural size, and a fit mode that scales the whole shape into the lane for a
@@ -801,6 +925,60 @@
 .xtrm-composer-box:focus-within {
   background: var(--x-composer-focus);
   box-shadow: var(--x-composer-shadow-focus);
+}
+
+/* Composer dock (phase 05): presence, an attached request and the composer read as one surface.
+   The surface is decorative and pointer-transparent; it starts below the collapsed presence row and
+   extends upward by the measured portalled panel height only while that panel is attached/open. */
+.composer-dock {
+  pointer-events: none;
+}
+.composer-dock-surface {
+  top: var(--dock-surface-top, 0px);
+  background: var(--x-composer-fill);
+  box-shadow: var(--x-composer-shadow);
+  transition:
+    background-color 150ms,
+    box-shadow 150ms;
+}
+.composer-dock[data-presence-visible="true"] .composer-dock-surface {
+  top: 1.75rem;
+}
+.composer-dock[data-presence-open="true"] .composer-dock-surface {
+  top: calc(-1 * var(--panel-extension, 0px));
+}
+@media (max-width: 639px) {
+  .composer-dock[data-presence-visible="true"] .composer-dock-surface {
+    top: 2rem;
+  }
+  .composer-dock[data-presence-open="true"] .composer-dock-surface {
+    top: calc(-1 * var(--panel-extension, 0px));
+  }
+}
+.composer-dock .xtrm-composer-box,
+.composer-dock .xtrm-composer-box:focus-within {
+  background: transparent;
+  box-shadow: none;
+}
+.composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+  background: var(--x-composer-focus);
+  box-shadow: var(--x-composer-shadow-focus);
+}
+.composer-dock[data-composer-disabled="true"] .composer-dock-surface {
+  opacity: 0.6;
+}
+/* Only real interactive regions take the pointer; the lane and its gutters stay transparent. */
+.composer-dock [data-presence-line]:not([aria-disabled="true"]),
+.composer-dock .operator-request-surface,
+.composer-dock .xtrm-composer-box,
+[data-composer-menu],
+[data-composer-under-row] button,
+[data-testid="operator-requests"] button {
+  pointer-events: auto;
+}
+[data-testid="operator-requests"],
+[data-composer-under-row] {
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -842,6 +1020,46 @@
   }
 }
 
+/* Presence is one expanding surface. Keep the opaque theme plane as a fallback and
+   apply backdrop blur only to the raised shell, not to the thread or composer. */
+.presence-surface {
+  background: var(--x-raised);
+}
+/* The monogram cut-out ring reads against the canvas. While the row wears the hover/focus
+   wash or sits on the glass drop-up, the ring would paint a darker square border around each
+   mark; drop it there instead of outlining marks on a surface it no longer matches. */
+.presence-mark {
+  box-shadow: 0 0 0 2px var(--presence-mark-ring, var(--x-canvas));
+}
+[data-presence-line]:hover .presence-mark,
+[data-presence-line]:focus-visible .presence-mark,
+[data-presence-line][data-popup-open] .presence-mark,
+[data-expand-popover] .presence-mark {
+  --presence-mark-ring: transparent;
+}
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .presence-surface {
+    background: color-mix(in srgb, var(--x-raised) 88%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .presence-surface {
+    background: var(--x-raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* The popover paints the row on top of its trigger. Do not let the original text
+   show through the glass. The real button stays operable and accessible. */
+[data-presence-line][data-popup-open] > * {
+  opacity: 0;
+}
+[data-presence-line][data-popup-open] {
+  background: transparent;
+}
+
 /* ── Chat lane (XTRM-1042) ─────────────────────────────────────────────────────
    One variable drives the thread lane, the composer and the presence line, so they always
    align. Set on the root from src/lib/chat-width.ts; 46rem is Comfortable, the default.
@@ -877,7 +1095,7 @@
   [data-row-menu] {
     max-width: none;
     width: 100%;
-    border-radius: 0.75rem 0.75rem 0 0;
+    border-radius: var(--thread-radius-popup) var(--thread-radius-popup) 0 0;
     padding: 0.5rem 0.5rem 1.25rem;
   }
   [data-row-menu] [role="menuitem"] {
@@ -926,4 +1144,422 @@
   .xtrm-row-flash {
     animation: none;
   }
+}
+
+/* Session-row metadata responds to the actual indented content width, not the viewport/provider.
+   The repository truncates in place and keeps its name; at the narrowest sidebars the issue
+   reference yields, so the provider, role, repository and the PR glyph with its number stay. */
+@container agent-row (max-width: 11rem) {
+  [data-testid="pane-row-issue-pill"], [data-testid="specialist-row-issue-pill"], [data-testid="pane-row-repo-issue-dot"], [data-testid="specialist-row-repo-issue-dot"] { display: none; }
+}
+/* Very narrow indented rows: preserve the name and status before elapsed metadata. */
+@container agent-row (max-width: 9rem) {
+  [data-testid="specialist-row-activity"] [data-testid="row-elapsed"] { display: none; }
+  [data-testid="specialist-id"] { max-width: 30%; }
+  [data-testid="specialist-model"] { max-width: 50%; }
+}
+
+/* Message envelope: reserve the lateral rail in the same line, not a footer.
+   The 80% bubble cap survives even with long recipient labels and slow metadata. */
+.transcript-message-column {
+  --transcript-message-inset: 0.75rem;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.transcript-message-column[data-align="end"] {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.transcript-bubble-wrap {
+  position: relative;
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: min(12rem, 65%);
+  max-width: min(var(--x-agent-bubble-wide), calc(100% - 3.25rem));
+}
+.transcript-message-column[data-delivery-failed] > .transcript-bubble-wrap {
+  min-width: 0;
+  max-width: min(65%, calc(100% - min(9rem, 48%)));
+}
+.transcript-message-rail {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline-start: 0.5rem;
+  color: var(--color-ink-muted);
+}
+.transcript-message-column[data-align="end"] > .transcript-message-rail {
+  padding-inline: 0 0.5rem;
+}
+.transcript-message-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+.transcript-hover-time {
+  position: absolute;
+  inset-block-start: calc(100% + 1px);
+  inset-inline-end: var(--transcript-message-inset);
+  color: var(--color-ink-muted);
+  font-size: 0.625rem;
+  line-height: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+.transcript-message-column:is(:focus-within, :has(> .transcript-bubble-wrap:hover, > .transcript-message-rail:hover))
+  :is(.transcript-message-actions, .transcript-hover-time) { opacity: 1; }
+.transcript-message-column:is(:focus-within, :has(> .transcript-bubble-wrap:hover, > .transcript-message-rail:hover))
+  .transcript-message-actions { pointer-events: auto; }
+.transcript-delivery-failed {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1rem;
+  color: var(--color-danger);
+}
+.transcript-delivery-reason {
+  min-width: 0;
+  max-width: 15rem;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+@media (hover: none) {
+  .transcript-message-actions { opacity: 1; pointer-events: auto; }
+  .transcript-message-column:active .transcript-hover-time { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-message-actions { transition: none; }
+}
+.transcript-message-surface { padding-inline: var(--transcript-message-inset); }
+/* Transcript marks align to the sender's 16px line, not to the bubble edge.
+   A 24px tile is centred on that line; lifecycle headers have their own 24px first line. */
+:root { --transcript-sender-inset: 0.75rem; }
+[data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"] {
+  padding-block: var(--transcript-sender-inset);
+}
+[data-slot="agent-mark"][data-sender-layout="bubble"] {
+  margin-block-start: calc(var(--transcript-sender-inset) - 0.25rem);
+}
+/* Passive message surfaces and marks never acquire a border, ring or shadow from chrome. */
+[data-agent-bubble], [data-fold-host="intercom"], [data-specialist-bubble], [data-slot="agent-mark"] {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.transcript-prose {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Phase 02 — the footer stays outside the scroller but overlaps its viewport on roomy
+   desktop channels. One measured inset reserves the entire footer, including presence,
+   permission prompts and a growing editor. Existing scroll anchoring owns scrollTop. */
+/* Threads dark frame: the canvas owns the corner; the timeline and dock keep their
+   existing layout, scroll geometry and pointer behavior. The shell behind the corner
+   uses the sidebar plane. A decorative hairline avoids changing the measured box. */
+@media (min-width: 768px) {
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open {
+    background: var(--x-sidebar);
+  }
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open [data-chat-canvas] {
+    border-top-left-radius: 12px;
+  }
+  :root[data-palette="threads"][data-theme="dark"] .threads-shell-sidebar-open [data-chat-canvas]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-top-left-radius: inherit;
+    border-top: 1px solid rgb(255 255 255 / 0.06);
+    border-left: 1px solid rgb(255 255 255 / 0.06);
+    pointer-events: none;
+    z-index: 2;
+  }
+}
+[data-chat-canvas] {
+  --chat-composer-inset: 0px;
+}
+[data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 10;
+  pointer-events: none;
+  background: var(--x-canvas);
+}
+[data-chat-overlay-active="true"] .chat-composer-region > * {
+  position: relative;
+}
+[data-chat-overlay-active="true"] .chat-composer-region > .bg-canvas {
+  background: transparent;
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-viewport"] {
+  mask-image: none;
+  scroll-padding-bottom: calc(var(--chat-composer-inset) + 1rem);
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-content"] {
+  padding-bottom: calc(2rem + var(--chat-composer-inset));
+}
+[data-chat-overlay-active="true"] [data-slot="message-scroller-button"] {
+  bottom: calc(var(--chat-composer-inset) + 1rem);
+  z-index: 5;
+}
+/* Do not soften the whole application: only the composer surface samples the transcript.
+   Keep the footer's metadata on a solid canvas at the bottom, and give permission
+   prompts their own stronger glass plane below. Unsupported engines and reduced-transparency users retain opaque fills. */
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+    /* Leave the transcript visible behind the glass dock; mask only the under-row and bottom
+       padding below the surface (2.75rem from the region bottom = 16px pad + 22px row + 6px gap). */
+    background: linear-gradient(to bottom,
+      transparent 0%,
+      transparent calc(100% - 2.75rem),
+      color-mix(in srgb, var(--x-canvas) 85%, transparent) calc(100% - 2.25rem),
+      var(--x-canvas) calc(100% - 0.5rem));
+  }
+  [data-chat-overlay-active="true"] .chat-composer-region::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -1.5rem;
+    height: 1.5rem;
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--x-canvas) 20%, transparent));
+    pointer-events: none;
+  }
+  [data-chat-overlay-active="true"] .composer-dock-surface {
+    background: color-mix(in srgb, color-mix(in srgb, var(--color-raised) 50%, var(--x-composer-fill) 50%) 85%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(115%);
+    backdrop-filter: blur(20px) saturate(115%);
+  }
+  [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+    background: color-mix(in srgb, color-mix(in srgb, var(--color-raised) 50%, var(--x-composer-focus) 50%) 92%, transparent);
+  }
+  [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box,
+  [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box:focus-within {
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* Requests share the dock's glass. The outer request adds a tonal raised overlay (readability
+   equivalent to the old 94% plane), never a second backdrop filter; its body stays opaque. */
+.operator-request-surface { background: color-mix(in srgb, var(--x-raised) 50%, transparent); }
+.operator-request-body { max-height: min(11rem, 26vh); }
+@media (prefers-reduced-transparency: reduce) {
+  [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
+    background: var(--x-canvas);
+  }
+  [data-chat-overlay-active="true"] .chat-composer-region::before { display: none; }
+  [data-chat-overlay-active="true"] .composer-dock-surface,
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
+    background: var(--x-composer-fill);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface,
+  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
+    background: var(--x-composer-focus);
+  }
+  .operator-request-surface {
+    background: var(--x-raised);
+  }
+}
+
+/* Phase 04: one inline reference grammar. Keep glyphs semantic and text neutral;
+   no added line-box height, preserve the surrounding prose and wrap on narrow lanes. */
+.thread-reference, .xtrm-prose a.thread-reference {
+  display: inline-flex; align-items: baseline; gap: .25rem;
+  max-width: 100%; min-width: 0; vertical-align: baseline;
+  padding-inline: .25rem; border-radius: .25rem;
+  font-size: .75rem; line-height: 1.25rem;
+  color: var(--color-ink); text-decoration: none; cursor: pointer;
+}
+.thread-reference:hover, .xtrm-prose a.thread-reference:hover { background: var(--color-hover); text-decoration: none; }
+.thread-pr-reference:not(a) { cursor: default; }
+.thread-pr-reference:not(a):hover { background: transparent; }
+.thread-reference:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 1px; }
+.thread-reference svg { align-self: center; flex-shrink: 0; }
+.thread-reference-key { font-family: var(--font-mono); flex-shrink: 0; }
+.thread-reference-title, .thread-reference-repo { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-ink-muted); }
+.thread-reference-repo { font-family: var(--font-mono); flex-shrink: 4; }
+.thread-reference-title { max-width: 26ch; }
+
+/* PR metadata never participates in inline geometry. Keep every state glyph in one slot. */
+.thread-pr-reference { white-space: nowrap; }
+.thread-pr-reference svg { width: .875rem; height: .875rem; }
+
+
+/* Centered operational events: no avatar or message surface. The two equal gutters
+   keep the summary on the chat lane's centre while the timestamp fades in. */
+.system-event-row { display: flex; flex-direction: column; align-items: center; min-width: 0; width: 100%; }
+.system-event-toggle { display: grid; grid-template-columns: minmax(0, 4.5rem) minmax(0, auto) minmax(0, 4.5rem); align-items: center; justify-content: center; width: 100%; min-height: 1.5rem; gap: .25rem; color: var(--color-ink-muted); font-size: .75rem; line-height: 1.4; text-align: center; border-radius: .25rem; }
+.system-event-summary { grid-column: 2; display: flex; align-items: center; justify-content: center; gap: .375rem; min-width: 0; }
+.system-event-time { grid-column: 3; white-space: nowrap; font-size: .625rem; font-variant-numeric: tabular-nums; justify-self: start; }
+.system-event-time, .system-event-chevron { opacity: 0; transition: opacity 100ms ease; }
+.system-event-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) :is(.system-event-time, .system-event-chevron) { opacity: 1; }
+.system-event-detail:not([hidden]) { display: flex; flex-direction: column; gap: .375rem; width: min(100%, 32rem); margin-block: .375rem; padding: .625rem .75rem; color: var(--color-ink-muted); background: var(--x-agent-bubble); border-radius: var(--radius-lg); font-size: .75rem; }
+@media (max-width: 639px) {
+  .system-event-toggle { grid-template-columns: minmax(0, 2.5rem) minmax(0, 1fr) minmax(0, 2.5rem); }
+  .system-event-time { font-size: .55rem; white-space: normal; }
+}
+@media (hover: none) { .system-event-chevron { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .system-event-time, .system-event-chevron { transition: none; } }
+
+/* Surface radii (operator-approved, 2026-12-17). Generic 6/8/10px tokens stay unchanged:
+   these roles refine the conversation without changing compact controls or shell geometry. */
+:root {
+  --thread-radius-agent: 16px;
+  --thread-radius-operator: 18px;
+  --thread-radius-composer: 20px;
+  --thread-radius-popup: 14px;
+  --thread-radius-sidebar-row: 10px;
+  --thread-radius-code: 10px;
+  --thread-radius-avatar: 50%;
+}
+
+/* Contextual inspector: floating changes no transcript geometry; pinning consumes a column. */
+.thread-inspector-frame { position: relative; display: flex; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+.thread-inspector-chat { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; }
+.thread-inspector { display: flex; flex-direction: column; min-width: 0; min-height: 0; color: var(--color-ink); font-size: .75rem; }
+.thread-inspector[data-mode="floating"] {
+  position: absolute; z-index: 15; top: .5rem; right: .75rem; width: min(25rem, calc(100% - 1.5rem));
+  max-height: calc(100% - var(--thread-composer-height, 0px) - 1.25rem); height: auto; overflow: hidden; border: 1px solid var(--color-border-muted);
+  border-radius: 1rem; background: color-mix(in srgb, var(--color-raised) 85%, transparent);
+  backdrop-filter: blur(20px) saturate(115%); box-shadow: var(--x-composer-shadow);
+}
+/* A selected entity opens the richer Console body; the floating panel grows toward half the chat
+   width and stops above the measured composer region without taking column space. */
+.thread-inspector[data-mode="floating"][data-detail="true"] {
+  top: .5rem; right: .75rem; bottom: calc(var(--thread-composer-height, 0px) + .75rem);
+  width: min(50%, 44rem); max-height: none; height: auto;
+  background: color-mix(in srgb, var(--color-raised) 92%, transparent);
+}
+/* Pinned (XTRM-1348): a static wrapper reserves the column width in flow; the card is
+   absolutely positioned against the frame and keeps the floating glass treatment, so
+   there is no separate canvas area or seam. A wide detail grows left over the chat. */
+/* The reserved strip wears the chat canvas, not the shell/sidebar plane behind the
+   transparent frame (XTRM-1357), with the top-bar hairline carried across its top. */
+.thread-inspector-reserved { flex: 0 0 auto; min-height: 0; background: var(--color-canvas); border-top: 1px solid var(--color-border-muted); }
+.thread-inspector[data-mode="pinned"] {
+  position: absolute; z-index: 15; top: .5rem; right: .75rem; bottom: .75rem;
+  overflow: hidden; border: 1px solid var(--color-border-muted); border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-raised) 88%, transparent);
+  backdrop-filter: blur(20px) saturate(115%); box-shadow: var(--x-composer-shadow);
+}
+.thread-inspector[data-mode="pinned"][data-detail="true"][data-expanded="true"] {
+  width: min(50%, 44rem); bottom: calc(var(--thread-composer-height, 0px) + .75rem);
+  background: color-mix(in srgb, var(--color-raised) 92%, transparent);
+}
+.thread-inspector-resize { position: absolute; z-index: 20; left: 0; top: 0; bottom: 0; width: 10px; cursor: col-resize; touch-action: none; outline: none; }
+.thread-inspector-resize::before { content: ""; position: absolute; left: 0; top: .75rem; bottom: .75rem; width: 1px; background: transparent; transition: background-color .15s; }
+.thread-inspector-resize:hover::before, .thread-inspector-resize:focus-visible::before, .thread-inspector-resize[data-dragging]::before { background: var(--color-accent-ink); }
+.thread-inspector-header { display: flex; align-items: center; flex: none; gap: .25rem; min-height: 2.75rem; padding: 0 .625rem 0 .875rem; border-bottom: 1px solid var(--color-border-subtle); }
+.thread-inspector-icon { width: 1.8rem; height: 1.8rem; display: grid; place-items: center; flex: none; border-radius: .5rem; color: var(--color-ink-muted); }
+.thread-inspector-icon:hover,.thread-inspector-icon[aria-pressed="true"] { color: var(--color-ink); background: var(--color-hover); }
+.thread-inspector-icon > span { font-size: 1.3rem; line-height: 1; }
+.thread-inspector-body { overflow-y: auto; min-height: 0; padding: .75rem; scrollbar-width: thin; overscroll-behavior: contain; }
+.thread-inspector-scope { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--color-ink-muted); font-size: .6875rem; margin-bottom: .5rem; }
+.thread-inspector-agent { display: flex; align-items: center; gap: .5rem; background: color-mix(in srgb, var(--color-ink) 4%, transparent); border-radius: .75rem; padding: .625rem; min-width: 0; }
+.thread-inspector-section { margin-top: .9rem; }
+.thread-inspector-section h3 { color: var(--color-ink-muted); font-weight: normal; font-size: .6875rem; padding: 0 .25rem .25rem; }
+.thread-inspector-section h3 span { color: var(--color-ink-faint); }
+.thread-inspector-row { display: flex; align-items: center; gap: .45rem; width: 100%; min-width: 0; text-align: left; padding: .375rem .3rem; min-height: 1.9rem; border-radius: .5rem; }
+button.thread-inspector-row:hover { background: color-mix(in srgb, var(--color-ink) 6%, transparent); }
+.thread-inspector-row-text { min-width: 0; flex: 1; line-height: 1.4; }
+.thread-inspector-row-text > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-inspector-row-sub,.thread-inspector-age { color: var(--color-ink-muted); font-size: .6875rem; }
+.thread-inspector-age { flex: none; font-variant-numeric: tabular-nums; }
+.thread-inspector-tree { padding-left: .85rem; margin-left: .65rem; }
+.thread-inspector-child { position: relative; }
+.thread-inspector-child::before { content: ""; position: absolute; pointer-events: none; left: -.85rem; top: -.5rem; height: calc(50% + .5rem); width: .75rem; border-left: 1px solid var(--color-border-strong); border-bottom: 1px solid var(--color-border-strong); border-bottom-left-radius: .45rem; }
+.thread-inspector-child:not(:last-child)::after { content: ""; position: absolute; pointer-events: none; left: -.85rem; top: 50%; bottom: -1px; border-left: 1px solid var(--color-border-strong); }
+.thread-inspector-empty,.thread-inspector-loading { padding: .25rem .35rem; color: var(--color-ink-muted); font-size: .6875rem; }
+.thread-inspector-plain { border-radius: .375rem; padding: .25rem .4rem; color: var(--color-ink-muted); font-size: .6875rem; }
+.thread-inspector-plain:hover { background: var(--color-hover); color: var(--color-ink); }
+.thread-inspector-detail-title { display: flex; flex-direction: column; gap: .3rem; overflow-wrap: anywhere; }
+.thread-inspector-detail-title h2 { font-size: 1rem; font-weight: 600; line-height: 1.35; }
+.thread-inspector-detail-section { display: flex; flex-direction: column; gap: .4rem; margin-top: 1rem; }
+.thread-inspector-detail-section h3 { font-weight: 500; color: var(--color-ink-muted); font-size: .75rem; }
+.thread-inspector-fields { display: flex; flex-direction: column; gap: .35rem; }
+.thread-inspector-fields > div { display: flex; justify-content: space-between; gap: .75rem; }
+.thread-inspector-fields dt { color: var(--color-ink-muted); flex: none; }
+.thread-inspector-fields dd { text-align: right; overflow-wrap: anywhere; }
+.thread-inspector-contract,.thread-inspector-entry { background: color-mix(in srgb, var(--color-ink) 4%, transparent); border-radius: .5rem; padding: .5rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.thread-inspector-contract h4 { font-size: .6875rem; color: var(--color-ink-muted); margin-bottom: .25rem; }
+.thread-inspector-contract ul { list-style: disc; padding-left: 1rem; }
+@media (max-width: 767px) {
+  .thread-inspector[data-mode="pinned"] { position: absolute; z-index: 15; top: .5rem; right: .5rem; bottom: .75rem; width: min(25rem, calc(100% - 1rem)); background: color-mix(in srgb, var(--color-raised) 92%, transparent); }
+  .thread-inspector[data-mode="pinned"][data-detail="true"][data-expanded="true"] { left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem); }
+  .thread-inspector[data-mode="floating"][data-detail="true"] {
+    left: .5rem; right: .5rem; width: auto; bottom: calc(var(--thread-composer-height, 0px) + .5rem);
+  }
+}
+
+/* Collapsed inspector: a one-row rounded summary trigger at the floating-panel anchor, narrower
+   than the panel and clear of the top bar. Hover/focus deepens the local glass without a scrim. */
+.thread-inspector-summary {
+  position: absolute;
+  z-index: 15;
+  top: .5rem;
+  right: .75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  max-width: calc(100% - 1.5rem);
+  min-height: 2rem;
+  overflow: hidden;
+  padding: .4rem .65rem;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-raised) 86%, transparent);
+  color: var(--color-ink);
+  font-size: .6875rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--x-composer-shadow);
+  -webkit-backdrop-filter: blur(20px) saturate(115%);
+  backdrop-filter: blur(20px) saturate(115%);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.thread-inspector-summary:hover {
+  border-color: var(--color-border-strong);
+  background: color-mix(in srgb, var(--color-raised) 94%, transparent);
+  box-shadow: var(--x-composer-shadow-focus);
+}
+.thread-inspector-summary:active { background: var(--color-raised); }
+.thread-inspector-summary:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: 2px; }
+.thread-inspector-summary-mark { display: inline-flex; flex: none; color: var(--color-ink-muted); }
+.thread-inspector-summary:hover .thread-inspector-summary-mark { color: var(--color-ink); }
+.thread-inspector-summary-metrics { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; overflow: hidden; }
+.thread-inspector-summary-metric { display: inline-flex; flex: none; align-items: center; gap: .2rem; color: var(--color-ink-muted); }
+.thread-inspector-summary-metric > span { color: var(--color-ink); font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .thread-inspector-summary { top: .5rem; right: .5rem; max-width: calc(100% - 1rem); }
+}
+
+/* Clicked agent highlighting (XTRM-1350, ring fix XTRM-1352): clicking a message
+   accent-highlights it (selected, stronger) and every other loaded message from the
+   same sender (matched), so they stay findable while scrolling. The ring is an inset
+   shadow on the surface's own rounded edge — the surfaces carry no border, so an
+   offset outline read as a detached halo. No layout shift. The descendant selectors
+   outrank the passive-surface border/shadow:none rule above. */
+[data-agent-highlight="matched"] :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 65%, transparent), inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+[data-agent-highlight="selected"] :is([data-agent-bubble], [data-fold-host="intercom"], [data-fold-host="specialist"]) {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-accent-ink) 90%, transparent), inset 0 0 0 999px color-mix(in srgb, var(--color-accent) 13%, transparent);
 }

@@ -1,6 +1,8 @@
 import type { SpecialistActivation } from "./specialists.ts"
 import type { SpecialistEventRow } from "./specialist-events.ts"
 import type { AgentKey } from "./agent-key.ts"
+import type { SystemEvent } from "./system-events.ts"
+import type { OperatorRequest } from "./operator-request.ts"
 
 /** Wire types shared by the Vite middleware and the browser app. */
 
@@ -11,6 +13,26 @@ import type { AgentKey } from "./agent-key.ts"
 export type AgentStatus = "working" | "attention" | "quiet" | "waiting" | "idle" | "error" | "unknown"
 
 export type AgentProvider = "pi" | "claude"
+
+/** What an agent holds or last touched in Substrate: a live claim first, else its last journal entry. */
+export interface IssueNow {
+  ref: string
+  title: string
+  state: "claim" | "journal"
+  /**
+   * The issue's primary linked PR (Substrate `primaryPr`), when one is linked. `state`/`draft`/`url` are
+   * GitHub's actual state (`gh pr view`) when the server could read it; `verified` is false while the badge
+   * still rests on Substrate's own record (created-time assumption, or an unread observed state).
+   */
+  pr?: {
+    repository: string
+    number: number
+    state: "open" | "merged" | "closed"
+    draft: boolean
+    verified: boolean
+    url: string | null
+  } | null
+}
 
 export interface ViewerAgent {
   /** Legacy pane id used by single-server routes and event consumers. */
@@ -42,10 +64,16 @@ export interface ViewerAgent {
   holder?: string | null
   /** @agent_issue: the issue the pane was launched for (XTRM-1181); null when unset. */
   issue?: string | null
+  /** The Substrate issue this pane holds as a claim, or last journaled (the sidebar's third line). */
+  issueNow?: IssueNow | null
+  /** Verified external activity for this agent and its specialist activations. */
+  systemEvents?: SystemEvent[]
   title: string
   cwd: string
   /** The repository the agent works in (the main checkout's name, so a worktree reports its repo); the cwd basename outside git. */
   repo?: string
+  /** Verified GitHub origin, never inferred from the tmux or repository basename. */
+  githubRepo?: string | null
   /** Absent in older snapshots. */
   host?: string | null
   tmuxServer?: string
@@ -64,6 +92,8 @@ export interface ViewerAgent {
   statusNote: string | null
   /** The pending request behind `attention` (question, plan or permission prompt), read-only text. */
   statusDetail?: string | null
+  /** Structured native request, when the provider observation is sufficient. */
+  operatorRequest?: OperatorRequest | null
   /** How much of the model's window the transcript fills; null when the model or usage is unknown. */
   context?: ContextUsage | null
   /** Specialist activations this pane dispatched, in the plugin's row order (XTRM-1062). */
@@ -289,6 +319,8 @@ export interface ActivationPayload {
   /** The dispatcher pane the activation nests under. */
   paneId: string
   activation: SpecialistActivation
+  /** The activation's own worktree origin; never borrowed from its dispatcher. */
+  githubRepo?: string | null
   /** The dispatcher row the activation is nested under, as the tree already names it. */
   dispatcher: { name: string; provider: AgentProvider; sessionId: string | null; sessionFile: string | null }
   /** The activation's own transcript, normalized for the read-only view. */
@@ -381,3 +413,4 @@ export interface SendPayload {
   paneId: string
   text: string
 }
+

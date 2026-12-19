@@ -41,6 +41,8 @@ page.on("pageerror", (e) => errors.push(String(e)))
 await page.route("**/api/**", async (route) => {
   const url = new URL(route.request().url())
   if (url.pathname === "/api/sessions") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(sessions) })
+  if (url.pathname === "/api/host") return route.fulfill({ status: 200, contentType: "application/json", body: "{}" })
+  if (url.pathname === "/api/topology") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ windows: [], roles: [], repos: [], errors: [] }) })
   if (url.pathname === "/api/send") {
     sends.push(JSON.parse(route.request().postData() ?? "{}"))
     sendAt = Date.now()

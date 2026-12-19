@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import { ShieldAlertIcon } from "lucide-react"
 
 import {
   flatten,
@@ -12,19 +13,31 @@ import {
   type SpecialistNode,
   type WindowNode,
 } from "@/lib/tree"
-import { activationId, activationLabel, activationMetrics, activationStatus, activationVerb, nestedActivations } from "@/shared/specialists"
+import {
+  activationId,
+  activationLabel,
+  activationMetrics,
+  activationRepo,
+  activationStatus,
+  activationVerb,
+  nestedActivations,
+  shortActivationId,
+  type SpecialistActivation,
+} from "@/shared/specialists"
 
 /** No nest opened explicitly: every nest follows its default (§5.1). */
 const NO_KEYS: ReadonlySet<string> = new Set()
+import { displayAgentName } from "@/lib/format"
 import { hostGlyph, hostLabel, windowHost, type HostGlyphName, type WindowHost } from "@/lib/host-glyph"
 import { draftSlot, type DraftRowState } from "@/lib/draft-row"
 import type { LaunchPlacement } from "@/shared/launch"
 import { plusLabel, type MenuAction, type MenuTarget, type MovePlace } from "@/lib/menus"
 import type { Scope } from "@/lib/scope"
-import type { ViewerAgent } from "@/shared/types"
-import { sidebarDotLabel } from "@/lib/status-dot"
+import type { AgentStatus, IssueNow, ViewerAgent } from "@/shared/types"
+import { SIDEBAR_DOT_SHOWN, groupRollup, sidebarDotLabel } from "@/lib/status-dot"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/shell/icon"
+import { ProviderGlyph, PROVIDER_LABEL } from "@/shell/ProviderGlyph"
 
 import {
   DISCLOSURE,
@@ -38,9 +51,8 @@ import { DraftRow } from "./DraftRow"
 import { openMenuFromKeyboard } from "./menu-keys"
 import { MenuRow } from "./MenuRow"
 import { PlusAffordance } from "./PlusAffordance"
+import { RowElapsed } from "./RowElapsed"
 import { SidebarDot } from "./SidebarDot"
-
-const PROVIDER_LABEL = { pi: "Pi", claude: "Claude" } as const
 
 /**
  * The host glyph (XTRM-1155): a monitor for this machine, a server for another one. Decorative — the row's
@@ -62,16 +74,38 @@ function HostGlyph({ glyph, label, className }: { glyph: HostGlyphName; label: s
 }
 
 /**
- * The role on line 2, bold for every role. Lead and Manager keep their role colours (the thread
- * view's pill colours); every other role is bold in the normal line ink (operator ruling, XTRM-1028).
+ * A role is secondary metadata in the sidebar. Role colour remains on transcript chips and marks;
+ * tree labels use the same neutral reading hierarchy as the chat.
  */
 export function RoleLabel({ role }: { role: string | null }) {
   const key = role?.trim().toLowerCase()
   if (!key) return null
   const label = key.charAt(0).toUpperCase() + key.slice(1)
-  if (key === "lead") return <span className="shrink-0 font-semibold text-role-lead-ink">{label}</span>
-  if (key === "manager" || key === "coordinator") return <span className="shrink-0 font-semibold text-role-manager-ink">{label}</span>
-  return <span className="shrink-0 font-semibold text-ink">{label}</span>
+  return <span data-testid="pane-role" className="shrink-0 font-normal text-ink-muted">{label}</span>
+}
+
+/**
+ * A collapsed group's roll-up mark (XTRM-1307, after t3code's project-folder dot): the sidebar's own dot
+ * language — the shield for an ask, the danger dot for a failure, the pulsing accent dot for work in
+ * progress. Shown only while the group is collapsed; expanded rows carry each agent's own status slot.
+ */
+function GroupRollupDot({ status }: { status: AgentStatus }) {
+  const label = sidebarDotLabel(status)
+  return (
+    <span
+      data-testid="group-rollup-dot"
+      role="img"
+      aria-label={label}
+      title={label}
+      className="inline-flex size-3.5 shrink-0 items-center justify-center"
+    >
+      {status === "attention" ? (
+        <ShieldAlertIcon className="size-3 shrink-0 text-danger" aria-hidden />
+      ) : (
+        <span className={cn("inline-block size-1.5 shrink-0 rounded-full", status === "error" ? "bg-danger" : "bg-accent viewer-pulse")} />
+      )}
+    </span>
+  )
 }
 
 function GroupRow({
@@ -92,22 +126,32 @@ function GroupRow({
 }) {
   const isSession = node.kind === "session"
   const socketLabel = isSession && !node.location.defaultSocket ? node.location.tmuxServer?.split("/").at(-1) : undefined
+  const panes = isSession ? node.windows.flatMap((window) => window.panes) : node.panes
+  const rollup = row.expanded
+    ? null
+    : groupRollup(
+        panes.flatMap((pane): AgentStatus[] => [
+          pane.agent.status,
+          ...nestedActivations(pane.agent.specialists ?? []).map((activation) => activationStatus(activation).status),
+        ]),
+      )
   return (
     <>
-      <span className="flex min-w-0 items-center gap-1" style={{ marginLeft: "var(--row-indent)" }}>
+      <span className="flex min-w-0 items-center gap-1 overflow-hidden" style={{ marginLeft: "var(--row-indent)" }}>
         {host?.glyph ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
         {/* Every name takes the reading role (XTRM-1155): --x-read is primary under standard text and
             #c8c8c8 under soft, so the tree follows the Colours setting the chat already follows. Level
             then reads from weight, indent and the chevron. */}
         <span
-          className={cn("min-w-0 truncate text-sm text-read", isSession ? "font-semibold" : "font-medium")}
-          title={node.kind === "window" ? `window ${node.index}${host ? ` · ${host.label}` : ""}` : undefined}
+          className={cn("min-w-0 truncate text-row text-read", isSession ? "font-medium" : "font-normal")}
+          title={node.kind === "window" ? `${node.name} · window ${node.index}${host ? ` · ${host.label}` : ""}` : node.name}
         >
           {node.name}
         </span>
         {socketLabel ? (
-          <span className="min-w-0 truncate text-xs text-ink-muted" title={node.location.tmuxServer}>{socketLabel}</span>
+          <span className="min-w-0 max-w-[25%] truncate text-2xs text-ink-muted" title={node.location.tmuxServer}>{socketLabel}</span>
         ) : null}
+        {rollup ? <GroupRollupDot status={rollup} /> : null}
       </span>
       {/* The chevron sits right after the label, as in the Claude Code sidebar. The row selects its
           scope; the chevron alone expands and collapses (the arrow keys do too). */}
@@ -125,7 +169,21 @@ function GroupRow({
           focus. It held the agent count until the operator removed it (2026-11-30): the tree is scoped
           by tmux, and the count repeated what the rows under it already show. The slot stays so the
           row never shifts when the "+" appears. */}
-      <span data-count-slot="" className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
+      <span data-count-slot="" className="relative ml-auto flex h-5 w-6 shrink-0 items-center justify-end">
+        {/* A collapsed group counts what it hides, as t3code's project folder does; the hover "+" takes
+            its place (the count goes invisible, not the width) while the row is hovered or focused. */}
+        {!row.expanded ? (
+          <span
+            data-testid="group-count"
+            title={isSession ? `${node.count} agent${node.count === 1 ? "" : "s"}` : `${node.panes.length} pane${node.panes.length === 1 ? "" : "s"}`}
+            className={cn(
+              "text-xs tabular text-ink-muted",
+              controlReady && node.location.localActions && "group-hover/row:invisible group-focus-visible/row:invisible",
+            )}
+          >
+            {(isSession ? node.count : node.panes.length) > 99 ? "99+" : isSession ? node.count : node.panes.length}
+          </span>
+        ) : null}
         {/* b: a session's "+" adds a window; a: a window's "+" adds a pane to it (design note §5.1). */}
         {controlReady && node.location.localActions ? <PlusAffordance
           label={plusLabel(isSession ? "session" : "window")}
@@ -142,9 +200,68 @@ function GroupRow({
   )
 }
 
+/**
+ * The PR badge (XTRM-1307, t3code's ThreadLinkBadge): GitHub's actual state as a coloured lucide glyph
+ * (`GitPullRequestArrow` open, `GitPullRequestDraft` draft, `GitPullRequestClosed` closed, `GitMerge`
+ * merged) followed by the number, in the state's own ink — no pill box, as t3code draws it. `verified`
+ * false means the badge still rests on Substrate's record, and the tooltip says so.
+ */
+const PR_STATE = {
+  open: { icon: "prOpen", tone: "text-pr-open", word: "Open" },
+  draft: { icon: "prDraft", tone: "text-pr-draft", word: "Draft" },
+  closed: { icon: "prClosed", tone: "text-pr-closed", word: "Closed" },
+  merged: { icon: "prMerged", tone: "text-pr-merged", word: "Merged" },
+} as const
+
+function PrBadge({ pr, testId }: { pr: NonNullable<IssueNow["pr"]>; testId: string }) {
+  const state = PR_STATE[pr.state === "open" && pr.draft ? "draft" : pr.state]
+  const title = `${pr.repository}#${pr.number} — ${state.word}${pr.verified ? "" : " (reported, not verified)"}`
+  const className = "inline-flex shrink-0 items-center gap-0.5 font-normal"
+  const content = (
+    <>
+      <Icon name={state.icon} size="micro" className={cn("shrink-0", state.tone)} />
+      <span data-testid="pr-number" className={cn("truncate text-2xs leading-none tabular", state.tone)}>#{pr.number}</span>
+    </>
+  )
+  return pr.url ? (
+    <a
+      data-testid={testId}
+      href={pr.url}
+      target="_blank"
+      rel="noreferrer"
+      title={title}
+      aria-label={title}
+      className={className}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {content}
+    </a>
+  ) : (
+    <span data-testid={testId} title={title} role="img" aria-label={title} className={className}>
+      {content}
+    </span>
+  )
+}
+
+/**
+ * The activity slot carries the state as the sidebar's compact mark (dot or shield) at the row's right
+ * edge. The state word lives in the mark's tooltip and the row's aria-label, not as text on the row
+ * (operator, 2026-12-15: the `Failed` and `Waiting` words were redundant). Idle and waiting draw no
+ * mark and no empty slot. The payload exposes no real turn start, so the row shows no elapsed duration:
+ * the last-write timestamp is never turned into one.
+ */
+function AgentActivitySlot({ agent }: { agent: ViewerAgent }) {
+  const label = sidebarDotLabel(agent.status, agent.statusNote)
+  return (
+    <span data-testid="pane-row-activity" title={label} className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1 text-xs text-ink-muted">
+      {SIDEBAR_DOT_SHOWN[agent.status] ? <SidebarDot status={agent.status} note={agent.statusNote} /> : null}
+    </span>
+  )
+}
+
 function PaneRowBody({
   pane,
-  selected,
   host,
   expandable,
   expanded,
@@ -152,27 +269,38 @@ function PaneRowBody({
   onToggle,
 }: {
   pane: PaneNode
-  selected: boolean
   host: { glyph: HostGlyphName; label: string } | null
   expandable: boolean
   expanded: boolean
-  /** The nest's live and blocked activations — what the circle reports. */
   count: number
   onToggle: () => void
 }) {
   const { agent } = pane
+  // The projected claim/journal association wins over the launcher's assigned reference.
+  const issueRef = agent.issueNow?.ref || agent.issue || null
+  const issueTitle = agent.issueNow?.title?.trim() || null
+  const issueSource = agent.issueNow?.state === "claim" ? "Live claim" : agent.issueNow?.state === "journal" ? "Last journaled issue" : "Launcher assignment"
   return (
-    <>
-      <span className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)" }}>
-        {/* The pane row carries a host glyph only when it is the row that speaks for the window: a
-            single-pane window's stand-in row, or a pane in a window that mixes hosts (XTRM-1155). */}
-        <span className="flex min-w-0 items-center gap-1">
-          {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
-          <span className={cn("min-w-0 truncate text-sm text-read", selected ? "font-medium" : undefined)}>{agent.name}</span>
-          {/* The specialists' disclosure (design note §5.1): the same chevron the group rows use, right after
-              the name, because an activation is the one thing that genuinely runs in this pane. The row still
-              selects its scope; the chevron alone folds the nest (the arrow keys do too). */}
-          {expandable ? (
+    <span
+      data-testid="pane-row-body"
+      className="flex min-w-0 flex-1 flex-col"
+      style={{ marginLeft: "var(--row-indent)", containerType: "inline-size", containerName: "agent-row" }}
+    >
+      <span data-testid="pane-row-identity" className="flex h-5 min-w-0 items-center gap-1">
+        {host ? <HostGlyph glyph={host.glyph} label={host.label} className="text-icon-ink" /> : null}
+        <span title={agent.name} className="min-w-0 truncate text-row font-normal text-read">
+          {displayAgentName(agent.name, agent.repo, agent.provider)}
+        </span>
+        {expandable ? (
+          <span className="flex shrink-0 items-center group-hover/row:gap-0.5 group-focus-within/row:gap-0.5">
+            <span
+              data-testid="specialists-count"
+              aria-hidden
+              title={`${count} specialist${count === 1 ? "" : "s"}`}
+              className="invisible w-0 shrink-0 overflow-hidden text-right text-2xs leading-none tabular text-ink-muted group-hover/row:visible group-hover/row:w-[3.5ch] group-focus-within/row:visible group-focus-within/row:w-[3.5ch]"
+            >
+              {count > 99 ? "99+" : count}
+            </span>
             <span
               aria-hidden
               data-testid="specialists-disclosure"
@@ -184,59 +312,117 @@ function PaneRowBody({
             >
               <Icon name="chevronDown" size="xs" className={cn("transition-transform", !expanded && "-rotate-90")} />
             </span>
-          ) : null}
-        </span>
-        {/* Line 2, in the operator's order (XTRM-1048): the role, then the runtime, then the folder and
-            the repo. Spacing only, no separators; the state rides on the dot alone and is not written
-            here a second time. */}
-        <span data-testid="pane-row-line2" className="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">
-          <RoleLabel role={agent.role} />
-          <span className="shrink-0">{PROVIDER_LABEL[agent.provider]}</span>
-          {agent.repo ? (
-            <span className="flex min-w-0 items-center gap-0.5" title={agent.cwd}>
-              <Icon name="folder" size="micro" className="shrink-0" />
-              <span className="min-w-0 truncate">{agent.repo}</span>
-            </span>
-          ) : null}
-          {/* How many activations the nest holds (design note §5.1): a circle no larger than the folder
-              icon beside it, so the dot keeps the column it shares with every other row. Only live and
-              blocked activations are rows, so the circle never counts finished work. */}
-          {expandable ? (
-            <span
-              data-testid="specialists-count"
-              title={`${count} specialist${count === 1 ? "" : "s"}`}
-              className="flex size-3 shrink-0 items-center justify-center rounded-full border border-ink-muted/40 text-2xs leading-none tracking-tighter tabular"
-            >
-              {/* Twelve pixels is the folder icon's own size, so a two-digit count is set down to fit
-                  rather than widen the circle past it. */}
-              <span className={count > 9 ? "scale-[0.75]" : undefined}>{count}</span>
-            </span>
-          ) : null}
-        </span>
+          </span>
+        ) : null}
+        <AgentActivitySlot agent={agent} />
       </span>
-      <SidebarDot status={agent.status} note={agent.statusNote} className="mt-[0.1875rem]" />
-    </>
+      {issueTitle ? (
+        <span data-testid="pane-row-issue-title" title={issueTitle} className="h-4 min-w-0 truncate text-xs text-ink-muted">
+          {issueTitle}
+        </span>
+      ) : null}
+      {/* Provider, role, repository and issue reference lead; only the PR takes the trailing edge. */}
+      <span data-testid="pane-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
+        <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+          <ProviderGlyph provider={agent.provider} />
+          <RoleLabel role={agent.role} />
+          {agent.role && agent.repo ? <span data-testid="pane-row-role-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {agent.repo ? (
+            <span data-testid="pane-row-repo" className="min-w-0 truncate" title={agent.cwd}>
+              {agent.repo}
+            </span>
+          ) : null}
+          {agent.repo && issueRef ? <span data-testid="pane-row-repo-issue-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {issueRef ? (
+            <span
+              data-testid="pane-row-issue-pill"
+              title={`${issueRef} — ${issueSource}${issueTitle ? " · " + issueTitle : ""}`}
+              className="min-w-0 max-w-[7rem] shrink-0 truncate font-mono text-2xs font-normal text-ink-muted"
+            >
+              {issueRef}
+            </span>
+          ) : null}
+        </span>
+        {agent.issueNow?.pr ? <PrBadge pr={agent.issueNow.pr} testId="pane-pr-pill" /> : null}
+      </span>
+    </span>
   )
 }
 
-/** A specialist activation: one line, at the dispatcher's text start, the dot in the pane's own dot column
- *  (design note §5.3, R1–R3). The words live in the tooltip and the accessible label, never on the row. */
-function SpecialistRowBody({ node }: { node: SpecialistNode }) {
-  const { activation } = node
+/**
+ * The activation's trailing status slot, matching the pane row's: its real elapsed duration (from the
+ * runtime's dispatch timestamp, never the last write) and the compact state mark at the row's right
+ * edge, in the pane's dot column. The state word stays in the mark's tooltip and the row's label.
+ */
+function SpecialistActivitySlot({ activation }: { activation: SpecialistActivation }) {
   const state = activationStatus(activation)
   return (
-    <>
-      <span className="min-w-0 truncate text-xs text-read" style={{ marginLeft: "var(--row-indent)" }}>
-        {activation.specialist}
+    <span
+      data-testid="specialist-row-activity"
+      title={sidebarDotLabel(state.status, state.note)}
+      className="ml-auto flex min-w-0 max-w-[40%] shrink-0 items-center justify-end gap-1 text-2xs text-ink-muted"
+    >
+      <RowElapsed activation={activation} className="min-w-0 max-w-full truncate" />
+      {SIDEBAR_DOT_SHOWN[state.status] ? <SidebarDot status={state.status} note={state.note} /> : null}
+    </span>
+  )
+}
+
+/**
+ * A specialist activation in the pane row's own grammar (§5.3, operator 2026-12-12 and 2026-12-15): the
+ * specialist, its activation id and its status slot on the first line, the Substrate issue title when
+ * present on the second, and the model · repository with the issue reference beside it and the PR on
+ * the metadata line. No role word: the row is a specialist's, and saying so on every row of the nest is repetition.
+ * The id is secondary metadata: compact muted mono, with the full identifier in its tooltip.
+ */
+function SpecialistRowBody({ node }: { node: SpecialistNode }) {
+  const { activation } = node
+  const repo = activationRepo(activation.worktree)
+  const issueTitle = activation.issueNow?.title?.trim() || null
+  return (
+    <span data-testid="specialist-row-body" className="flex min-w-0 flex-1 flex-col" style={{ marginLeft: "var(--row-indent)", containerType: "inline-size", containerName: "agent-row" }}>
+      <span className="flex h-5 min-w-0 items-center gap-1">
+        <span data-testid="specialist-name" className="min-w-0 truncate text-row font-normal text-read">{activation.specialist}</span>
+        {/* The activation id is the row's discriminator now that the work ref moved to the tooltip:
+            two activations of one specialist never read alike, and the id is the runtime's own. It
+            uses compact muted mono so the specialist name keeps priority. */}
+        <span
+          data-testid="specialist-id"
+          title={activation.id}
+          className="min-w-0 max-w-[40%] truncate font-mono text-2xs font-normal text-ink-muted"
+        >
+          {shortActivationId(activation.id)}
+        </span>
+        <SpecialistActivitySlot activation={activation} />
       </span>
-      {/* The work ref sits immediately after the name (operator ruling, 2026-11-29): it stays put while
-          the name truncates, so two activations of one specialist never read alike. */}
-      <span data-testid="specialist-work" className="shrink-0 text-2xs text-ink-muted">
-        {activation.work}
+      {issueTitle ? (
+        <span data-testid="specialist-row-issue-title" title={issueTitle} className="h-4 min-w-0 truncate text-xs text-ink-muted">
+          {issueTitle}
+        </span>
+      ) : null}
+      <span data-testid="specialist-row-line2" className="flex h-4 min-w-0 items-center gap-1 text-xs text-ink-muted">
+        <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+          {activation.model ? <span data-testid="specialist-model" title={activation.model} className="min-w-0 max-w-[58%] truncate">{activation.model}</span> : null}
+          {activation.model && repo ? <span data-testid="specialist-row-role-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {repo ? (
+            <span data-testid="pane-row-repo" className="min-w-0 truncate" title={activation.worktree ?? undefined}>
+              {repo}
+            </span>
+          ) : null}
+          {repo && activation.issueNow ? <span data-testid="specialist-row-repo-issue-dot" aria-hidden className="shrink-0 text-ink-faint">·</span> : null}
+          {activation.issueNow ? (
+            <span
+              data-testid="specialist-row-issue-pill"
+              title={activation.issueNow.ref}
+              className="min-w-0 max-w-[7rem] shrink-0 truncate font-mono text-2xs font-normal text-ink-muted"
+            >
+              {activation.issueNow.ref}
+            </span>
+          ) : null}
+        </span>
+        {activation.issueNow?.pr ? <PrBadge pr={activation.issueNow.pr} testId="specialist-pr-pill" /> : null}
       </span>
-      <span className="min-w-0 flex-1" />
-      <SidebarDot status={state.status} note={state.note} />
-    </>
+    </span>
   )
 }
 
@@ -384,15 +570,16 @@ export function SessionTree({
   const slot = draftRow ? draftSlot(rows, draftRow.placement) : null
 
   return (
-    <div role="tree" aria-label="tmux sessions" className="flex flex-col">
+    <div role="tree" aria-label="tmux sessions" className="flex flex-col gap-1">
       {rows.map((row) => {
         const node = row.node
-        // A specialist activation row (design note §5.3): one line, selected as its own entity, no row menu.
+        // A specialist activation row (design note §5.3, §5.8): the pane row's anatomy, selected as its
+        // own entity, with the runtime's control channel behind its menu.
         if (node.kind === "specialist") {
           const { activation } = node
           const state = activationStatus(activation)
           const current = row.key === activationKey
-          return (
+          const element = (
             <div
               key={row.key}
               ref={(element) => {
@@ -423,12 +610,18 @@ export function SessionTree({
                   if (focusedRef.current === key && refs.current.get(key)?.isConnected) focusedRef.current = null
                 }, 0)
               }}
-              onKeyDown={(event) => handleKeyDown(event, row)}
+              onKeyDown={(event) => {
+                if (controlReady && node.pane.location.localActions && openMenuFromKeyboard(event)) return
+                handleKeyDown(event, row)
+              }}
               style={{ "--row-indent": `${(row.level - 1) * INDENT_REM}rem` } as CSSProperties}
               className={cn(
                 "sp-row group/row",
                 ROW_BASE,
-                "h-6",
+                ROW_TWO_LINE,
+                // The host may not report a model yet (a starting activation), and an empty second line
+                // would collapse the row to 32 px: hold the two-line height so the list never jumps.
+                "min-h-11",
                 current && ROW_SELECTED,
                 row.index === row.siblings - 1 && "sp-last",
                 row.key === flashKey && "xtrm-row-flash",
@@ -437,6 +630,18 @@ export function SessionTree({
               <SpecialistRowBody node={node} />
             </div>
           )
+          const target: MenuTarget = {
+            kind: "specialist",
+            paneId: node.pane.agent.paneId,
+            rowKey: node.key,
+            activationId: activation.id,
+            specialist: activation.specialist,
+            phase: activation.phase,
+            askMessageId: activation.askMessageId ?? null,
+          }
+          return controlReady && node.pane.location.localActions
+            ? <MenuRow key={row.key} anchor={row.key} target={target} trigger={element} onAction={onMenuAction} />
+            : element
         }
         const selected = row.key === selectedKey
         // The host glyph stands beside the name it belongs to, so its words join the row's accessible name
@@ -446,7 +651,7 @@ export function SessionTree({
         const hostWords = node.kind === "session" ? "" : windowRowHost || paneRowHost ? `, ${(windowRowHost ?? paneRowHost)!.label}` : ""
         const label =
           node.kind === "pane"
-            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${hostWords}`
+            ? `${node.agent.name}, ${node.agent.role ? `${node.agent.role}, ` : ""}${PROVIDER_LABEL[node.agent.provider]}${node.agent.issueNow?.ref || node.agent.issue ? `, ${node.agent.issueNow?.ref || node.agent.issue}${node.agent.issueNow?.title ? ` ${node.agent.issueNow.title}` : ""}` : ""}, ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}${row.expandable ? `, ${nestedActivations(node.agent.specialists ?? []).length} specialists` : ""}${hostWords}`
             : node.kind === "session"
               ? `${node.name}, ${node.count} agents${!node.location.defaultSocket && node.location.tmuxServer ? `, socket ${node.location.tmuxServer}` : ""}`
               : `${node.name}, ${node.panes.length} agents${hostWords}`
@@ -482,7 +687,7 @@ export function SessionTree({
             aria-expanded={row.expandable ? row.expanded : undefined}
             aria-selected={selected}
             aria-label={label}
-            title={node.kind === "pane" ? `${node.agent.provider} · ${node.agent.windowName || `window ${node.agent.windowIndex}`} · ${node.agent.cwd}${paneRowHost ? ` · ${paneRowHost.label}` : ""}` : undefined}
+            title={node.kind === "pane" ? `${node.agent.provider} · ${node.agent.windowName || `window ${node.agent.windowIndex}`} · ${node.agent.cwd}${paneRowHost ? ` · ${paneRowHost.label}` : ""} · ${sidebarDotLabel(node.agent.status, node.agent.statusNote)}` : undefined}
             tabIndex={row.key === tabbable ? 0 : -1}
             data-key={row.key}
             data-provider={node.kind === "pane" ? node.agent.provider : undefined}
@@ -513,7 +718,6 @@ export function SessionTree({
             {node.kind === "pane" ? (
               <PaneRowBody
                 pane={node}
-                selected={selected}
                 host={paneRowHost}
                 expandable={row.expandable}
                 expanded={row.expanded}

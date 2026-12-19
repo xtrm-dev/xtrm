@@ -63,9 +63,6 @@ export type BoardBinding = {
 const str = (value: unknown, max = 200): string | null =>
   typeof value === "string" && value.length > 0 && value.length <= max ? value : null;
 
-const strList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
-
 export function defaultConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.XTRM_PM_CONFIG ?? join(homedir(), ".config", "xtrm", "project-management.json");
 }

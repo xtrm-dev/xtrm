@@ -144,3 +144,54 @@ export function useSidebarLayout() {
 
   return { narrow, open, width: layout.width, setOpen, toggle, resize }
 }
+
+/** Pinned inspector column width (XTRM-1348): default 400, min 272, max 704 and at most 60% of the frame. */
+export const INSPECTOR_WIDTH = { default: 400, min: 272, max: 704 } as const
+
+/** The frame-dependent ceiling for a pinned inspector width; never below the minimum. */
+export function inspectorWidthMax(frameWidth: number = Number.POSITIVE_INFINITY): number {
+  const fromFrame = Number.isFinite(frameWidth) ? Math.floor(frameWidth * 0.6) : INSPECTOR_WIDTH.max
+  return Math.max(INSPECTOR_WIDTH.min, Math.min(INSPECTOR_WIDTH.max, fromFrame))
+}
+
+export function clampInspectorWidth(width: number, frameWidth: number = Number.POSITIVE_INFINITY, min: number = INSPECTOR_WIDTH.min): number {
+  if (Number.isNaN(width)) return min
+  const max = Math.max(min, inspectorWidthMax(frameWidth))
+  return Math.min(max, Math.max(min, Math.round(width)))
+}
+
+/** Restored pinned inspector width from the shared layout object; validated, clamped, never throws. */
+export function restoreInspectorWidth(storage: Pick<Storage, "getItem"> = localStorage): number {
+  try {
+    const raw: unknown = JSON.parse(storage.getItem(LAYOUT_STORAGE_KEY) ?? "null")
+    if (!raw || typeof raw !== "object") return INSPECTOR_WIDTH.default
+    const stored = (raw as { inspectorWidth?: unknown }).inspectorWidth
+    return typeof stored === "number" && Number.isFinite(stored) ? clampInspectorWidth(stored) : INSPECTOR_WIDTH.default
+  } catch {
+    return INSPECTOR_WIDTH.default
+  }
+}
+
+/** Persists the pinned inspector width into the shared layout object, keeping the sidebar fields. */
+export function persistInspectorWidth(width: number, storage: Pick<Storage, "getItem" | "setItem"> = localStorage) {
+  try {
+    let previous: Record<string, unknown> = {}
+    try {
+      const raw: unknown = JSON.parse(storage.getItem(LAYOUT_STORAGE_KEY) ?? "null")
+      if (raw && typeof raw === "object") previous = raw as Record<string, unknown>
+    } catch {
+      // unreadable: start from an empty object
+    }
+    storage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ ...previous, inspectorWidth: clampInspectorWidth(width) }))
+  } catch {
+    // storage unavailable: the width simply does not persist
+  }
+}
+
+/** The pinned inspector width state: restored once, persisted on change, clamped without a frame bound. */
+export function useInspectorWidth() {
+  const [width, setWidthState] = useState(restoreInspectorWidth)
+  useEffect(() => persistInspectorWidth(width), [width])
+  const setWidth = useCallback((next: number) => setWidthState(current => (Number.isFinite(next) ? clampInspectorWidth(next) : current)), [])
+  return [width, setWidth] as const
+}

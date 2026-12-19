@@ -8,6 +8,7 @@ import {
   buildTree,
   flatten,
   mergeLive,
+  mergeThreadMeta,
   navigate,
   paneKey,
   railNext,
@@ -17,7 +18,7 @@ import {
   treeScope,
   type FlatRow,
 } from "../src/lib/tree.ts"
-import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
+import type { ThreadMeta, ViewerAgent, ViewerSession } from "../src/shared/types.ts"
 
 let counter = 0
 
@@ -287,4 +288,15 @@ test("a payload from the instance a restart replaced never repaints the live age
   const live10 = [{ ...live.agents[0], paneId: "%10", id: "%10", key: JSON.stringify(["laptop", "/tmux/default", "%10"]) }]
   const same = mergeLive([live], live.name, { session: live.name, host: live.host, serverId: live.serverId, generation: live.generation, agents: live10 })
   assert.deepEqual(same[0].agents.map((entry) => entry.paneId), ["%10"], "a payload from the live instance still merges")
+})
+
+test("same-version thread meta still adopts a pane's replacement agents", () => {
+  const old = agent({ paneId: "%1", provider: "claude", name: "old-claude", sessionFile: null })
+  const fresh = agent({ paneId: "%1", provider: "pi", name: "new-pi", sessionFile: null })
+  const previous: ThreadMeta = { session: "xx", serverId: "tmux:test", version: "v1", agents: [old], capturedAt: 1 }
+  const merged = mergeThreadMeta(previous, { ...previous, capturedAt: 2, version: "v1", agents: [fresh] })
+  assert.notEqual(merged, previous, "agent replacement refreshes the meta snapshot even when the version matches")
+  assert.deepEqual(merged.agents.map((entry) => [entry.provider, entry.name]), [["pi", "new-pi"]])
+  const unchanged = mergeThreadMeta(merged, { ...merged, capturedAt: 3 })
+  assert.equal(unchanged, merged, "an unchanged poll keeps the meta object")
 })

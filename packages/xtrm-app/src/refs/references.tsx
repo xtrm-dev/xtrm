@@ -1,122 +1,20 @@
 import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } from "react";
+import { PreviewCard } from "@base-ui/react/preview-card";
 import type { IssueSummary } from "../adapters/index.tsx";
 import { projectForRepo, useGithubIssue, useIssues, useProjects, usePull } from "../app/queries.ts";
-import { pullStateLabel, pullUrl, resolvePullReference } from "../github/pr.ts";
-import { PrKey } from "../ui/pr-key.tsx";
+import { checkLabel, pullStateLabel, pullUrl, resolvePullReference, parseBarePullNumber } from "../github/pr.ts";
+import { PrKey, prStateMeta } from "../ui/pr-key.tsx";
 import { githubIssueUrl, issueStateLabel, issueStateTone, parseGithubIssueRef } from "../github/issues.ts";
 import { IssueKeyPill } from "../ui/issue-key-pill.tsx";
 import { lifecycleLabel } from "../issues/meta.tsx";
+import { issueStatus } from "../issues/issue-table.ts";
 import { JiraChip, JiraKeyReference, useJiraIssueIndex } from "../project/jira/JiraChip.tsx";
 import { useShell } from "../shell/context.tsx";
 import { Icon } from "../ui/icon.tsx";
 import { StatusDot, Tip, cx } from "../ui/primitives.tsx";
 
-/**
- * Typed context reference (PRD §10). One vocabulary for drawer traversal, rendered prose,
- * and — when the Agent surface lands — composer `@` mentions.
- * `issue` resolves against the Substrate index; `jira` is an explicit `@jira:KEY-123` in the
- * repository's bound Jira project; `key` is a bare key whose provider is still unknown, so it
- * resolves Substrate first, then the bound Jira project, then prose (ADR-002 D6). `pr` is
- * `owner/repo#N`, or a bare `#N` that resolves against the repository of the reading surface.
- */
-export type ContextReference =
-  | { kind: "issue"; ref: string }
-  | { kind: "pr"; ref: string }
-  | { kind: "gh-issue"; ref: string }
-  | { kind: "jira"; ref: string }
-  | { kind: "key"; ref: string };
-
-/** `@issue:XTRM-3` / `@pr:owner/repo#N` / `@jira:KEY-123` — the serialized form a composer mention emits. */
-export const formatReference = (r: ContextReference) => `@${r.kind}:${r.ref}`;
-
-const ISSUE_REF = "[A-Za-z][A-Za-z0-9]*-\\d+(?:\\.\\d+)*";
-// No segment may start with a dot: `../..#5` must stay prose (same-origin
-// path traversal through the PR API).
-const REPO_SEGMENT = "[A-Za-z0-9_-][A-Za-z0-9_.-]*";
-const REPO_REF = `${REPO_SEGMENT}/${REPO_SEGMENT}`;
-const PR_REF = `${REPO_REF}#\\d+`;
-// The bridge's own key shape (ADR-002 §3). An explicit `@jira:` form outside it stays prose:
-// the bridge would refuse the key as a bad request, so no chip may promise it resolves.
-const JIRA_KEY = "[A-Z][A-Z0-9_]+-\\d+";
-
-/**
- * Explicit `@issue:REF`, explicit `@jira:KEY`, explicit `@pr:owner/repo#N`, a canonical
- * `owner/repo#N`, a bare key (`XTRM-3`, `MMD-551`, `XTRM-252.13.1`), or a bare `#N` pull request
- * scoped to the reading surface. A bare key is provider-unknown: it resolves Substrate first,
- * then the repository's bound Jira project, then prose. Bare keys and bare numbers only render
- * as chips when they resolve. The canonical PR form is tried before the bare key so a repository
- * named like an issue key stays one reference, and `@jira:` is tried before the bare key so the
- * forced provider is never re-read as a Substrate key.
- */
-export const REFERENCE_PATTERN = new RegExp(
-  `@jira:(?<jira>${JIRA_KEY})|@issue:(?<issue>${ISSUE_REF})|@pr:(?<pr>${PR_REF})|(?<![\\w/.])(?<canonicalPr>${PR_REF})(?![0-9A-Za-z])|\\b(?<bareIssue>${ISSUE_REF})\\b|(?<![\\w/.])(?<barePr>#\\d+)(?![0-9A-Za-z])`,
-  "g",
-);
-
-export function parseReference(text: string): ContextReference | null {
-  const clean = text.trim();
-  const gh = /^@gh-issue:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+)$/.exec(clean);
-  if (gh) return { kind: "gh-issue", ref: gh[1]! };
-  let m = /^@issue:([A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*)$/.exec(clean);
-  if (m) return { kind: "issue", ref: m[1]! };
-  m = /^@jira:([A-Z][A-Z0-9_]+-\d+)$/.exec(clean);
-  if (m) return { kind: "jira", ref: m[1]! };
-  m = /^@pr:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+)$/.exec(clean);
-  if (m) return { kind: "pr", ref: m[1]! };
-  return null;
-}
-
-const HREF_ISSUE_PREFIX = "xtrm-ref:issue:";
-const HREF_PR_PREFIX = "xtrm-ref:pr:";
-const HREF_JIRA_PREFIX = "xtrm-ref:jira:";
-const HREF_KEY_PREFIX = "xtrm-ref:key:";
-
-type MdNode = { type: string; value?: string; url?: string; children?: MdNode[] };
-
-/**
- * remark plugin: turns references in text into `xtrm-ref:` links, which `Markdown`
- * renders as `ReferenceChip`. Code, inline code, and existing links are left untouched.
- */
-export function remarkReferences() {
-  const split = (value: string): MdNode[] => {
-    const out: MdNode[] = [];
-    let last = 0;
-    REFERENCE_PATTERN.lastIndex = 0;
-    for (const m of value.matchAll(REFERENCE_PATTERN)) {
-      const g = m.groups ?? {};
-      const ref = (g.jira ?? g.pr ?? g.canonicalPr ?? g.barePr ?? g.issue ?? g.bareIssue)!;
-      // The href carries the provider the text named: an explicit namespace keeps its provider,
-      // a bare key stays `key` until the chip resolves it (Substrate, then Jira, then prose).
-      const prefix = g.jira !== undefined
-        ? HREF_JIRA_PREFIX
-        : g.pr !== undefined || g.canonicalPr !== undefined || g.barePr !== undefined
-          ? HREF_PR_PREFIX
-          : g.bareIssue !== undefined
-            ? HREF_KEY_PREFIX
-            : HREF_ISSUE_PREFIX;
-      if (m.index! > last) out.push({ type: "text", value: value.slice(last, m.index) });
-      out.push({ type: "link", url: prefix + ref, children: [{ type: "text", value: m[0] }] });
-      last = m.index! + m[0].length;
-    }
-    if (last < value.length) out.push({ type: "text", value: value.slice(last) });
-    return out;
-  };
-  const walk = (node: MdNode) => {
-    if (!node.children || node.type === "link" || node.type === "linkReference") return;
-    node.children = node.children.flatMap((child) => (child.type === "text" && child.value ? split(child.value) : (walk(child), [child])));
-  };
-  return (tree: MdNode) => walk(tree);
-}
-
-/** Reference href → reference, for the markdown `a` renderer. */
-export function referenceFromHref(href: string | undefined): ContextReference | null {
-  if (!href) return null;
-  if (href.startsWith(HREF_ISSUE_PREFIX)) return { kind: "issue", ref: href.slice(HREF_ISSUE_PREFIX.length) };
-  if (href.startsWith(HREF_PR_PREFIX)) return { kind: "pr", ref: href.slice(HREF_PR_PREFIX.length) };
-  if (href.startsWith(HREF_JIRA_PREFIX)) return { kind: "jira", ref: href.slice(HREF_JIRA_PREFIX.length) };
-  if (href.startsWith(HREF_KEY_PREFIX)) return { kind: "key", ref: href.slice(HREF_KEY_PREFIX.length) };
-  return null;
-}
+import { formatReference, type ContextReference } from "./reference-syntax.ts";
+export { formatReference, parseReference, REFERENCE_PATTERN, remarkReferences, referenceFromHref, type ContextReference } from "./reference-syntax.ts";
 
 /**
  * The reference kinds a host can hand to the drawer. A Jira issue opens at its browse URL and a
@@ -168,33 +66,52 @@ export function useIssueIndex() {
 
 /**
  * The one chip for a referenced entity: status, hierarchical key (flat ref dimmed), optional title.
- * Unresolved references render as their plain text, never as a dead link.
+ * Unresolved references never become dead links. Transcript PR numbers reserve a neutral slot.
  * PR references (`owner/repo#N`) render with the pull icon and open the PR drawer.
  */
-export function ReferenceChip({
-  reference,
-  showTitle,
-  fallback,
-  unresolved,
-  showAlias = true,
-  className,
-}: {
+export interface ReferenceChipProps {
   reference: ContextReference;
   showTitle?: boolean;
+  compactPr?: boolean;
+  /** Rich hover preview in running prose; other surfaces keep the existing tooltip. */
+  previewIssue?: boolean;
   fallback?: string;
   /** Rendered as-is when the reference does not resolve (e.g. prose text that only looks like a key, such as UTF-8). */
   unresolved?: ReactNode;
   /** `false` renders the primary key alone; the alias moves to the tooltip (§4.5 Linked cell). */
   showAlias?: boolean;
   className?: string;
-}) {
+}
+
+/** Lets a host outside Console render references without mounting the Console query/shell providers. */
+const HostReferenceChip = createContext<((props: ReferenceChipProps) => ReactNode) | null>(null);
+
+export function ReferenceHostProvider({ render, children }: { render: (props: ReferenceChipProps) => ReactNode; children: ReactNode }) {
+  return <HostReferenceChip.Provider value={render}>{children}</HostReferenceChip.Provider>;
+}
+
+export function ReferenceChip(props: ReferenceChipProps) {
+  const host = useContext(HostReferenceChip);
+  return host ? <>{host(props)}</> : <ConsoleReferenceChip {...props} />;
+}
+
+function ConsoleReferenceChip({
+  reference,
+  showTitle,
+  fallback,
+  unresolved,
+  showAlias = true,
+  compactPr = false,
+  previewIssue = false,
+  className,
+}: ReferenceChipProps) {
   if (reference.kind === "gh-issue") return <GithubIssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
-  if (reference.kind === "pr") return <PullReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
+  if (reference.kind === "pr") return compactPr ? <TranscriptPullReferenceChip reference={reference} fallback={fallback} className={className} /> : <PullReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} className={className} />;
   if (reference.kind === "jira") return <JiraReferenceChip reference={reference} fallback={fallback} />;
   if (reference.kind === "key") {
-    return <KeyReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} />;
+    return <KeyReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} previewIssue={previewIssue} />;
   }
-  return <IssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} />;
+  return <IssueReferenceChip reference={reference} showTitle={showTitle} fallback={fallback} unresolved={unresolved} showAlias={showAlias} className={className} previewIssue={previewIssue} />;
 }
 
 
@@ -273,6 +190,52 @@ function GithubIssueReferenceChip({ reference, showTitle, fallback, className }:
   return !showTitle && title ? <Tip label={title}>{chip}</Tip> : chip;
 }
 
+/** Markdown-only PR identity. Metadata never changes the inline width. */
+function TranscriptPullReferenceChip({ reference, fallback, className }: { reference: { kind: "pr"; ref: string }; fallback?: string; className?: string }) {
+  const shell = useShell();
+  const hostOpen = useContext(OpenReference);
+  const repo = useReferenceRepo();
+  const parsed = resolvePullReference(reference.ref, repo);
+  const valid = !!parsed && Number.isSafeInteger(parsed.number) && parsed.number > 0;
+  const pull = usePull(valid ? parsed!.fullName.toLowerCase() : "", valid ? parsed!.number : null);
+  const bare = parseBarePullNumber(reference.ref);
+  const number = valid && parsed ? parsed.number : bare;
+  if (number === null || !Number.isSafeInteger(number) || number <= 0) return <>{fallback ?? reference.ref}</>;
+  const compactClass = cx("inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1 align-baseline leading-5 outline-none", className);
+  const key = <PrKey number={number} state={pull.data?.state ?? null} draft={pull.data?.draft} className="shrink-0" />;
+  // Unknown numbers keep the exact final geometry but remain non-interactive until verified.
+  if (!valid || !parsed || (bare !== null && !pull.data)) return (
+    <span className={compactClass} data-pr-number={number} data-pr-state="unknown" title={valid ? "Pull request not verified" : "Repository not known"}>{key}</span>
+  );
+  const target: DrawerableReference = { kind: "pr", ref: `${parsed.fullName}#${parsed.number}` };
+  const state = prStateMeta(pull.data?.state ?? null, pull.data?.draft);
+  const inspect = () => { if (hostOpen) hostOpen(target); else shell.inspect(target); };
+  return (
+    <PreviewCard.Root>
+      <PreviewCard.Trigger render={<a href={pullUrl(parsed.fullName, parsed.number)} target="_blank" rel="noreferrer noopener" />}
+        data-reference={formatReference(target)} data-pr-number={number} data-pr-state={pull.data ? state.word.toLowerCase() : "unknown"}
+        aria-label={`Pull request ${target.ref}, ${state.word}${pull.data?.title ? ", " + pull.data.title : ""}. Alt+Enter to inspect.`}
+        onClick={(e) => { e.stopPropagation(); if (e.altKey) { e.preventDefault(); inspect(); } }}
+        onKeyDown={(e) => { if (e.altKey && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); inspect(); } }}
+        className={cx(compactClass, "hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent/40")}>
+        {key}
+      </PreviewCard.Trigger>
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner sideOffset={6} className="z-50">
+          <PreviewCard.Popup className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-lg bg-raised p-3 text-xs text-ink shadow-float">
+            <div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-ink-muted">{target.ref}</span><span className={state.keyClass}>{state.word}</span></div>
+            <div className="break-words text-sm font-medium">{pull.data?.title ?? "Metadata not verified"}</div>
+            {pull.data?.author && <div className="text-ink-muted">{pull.data.author}</div>}
+            {pull.data?.headBranch && pull.data.baseBranch && <div className="break-all font-mono text-ink-muted">{pull.data.headBranch} → {pull.data.baseBranch}</div>}
+            {pull.data?.checks != null && <div className="text-ink-muted">{checkLabel(pull.data.checks)}</div>}
+            <button type="button" className="self-start rounded-sm px-1 py-0.5 text-accent-ink hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent/40" onClick={(e) => { e.stopPropagation(); inspect(); }}>Inspect in Console</button>
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>
+  );
+}
+
 function PullReferenceChip({ reference, showTitle, fallback, className }: { reference: { kind: "pr"; ref: string }; showTitle?: boolean; fallback?: string; className?: string }) {
   const shell = useShell();
   const hostOpen = useContext(OpenReference);
@@ -335,8 +298,8 @@ function IssueReferenceChip({
   showTitle,
   fallback,
   unresolved,
-  showAlias = true,
   className,
+  previewIssue = false,
 }: {
   reference: { kind: "issue"; ref: string };
   showTitle?: boolean;
@@ -344,6 +307,7 @@ function IssueReferenceChip({
   unresolved?: ReactNode;
   showAlias?: boolean;
   className?: string;
+  previewIssue?: boolean;
 }) {
   const index = useIssueIndex();
   const shell = useShell();
@@ -375,6 +339,29 @@ function IssueReferenceChip({
       {showTitle && <span className={cx("min-w-0 truncate text-sm", issue.lifecycle === "open" ? "text-ink" : "text-ink-muted")}>{issue.title}</span>}
     </button>
   );
+  if (previewIssue) {
+    const status = issueStatus(issue);
+    const facts = [issue.kind, issue.priority != null ? `P${issue.priority}` : null, issue.scrutiny, `rev ${issue.revision}`].filter(Boolean);
+    return <PreviewCard.Root>
+      <PreviewCard.Trigger render={chip} />
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner sideOffset={6} className="z-50">
+          <PreviewCard.Popup data-substrate-preview="" className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-lg bg-raised p-3 text-xs text-ink shadow-float">
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-mono text-ink-muted">{issue.locator || issue.ref}</span>
+              <span className="flex shrink-0 items-center gap-1"><Icon name={status.icon} size="micro" />{status.label}</span>
+            </div>
+            <div className="break-words text-sm font-medium">{issue.title}</div>
+            {issue.locator && issue.locator !== issue.ref && <div className="font-mono text-ink-muted">{issue.ref}</div>}
+            {facts.length > 0 && <div className="break-words text-ink-muted">{facts.join(" · ")}</div>}
+            {issue.parentRef && <div className="break-words text-ink-muted">Parent: <span className="font-mono">{issue.parentLocator || issue.parentRef}</span></div>}
+            {issue.blockedBy.length > 0 && <div className="break-words text-ink-muted">Blocked by: <span className="font-mono">{issue.blockedBy.join(", ")}</span></div>}
+            {issue.childCount > 0 && <div className="text-ink-muted">{issue.childrenDone}/{issue.childCount} children complete</div>}
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>;
+  }
   // The pill always carries the flat ref, so the tooltip never repeats it.
   // No status dot (2026-11-25 ruling): the lifecycle lives in the tooltip instead.
   // The tooltip wrapper is a flex item in every relations row, so it has to be shrinkable: a bare
@@ -411,6 +398,7 @@ function KeyReferenceChip({
   unresolved,
   showAlias = true,
   className,
+  previewIssue = false,
 }: {
   reference: { kind: "key"; ref: string };
   showTitle?: boolean;
@@ -418,6 +406,7 @@ function KeyReferenceChip({
   unresolved?: ReactNode;
   showAlias?: boolean;
   className?: string;
+  previewIssue?: boolean;
 }) {
   const index = useIssueIndex();
   const repo = useReferenceRepo();
@@ -431,6 +420,7 @@ function KeyReferenceChip({
         fallback={fallback}
         showAlias={showAlias}
         className={className}
+        previewIssue={previewIssue}
       />
     );
   }

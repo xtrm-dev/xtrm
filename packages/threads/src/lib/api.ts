@@ -221,16 +221,18 @@ export async function stopAgent(paneId: string, expected?: ExpectedPane): Promis
 }
 
 /**
- * Answer the permission prompt open on one agent's pane (XTRM-1192). The server re-reads the pane and
- * refuses when the prompt has closed, so a click never types into a running agent's prompt field.
+ * Answer a permission prompt bound to its observed fingerprint and pane instance. The server
+ * re-reads the live pane and rejects closed or changed requests before sending a provider key.
  */
 export async function answerPermission(
   paneId: string,
   action: PermissionAction,
+  requestId: string,
+  expected: { generation: string; panePid: number },
 ): Promise<{ ok: boolean; cleared: boolean }> {
   return request<{ ok: boolean; cleared: boolean }>("/api/attention/answer", {
     method: "POST",
-    body: JSON.stringify({ paneId, action }),
+    body: JSON.stringify({ paneId, action, requestId, ...expected }),
   })
 }
 

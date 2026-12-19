@@ -534,7 +534,7 @@ test("the watch reads a pane whose window moved since its read and leaves an idl
   const reads: string[] = []
   const capture = async (id: string) => {
     reads.push(id)
-    return null
+    return ""
   }
   const second = Math.floor(NOW / 1_000)
   let move = second - 5
@@ -554,11 +554,30 @@ test("the watch reads a pane whose window moved since its read and leaves an idl
   assert.equal(reads.length, settled, "a frozen clock stops costing reads once a read lands after it")
 })
 
+test("a failed capture does not poison a frozen activity clock", async () => {
+  const reads: string[] = []
+  let hasPrompt = false
+  const capture = async (id: string) => {
+    reads.push(id)
+    return hasPrompt ? pane("pi-gate.txt") : null
+  }
+  const second = Math.floor(NOW / 1_000)
+  const activity = async () => new Map([["%7", second]])
+  const target = agent({ provider: "pi", status: "working", statusNote: "running tools", modifiedAt: NOW - QUIET_MS - 60_000 })
+  hasPrompt = false
+  // First read starts after the activity second boundary and times out; the dialog stays frozen.
+  assert.equal(await watchPanePrompts([target], NOW + 1_100, capture, activity), false)
+  assert.equal(reads.length, 1, "the failed read spawned once")
+  hasPrompt = true
+  assert.equal(await watchPanePrompts([target], NOW + 2_600, capture, activity), true, "the next tick retries and finds the dialog")
+  assert.equal(reads.length, 2, "the failed read was not cached")
+})
+
 test("a pane with no activity clock falls back to the discovery interval, not to every tick", async () => {
   const reads: string[] = []
   const capture = async (id: string) => {
     reads.push(id)
-    return null
+    return ""
   }
   const noClock = async () => new Map<string, number>()
   await watchPanePrompts([agent()], NOW, capture, noClock)
@@ -601,4 +620,26 @@ test("a settled pane stops showing the dialog it held while its turn was live", 
   const settled = { ...busy, status: "waiting" as const, statusNote: "turn complete" }
   assert.equal(panePrompt(settled, NOW + 20, capture), null, "a settled pane cannot hold a dialog")
   assert.equal(withPaneAttention(settled, NOW + 20, capture).status, "waiting")
+})
+
+
+test("AskUserQuestion projects the tool id, multiple questions and all option descriptions", () => {
+  const questions = [
+    { header: "Base", question: "Which base?", multiSelect: false, options: [{ label: "main", description: "Default branch" }, { label: "stack", description: "Current stack" }] },
+    { header: "Checks", question: "Which checks?", multiSelect: true, options: [{ label: "CI", description: "Automated checks" }, { label: "Visual", description: "Screenshot review" }] },
+  ]
+  const ask = toolUse("AskUserQuestion", { questions })
+  const state = statusOf(parsed([ask]), NOW)
+  assert.deepEqual(state.operatorRequest, { kind: "question", id: "t1", questions })
+  const answered = statusOf(parsed([ask, { role: "toolResult", toolCallId: "t1", content: "main" }]), NOW)
+  assert.equal(answered.operatorRequest, undefined)
+})
+
+test("permission request preserves the provider options and changes identity when the command changes", () => {
+  const original = pane("claude-bash.txt")
+  const prompt = detectPermissionPrompt(original, "claude")!
+  assert.ok(prompt.request.options.some((option) => option.action === "allow"))
+  assert.ok(!prompt.request.options.some((option) => option.action === "stop"))
+  const changed = detectPermissionPrompt(original.replaceAll("npm test", "npm run build"), "claude")!
+  assert.notEqual(changed.request.id, prompt.request.id)
 })

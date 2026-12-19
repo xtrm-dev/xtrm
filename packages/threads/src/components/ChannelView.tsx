@@ -1,38 +1,42 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import type { InspectorRef } from "@/lib/inspector-overview"
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Icon } from "@/shell/icon"
+import { AgentMark } from "@/components/AgentMark"
 import { ActivityRun } from "@/components/ActivityDisclosure"
 import { EarlierTurns, UnreadableEarlier } from "@/components/EarlierTurns"
 import { FoldToggle } from "@/components/FoldToggle"
 import { SpecialistEventGroup, SpecialistEventLine } from "@/components/SpecialistEventRow"
+import { ExternalSystemEvent } from "@/components/SystemEventRow"
 import { IntercomCard } from "@/components/IntercomCard"
 import { Markdown } from "@/components/Markdown"
+import { AgentMessageHighlight } from "@/components/AgentMessageHighlight"
+import { ReferenceScope } from "@/components/ReferenceScope"
+import { indexIntercomAuthors } from "@/lib/intercom-author"
+import { Shimmer } from "@/components/Shimmer"
 import { RoleChip } from "@/components/RoleChip"
 import { SkippedRecords } from "@/components/SkippedRecords"
 import { StatusDot } from "@/components/StatusDot"
+import { TranscriptMessageColumn, TranscriptMessageWrap } from "@/components/TranscriptMessageColumn"
+import { CopyButton, ReplyButton, TranscriptMessageRail, TranscriptTimestamp } from "@/components/TranscriptMessageActions"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Message, MessageContent } from "@/components/ui/message"
 import { StoppedTurn } from "@/components/presence/StoppedTurn"
 import { MessageScrollerItem, useMessageScroller } from "@/components/ui/message-scroller"
-import { DELIVERY_WORD, deliveryOfOptimistic, deliveryOfUser, latestReplyAt, latestUserIds, type Delivery } from "@/lib/delivery"
-import { dayKey, dayLabel, fullDate, monogram, stamp } from "@/lib/format"
+import { DELIVERY_WORD, deliveryOfOptimistic, deliveryOfUser, latestReplyAt, type Delivery } from "@/lib/delivery"
+import { dayKey, dayLabel, displayAgentName } from "@/lib/format"
+import { Elapsed } from "@/lib/ticker"
 import { splitPresence } from "@/lib/presence"
-import { replyAvailability, replyLabel, replyTitle } from "@/lib/reply"
 import type { ChannelItem, Turn } from "@/lib/thread"
 import type { ThreadPayload } from "@/shared/types"
-import type { SpecialistEventRow } from "@/shared/specialist-events"
+import { specialistIsMessage, type SpecialistEventRow } from "@/shared/specialist-events"
 import { migrateLastSeen, newCount, newSinceIndex, saveLastSeen, shouldSaveLastSeen, unseenTimelineItems } from "@/lib/readstate"
 import { turnBlocks } from "@/lib/fold"
 import { cn } from "@/lib/utils"
-import type { ViewerAgent, ViewerEvent } from "@/shared/types"
+import { agentInstanceKey } from "@/shared/agent-key"
+import type { AgentStatus, ViewerAgent, ViewerEvent } from "@/shared/types"
 
-function AgentMark({ name }: { name: string }) {
-  return (
-    <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-control font-mono text-2xs text-ink-muted">
-      {monogram(name)}
-    </div>
-  )
-}
+export { ReplyButton } from "@/components/TranscriptMessageActions"
 
 const DELIVERY_TITLE: Record<Delivery, string> = {
   queued: "Sending: the send request is in flight.",
@@ -53,9 +57,9 @@ function DeliveryMark({ delivery, error }: { delivery: Delivery; error?: string 
   const title = DELIVERY_TITLE[delivery]
   if (delivery === "failed") {
     return (
-      <span title={title} className="flex min-w-0 shrink items-center gap-1 text-danger">
+      <span data-delivery="failed" role="status" title={error ?? title} className="transcript-delivery-failed">
+        <span className="transcript-delivery-reason">{error ?? DELIVERY_WORD.failed}</span>
         <Icon name="circleX" size="text" className="shrink-0" />
-        <span className="min-w-0 truncate">{error ?? DELIVERY_WORD.failed}</span>
       </span>
     )
   }
@@ -77,69 +81,36 @@ function DeliveryMark({ delivery, error }: { delivery: Delivery; error?: string 
   )
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
+/** One neutral surface contains the sender, work runs, narration and settled reply.
+ * The envelope owns its width; actions sit outside the surface. */
+function AgentBubble({ children }: { children: ReactNode }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1_400)
-        } catch {
-          // Clipboard access can be denied; the text stays selectable.
-        }
-      }}
-      className="shrink-0 rounded-sm p-0.5 text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+    <div
+      data-agent-bubble=""
+      className="transcript-message-surface flex w-full min-w-0 flex-col gap-2 rounded-[var(--thread-radius-agent)] bg-[var(--x-agent-bubble)]"
     >
-      <Icon name={copied ? "check" : "copy"} size="micro" />
-    </button>
+      {children}
+    </div>
   )
 }
 
-export function ReplyButton({
-  agent,
-  name,
-  onReply,
-}: {
-  agent: ViewerAgent | undefined
-  name: string
-  onReply: (agent: ViewerAgent) => void
-}) {
-  const availability = replyAvailability(agent)
-  return (
-    <button
-      type="button"
-      aria-label={replyLabel(name)}
-      title={replyTitle(availability)}
-      disabled={availability === "gone"}
-      onClick={() => {
-        if (agent) onReply(agent)
-      }}
-      className="shrink-0 rounded-sm p-0.5 text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
-    >
-      <Icon name="reply" size="text" />
-    </button>
-  )
-}
-
-const UserMessage = memo(function UserMessage({
+export const UserMessage = memo(function UserMessage({
   event,
   agentName,
+  agentLabel,
+  recordedInput = false,
   delivery,
   error,
-  pinned,
   joinsAbove,
   joinsBelow,
   onDismiss,
 }: {
   event: Pick<ViewerEvent, "text" | "at" | "summary">
   agentName: string
+  agentLabel?: string
+  recordedInput?: boolean
   delivery?: Delivery
   error?: string
-  pinned: boolean
   joinsAbove: boolean
   joinsBelow: boolean
   onDismiss?: () => void
@@ -153,144 +124,145 @@ const UserMessage = memo(function UserMessage({
 
   return (
     <Message align="end" className="group/row">
-      <MessageContent className="items-end gap-1">
-        <Bubble variant="muted" align="end" className="max-w-[80%]">
-          <BubbleContent
-            data-fold-host="user"
-            className={cn(
-              "rounded-lg border-0 bg-control px-3 py-3 text-[0.875rem] leading-[1.4] whitespace-pre-wrap text-read",
-              joinsAbove && "rounded-tr-sm",
-              joinsBelow && "rounded-br-sm",
-            )}
-          >
-            <div className={cn(folded && "xtrm-bubble-fold xtrm-fold-fade")}>
-              {body}
-            </div>
-            {tall ? <FoldToggle className="mt-2" expanded={expanded} onToggle={() => setExpanded((value) => !value)} /> : null}
-          </BubbleContent>
-        </Bubble>
-        {/* One line at any width (XTRM-1047): time, recipient or delivery, Reply, Copy, right aligned. The fold
-            control lives inside the bubble (XTRM-1055). Labels truncate; nothing wraps. */}
-        <div
-          data-action-row="user"
-          className="flex w-full min-w-0 items-center justify-end gap-2 text-xs whitespace-nowrap"
-        >
-          {/* Time, recipient and the delivery mark read as one line, visible at rest on every sent message,
-              as in a chat app (operator, 2026-11-26): a mark alone looked like a floating icon. Only Copy
-              reveals on hover. */}
-          <div className="ml-auto flex min-w-0 items-center gap-1.5 tabular text-ink-muted">
-            <span className="shrink-0" title={fullDate(event.at)}>
-              {stamp(event.at)}
-            </span>
-            <span className="shrink-0 text-border-strong">·</span>
-            <span className="min-w-0 truncate">to {agentName}</span>
-            {delivery ? <DeliveryMark delivery={delivery} error={error} /> : null}
-          </div>
-          {delivery === "failed" && onDismiss ? (
-            <button
-              type="button"
-              onClick={onDismiss}
-              className="shrink-0 text-xs text-ink-muted underline-offset-2 hover:text-ink hover:underline"
-            >
-              dismiss
-            </button>
-          ) : null}
-          {body ? (
-            <div
-              className="xtrm-meta flex shrink-0 items-center pr-1"
-              data-pinned={pinned || delivery === "failed" ? "true" : undefined}
-            >
-              <CopyButton text={body} label="Copy message" />
-            </div>
-          ) : null}
-        </div>
+      <MessageContent className="items-end">
+        <TranscriptMessageColumn align="end" failed={delivery === "failed"}>
+          <TranscriptMessageWrap>
+            <Bubble variant="muted" align="end" className="w-full max-w-full">
+              <BubbleContent
+                data-fold-host="user"
+                className={cn(
+                  // The operator surface keeps its own contrasting ink in every theme.
+                  "transcript-message-surface transcript-prose w-full rounded-[var(--thread-radius-operator)] border-0 bg-[var(--x-operator-bubble)]! py-3 whitespace-pre-wrap text-[var(--x-operator-ink)]!",
+                  joinsAbove && "rounded-tr-sm",
+                  joinsBelow && "rounded-br-sm",
+                )}
+              >
+                <div data-transcript-recipient="" title={`To ${agentName}`} className="mb-1.5 flex min-w-0 items-center justify-end gap-1 text-xs leading-4 text-white/80">
+                  {recordedInput ? <span className="mr-auto shrink-0 text-white/80">Recorded input</span> : null}
+                  <span className="min-w-0 truncate">To {agentLabel ?? agentName}</span>
+                </div>
+                <div className={cn(folded && "xtrm-bubble-fold xtrm-fold-fade")}>
+                  {body}
+                </div>
+                {tall ? (
+                  // The fold control sits on the bubble's navy, so it takes the bubble's ink: --x-ink-muted is
+                  // measured against the palette's surfaces, not this fixed fill.
+                  <FoldToggle
+                    className="mt-2 text-white/90! hover:text-white!"
+                    expanded={expanded}
+                    onToggle={() => setExpanded((value) => !value)}
+                  />
+                ) : null}
+              </BubbleContent>
+            </Bubble>
+            <TranscriptTimestamp at={event.at} data-transcript-hover-time="" className="transcript-hover-time" />
+          </TranscriptMessageWrap>
+          <TranscriptMessageRail kind="user" persistent={delivery ? <DeliveryMark delivery={delivery} error={error} /> : null}>
+            {delivery === "failed" && onDismiss ? (
+              <button type="button" onClick={onDismiss} className="inline-flex size-[1.125rem] shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-hover hover:text-ink" aria-label="Dismiss failed message" title="Dismiss failed message"><Icon name="close" size="text" /></button>
+            ) : null}
+            {body ? <CopyButton text={body} label="Copy message" /> : null}
+          </TranscriptMessageRail>
+        </TranscriptMessageColumn>
       </MessageContent>
     </Message>
   )
 })
 
-const TurnView = memo(function TurnView({
+export const TurnView = memo(function TurnView({
   turn,
   agent,
+  agentLabel,
+  transcriptIdentity,
   session,
-  pinned,
+  senderKey,
   onReply,
+  onInspectReference,
 }: {
   turn: Turn
   agent: ViewerAgent | undefined
+  agentLabel?: string
+  transcriptIdentity?: { name: string; role: string; status: AgentStatus; activationLabel: string }
   session: string
-  pinned: boolean
+  senderKey?: string
   onReply?: (agent: ViewerAgent) => void
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   if (import.meta.env.DEV) {
     const w = window as Window & { __turnRenders?: number }
     w.__turnRenders = (w.__turnRenders ?? 0) + 1
   }
-  const name = agent?.name ?? turn.agentName
-  const status = agent?.status ?? "unknown"
+  const name = transcriptIdentity?.name ?? agent?.name ?? turn.agentName
+  const role = transcriptIdentity?.role ?? agent?.role
+  const status = transcriptIdentity?.status ?? agent?.status ?? "unknown"
   const finalText = turn.final?.text?.trim() ?? ""
   const at = turn.final?.at ?? turn.start
   const blocks = turnBlocks(turn)
 
   return (
-    <div className="viewer-turn group/row flex flex-col gap-4">
+    <div className="viewer-turn group/row flex flex-col gap-4" data-transcript-agent-key={senderKey}>
       <Message align="start" className="gap-3">
-        <AgentMark name={name} />
-        <MessageContent className="gap-1.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-xs font-medium text-ink">{name}</span>
-            <RoleChip role={agent?.role} />
-            <StatusDot status={turn.final ? status : "working"} />
-          </div>
+        <AgentMark name={name} role={role} sender="bubble" />
+        <MessageContent>
+          <TranscriptMessageColumn>
+            <TranscriptMessageWrap>
+              {/* The whole response, tools included, in one bubble (operator, 2026-12-15): the sender's
+                  name, role and dot lead it (as a peer message's do), then narration, activity runs and the
+                  settled reply share one column and one left edge. */}
+              <AgentBubble>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span data-transcript-sender="" title={name} className="min-w-0 truncate text-xs font-medium text-ink">{agentLabel ?? name}</span>
+                  <RoleChip role={role} />
+                  {transcriptIdentity ? <span className="min-w-0 truncate font-mono text-2xs text-ink-muted" title={transcriptIdentity.activationLabel}>{transcriptIdentity.activationLabel}</span> : null}
+                  <StatusDot status={transcriptIdentity ? status : turn.final ? status : "working"} pulse={!transcriptIdentity || turn.pending} />
+                  <TranscriptTimestamp at={at} data-transcript-header-time="" className="ml-auto shrink-0 text-2xs tabular text-ink-muted" />
+                </div>
 
-          {blocks.map((block) =>
-            block.kind === "prose" ? (
-              // Narration between tool calls, in the flow, as the agent wrote it (operator, 2026-11-30).
-              <Markdown key={block.key} text={block.text} />
-            ) : (
-              <ActivityRun
-                key={block.key}
-                turn={turn}
-                items={block.items}
-                session={session}
-                start={block.start}
-                end={block.end}
-                pending={!turn.final}
-              />
-            ),
-          )}
+                {blocks.map((block) =>
+                  block.kind === "prose" ? (
+                    <Markdown key={block.key} text={block.text} onInspectReference={onInspectReference} />
+                  ) : (
+                    <ActivityRun
+                      key={block.key}
+                      turn={turn}
+                      items={block.items}
+                      session={session}
+                      start={block.start}
+                      end={block.end}
+                      pending={turn.pending && !turn.final}
+                    />
+                  ),
+                )}
 
-          {!turn.final && blocks.length === 0 ? (
-            <div className="flex items-center py-1 text-xs text-ink-muted">
-              <span className="viewer-fade">Working…</span>
-            </div>
-          ) : null}
+                {turn.pending && !turn.final && blocks.length === 0 ? (
+                  <div className="flex items-center py-1 text-xs text-ink-muted">
+                    <Shimmer>
+                      {transcriptIdentity && status === "attention" ? "Needs a reply" : <>Working{turn.start > 0 ? <> for <Elapsed start={turn.start} /></> : "…"}</>}
+                    </Shimmer>
+                  </div>
+                ) : null}
 
-          {turn.final ? (
-            finalText ? (
-              <Markdown text={finalText} />
-            ) : (
-              <div className="text-xs text-ink-muted">
-                {turn.final.stopReason === "error"
-                  ? "The turn ended with an error."
-                  : "The turn ended without a reply."}
-              </div>
-            )
-          ) : null}
-
-          {turn.final ? (
-            <div
-              data-action-row="agent"
-              className="xtrm-meta flex min-w-0 items-center gap-1.5 text-xs tabular whitespace-nowrap text-ink-muted"
-              data-pinned={pinned ? "true" : undefined}
-            >
-              <span className="shrink-0" title={fullDate(at)}>
-                {stamp(at)}
-              </span>
-              {onReply ? <ReplyButton agent={agent} name={name} onReply={onReply} /> : null}
-              {finalText ? <CopyButton text={finalText} label="Copy reply" /> : null}
-            </div>
-          ) : null}
+                {transcriptIdentity && !turn.pending && !turn.final ? <div className="text-xs text-ink-muted">{turn.stopped ?? (turn.local ? "Recorded activity" : "No final reply recorded")}</div> : null}
+                {turn.final ? (
+                  finalText ? (
+                    <Markdown text={finalText} onInspectReference={onInspectReference} />
+                  ) : (
+                    <div className="text-xs text-ink-muted">
+                      {turn.final.stopReason === "error"
+                        ? "The turn ended with an error."
+                        : "The turn ended without a reply."}
+                    </div>
+                  )
+                ) : null}
+              </AgentBubble>
+            </TranscriptMessageWrap>
+            {turn.final || (transcriptIdentity && !turn.pending) ? (
+              <TranscriptMessageRail kind="agent">
+                {onReply ? <ReplyButton agent={agent} name={name} onReply={onReply} /> : null}
+                {finalText ? <CopyButton text={finalText} label="Copy reply" /> : null}
+              </TranscriptMessageRail>
+            ) : null}
+          </TranscriptMessageColumn>
         </MessageContent>
       </Message>
     </div>
@@ -332,6 +304,7 @@ export function ChannelView({
   onLoadEarlier,
   onReply,
   onOpenActivation,
+  onInspectReference,
 }: {
   /** Built once in App: the channel, inline cards, operator rows and optimistic rows. */
   timeline: ChannelItem[]
@@ -354,15 +327,26 @@ export function ChannelView({
   onReply?: (agent: ViewerAgent) => void
   /** Opens a specialist activation read-only (docs/design/specialist-events.md §5). */
   onOpenActivation?: (paneId: string, activationId: string) => void
+  onInspectReference?: (ref: InspectorRef) => void
 }) {
   // Running turns live in the presence line above the composer (XTRM-1035): the thread shows
   // settled work, and a turn whose agent stopped shows as a stopped row.
   // Delivery reads the unsplit timeline (`channel`); rows render from the split one (`items`).
   const channel = timeline
-  const items = useMemo(() => splitPresence(channel, agents).timeline, [channel, agents])
+  const [moreActivity, setMoreActivity] = useState(false)
+  const hasSecondary = channel.some(item => item.kind === "system" && item.system.secondary)
+  const items = useMemo(() => splitPresence(channel, agents).timeline.filter(item => moreActivity || item.kind !== "system" || !item.system.secondary), [channel, agents, moreActivity])
   const newest = useMemo(() => items.reduce((max, item) => Math.max(max, item.at), 0), [items])
   const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
-  const latestUsers = useMemo(() => latestUserIds(channel), [channel])
+  const intercomAuthor = useMemo(() => indexIntercomAuthors(agents), [agents])
+  // Display only the launcher prefix that is actually known. Keep full labels when short
+  // names collide inside this channel; routing, replies and delivery retain the real identity.
+  const agentLabels = useMemo(() => {
+    const labels = agents.map((agent) => [agent, displayAgentName(agent.name, agent.repo, agent.provider)] as const)
+    const counts = new Map<string, number>()
+    for (const [, label] of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
+    return new Map(labels.map(([agent, label]) => [agent.id, counts.get(label) === 1 ? label : agent.name]))
+  }, [agents])
   const replyTimes = useMemo(() => latestReplyAt(channel), [channel])
   const openActivation = useMemo(
     () =>
@@ -436,8 +420,10 @@ export function ChannelView({
   const isOperator = (index: number) =>
     index >= 0 && index < items.length && (items[index].kind === "user" || items[index].kind === "optimistic")
   // Lifecycle lines are one stack, not one card each: consecutive rows sit closer than turns.
-  const isSpecialist = (index: number) =>
-    index >= 0 && index < items.length && (items[index].kind === "specialist" || items[index].kind === "specialist-group")
+  const isSpecialist = (index: number) => {
+    const item = items[index]
+    return item?.kind === "system" || item?.kind === "specialist-group" || (item?.kind === "specialist" && !specialistIsMessage(item.row))
+  }
 
   return (
     <>
@@ -446,62 +432,80 @@ export function ChannelView({
       {hasEarlier && onLoadEarlier ? (
         <EarlierTurns count={earlierTurns} loading={earlierLoading} onLoad={onLoadEarlier} />
       ) : null}
+      {hasSecondary ? <button type="button" className="mx-auto text-xs text-ink-muted hover:text-ink rounded-sm focus-visible:outline-2 focus-visible:outline-accent" aria-pressed={moreActivity} onClick={() => setMoreActivity(value => !value)}>{moreActivity ? "Less activity" : "More activity"}</button> : null}
       {items.map((item, index) => {
         const key = dayKey(item.at)
         const divider = key !== lastDay
         lastDay = key
-        const pinned = index === items.length - 1
         const joinsAbove = isOperator(index - 1) && !divider
         const joinsBelow = isOperator(index + 1)
         const stacked = isSpecialist(index) && isSpecialist(index - 1) && !divider
+        // A received peer message belongs to its verified sender, never to the recording pane.
+        const peerAuthor = item.kind === "intercom" ? intercomAuthor(item.event) : undefined
+        const author = item.kind === "turn" ? byId.get(item.turn.agentId) : item.kind === "stopped" ? byId.get(item.agentId) : peerAuthor
+        const senderKey = item.kind === "turn"
+          ? (author ? `agent:${agentInstanceKey(author)}` : `name:${item.turn.agentName.trim().toLowerCase()}`)
+          : item.kind === "intercom"
+            ? (peerAuthor ? `agent:${agentInstanceKey(peerAuthor)}` : `name:${(item.event.intercom?.from ?? "").trim().toLowerCase()}`)
+            : undefined
         return (
           <MessageScrollerItem
             key={item.id}
             messageId={item.id}
-            className={cn("flex flex-col gap-6", stacked && "-mt-4", isFresh(item.id) && "xtrm-fade-in")}
+            className={cn("flex flex-col gap-5", stacked && "-mt-1.5", isFresh(item.id) && "xtrm-fade-in")}
           >
             {divider ? <DayDivider at={item.at} /> : null}
             {index === dividerAt ? <NewDivider count={unread} /> : null}
-            {item.kind === "turn" ? (
-              <TurnView
-                turn={item.turn}
-                agent={byId.get(item.turn.agentId)}
-                session={session}
-                pinned={pinned}
-                onReply={onReply}
-              />
-            ) : item.kind === "stopped" ? (
-              <StoppedTurn item={item} agent={byId.get(item.agentId)} session={session} />
-            ) : item.kind === "user" ? (
-              <UserMessage
-                event={item.event}
-                agentName={byId.get(item.agentId)?.name ?? item.agentName}
-                delivery={deliveryOfUser(item, replyTimes)}
-                pinned={pinned || latestUsers.has(item.id)}
-                joinsAbove={joinsAbove}
-                joinsBelow={joinsBelow}
-              />
-            ) : item.kind === "intercom" ? (
-              <IntercomCard event={item.event} />
-            ) : item.kind === "specialist" ? (
-              <SpecialistEventLine row={item.row} onOpen={openActivation} />
-            ) : item.kind === "specialist-group" ? (
-              <SpecialistEventGroup rows={item.rows} onOpen={openActivation} />
-            ) : (
-              <UserMessage
-                event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
-                agentName={item.message.agentName}
-                delivery={deliveryOfOptimistic(item.message.status)}
-                error={item.message.error}
-                pinned
-                joinsAbove={joinsAbove}
-                joinsBelow={joinsBelow}
-                onDismiss={() => onDismissOptimistic(item.message.id)}
-              />
-            )}
+            <ReferenceScope repository={author?.githubRepo}>
+              {item.kind === "turn" ? (
+                <TurnView
+                  turn={item.turn}
+                  agent={byId.get(item.turn.agentId)}
+                  agentLabel={agentLabels.get(item.turn.agentId)}
+                  session={session}
+                  senderKey={senderKey}
+                  onReply={onReply}
+                  onInspectReference={onInspectReference}
+                />
+              ) : item.kind === "stopped" ? (
+                <StoppedTurn item={item} agent={byId.get(item.agentId)} session={session} />
+              ) : item.kind === "user" ? (
+                <UserMessage
+                  event={item.event}
+                  agentName={byId.get(item.agentId)?.name ?? item.agentName}
+                  agentLabel={agentLabels.get(item.agentId)}
+                  delivery={deliveryOfUser(item, replyTimes)}
+
+                  joinsAbove={joinsAbove}
+                  joinsBelow={joinsBelow}
+                />
+              ) : item.kind === "intercom" ? (
+                <IntercomCard event={item.event} senderRole={peerAuthor?.role} sender={peerAuthor} senderKey={senderKey} onReply={onReply} onInspectReference={onInspectReference} />
+              ) : item.kind === "specialist" ? (
+                <SpecialistEventLine row={item.row} onOpen={openActivation} dispatcher={byId.get(item.row.paneId)} onReply={onReply} onInspectReference={onInspectReference} />
+              ) : item.kind === "specialist-group" ? (
+                <SpecialistEventGroup rows={item.rows} onOpen={openActivation} onInspectReference={onInspectReference} />
+              ) : item.kind === "system" ? (
+                <ExternalSystemEvent event={item.system} onInspect={onInspectReference} />
+              ) : (
+                <UserMessage
+                  event={{ text: item.message.text, at: item.message.at, summary: item.message.text }}
+                  agentName={item.message.agentName}
+                  agentLabel={agentLabels.get(item.agentId)}
+                  delivery={deliveryOfOptimistic(item.message.status)}
+                  error={item.message.error}
+
+                  joinsAbove={joinsAbove}
+                  joinsBelow={joinsBelow}
+                  onDismiss={() => onDismissOptimistic(item.message.id)}
+                />
+              )}
+            </ReferenceScope>
           </MessageScrollerItem>
         )
       })}
+      <AgentMessageHighlight scopeKey={readKey} />
     </>
   )
 }
+

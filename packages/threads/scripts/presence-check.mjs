@@ -111,6 +111,9 @@ async function open(width, height, theme) {
     if (url.pathname === "/api/sessions") {
       return json({ sessions: [{ name: SESSION, agents: state.agents, capturedAt: Date.now() }], capturedAt: Date.now() })
     }
+    // The app probes the host stream and topology on boot; keep the fixture quiet without a stream.
+    if (url.pathname === "/api/host") return json({})
+    if (url.pathname === "/api/topology") return json({ windows: [], roles: [], repos: [], errors: [] })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: `v${state.version}`, agents: state.agents, capturedAt: Date.now() }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -136,11 +139,43 @@ function measure(page) {
     const viewport = document.querySelector('[data-slot="message-scroller-viewport"]')
     const rows = Array.from(document.querySelectorAll('[data-slot="message-scroller-item"]'))
     const line = document.querySelector("[data-presence-line]")
+    const box = document.querySelector(".xtrm-composer-box")
+    const surface = document.querySelector("[data-composer-dock-surface]")
+    const shell = document.querySelector("[data-expand-popover-shell]")
+    const dropup = document.querySelector("[data-presence-dropup]")
+    const region = document.querySelector("[data-presence-region]")
+    const footer = document.querySelector("[data-chat-composer-region]")
+    const canvas = document.querySelector("[data-chat-canvas]")
+    const rect = (node) => {
+      if (!node) return null
+      const value = node.getBoundingClientRect()
+      return Object.fromEntries(["left", "right", "top", "bottom", "width", "height"].map((key) => [key, Math.round(value[key] * 10) / 10]))
+    }
+    const lineStyle = line ? getComputedStyle(line) : null
+    const shellStyle = shell ? getComputedStyle(shell) : null
+    const surfaceStyle = surface ? getComputedStyle(surface) : null
+    const boxStyle = box ? getComputedStyle(box) : null
     return {
       rows: rows.map((row) => [row.dataset.messageId, row.offsetTop]),
       clientHeight: viewport.clientHeight,
-      lineHeight: line.getBoundingClientRect().height,
-      lineText: line.innerText.replace(/\s+/g, " ").trim(),
+      lineHeight: line ? line.getBoundingClientRect().height : 0,
+      lineText: line ? line.innerText.replace(/\s+/g, " ").trim() : "",
+      line: rect(line),
+      lineBg: lineStyle?.backgroundColor ?? null,
+      lineShadow: lineStyle?.boxShadow ?? null,
+      lineRadius: lineStyle?.borderRadius ?? null,
+      presenceHeight: rect(region)?.height ?? 0,
+      box: rect(box),
+      surface: rect(surface),
+      shell: rect(shell),
+      dropup: rect(dropup),
+      dock: rect(document.querySelector("[data-composer-dock]")),
+      footerHeight: rect(footer)?.height ?? 0,
+      inset: canvas ? getComputedStyle(canvas).getPropertyValue("--chat-composer-inset").trim() : null,
+      surfaceStyle: surfaceStyle ? { bg: surfaceStyle.backgroundColor, filter: surfaceStyle.backdropFilter || surfaceStyle.webkitBackdropFilter || "none", shadow: surfaceStyle.boxShadow, radius: surfaceStyle.borderTopLeftRadius } : null,
+      shellStyle: shellStyle ? { bg: shellStyle.backgroundColor, shadow: shellStyle.boxShadow, filter: shellStyle.backdropFilter || shellStyle.webkitBackdropFilter || "none", radius: shellStyle.borderTopLeftRadius } : null,
+      boxStyle: boxStyle ? { bg: boxStyle.backgroundColor, shadow: boxStyle.boxShadow, radius: boxStyle.borderTopLeftRadius } : null,
+      overlay: canvas ? canvas.dataset.chatOverlayActive === "true" : false,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })
@@ -161,8 +196,43 @@ function assertStable(before, after, label) {
     assert.ok(now, `${label}: row ${id} left the thread`)
     assert.ok(Math.abs(now[1] - top) < 1, `${label}: row ${id} moved ${now[1] - top}px inside the scroll content`)
   }
-  assert.equal(after.clientHeight, before.clientHeight, `${label}: the scroller height changed`)
-  assert.equal(after.lineHeight, before.lineHeight, `${label}: the presence line height changed`)
+  // Overlay mode keeps the scroller viewport fixed while the measured footer inset changes; the
+  // in-flow mobile fallback legitimately gives the footer its own layout height.
+  if (before.overlay || after.overlay) assert.equal(after.clientHeight, before.clientHeight, `${label}: the overlay scroller height changed`)
+}
+
+function shadowAlpha(shadow) {
+  const alphas = [...(shadow ?? "").matchAll(/rgba?\(([^)]+)\)/g)].map((match) => {
+    const parts = match[1].split(/[\s,/]+/).filter(Boolean)
+    return parts.length >= 4 ? Number(parts[3]) : 1
+  })
+  return alphas.length ? Math.max(...alphas) : 0
+}
+
+function assertDockJoined(geometry, label) {
+  assert.ok(geometry.surface && geometry.box && geometry.dock, `${label}: dock geometry renders`)
+  assert.ok(Math.abs(geometry.surface.left - geometry.box.left) <= 1 && Math.abs(geometry.surface.right - geometry.box.right) <= 1, `${label}: the dock surface and composer box share horizontal edges`)
+  assert.ok(Math.abs(geometry.surface.bottom - geometry.box.bottom) <= 1, `${label}: the dock surface ends at the composer box bottom`)
+  assert.ok(Math.abs(geometry.box.top - (geometry.line ? geometry.line.bottom : geometry.box.top)) <= 1, `${label}: the composer sits on the presence row with no gap`)
+  assert.equal(geometry.boxStyle?.radius, "0px", `${label}: the inner composer box carries no outer radius`)
+  assert.equal(geometry.boxStyle?.bg, "rgba(0, 0, 0, 0)", `${label}: the inner composer box paints no fill`)
+  assert.ok(shadowAlpha(geometry.boxStyle?.shadow) === 0, `${label}: the inner composer box paints no shadow`)
+}
+
+function assertPanelAttached(geometry, label) {
+  assert.ok(geometry.shell && geometry.surface, `${label}: the attached panel and dock surface exist`)
+  assert.ok(Math.abs(geometry.shell.left - geometry.dock.left) <= 1 && Math.abs(geometry.shell.right - geometry.dock.right) <= 1, `${label}: the panel matches the dock width`)
+  assert.ok(Math.abs(geometry.surface.top - geometry.shell.top) <= 1, `${label}: the dock surface extends to the panel top`)
+  assert.ok(Math.abs(geometry.surface.bottom - geometry.box.bottom) <= 1, `${label}: the dock surface is continuous into the composer`)
+  assert.equal(geometry.shellStyle?.bg, "rgba(0, 0, 0, 0)", `${label}: the panel shell paints no fill`)
+  assert.equal(geometry.shellStyle?.radius, "0px", `${label}: the panel shell carries no independent outer radius`)
+  assert.ok(shadowAlpha(geometry.shellStyle?.shadow) === 0, `${label}: the panel shell paints no second shadow`)
+  assert.ok(shadowAlpha(geometry.surfaceStyle?.shadow) > 0, `${label}: the shared dock surface owns the elevation`)
+  assert.equal(geometry.surfaceStyle?.radius, "20px", `${label}: only the outer dock surface is rounded`)
+}
+
+async function waitOptionFocus(page) {
+  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "option", null, { timeout: 3_000 })
 }
 
 const now = () => Date.now()
@@ -178,7 +248,8 @@ try {
       const { context, page, errors } = await open(width, height, theme)
       const label = `${width}/${theme}`
       const idle = await measure(page)
-      assert.equal(idle.lineHeight, lineHeight, `${label}: reserved line height at N=0`)
+      assert.equal(idle.lineHeight, 0, `${label}: empty presence has zero height`)
+      assert.equal(idle.presenceHeight, 0, `${label}: the empty presence region reserves no height`)
       assert.equal(idle.lineText, "", `${label}: the line is empty at N=0`)
 
       // Agent 2 starts: its prompt is appended, its running turn goes to presence only.
@@ -190,9 +261,55 @@ try {
       await waitText(page, /agent2/)
       const started = await measure(page)
       assertStable(idle, started, `${label} start`)
+      assert.equal(started.lineHeight, lineHeight, `${label}: active collapsed presence keeps its height`)
+      assert.equal(started.lineBg, "rgba(0, 0, 0, 0)", `${label}: collapsed presence has a transparent resting background`)
+      assert.ok(Math.abs(started.footerHeight - idle.footerHeight - lineHeight) <= 1, `${label}: measured footer grows by the trigger height`)
+      assertDockJoined(started, `${label} collapsed`)
       assert.ok(!started.rows.some(([id]) => id.startsWith("turn:%2")), `${label}: a running turn is in the thread`)
       assert.equal(started.rows.at(-1)[0], "user:%2:0", `${label}: the prompt is the appended row`)
       if (width === 1440) assert.match(started.lineText, /agent2 is working ?· Read src\/lib\/thread\.ts ?· \d+s/)
+
+      // Desktop: one agent opens directly into activity. The shell shares the trigger's
+      // bounds, the composer does not move, and the blur belongs only to the shell.
+      if (width === 1440) {
+        const line = page.locator("[data-presence-line]")
+        const anchor = await line.boundingBox()
+        const composer = await page.locator("[data-composer-input]").boundingBox()
+        await line.hover()
+        assert.equal(
+          await page.locator("[data-presence-line] .presence-mark").first().evaluate((el) => getComputedStyle(el).getPropertyValue("--presence-mark-ring").trim()),
+          "transparent",
+          "hover drops the canvas cut-out ring",
+        )
+        await line.click()
+        const dropup = page.locator("[data-presence-dropup]")
+        const openBefore = await measure(page)
+        await dropup.getByText("Activity", { exact: false }).first().waitFor()
+        await page.waitForTimeout(250)
+        assert.equal(await dropup.getByRole("option").count(), 0, "single agent opens activity directly")
+        const opened = await measure(page)
+        const shell = page.locator("[data-expand-popover-shell]").filter({ has: dropup })
+        const bounds = await shell.boundingBox()
+        assert.ok(Math.abs(bounds.x - anchor.x) < 2 && Math.abs(bounds.width - anchor.width) < 2, "drop-up matches line width")
+        assert.ok(Math.abs(bounds.y + bounds.height - anchor.y - anchor.height) < 2, "drop-up shares bottom edge")
+        assert.deepEqual(await page.locator("[data-composer-input]").boundingBox(), composer, "composer stays stationary")
+        assert.equal(opened.footerHeight, openBefore.footerHeight, "opening presence leaves the measured footer height unchanged")
+        assert.equal(opened.inset, openBefore.inset, "opening presence leaves the measured footer inset unchanged")
+        assert.equal(opened.line.top, openBefore.line.top, "opening presence does not move the presence trigger")
+        assertPanelAttached(opened, `${label} open`)
+        assert.equal(opened.surfaceStyle?.filter, "blur(20px) saturate(1.15)", "the shared dock surface samples the transcript with the inspector glass blur")
+        assert.equal(
+          await page.locator("[data-expand-popover-header] .presence-mark").first().evaluate((el) => getComputedStyle(el).getPropertyValue("--presence-mark-ring").trim()),
+          "transparent",
+          "the open surface drops the canvas cut-out ring",
+        )
+        assert.equal(await page.locator('[data-slot="message-scroller-viewport"]').evaluate((el) => getComputedStyle(el).filter), "none")
+        assert.equal(await dropup.getByText("Directory", { exact: true }).count(), 0, "metadata starts folded")
+        await dropup.getByRole("button", { name: "Agent details" }).click()
+        await dropup.getByText("Directory", { exact: true }).waitFor()
+        await dropup.getByRole("button", { name: "Agent details" }).click()
+        assertStable(started, await measure(page), `${label} open`)
+      }
 
       // Agent 2 settles: its turn is appended last; nothing above moves.
       set({
@@ -204,9 +321,22 @@ try {
         return rows[rows.length - 1]?.dataset.messageId?.startsWith("turn:%2")
       })
       await page.waitForTimeout(300)
+      if (width === 1440) {
+        await page.getByRole("button", { name: "Show reply", exact: true }).waitFor()
+        await page.locator("[data-presence-line]").click()
+        await page.locator("[data-presence-dropup]").waitFor({ state: "hidden" })
+        await page.waitForTimeout(200)
+        assert.equal(
+          await page.evaluate(() => document.activeElement?.hasAttribute("data-composer-input")),
+          true,
+          `${label}: closing the settled detail restores focus to the composer`,
+        )
+      }
       const settled = await measure(page)
       assertStable(started, settled, `${label} settle`)
+      assert.equal(settled.lineHeight, 0, `${label}: the empty presence collapses after the settle`)
       assert.equal(settled.lineText, "", `${label}: the line is empty after the settle`)
+      assert.equal(settled.lineBg === null || settled.lineBg === "rgba(0, 0, 0, 0)", true, `${label}: no invisible presence surface remains`)
 
       // Three running agents, then one needs attention.
       const at = now()
@@ -225,9 +355,24 @@ try {
       assert.equal(asking.lineHeight, lineHeight, `${label}: line height with attention`)
 
       // Keyboard: line -> panel (attention first) -> detail -> back -> Escape returns focus.
+      const beforeKeyboard = await measure(page)
       await page.locator("[data-presence-line]").focus()
       await page.keyboard.press("Enter")
       await page.locator('[role="option"]').first().waitFor()
+      await waitOptionFocus(page)
+      if (width === 1440) {
+        assert.equal(await page.locator("[data-presence-dropup]").getByRole("option").count(), 3)
+        assert.match((await measure(page)).lineText, /3 active agents/)
+      }
+      if (width < 640) {
+        await page.waitForTimeout(250)
+        const mobileOpen = await measure(page)
+        assert.equal(await page.locator('[role="dialog"][aria-modal="true"]').count(), 0, `${label}: a roomy mobile viewport uses the attached panel, not the bottom sheet`)
+        assertPanelAttached(mobileOpen, `${label} attached`)
+        assert.equal(mobileOpen.footerHeight, beforeKeyboard.footerHeight, `${label}: the attached mobile panel leaves the measured footer height unchanged`)
+        assert.equal(mobileOpen.inset, beforeKeyboard.inset, `${label}: the attached mobile panel leaves the measured inset unchanged`)
+        assert.equal(mobileOpen.line.top, beforeKeyboard.line.top, `${label}: the attached mobile panel does not move the composer`)
+      }
       const first = await page.evaluate(() => document.activeElement?.getAttribute("title"))
       assert.equal(first, "xtrm-xt-claude-agent3", `${label}: attention sorts first and takes focus`)
       await page.keyboard.press("ArrowDown")
@@ -235,8 +380,9 @@ try {
       await page.keyboard.press("ArrowUp")
       await page.keyboard.press("Enter")
       await page.getByText("answer it in the agent's pane").waitFor()
-      await page.getByText("rm -rf build").waitFor()
-      assert.equal(await page.locator("button", { hasText: /^(Allow|Approve|Deny|Interrupt)$/ }).count(), 0, "no keys to the agent")
+      const pending = page.locator('section[aria-label="Pending request"]')
+      await pending.locator("pre", { hasText: "rm -rf build" }).waitFor()
+      assert.equal(await pending.locator("button", { hasText: /^(Allow|Approve|Deny|Interrupt)$/ }).count(), 0, "no keys to the agent")
       report[`${label}-shot`] = join(SHOTS, `presence-${width}-${theme}.png`)
       await page.screenshot({ path: report[`${label}-shot`] })
       await page.keyboard.press("ArrowLeft")
@@ -253,46 +399,114 @@ try {
       await page.locator("[data-presence-line]").focus()
       await page.keyboard.press("Enter")
       await page.locator('[role="option"]').first().waitFor()
+      await waitOptionFocus(page)
       await page.keyboard.press("Enter")
+      await page.waitForTimeout(200)
       await page.getByRole("button", { name: "Message", exact: true }).click()
       await page.waitForFunction(() =>
         document.querySelector("[data-composer-input]")?.getAttribute("placeholder")?.includes("agent3"),
       )
       await page.locator("[data-presence-line]").click()
       await page.locator('[role="option"]').first().waitFor()
+      await waitOptionFocus(page)
       await page.keyboard.press("Enter")
       await page.getByRole("button", { name: "Open pane", exact: true }).focus()
       if (width < 640) {
-        // The sheet traps Tab: from its last control focus wraps to its first.
-        const wrapped = await page.evaluate(() => {
-          const sheet = document.querySelector('[role="dialog"]')
-          const buttons = Array.from(sheet.querySelectorAll("button")).filter((node) => node.offsetParent !== null)
-          buttons.at(-1).focus()
-          return buttons.length
-        })
-        assert.ok(wrapped > 1)
-        await page.keyboard.press("Tab")
-        assert.equal(
-          await page.evaluate(() => document.querySelector('[role="dialog"]').contains(document.activeElement)),
-          true,
-          `${label}: Tab left the sheet`,
-        )
+        assert.equal(await page.locator('[role="dialog"][aria-modal="true"]').count(), 0, `${label}: the roomy mobile panel stays non-modal`)
       }
       await page.keyboard.press("Escape")
       await page.waitForTimeout(300)
-      assert.equal(await page.locator('[role="option"], [role="dialog"]').count(), 0, `${label}: Escape from a button closes`)
+      assert.equal(await page.locator('[role="option"], [role="dialog"][aria-modal="true"]').count(), 0, `${label}: Escape from a button closes`)
       assert.match(
         (await page.locator("[data-composer-input]").getAttribute("placeholder")) ?? "",
         /agent3/,
         `${label}: closing the panel kept the composer target`,
       )
 
+      // Native questions have their own read-only projection, not permission buttons.
+      set({ agents: [agent(1), agent(2, "working"), { ...agent(3, "attention", "question"), statusDetail: "Which base?", operatorRequest: { kind: "question", id: "toolu_fixture", questions: [{ header: "Base", question: "Which base?", multiSelect: false, options: [{ label: "main", description: "Default branch" }, { label: "stack", description: "Current stack" }] }] } }, agent(4, "working")] })
+      await page.getByTestId("operator-requests").getByTestId("question-preview").waitFor()
+      assert.equal(await page.getByTestId("operator-requests").locator("[data-permission-action]").count(), 0, "question never offers permission buttons")
+      assert.match(await page.getByTestId("question-preview").innerText(), /Default branch/)
+      assert.match(await page.getByTestId("question-preview").innerText(), /Single choice/)
+      const requestLook = await page.locator('[data-operator-request-card]').evaluate((card) => {
+        const style = getComputedStyle(card)
+        const body = card.querySelector(".operator-request-body")
+        const bodyStyle = getComputedStyle(body)
+        const shadowAlpha = (shadow) => {
+          const values = [...(shadow ?? "").matchAll(/rgba?\(([^)]+)\)/g)].map((match) => {
+            const parts = match[1].split(/[\s,/]+/).filter(Boolean)
+            return parts.length >= 4 ? Number(parts[3]) : 1
+          })
+          return values.length ? Math.max(...values) : 0
+        }
+        const shadows = [...document.querySelectorAll("[data-composer-dock], [data-composer-dock] *")]
+          .map((node) => getComputedStyle(node).boxShadow)
+          .filter((shadow) => shadow && shadow !== "none" && !/rgba?\([^)]*\/ 0\)/.test(shadow) && shadowAlpha(shadow) > 0)
+        return {
+          radius: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius],
+          border: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]
+            .map((value) => parseFloat(value) || 0)
+            .reduce((sum, value) => sum + value, 0),
+          shadow: style.boxShadow,
+          backdrop: style.backdropFilter || style.webkitBackdropFilter || "none",
+          bodyRadius: bodyStyle.borderTopLeftRadius,
+          bodyBg: bodyStyle.backgroundColor,
+          shadows: shadows.length,
+        }
+      })
+      assert.deepEqual(requestLook.radius, ["0px", "0px", "0px", "0px"], `${label}: the attached request outer surface has no card radius`)
+      assert.equal(requestLook.border, 0, `${label}: the attached request outer surface has no border (${requestLook.border}px)`)
+      assert.equal(shadowAlpha(requestLook.shadow), 0, `${label}: the attached request outer surface carries no separate shadow (${requestLook.shadow})`)
+      assert.equal(requestLook.backdrop, "none", `${label}: the attached request adds no second backdrop filter`)
+      assert.notEqual(requestLook.bodyRadius, "0px", `${label}: the request body keeps its internal radius`)
+      assert.ok(!/\/ 0\)$/.test(requestLook.bodyBg) && requestLook.bodyBg !== "rgba(0, 0, 0, 0)", `${label}: the request body stays opaque (${requestLook.bodyBg})`)
+      assert.equal(requestLook.shadows, 1, `${label}: the dock renders a single outer shadow (${requestLook.shadows})`)
       const final = await measure(page)
       assert.ok(final.overflow <= 0, `${label}: horizontal overflow ${final.overflow}px`)
       assert.deepEqual(errors, [], `${label}: console errors`)
       report[label] = { lineHeight: final.lineHeight, rows: settled.rows.length, clientHeight: final.clientHeight }
       await context.close()
     }
+  }
+  // Short mobile viewport: insufficient room above the trigger falls back to the bottom sheet,
+  // and never renders the attached panel at the same time.
+  resetState()
+  {
+    const short = await open(390, 300, "dark")
+    const startAt = now()
+    set({
+      events: [...history, prompt(2, 0, startAt, "Start the presence work"), tool(2, 1, startAt + 500)],
+      agents: [agent(1), agent(2, "working", "running tools"), agent(3), agent(4)],
+    })
+    await waitText(short.page, /agent2/)
+    await short.page.locator("[data-presence-line]").click()
+    await short.page.locator('[role="dialog"][aria-modal="true"]').waitFor()
+    await short.page.waitForTimeout(300)
+    const sheet = await measure(short.page)
+    assert.equal(await short.page.locator('[role="dialog"][aria-modal="true"]').count(), 1, "short mobile fallback: the bottom sheet renders")
+    assert.equal(await short.page.locator('[data-expand-popover-shell]').count(), 0, "short mobile fallback: the attached panel does not render")
+    assert.ok(sheet.overflow <= 0, `short mobile fallback: horizontal overflow ${sheet.overflow}px`)
+    const sheetBox = await short.page.locator('[role="dialog"][aria-modal="true"]').boundingBox()
+    assert.ok(sheetBox.y >= 0 && sheetBox.y + sheetBox.height <= 300 + 1, "short mobile fallback: the sheet stays within the viewport")
+    const wrapped = await short.page.evaluate(() => {
+      const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')
+      const buttons = Array.from(dialog.querySelectorAll("button")).filter((node) => node.offsetParent !== null)
+      buttons.at(-1)?.focus()
+      return buttons.length
+    })
+    assert.ok(wrapped > 1, "short mobile fallback: the sheet has focusable controls")
+    await short.page.keyboard.press("Tab")
+    assert.equal(
+      await short.page.evaluate(() => document.querySelector('[role="dialog"][aria-modal="true"]').contains(document.activeElement)),
+      true,
+      "short mobile fallback: the sheet traps Tab",
+    )
+    await short.page.keyboard.press("Escape")
+    await short.page.waitForTimeout(250)
+    assert.equal(await short.page.locator('[role="dialog"][aria-modal="true"]').count(), 0, "short mobile fallback: Escape closes the sheet")
+    assert.deepEqual(short.errors, [], "short mobile fallback: console errors")
+    await short.context.close()
   }
   console.log(JSON.stringify({ ok: true, ...report }, null, 2))
 } finally {

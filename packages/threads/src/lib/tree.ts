@@ -1,5 +1,5 @@
 import { nestedActivations, type SpecialistActivation } from "../shared/specialists.ts"
-import type { AgentStatus, ViewerAgent, ViewerSession } from "../shared/types.ts"
+import type { AgentStatus, ThreadMeta, ViewerAgent, ViewerSession } from "../shared/types.ts"
 import { agentInstanceKey } from "../shared/agent-key.ts"
 import { scopeForAgent, scopeRowKey, type Scope } from "./scope.ts"
 
@@ -213,6 +213,26 @@ export function mergeAgents(previous: ViewerAgent[], fresh: ViewerAgent[]): View
     return agent
   })
   return changed ? merged : previous
+}
+
+/**
+ * Keep one meta snapshot while a poll repeats nothing, but never let an unchanged server version
+ * pin the previous agent list: a pane can switch agent runtime (claude -> pi) without changing
+ * the pane id, and the inspector and sidebar must then show the current agents.
+ */
+export function mergeThreadMeta(previous: ThreadMeta | null, next: ThreadMeta): ThreadMeta {
+  if (
+    !previous ||
+    previous.session !== next.session ||
+    previous.serverId !== next.serverId ||
+    previous.version !== next.version ||
+    previous.host !== next.host ||
+    previous.tmuxServer !== next.tmuxServer ||
+    previous.generation !== next.generation ||
+    previous.defaultSocket !== next.defaultSocket
+  ) return next
+  const agents = mergeAgents(previous.agents, next.agents)
+  return agents === previous.agents ? previous : { ...next, agents }
 }
 
 /**

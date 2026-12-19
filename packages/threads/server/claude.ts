@@ -645,7 +645,7 @@ function ingestAssistant(state: ClaudeState, record: Raw, sidechain: boolean): v
   }
 }
 
-const ENVELOPE = /^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b/
+const ENVELOPE = /^\s*(?:Another Claude session sent a message:\s*)?<(?:cross-session-message|teammate-message|agent-message)\b/
 /** Output of a local slash command (`/model`): proof that the command ran without the model. */
 const LOCAL_OUTPUT = /^\s*<local-command-(?:stdout|stderr)\b/
 /** Claude writes this note just before a command it runs itself (`/compact`, `/model`, `/cd`). */
@@ -698,7 +698,7 @@ function queuedText(value: string): string {
 function operatorQueuedText(text: string): boolean {
   const body = text.trim()
   if (!body) return false
-  return !/^(?:<(?:task-notification|monitor-event|system-reminder|cross-session-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
+  return !/^(?:<(?:task-notification|monitor-event|system-reminder|cross-session-message|teammate-message|agent-message|channel|local-command|user-prompt-submit-hook|command-)[\s>]|\[Request interrupted by user)/i.test(body)
 }
 
 function queueEntryId(at: unknown, text: string): string {

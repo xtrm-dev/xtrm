@@ -5,6 +5,7 @@ import { dropTranscript, readChunk, retain, retained, retainedKeys, warnOnce, ty
 
 import type { AgentStatus, EventKind, TurnEffect, ViewerEvent, ViewerPart } from "../src/shared/types.ts"
 import { isContextOverflow, resolveTurnState } from "../src/lib/turn-state.ts"
+import { questionRequest, type QuestionRequest } from "../src/shared/operator-request.ts"
 import { intercomsFromEntry, isIntercomTool } from "./intercom.ts"
 
 type Raw = Record<string, unknown>
@@ -650,19 +651,28 @@ export function normalizeEvent(
         (part) => part.type === "tool-call" && !isIntercomTool(part.toolName),
       )
     : false
-  if (intercoms.length === 1 && (!assistantMessage || !hasOtherToolCalls)) {
-    const intercom = intercoms[0]
-    const body = cap(intercom.body, INTERCOM_CAP)
+  const singleIntercom = intercoms.length === 1 && (!assistantMessage || !hasOtherToolCalls)
+  // A user record can carry several peer envelopes (a teammate correction and its idle
+  // notification arrive together): each is a card, never the raw text as an operator prompt.
+  const receivedIntercoms = !assistantMessage && intercoms.length > 0
+  if (singleIntercom || receivedIntercoms) {
+    const cappedIntercoms = intercoms.map((meta) => {
+      const body = cap(meta.body, INTERCOM_CAP)
+      return { ...meta, body: body.text, truncated: body.truncated || undefined }
+    })
+    const intercom = cappedIntercoms[0]
+    const summary =
+      intercom.direction === "sent"
+        ? `→ ${intercom.to} · ${intercom.summary ?? firstLine(intercom.body)}`
+        : `← ${intercom.from} · ${intercom.summary ?? firstLine(intercom.body)}`
     return {
       ...base,
       kind: "intercom",
       role: typeof entry.type === "string" ? entry.type : "intercom",
-      summary:
-        intercom.direction === "sent"
-          ? `→ ${intercom.to} · ${intercom.summary ?? firstLine(intercom.body)}`
-          : `← ${intercom.from} · ${intercom.summary ?? firstLine(intercom.body)}`,
-      intercom: { ...intercom, body: body.text, truncated: body.truncated || undefined },
-      truncated: body.truncated || undefined,
+      summary: cappedIntercoms.length > 1 ? `${summary} +${cappedIntercoms.length - 1}` : summary,
+      intercom,
+      ...(cappedIntercoms.length > 1 ? { intercoms: cappedIntercoms } : {}),
+      truncated: cappedIntercoms.some((meta) => meta.truncated) || undefined,
       detail:
         intercom.direction === "sent"
           ? `intercom sent to ${intercom.to}`
@@ -858,6 +868,7 @@ export interface AgentState {
   note: string | null
   /** The pending request the operator is asked to answer, shown read-only (attention only). */
   detail?: string
+  operatorRequest?: QuestionRequest
 }
 
 function askText(name: string, args: unknown): string {
@@ -881,7 +892,8 @@ function pendingAsk(message: Raw): AgentState | null {
     const note = ASK_TOOLS[part.name]
     if (!note) continue
     const detail = askText(part.name, part.arguments)
-    return detail ? { status: "attention", note, detail } : { status: "attention", note }
+    const request = part.name === "AskUserQuestion" ? questionRequest(part.id, part.arguments) : null
+    return { status: "attention", note, ...(detail ? { detail } : {}), ...(request ? { operatorRequest: request } : {}) }
   }
   return null
 }

@@ -1,198 +1,92 @@
-import { useState, type ReactNode } from "react"
-
+import { ArrowRightIcon } from "lucide-react"
+import { ReplyButton } from "@/components/TranscriptMessageActions"
+import { PeerMessageBubble } from "@/components/PeerMessageBubble"
+import { ReferenceScope } from "@/components/ReferenceScope"
+import { ReferenceChip } from "@/components/ReferenceChip"
 import { StatusDot } from "@/components/StatusDot"
-import { DISCLOSURE } from "@/components/sidebar/geometry"
-import { clock } from "@/lib/format"
-import { cn } from "@/lib/utils"
-import { Icon } from "@/shell/icon"
-import type { AgentStatus } from "@/shared/types"
-import {
-  groupTokens,
-  specialistEventBody,
-  specialistEventDetail,
-  specialistEventExpandable,
-  specialistEventStatus,
-  specialistEventTokens,
-  specialistEventWord,
-  type SpecialistEventRow as Row,
-  type SpecialistEventToken,
-} from "@/shared/specialist-events"
+import { SystemEventRow } from "@/components/SystemEventRow"
+import { fullDate } from "@/lib/format"
+import { Icon, type IconName } from "@/shell/icon"
+import { specialistEventBody, specialistEventStatus, specialistEventWord, specialistIsMessage, specialistMessageFromDispatcher, specialistParties, shortActivationId, type SpecialistEventRow as Row, type SpecialistVerb } from "@/shared/specialist-events"
+import { agentInstanceKey } from "@/shared/agent-key"
+import type { InspectorRef } from "@/lib/inspector-overview"
+import type { ViewerAgent } from "@/shared/types"
 
-/**
- * One specialist lifecycle line (docs/design/specialist-events.md §4). A line, not a card: the
- * sidebar's 14px disclosure slot holding the app's 6px StatusDot, the app's text-xs/text-2xs
- * tokens, one weight (500 on the leading name), the runtime's verb, and the row's own time. It
- * sits in the thread at its own timestamp and never nests inside a turn (§5).
- *
- * Two controls, one purpose each: a row's words open the activation read-only (§5) as a real
- * button, so the row is reachable from the keyboard, and the body chevron sits at the end where
- * §4.1's anatomy puts it. A folded group has nothing to activate: its words and chevron are one
- * toggle. The dot is decorative and lives inside the slot.
- */
-
-const TOKEN_CLASS: Record<SpecialistEventToken["role"], string> = {
-  lead: "flex-none font-medium text-ink",
-  name: "flex-none text-ink",
-  work: "flex-none text-2xs text-ink-muted",
-  verb: "flex-none text-ink-muted",
-  arrow: "flex-none text-2xs text-ink-muted",
-  to: "flex-none text-2xs text-ink-muted",
+const LIFECYCLE: Record<SpecialistVerb, { label: string; icon: IconName; tone?: string }> = {
+  dispatched: { label: "dispatched", icon: "network", tone: "text-accent-ink" },
+  asked: { label: "asked", icon: "reply" },
+  escalated: { label: "escalated", icon: "alert" },
+  finished: { label: "finished", icon: "check", tone: "text-success" },
+  failed: { label: "failed", icon: "circleX", tone: "text-danger" },
+  stopped: { label: "stopped", icon: "stop" },
+  resumed: { label: "resumed", icon: "retry", tone: "text-accent-ink" },
+  retried: { label: "retried", icon: "retry", tone: "text-accent-ink" },
+  replied: { label: "replied", icon: "reply" },
+  steered: { label: "steered", icon: "reply" },
 }
 
-const CONTROL =
-  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
-
-/** The words of a row: the tokens, then the detail or the space that keeps the time right. */
-function Words({ tokens, detail }: { tokens: SpecialistEventToken[]; detail?: string }) {
-  return (
-    <>
-      {tokens.map((token, index) => (
-        <span key={`${token.role}-${index}`} className={cn(TOKEN_CLASS[token.role], token.role === "lead" && "truncate")}>
-          {token.text}
-        </span>
-      ))}
-      {detail ? (
-        <span className="min-w-0 flex-1 truncate text-2xs text-ink-muted">{detail}</span>
-      ) : (
-        <span className="flex-1" />
-      )}
-    </>
-  )
+function ActivationLink({ row, onOpen, compact = false }: { row: Row; onOpen?: (row: Row) => void; compact?: boolean }) {
+  const label = compact ? shortActivationId(row.activationId) : `Open ${row.specialist} activation`
+  return onOpen ? <button type="button" data-specialist-meta="" onClick={() => onOpen(row)} title="Open the activation"
+    className="inline-flex items-center gap-1 rounded-sm text-ink-muted hover:text-ink outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent">
+    {label}<Icon name="open" size="micro" />
+  </button> : <span className="font-mono text-2xs">{shortActivationId(row.activationId)}</span>
 }
 
-function Chevron({ open }: { open: boolean }) {
-  return <Icon name="chevronDown" size="micro" className={open ? "rotate-180 transition-transform" : "transition-transform"} />
+function SpecialistDetails({ row, onOpen, onInspectReference }: { row: Row; onOpen?: (row: Row) => void; onInspectReference?: (ref: InspectorRef) => void }) {
+  return <>
+    <div>{row.specialist}{row.dispatcher ? ` · ${row.dispatcher}` : ""} · {fullDate(row.at)}</div>
+    {row.work ? <ReferenceChip reference={{ kind: "issue", ref: row.work }} fallback={row.work} onInspect={onInspectReference ? (ref) => { if (ref.kind === "pr" || ref.kind === "issue") onInspectReference({ kind: ref.kind, ref: ref.ref }) } : undefined} /> : null}
+    <div className="flex flex-wrap items-center gap-2"><span className="font-mono">{shortActivationId(row.activationId)}</span><ActivationLink row={row} onOpen={onOpen} /></div>
+    {specialistEventBody(row) ? <div className="whitespace-pre-wrap wrap-break-word text-danger">{specialistEventBody(row)}</div> : null}
+  </>
 }
 
-function Line({
-  status,
-  pulse,
-  label,
-  tokens,
-  detail,
-  at,
-  onActivate,
-  toggle,
-  trailing,
-  mark = true,
-}: {
-  status: AgentStatus
-  pulse?: boolean
-  label: string
-  tokens: SpecialistEventToken[]
-  detail?: string
-  at: number
-  /** The row's words open its activation, read-only: a control, not a bare div. */
-  onActivate?: () => void
-  /** A folded group's words and chevron toggle its rows in place. */
-  toggle?: { open: boolean; onToggle: () => void; controls: string; label: string }
-  trailing?: ReactNode
-  /** The row marker: a group's own line is not a row (its children are). */
-  mark?: boolean
+/** Do not borrow the dispatcher's repo for prose written in a different activation worktree. */
+function messageRepository(row: Row, dispatcher?: ViewerAgent): string | null {
+  const activation = dispatcher?.specialists?.find(entry => entry.id === row.activationId)
+  if (activation?.githubRepo) return activation.githubRepo
+  if (dispatcher && activation?.worktree && activation.worktree === dispatcher.worktree) return dispatcher.githubRepo ?? null
+  return null
+}
+
+export function SpecialistEventLine({ row, onOpen, dispatcher, onReply, compact = false, onInspectReference }: {
+  row: Row; onOpen?: (row: Row) => void; dispatcher?: ViewerAgent; onReply?: (agent: ViewerAgent) => void; compact?: boolean; onInspectReference?: (ref: InspectorRef) => void
 }) {
-  return (
-    <div
-      className="group/ev flex min-h-6 items-center gap-1.5 rounded-md pr-1.5 pl-2.5 text-xs leading-4"
-      data-specialist-row={mark ? "" : undefined}
-    >
-      <span className={cn("flex flex-none items-center justify-center", DISCLOSURE)} data-specialist-slot="">
-        <StatusDot status={status} label={label} pulse={pulse} decorative />
-      </span>
-      {toggle ? (
-        <button
-          type="button"
-          aria-expanded={toggle.open}
-          aria-controls={toggle.controls}
-          aria-label={toggle.open ? `Hide ${toggle.label}` : `Show ${toggle.label}`}
-          onClick={toggle.onToggle}
-          className={cn(CONTROL, "justify-start")}
-        >
-          <Words tokens={tokens} detail={detail} />
-          <Chevron open={toggle.open} />
-        </button>
-      ) : onActivate ? (
-        <button type="button" onClick={onActivate} title="Open the activation" className={CONTROL}>
-          <Words tokens={tokens} detail={detail} />
-        </button>
-      ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <Words tokens={tokens} detail={detail} />
-        </span>
-      )}
-      <span className="flex-none pl-2 text-2xs text-ink-muted tabular-nums">{clock(at)}</span>
-      {trailing}
-    </div>
-  )
-}
-
-export function SpecialistEventLine({ row, onOpen }: { row: Row; onOpen?: (row: Row) => void }) {
-  const [open, setOpen] = useState(false)
+  const view = LIFECYCLE[row.verb]
   const body = specialistEventBody(row)
-  const expandable = specialistEventExpandable(row)
-  return (
-    <div data-specialist-verb={row.verb} data-specialist-live={row.live ? "" : undefined}>
-      <Line
-        status={specialistEventStatus(row.verb)}
-        pulse={row.live === true}
-        label={specialistEventWord(row)}
-        tokens={specialistEventTokens(row)}
-        detail={specialistEventDetail(row)}
-        at={row.at}
-        onActivate={onOpen ? () => onOpen(row) : undefined}
-        trailing={
-          expandable ? (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label={open ? `Hide ${row.verb} detail` : `Show ${row.verb} detail`}
-              onClick={() => setOpen((value) => !value)}
-              className="grid size-3 flex-none cursor-pointer place-items-center rounded-sm text-ink-faint transition-colors hover:text-ink"
-            >
-              <Chevron open={open} />
-            </button>
-          ) : null
-        }
+  const outbound = specialistMessageFromDispatcher(row)
+  const { lead: from, to } = specialistParties(row)
+  const senderKey = outbound ? (dispatcher ? `agent:${agentInstanceKey(dispatcher)}` : `name:${from.trim().toLowerCase()}`) : `specialist:${row.activationId}`
+  if (specialistIsMessage(row) && body) return <div data-specialist-verb={row.verb} data-specialist-row="">
+    <ReferenceScope repository={outbound ? dispatcher?.githubRepo : messageRepository(row, dispatcher)}>
+      <PeerMessageBubble kind="specialist" from={from} senderRole={outbound ? dispatcher?.role : undefined} senderKey={senderKey} at={row.at} body={body} onInspectReference={onInspectReference} actions={outbound && dispatcher && onReply ? <ReplyButton agent={dispatcher} name={from} onReply={onReply} /> : null}
+        header={<span data-specialist-header="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+          <span data-specialist-name="" data-transcript-sender="" className="font-medium text-ink" title={outbound ? "Dispatcher" : `Specialist · ${shortActivationId(row.activationId)}`}>{from}</span>
+          <StatusDot status={specialistEventStatus(row.verb)} label={specialistEventWord(row)} />
+          {to ? <><ArrowRightIcon className="size-3 shrink-0 text-ink-muted" aria-hidden /><span className="truncate text-ink-muted">{to}</span></> : null}
+          <span className="text-2xs text-ink-muted">{view.label}</span>
+          <ActivationLink row={row} onOpen={onOpen} compact />
+        </span>}
       />
-      {open && body ? (
-        <div className="mt-0.5 mb-1 ml-5 border-l-2 border-border pl-2.5 text-xs leading-4 whitespace-pre-wrap text-ink-muted">
-          {body}
-        </div>
-      ) : null}
-    </div>
-  )
+    </ReferenceScope>
+  </div>
+  const dispatch = row.verb === "dispatched" || row.verb === "resumed" || row.verb === "retried" || row.verb === "stopped"
+  return <div data-specialist-verb={row.verb} data-specialist-compact={compact ? "" : undefined} data-specialist-live={row.live ? "" : undefined} data-specialist-row="">
+    <SystemEventRow kind={`specialist.${row.verb}`} at={row.at} icon={view.icon} tone={view.tone}
+      summary={<>{dispatch && row.dispatcher ? `${row.dispatcher} ${view.label} ` : null}<span className="font-medium text-ink">{row.specialist}</span>{!dispatch || !row.dispatcher ? ` ${view.label}` : null}{row.work ? ` · ${row.work}` : null}{row.live ? " · running" : null}{row.verb === "failed" && body ? <span className="text-danger"> · {body.split("\n")[0].slice(0, 100)}</span> : null}</>}>
+      <SpecialistDetails row={row} onOpen={onOpen} onInspectReference={onInspectReference} />
+    </SystemEventRow>
+  </div>
 }
 
-/**
- * Consecutive standalone rows of one activation (§5): `pr-reviewer XTRM-1190 → corefix 2 events`,
- * opened in place. The fold's grammar is the shared one, specialist-first without a verb
- * (`groupTokens`); it has nothing to activate, so its one control is the toggle. The dispatcher's
- * in-turn tool call is never folded here; it lives inside its turn.
- */
-export function SpecialistEventGroup({ rows, onOpen }: { rows: Row[]; onOpen?: (row: Row) => void }) {
-  const [open, setOpen] = useState(false)
-  if (rows.length === 0) return null
-  const first = rows[0]
-  const last = rows[rows.length - 1]
-  const label = `${rows.length} events`
-  return (
-    <div data-specialist-group="">
-      <Line
-        status={specialistEventStatus(last.verb)}
-        pulse={last.live === true}
-        label={`${first.specialist}: ${label}`}
-        tokens={groupTokens(first)}
-        detail={label}
-        at={last.at}
-        mark={false}
-        toggle={{ open, onToggle: () => setOpen((value) => !value), controls: `${first.id}-rows`, label }}
-      />
-      {open ? (
-        <div id={`${first.id}-rows`} className="flex flex-col">
-          {rows.map((row) => (
-            <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  )
+/** Only consecutive lifecycle facts can fold; actual messages remain standalone. */
+export function SpecialistEventGroup({ rows, onOpen, onInspectReference }: { rows: Row[]; onOpen?: (row: Row) => void; onInspectReference?: (ref: InspectorRef) => void }) {
+  if (!rows.length) return null
+  const first = rows[0]!, last = rows[rows.length - 1]!
+  return <div data-specialist-group="">
+    <SystemEventRow kind="specialist.group" at={last.at} icon="network" summary={<><span className="font-medium text-ink">{first.specialist}</span> · {rows.length} events{first.work ? ` · ${first.work}` : null}</>}>
+      {rows.map(row => <SpecialistEventLine key={row.id} row={row} onOpen={onOpen} compact onInspectReference={onInspectReference} />)}
+    </SystemEventRow>
+  </div>
 }

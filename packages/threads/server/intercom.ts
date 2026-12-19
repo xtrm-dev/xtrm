@@ -78,6 +78,7 @@ function receivedMeta(input: {
   fromId?: string
   to: string
   body: string
+  summary?: string
   messageId?: string
   expectsReply?: boolean
   delivery?: string
@@ -92,7 +93,7 @@ function receivedMeta(input: {
     fromId: input.fromId,
     messageId: input.messageId,
     expectsReply: input.expectsReply || undefined,
-    summary: oneLine(input.body),
+    summary: input.summary?.trim() || oneLine(input.body),
     body: input.body,
     runtime: peer?.runtime,
     delivery: input.delivery ?? "received",
@@ -100,27 +101,105 @@ function receivedMeta(input: {
   }
 }
 
-function parseEnvelope(text: string, entry: Raw, agent: { name: string }): IntercomMeta | null {
-  const match =
-    /^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b([^>]*)>([\s\S]*?)<\/cross-session-message>/.exec(
-      text,
-    )
-  if (!match) return null
-  const attrs = parseAttrs(match[1])
-  const details = detailsOf(entry)
-  const body = decodeEntities(match[2].trim())
-  const fromId = attrs.from
+/**
+ * Claude Code wraps peer messages as an envelope tag, optionally behind the "Another Claude
+ * session sent a message:" line and always followed by a harness note that is not part of the
+ * message. Three tags exist in the transcripts: cross-session (Pi and Claude), and Claude
+ * Code's team/subagent envelopes `teammate-message` (teammate_id) and `agent-message` (from).
+ */
+const PEER_ENVELOPE_START = /^\s*(?:Another Claude session sent a message:\s*)?<(cross-session-message|teammate-message|agent-message)\b/
+const PEER_ENVELOPE_BLOCKS = /<(cross-session-message|teammate-message|agent-message)\b([^>]*)>([\s\S]*?)<\/\1>/g
+
+/** The JSON payload Claude Code puts in a teammate-message body (an idle notification). */
+function jsonObject(text: string): Raw | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("{")) return null
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    return isRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A teammate message shows its teammate_id as the sender. An idle_notification payload is a
+ * message whose result is the body; showing the payload's JSON would leak the transport.
+ */
+function teammateMeta(attrs: Record<string, string>, body: string, agent: { name: string }): IntercomMeta {
+  const payload = jsonObject(body)
+  const idle = payload !== null && asString(payload.type) === "idle_notification"
+  const result = idle ? (asString(payload.result) ?? asString(payload.summary)) : undefined
   return receivedMeta({
-    fromName: attrs["from-name"] ?? details.fromName,
-    fromId: fromId ?? details.fromId,
+    fromName: attrs.teammate_id ?? (idle ? asString(payload.from) : undefined),
     to: agent.name,
-    body: body || details.fallbackBody || "",
-    messageId: attrs["message-id"] ?? details.messageId,
-    expectsReply:
-      attrs["expects-reply"] === "true" ||
-      attrs["expects_reply"] === "true" ||
-      details.expectsReply,
+    body: result ?? body,
+    summary: attrs.summary ?? (idle ? asString(payload.summary) : undefined),
+    messageId: attrs["message-id"] ?? attrs.message_id,
   })
+}
+
+const REPORT_FRAME = /The report follows:\s*\n/
+
+/**
+ * A subagent hand-back carries the harness frame before the report and indents every report
+ * line. The frame is not the subagent's words: the card body is the report itself.
+ */
+function agentReport(raw: string): string {
+  const frame = REPORT_FRAME.exec(raw)
+  if (!frame) return raw
+  const body = raw.slice(frame.index + frame[0].length)
+  const lines = body.split("\n").map((line) => (line.startsWith("  ") ? line.slice(2) : line))
+  return lines.join("\n").trim() || raw
+}
+
+function parseEnvelopes(text: string, entry: Raw, agent: { name: string }): IntercomMeta[] {
+  if (!PEER_ENVELOPE_START.test(text)) return []
+  const details = detailsOf(entry)
+  const out: IntercomMeta[] = []
+  for (const match of text.matchAll(PEER_ENVELOPE_BLOCKS)) {
+    const tag = match[1]
+    const attrs = parseAttrs(match[2] ?? "")
+    const raw = (match[3] ?? "").trim()
+    if (tag === "teammate-message") {
+      out.push(teammateMeta(attrs, raw, agent))
+      continue
+    }
+    if (tag === "agent-message") {
+      out.push(
+        receivedMeta({
+          fromName: attrs.from ?? details.fromName,
+          to: agent.name,
+          body: agentReport(raw),
+        }),
+      )
+      continue
+    }
+    // cross-session-message (Pi and Claude)
+    const body = decodeEntities(raw)
+    out.push(
+      receivedMeta({
+        fromName: attrs["from-name"] ?? details.fromName,
+        fromId: attrs.from ?? details.fromId,
+        to: agent.name,
+        body: body || details.fallbackBody || "",
+        messageId: attrs["message-id"] ?? details.messageId,
+        expectsReply:
+          attrs["expects-reply"] === "true" ||
+          attrs["expects_reply"] === "true" ||
+          details.expectsReply,
+      }),
+    )
+  }
+  return out
+}
+
+/** Envelopes first, then the legacy header; a record may carry several peer messages. */
+function peerMessages(text: string, entry: Raw, agent: { name: string }): IntercomMeta[] {
+  const envelopes = parseEnvelopes(text, entry, agent)
+  if (envelopes.length) return envelopes
+  const legacy = parseLegacyHeader(text, entry, agent)
+  return legacy ? [legacy] : []
 }
 
 function parseLegacyHeader(text: string, entry: Raw, agent: { name: string }): IntercomMeta | null {
@@ -282,28 +361,21 @@ function fromCustom(entry: Raw, agent: { name: string }): IntercomMeta | null {
 }
 
 /**
- * Recognize every peer-message shape Pi has written:
- * - current `<cross-session-message>` envelope (Pi and Claude)
+ * Recognize every peer-message shape the runtimes write:
+ * - `<cross-session-message>` envelope (Pi and Claude)
+ * - Claude Code team/subagent envelopes `<teammate-message>` and `<agent-message>`
  * - legacy `**From …**` header with the `_id …` metadata line
  * - legacy custom `intercom_sent` / `intercom_received`
  * - outgoing SendMessage / intercom tool calls
  */
 export function intercomFromEntry(entry: Raw, agent: { name: string }): IntercomMeta | null {
   const type = asString(entry.type)
-  if (type === "custom_message") {
-    return (
-      parseEnvelope(contentText(entry.content), entry, agent) ??
-      parseLegacyHeader(contentText(entry.content), entry, agent)
-    )
-  }
+  if (type === "custom_message") return peerMessages(contentText(entry.content), entry, agent)[0] ?? null
   if (type === "custom") return fromCustom(entry, agent)
   if (type !== "message" || !isRecord(entry.message)) return null
   const message = entry.message
   const role = asString(message.role)
-  if (role === "user") {
-    const text = contentText(message.content)
-    return parseEnvelope(text, entry, agent) ?? parseLegacyHeader(text, entry, agent)
-  }
+  if (role === "user") return peerMessages(contentText(message.content), entry, agent)[0] ?? null
   if (role === "assistant") return fromAssistantContent(message.content, agent)
   return null
 }
@@ -317,10 +389,11 @@ export function intercomsFromEntry(entry: Raw, agent: { name: string }): Interco
   const type = asString(entry.type)
   if (type === "message" && isRecord(entry.message)) {
     const message = entry.message
-    if (asString(message.role) === "assistant") {
-      return assistantIntercomCalls(message.content, agent)
-    }
+    const role = asString(message.role)
+    if (role === "assistant") return assistantIntercomCalls(message.content, agent)
+    if (role === "user") return peerMessages(contentText(message.content), entry, agent)
   }
+  if (type === "custom_message") return peerMessages(contentText(entry.content), entry, agent)
   const one = intercomFromEntry(entry, agent)
   return one ? [one] : []
 }

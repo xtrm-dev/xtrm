@@ -4,17 +4,12 @@
 // dispatcher pane with a dispatch, an ask, a fold of two events, a stop, a failure that woke a
 // turn, and a live activation. At 1440 and 390, in both themes, it proves:
 //
-// - every event is one standalone row in the thread at its own timestamp, never inside a turn;
-// - the actor leads an agent-first row (`corefix dispatched pr-reviewer XTRM-1190`) and the
-//   specialist leads a specialist-first row, addressed to the dispatcher (`→ corefix`);
-// - a waking row renders immediately above the turn it woke;
-// - consecutive rows of one activation fold to `N events` and open in place;
-// - the row is 24 px, the dot is INSIDE the 14 px disclosure slot (containment and centring, not two
-//   independent widths), text is the app's text-xs / text-2xs tokens, and only the leading name
-//   carries weight 500;
-// - clicking a row opens its activation read-only, and Back returns to the thread;
-// - the server derivation stays incremental and read-only: no subprocess, no new transcript read;
-// - nothing overflows the page and the console stays clean.
+// - prose asks/escalations use exactly the Intercom bubble, with inset sender/time and the
+//   centered lateral action rail; rich references render through Markdown;
+// - dispatch, finish, stop and failure are centered, avatar-free operational events;
+// - lifecycle-only groups expand in place, while prose, source timestamps, and wake order survive;
+// - verified GitHub/Substrate activity follows the same centered row and density filter;
+// - activation navigation, rich reference previews, palette and mobile overflow remain covered.
 //
 // Budget: the script refuses to run above the gate limits (load1 15, CPU PSI 10, MemAvailable 4 GB,
 // abort below 3 GB) and boots nothing in that case.
@@ -45,13 +40,20 @@ function budget() {
 
 const limits = budget()
 const within = limits.load <= 15 && limits.psi <= 10 && limits.mem >= 4
+/**
+ * `THREADS_EVENTS_GATE_IGNORE_BUDGET=1` runs the correctness checks on a busy host and says so in the
+ * log. The budget exists so a performance figure is never read from a loaded machine; when only the
+ * layout is under test, the figures are not being read at all.
+ */
+const forced = process.env.THREADS_EVENTS_GATE_IGNORE_BUDGET === "1"
 console.log(
   `budget: load1 ${limits.load.toFixed(2)} (<=15)  cpu psi ${limits.psi.toFixed(1)} (<=10)  mem ${limits.mem.toFixed(1)} GB (>=4, hard floor 3)`,
 )
-if (!within) {
-  console.error("gate aborted: host outside the gate budget")
+if (!within && !forced) {
+  console.error("gate aborted: host outside the gate budget (THREADS_EVENTS_GATE_IGNORE_BUDGET=1 runs the layout checks anyway)")
   process.exit(2)
 }
+if (!within) console.warn("budget ignored by THREADS_EVENTS_GATE_IGNORE_BUDGET=1: no performance figure from this run is comparable")
 
 /** The rows of two real transcripts, and what one poll costs once the state is warm. */
 async function measure(files) {
@@ -170,10 +172,12 @@ const specialists = [
     verb: "asked",
     at: NOW - 300_000,
     waking: true,
-    body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger.",
+    // Long enough to fold at 1440 and at 390: the ask is the row's reason to exist (§7.2 Q2).
+    body: "The sandbox image is missing. May I use the host image instead? It is 2 GB larger, and the registry cannot reach this network from inside the container. Two options: audit the tree as it stands and record the gap, or wait until the runner is back and re-run the full suite against the pinned image. The first keeps the review moving but leaves the dependency unproven; the second is slower but records what the diff actually needs. Which one do you want on the record? Review: **owner/repo#43**.",
   }),
+  row("act:b:replied", { activationId: "act:b", verb: "replied", at: NOW - 250_000, body: "Use the host image and verify the SHA." }),
   // Two consecutive rows of one activation: one folded line.
-  row("act:c:asked:2", { activationId: "act:c", verb: "asked", at: NOW - 200_000, waking: true, body: "Which base?" }),
+  row("act:c:dispatched:2", { activationId: "act:c", verb: "dispatched", at: NOW - 200_000 }),
   row("act:c:finished:3", { activationId: "act:c", verb: "finished", at: NOW - 198_000, waking: true }),
   row("act:d:stopped:4", { activationId: "act:d", verb: "stopped", at: NOW - 150_000 }),
   // The failure woke the turn that starts 200 ms earlier in the transcript: it must render above it.
@@ -203,6 +207,7 @@ const agent = {
   title: "",
   cwd: "/home/u/corefix",
   repo: "xtrm",
+  githubRepo: "owner/repo",
   sessionFile: "/tmp/corefix.jsonl",
   sessionId: "s41",
   sessionName: "corefix",
@@ -216,9 +221,36 @@ const agent = {
   statusNote: null,
   statusDetail: null,
   specialists: [],
+  systemEvents: [
+    { id: "github:owner/repo#43:opened", source: "github", kind: "pr.opened", at: NOW - 490_000, actor: "author", ref: "owner/repo#43", title: "Align message layout" },
+    { id: "github:owner/repo#43:review:1", source: "github", kind: "review.pass", at: NOW - 350_000, actor: "reviewer", ref: "owner/repo#43", commit: "a".repeat(40) },
+    { id: "github:owner/repo#43:merged", source: "github", kind: "pr.merged", at: NOW - 340_000, actor: "merger", ref: "owner/repo#43" },
+    { id: "substrate:checkpoint", source: "substrate", kind: "journal.checkpoint", at: NOW - 330_000, actor: "corefix", ref: "XTRM-1190", secondary: true },
+  ],
 }
 
-const agents = [agent]
+const peer = {
+  ...agent,
+  id: "%42",
+  paneId: "%42",
+  panePid: 42,
+  piPid: 42,
+  paneIndex: 42,
+  name: "pr-reviewer",
+  cwd: "/home/u/review",
+  repo: "review",
+  githubRepo: "peer/repo",
+  sessionFile: "/tmp/review.jsonl",
+  sessionId: "s42",
+  sessionName: "review",
+  model: "claude-sonnet-5-5",
+  role: "reviewer",
+  eventCount: 0,
+  specialists: [],
+  systemEvents: [],
+}
+
+const agents = [agent, peer]
 const events = [
   {
     id: "%41:0",
@@ -240,9 +272,9 @@ const events = [
     at: NOW - 450_000,
     kind: "assistant",
     role: "assistant",
-    summary: "dispatched the review",
-    text: "dispatched the review",
-    parts: [{ type: "text", text: "dispatched the review" }],
+    summary: "dispatched the review: PR #41 #42 #43 #44 #45.\n\n@issue:DEMO-7.",
+    text: "dispatched the review: PR #41 #42 #43 #44 #45.\n\n@issue:DEMO-7.",
+    parts: [{ type: "text", text: "dispatched the review: PR #41 #42 #43 #44 #45.\n\n@issue:DEMO-7." }],
     onBranch: true,
   },
   {
@@ -271,6 +303,25 @@ const events = [
     text: "that one timed out; I will re-run on the host image",
     parts: [{ type: "text", text: "that one timed out; I will re-run on the host image" }],
     onBranch: true,
+  },
+  {
+    id: "%41:4",
+    agentId: "%41",
+    agentName: "corefix",
+    seq: 4,
+    at: NOW - 10_000,
+    kind: "intercom",
+    summary: "Review result",
+    text: "Review result",
+    onBranch: true,
+    intercom: {
+      direction: "received",
+      from: "pr-reviewer",
+      fromId: "%42",
+      to: "corefix",
+      delivery: "received",
+      body: "Review result: #43 `pass`\n\n```json\n{\"status\":\"pass\"}\n```",
+    },
   },
 ]
 
@@ -333,8 +384,13 @@ async function open(width, height, theme) {
   }, theme)
   const page = await context.newPage()
   const errors = []
+  let releasePulls
+  const pullsReady = new Promise((resolve) => { releasePulls = resolve })
   page.on("console", (message) => message.type() === "error" && errors.push(message.text().slice(0, 200)))
   page.on("pageerror", (error) => errors.push(String(error)))
+  // A failed resource arrives as a console line without its URL; report the URL instead, so a 404 is
+  // diagnosable rather than a bare "Failed to load resource".
+  page.on("response", (response) => response.status() >= 400 && errors.push(`${response.status()} ${response.url()}`))
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
@@ -349,6 +405,42 @@ async function open(width, height, theme) {
       })
     }
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
+    // Protocol 0: the gate reads the polled API, not the host stream, so the mock stays a single request.
+    if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
+    if (url.pathname === "/api/references/inspector/links") return json({ ref: url.searchParams.get("ref"), links: [] })
+    if (url.pathname === "/api/references/inspector/pr") {
+      const ref = url.searchParams.get("ref")
+      const number = Number(ref.split("#").at(-1))
+      const [repo] = ref.split("#")
+      return json({ number, title: "Align message layout", author: "author", headBranch: "xt/events", baseBranch: "main",
+        state: "merged", draft: false, checks: "passing", review: "approved", reviewCount: 1, additions: 1, deletions: 1,
+        changedFiles: 1, comments: 0, updatedAt: new Date(NOW).toISOString(), createdAt: new Date(NOW - 490_000).toISOString(),
+        url: `https://github.com/${repo}/pull/${number}`, body: "System event mapping\n\n**Bold detail** and @issue:DEMO-7.\n\n- first item", mergeable: null, mergeableState: null, commits: 1,
+        reviews: [], conversationComments: [], reviewComments: [], files: [], unavailableSections: [] })
+    }
+    if (url.pathname === "/api/references/inspector/issue") {
+      const ref = url.searchParams.get("ref")
+      return json({ id: "iss_demo7", ref, locator: "DEMO-7", title: "Verify transcript previews", kind: "task", lifecycle: "open", revision: 3, priority: 1, scrutiny: "HIGH",
+        createdAt: NOW - 4 * 86_400_000, updatedAt: NOW - 3_600_000, lastActivityAt: NOW - 3_600_000, eventCount: 1, pointerCount: 0, primaryPr: null,
+        attestation: "current", contractComplete: true, dispatchable: false, parentRef: "DEMO-1", parentLocator: "DEMO-1", childCount: 0, childrenDone: 0,
+        blockedBy: ["DEMO-6"], readiness: "blocked", projectId: "prj_demo", readinessState: "blocked", dispatchable: false, reasons: ["blocked"],
+        contract: { problem: "**Rich issue** body with @issue:DEMO-1.", success: "Rich issue result.", scope: [], nonGoals: [], constraints: [], validation: [], output: [], references: [], raw: { problem: "**Rich issue** body with @issue:DEMO-1.", success: "Rich issue result.", scrutiny: "HIGH" } },
+        claim: null, closure: { closed: false, closedAt: null, reason: null, closureId: null, outcome: null, actor: null, session: null, revision: null, contractHash: null },
+        parent: { id: "iss_demo1", ref: "DEMO-1", locator: "DEMO-1", title: "Blocked parent", lifecycle: "open", kind: "task" },
+        children: [], blockers: [{ id: "iss_demo6", ref: "DEMO-6", locator: "DEMO-6", title: "Blocker", lifecycle: "open", kind: "task" }], release: null,
+        journal: [], journalError: null, journalPaging: null, journalTotal: 0,
+        provenance: { attestation: null, claims: [], bindings: [], receipts: [], checkpoints: [], commits: [], prs: [], externalBindings: [] },
+        pullRequests: [], linkEvents: [], linkGate: { mode: "manual", manual: { verdict: "pass", codes: [] } } })
+    }
+    if (url.pathname === "/api/references/pr") {
+      await pullsReady
+      const ref = url.searchParams.get("ref")
+      const [repo] = ref.split("#")
+      const number = Number(ref.split("#").at(-1))
+      const state = { 41: "open", 42: "open", 43: "merged", 44: "closed" }[number]
+      return json({ pull: state ? { state, draft: number === 42, title: `PR ${number}`, url: `https://github.com/${repo}/pull/${number}` } : null })
+    }
+    if (url.pathname === "/api/references/substrate") return json({ issue: { ref: "DEMO-7", locator: "DEMO-7", title: "Verify transcript previews", lifecycle: "open", readiness: "blocked", claim: "none", dispatchable: false, blockedBy: ["DEMO-6"], parentRef: "DEMO-1", kind: "task", priority: 1, scrutiny: "HIGH", revision: 3 } })
     if (url.pathname !== "/api/thread") return route.fulfill({ status: 404, contentType: "application/json", body: "{}" })
     const meta = { session: SESSION, version: "v1", agents, capturedAt: NOW }
     if (url.searchParams.get("meta") === "1") return json(meta)
@@ -364,7 +456,7 @@ async function open(width, height, theme) {
     await page.waitForTimeout(250)
   }
   await page.waitForTimeout(300)
-  return { context, page, errors }
+  return { context, page, errors, releasePulls }
 }
 
 for (const [width, height] of [
@@ -373,70 +465,216 @@ for (const [width, height] of [
 ]) {
   for (const theme of ["dark", "light"]) {
     const tag = `${width}-${theme}`
-    const { context, page, errors } = await open(width, height, theme)
-    const lines = page.locator("[data-specialist-row]")
-    const count = await lines.count()
-    // Five single lines plus the folded one (its two rows are not rendered until it opens).
-    check(`${tag}: five standalone rows and one folded row`, count === 5, `rows ${count}`)
+    const { context, page, errors, releasePulls } = await open(width, height, theme)
+    const rows = page.locator("[data-specialist-row]")
+    const count = await rows.count()
+    // Six single rows plus the folded one (its two rows are not rendered until it opens).
+    check(`${tag}: six standalone rows and one folded row`, count === 6, `rows ${count}`)
     check(`${tag}: one folded row`, (await page.locator("[data-specialist-group]").count()) === 1)
 
-    const sample = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll("[data-specialist-row]")]
-      const box = (element) => element.getBoundingClientRect()
-      return rows.map((element) => {
-        const spans = [...element.querySelectorAll("span")]
-        const slot = element.querySelector("[data-specialist-slot]")
-        const dot = slot ? slot.querySelector("span.rounded-full") : null
-        const lead = spans.find((span) => getComputedStyle(span).fontWeight === "500")
-        const work = spans.find((span) => getComputedStyle(span).fontSize === "10px" && span.textContent === "XTRM-1190")
-        return {
-          text: [...element.querySelectorAll("span,button")]
-            .filter((part) => part.children.length === 0)
-            .map((part) => part.textContent?.trim() ?? "")
-            .filter(Boolean)
-            .join(" "),
-          height: box(element).height,
-          width: box(element).width,
-          verb: element.closest("[data-specialist-verb]")?.getAttribute("data-specialist-verb") ?? "",
-          dotWidth: dot ? box(dot).width : null,
-          dotColor: dot ? getComputedStyle(dot).backgroundColor : null,
-          slotWidth: slot ? box(slot).width : null,
-          // Containment: the dot's own node must be a descendant of the slot, and its centre must sit
-          // within half a pixel of the slot's centre. Two independent widths cannot prove either.
-          dotInsideSlot: Boolean(dot && slot && slot.contains(dot)),
-          centring: dot && slot ? Math.max(Math.abs(box(dot).x + box(dot).width / 2 - (box(slot).x + box(slot).width / 2)), Math.abs(box(dot).y + box(dot).height / 2 - (box(slot).y + box(slot).height / 2))) : null,
-          leadWeight: lead ? getComputedStyle(lead).fontWeight : null,
-          workSize: work ? getComputedStyle(work).fontSize : null,
-          fontSize: getComputedStyle(element).fontSize,
-        }
-      })
-    })
+    const measurePulls = () => page.locator(".viewer-turn [data-pr-number]").evaluateAll((nodes) => nodes.map((node) => {
+      const r = node.getBoundingClientRect(), p = node.parentElement.getBoundingClientRect(), svg = node.querySelector("svg")
+      return { number: node.getAttribute("data-pr-number"), state: node.getAttribute("data-pr-state"), tag: node.tagName,
+        geometry: [r.x - p.x, r.y - p.y, r.width, r.height], icon: svg?.getAttribute("class") ?? "" }
+    }))
+    const before = await measurePulls()
+    check(`${tag}: pending bare references occupy neutral non-link slots`, before.length === 5 && before.every((row) => row.state === "unknown" && row.tag === "SPAN"), JSON.stringify(before))
+    releasePulls()
+    await Promise.all([["41", "open"], ["42", "draft"], ["43", "merged"], ["44", "closed"]].map(([number, state]) => page.waitForSelector(`[data-pr-number="${number}"][data-pr-state="${state}"]`)))
+    const after = await measurePulls()
+    check(`${tag}: delayed PR metadata does not change any reference geometry`, before.length === after.length && after.every((row, i) => row.number === before[i].number && row.geometry.every((v, j) => Math.abs(v - before[i].geometry[j]) <= 0.5)), JSON.stringify([before, after]))
+    const expectedPulls = [["open", "git-pull-request-arrow"], ["draft", "git-pull-request-draft"], ["merged", "git-merge"], ["closed", "git-pull-request-closed"]]
+    check(`${tag}: all four PR states change the glyph, and unresolved numbers never link`, expectedPulls.every(([state, icon], i) => after[i]?.state === state && after[i].tag === "A" && after[i].icon.includes(icon)) && after[4]?.tag === "SPAN", JSON.stringify(after))
+    const peerRef = page.locator('[data-reference="@pr:peer/repo#43"]')
+    await peerRef.waitFor({ state: "attached", timeout: 5000 })
+    check(`${tag}: received Intercom resolves bare PR refs to the sender repo`, (await peerRef.getAttribute("href")) === "https://github.com/peer/repo/pull/43", await peerRef.getAttribute("href"))
 
-    const dispatched = sample.find((entry) => entry.text.includes("dispatched pr-reviewer"))
-    check(`${tag}: the actor leads a dispatched row`, Boolean(dispatched?.text.includes("corefix dispatched pr-reviewer XTRM-1190")), dispatched?.text)
-    check(`${tag}: the row is one 24 px line`, sample.every((entry) => entry.height >= 23 && entry.height <= 26), `${sample.map((entry) => entry.height).join(",")}`)
-    check(`${tag}: text is the text-xs token`, sample.every((entry) => entry.fontSize === "11.52px"), sample[0]?.fontSize)
-    check(`${tag}: only the leading name carries weight 500`, sample.every((entry) => entry.leadWeight === "500"), `${sample.map((entry) => entry.leadWeight).join(",")}`)
-    check(`${tag}: the work ref is text-2xs`, sample.some((entry) => entry.workSize === "10px"))
-    check(
-      `${tag}: the 6 px dot is inside the 14 px slot, centred`,
-      sample.every(
-        (entry) =>
-          entry.dotInsideSlot &&
-          (entry.dotWidth ?? 0) > 5 &&
-          (entry.dotWidth ?? 0) <= 6.5 &&
-          Math.round(entry.slotWidth ?? 0) === 14 &&
-          (entry.centring ?? 99) <= 1,
-      ),
-      sample.map((entry) => `${entry.slotWidth}/${entry.dotWidth?.toFixed(1)} inside=${entry.dotInsideSlot} off=${entry.centring?.toFixed(2)}`).join(" "),
-    )
-    const asked = sample.find((entry) => entry.verb === "asked")
-    check(`${tag}: the ask is addressed to the dispatcher`, Boolean(asked?.text.includes("pr-reviewer XTRM-1190 → corefix asked")), asked?.text)
-    const live = sample.find((entry) => entry.text.includes("executor"))
-    check(`${tag}: the live line says running`, Boolean(live?.text.includes("running")), live?.text)
-    const foldText = await page.locator("[data-specialist-group]").first().innerText()
-    check(`${tag}: the fold says its count`, foldText.includes("2 events"), foldText.replace(/\s+/g, " "))
-    check(`${tag}: every dot is a status colour`, sample.every((entry) => Boolean(entry.dotColor) && entry.dotColor !== "rgba(0, 0, 0, 0)"))
+    const sample = await page.evaluate(() => {
+      const box = (node) => node.getBoundingClientRect()
+      const style = (node) => getComputedStyle(node)
+      const centre = (node) => box(node).y + box(node).height / 2
+      const surface = (selector) => {
+        const node = document.querySelector(selector)
+        const message = node.closest('[data-slot="intercom-card"], [data-slot="specialist-message"]')
+        const mark = message.querySelector('[data-slot="agent-mark"]')
+        const sender = node.querySelector('[data-transcript-sender]')
+        const rail = message.querySelector('[data-transcript-rail]')
+        return {
+          bg: style(node).backgroundColor, radius: style(node).borderRadius, font: style(node.querySelector('.xtrm-prose')).fontSize,
+          x: box(node).x, markX: box(mark).x, offset: centre(mark) - centre(sender),
+          width: box(node).width, lane: box(message.querySelector('[data-transcript-column]')).width,
+          markSize: [box(mark).width, box(mark).height], markRadius: style(mark).borderTopLeftRadius, timeInside: Boolean(node.querySelector('[data-transcript-header-time]')),
+          railCentred: Math.abs(centre(rail) - centre(node)) <= 1,
+          borderless: [node, mark].every(el => style(el).borderTopWidth === "0px" && style(el).boxShadow === "none"),
+        }
+      }
+      const agent = document.querySelector('[data-agent-bubble]')
+      const peer = document.querySelector('[data-fold-host="intercom"]')
+      const operator = document.querySelector('[data-slot="bubble-content"]')
+      const code = peer.querySelector('.xtrm-prose code:not(pre code)')
+      const fence = peer.querySelector('[data-code-frame]')
+      const centered = [...document.querySelectorAll('[data-system-event]')].map(node => {
+        const summary = node.querySelector('.system-event-summary')
+        const rect = box(node), text = box(summary)
+        return { delta: (rect.left + rect.width / 2) - (text.left + text.width / 2), avatar: Boolean(node.querySelector('[data-slot="agent-mark"]')), bubble: Boolean(node.querySelector('[data-specialist-bubble]')) }
+      })
+      return { intercom: surface('[data-fold-host="intercom"]'), specialist: surface('[data-fold-host="specialist"]'), agentFill: style(agent).backgroundColor, centered,
+        inlineFill: code ? style(code).backgroundColor : null, fencedFill: fence ? style(fence).backgroundColor : null,
+        operatorFill: { bg: style(operator).backgroundColor, ink: style(operator).color } }
+    })
+    const near = (a, b) => Math.abs(a - b) <= 1
+    const { intercom, specialist } = sample
+    check(`${tag}: specialist and peer share the same neutral surface and typography`, specialist.bg === intercom.bg && specialist.bg === sample.agentFill && specialist.radius === "16px" && intercom.radius === "16px" && specialist.markRadius === "50%" && intercom.markRadius === "50%" && specialist.font === intercom.font, JSON.stringify(sample))
+    check(`${tag}: peer and specialist share the bubble and avatar columns`, near(intercom.x, specialist.x) && near(intercom.markX, specialist.markX) && near(intercom.offset, 0) && near(specialist.offset, 0), JSON.stringify([intercom, specialist]))
+    check(`${tag}: both peer types have borderless bubbles, aligned timestamps and centered action rail`, [intercom, specialist].every(row => row.borderless && row.timeInside && row.railCentred && row.markSize.every(size => near(size, 24)) && row.width <= row.lane * 0.8 + 1), JSON.stringify([intercom, specialist]))
+    check(`${tag}: only the actual ask and reply are specialist bubbles`, await page.locator('[data-specialist-bubble]').count() === 2)
+    check(`${tag}: standalone lifecycle and source events are centered without avatars or bubbles`, sample.centered.length >= 7 && sample.centered.every(row => near(row.delta, 0) && !row.avatar && !row.bubble), JSON.stringify(sample.centered))
+    check(`${tag}: confirmed dispatcher reply reverses the sender`, (await page.locator('[data-specialist-verb="replied"] [data-transcript-sender]').innerText()) === "corefix")
+    check(`${tag}: specialist prose resolves the same rich PR references`, await page.locator('[data-specialist-bubble] [data-pr-number="43"]').count() === 1)
+    check(`${tag}: GitHub opened, PASS and merged survive as separate events`, (await page.locator('[data-system-event="pr.opened"]').count()) === 1 && (await page.locator('[data-system-event="review.pass"]').count()) === 1 && (await page.locator('[data-system-event="pr.merged"]').count()) === 1)
+    const pass = page.locator('[data-system-event="review.pass"]')
+    const laneBefore = await page.locator(".thread-inspector-chat").boundingBox()
+    await pass.locator('.system-event-toggle').click()
+    check(`${tag}: review detail includes reviewed SHA and actual reviewer`, (await pass.innerText()).includes("a".repeat(40)) && (await pass.innerText()).includes("reviewer"))
+    const inspector = page.getByTestId("thread-inspector")
+    await inspector.getByRole("heading", { name: "Align message layout" }).waitFor()
+    check(`${tag}: event opens the canonical PR read model in floating inspector`, await inspector.getAttribute("data-mode") === "floating")
+    const laneFloating = await page.locator(".thread-inspector-chat").boundingBox()
+    check(`${tag}: floating inspector never resizes the chat lane`, Math.abs(laneBefore.width - laneFloating.width) <= 1)
+    const rich = await inspector.locator(".xtrm-prose strong").allTextContents()
+    check(`${tag}: detail renders the Console PR body with rich Markdown`, rich.includes("Bold detail") && await inspector.getByText("Description", { exact: true }).count() === 1 && await inspector.getByText("Files changed", { exact: false }).count() >= 1, JSON.stringify(rich))
+    const detailLayout = await page.evaluate(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height, top: r.top, bottom: r.bottom } }
+      const frame = document.querySelector("[data-thread-inspector-frame]")
+      const inspector = document.querySelector('[data-testid="thread-inspector"]')
+      const composer = document.querySelector("[data-chat-composer-region]")
+      return { frame: box(frame), inspector: box(inspector), composer: box(composer), composerHeight: getComputedStyle(frame).getPropertyValue("--thread-composer-height") }
+    })
+    const expectedWidth = width >= 768 ? Math.min(detailLayout.frame.width * 0.5, 44 * 16) : detailLayout.frame.width - 16
+    check(`${tag}: floating detail expands toward half the chat width`, Math.abs(detailLayout.inspector.width - expectedWidth) <= 2, JSON.stringify(detailLayout))
+    check(`${tag}: floating detail clears the composer without covering it`, detailLayout.inspector.bottom <= detailLayout.composer.top + 1 && detailLayout.composer.top - detailLayout.inspector.bottom <= 16 && detailLayout.inspector.height > 250, JSON.stringify(detailLayout))
+    check(`${tag}: composer height is published for the floating detail`, Math.abs(parseFloat(detailLayout.composerHeight) - Math.ceil(detailLayout.composer.height)) <= 1, JSON.stringify(detailLayout))
+    await inspector.locator('[data-reference="@issue:DEMO-7"]').first().click()
+    await inspector.getByRole("heading", { name: "Verify transcript previews" }).waitFor()
+    const issueRich = await inspector.locator(".xtrm-prose strong").allTextContents()
+    check(`${tag}: reference opens the rich Console issue body in the floating inspector`, issueRich.includes("Rich issue") && await inspector.getByText("Read-only: Substrate writes are disabled for this source.").count() === 1 && await inspector.getByText("Journal", { exact: true }).count() >= 1, JSON.stringify(issueRich))
+    await inspector.getByRole("button", { name: "Back to overview" }).click()
+    check(`${tag}: inspector overview shows scoped agents`, await inspector.getByTestId("inspector-agent").count() === agents.length)
+    const overviewLong = await inspector.evaluate((node) => {
+      const body = node.querySelector(".thread-inspector-body")
+      const filler = document.createElement("div")
+      filler.style.cssText = "height: 2000px; flex: none;"
+      body.appendChild(filler)
+      const panel = node.getBoundingClientRect()
+      const composer = document.querySelector("[data-chat-composer-region]").getBoundingClientRect()
+      const scrollHeight = body.scrollHeight, clientHeight = body.clientHeight
+      filler.remove()
+      return { bottom: panel.bottom, composerTop: composer.top, scrollHeight, clientHeight }
+    })
+    check(`${tag}: floating overview caps a long list above the composer and scrolls inside`, overviewLong.bottom <= overviewLong.composerTop + 1 && overviewLong.scrollHeight > overviewLong.clientHeight, JSON.stringify(overviewLong))
+    await inspector.getByTestId("inspector-lock").click()
+    check(`${tag}: focus lock independent of layout`, await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
+    await inspector.getByTestId("inspector-pin").click()
+    check(`${tag}: inspector pins independently of focus lock`, await inspector.getAttribute("data-mode") === "pinned" && await inspector.getByTestId("inspector-lock").getAttribute("aria-pressed") === "true")
+    if (width >= 768) {
+      const lane = page.locator(".thread-inspector-chat")
+      const lanePinned = await lane.boundingBox()
+      check(`${tag}: pinned inspector consumes a real column`, lanePinned.width < laneBefore.width - 100)
+      const cardBefore = await inspector.boundingBox()
+      const pinnedLook = await inspector.evaluate((node) => { const s = getComputedStyle(node); return { radius: s.borderRadius, shadow: s.boxShadow } })
+      check(`${tag}: pinned inspector keeps the floating card look on the chat canvas`, pinnedLook.radius === "16px" && pinnedLook.shadow !== "none", JSON.stringify(pinnedLook))
+      check(`${tag}: pinned inspector reservation is card width plus the right inset`, Math.abs((laneBefore.width - lanePinned.width) - (cardBefore.width + 12)) <= 2, JSON.stringify({ laneBefore: laneBefore.width, lanePinned: lanePinned.width, card: cardBefore.width }))
+      const reservedPaint = await page.evaluate(() => {
+        const reserved = document.querySelector(".thread-inspector-reserved")
+        const canvas = document.querySelector("[data-chat-canvas]")
+        if (!reserved || !canvas) return null
+        const r = getComputedStyle(reserved), c = getComputedStyle(canvas)
+        return { reserved: r.backgroundColor, canvas: c.backgroundColor, borderTop: r.borderTopWidth }
+      })
+      check(`${tag}: reserved strip paints the chat canvas, not the shell plane behind it`, reservedPaint !== null && reservedPaint.reserved === reservedPaint.canvas && reservedPaint.borderTop === "1px", JSON.stringify(reservedPaint))
+      const handle = inspector.getByTestId("inspector-resize-handle")
+      check(`${tag}: pinned inspector shows a resize handle`, await handle.isVisible())
+      // A detail opened in pinned mode expands left over the chat; the lane does not reflow.
+      await page.locator('[data-reference="@issue:DEMO-7"]').first().click()
+      await inspector.getByRole("heading", { name: "Verify transcript previews" }).waitFor()
+      const wideBox = await inspector.boundingBox()
+      const laneWide = await lane.boundingBox()
+      const frameBox = await page.locator("[data-thread-inspector-frame]").boundingBox()
+      check(`${tag}: pinned detail expands left beyond the column without reflowing the lane`, wideBox.width > cardBefore.width + 40 && Math.abs(laneWide.width - lanePinned.width) <= 1 && await inspector.getAttribute("data-expanded") === "true", JSON.stringify({ wide: wideBox.width, column: cardBefore.width, laneWide: laneWide.width, lanePinned: lanePinned.width }))
+      check(`${tag}: pinned wide detail keeps the frame right inset`, Math.abs((frameBox.x + frameBox.width) - (wideBox.x + wideBox.width) - 12) <= 1, JSON.stringify({ frame: frameBox.width, wide: wideBox.width }))
+      await inspector.getByTestId("inspector-expand").click()
+      const narrowBox = await inspector.boundingBox()
+      const laneNarrow = await lane.boundingBox()
+      check(`${tag}: pinned detail toggle returns the detail to column width`, Math.abs(narrowBox.width - cardBefore.width) <= 2 && Math.abs(laneNarrow.width - lanePinned.width) <= 1 && await inspector.getAttribute("data-expanded") === "false", JSON.stringify({ narrow: narrowBox.width, column: cardBefore.width }))
+      await inspector.getByRole("button", { name: "Back to overview" }).click()
+      // Drag the left edge left: card and reservation grow by the same delta.
+      const handleBox = await handle.boundingBox()
+      await page.mouse.move(handleBox.x + 5, handleBox.y + handleBox.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(handleBox.x + 5 - 120, handleBox.y + handleBox.height / 2, { steps: 8 })
+      await page.mouse.up()
+      const draggedBox = await inspector.boundingBox()
+      const laneDragged = await lane.boundingBox()
+      check(`${tag}: dragging the pinned left edge left widens card and reservation together`, Math.abs(draggedBox.width - (cardBefore.width + 120)) <= 3 && Math.abs(laneDragged.width - (lanePinned.width - 120)) <= 3, JSON.stringify({ dragged: draggedBox.width, column: cardBefore.width, laneDragged: laneDragged.width, lanePinned: lanePinned.width }))
+      await handle.focus()
+      await page.keyboard.press("ArrowRight")
+      const keyedBox = await inspector.boundingBox()
+      check(`${tag}: resize handle keyboard step narrows by 16px`, Math.abs(keyedBox.width - (draggedBox.width - 16)) <= 2, JSON.stringify({ keyed: keyedBox.width, dragged: draggedBox.width }))
+      await page.keyboard.press("Home")
+      check(`${tag}: resize handle Home reaches the minimum width`, Math.abs((await inspector.boundingBox()).width - 272) <= 2)
+      await page.keyboard.press("End")
+      const endBox = await inspector.boundingBox()
+      const expectedMax = Math.min(704, Math.floor(frameBox.width * 0.6))
+      check(`${tag}: resize handle End reaches the frame-relative maximum`, Math.abs(endBox.width - expectedMax) <= 2, JSON.stringify({ end: endBox.width, expectedMax, frame: frameBox.width }))
+      const storedWidth = await page.evaluate(() => { try { return JSON.parse(localStorage.getItem("xtrm.console.layout.v1") ?? "null")?.inspectorWidth } catch { return null } })
+      check(`${tag}: pinned width persists to layout storage`, Math.abs(Number(storedWidth) - expectedMax) <= 2, String(storedWidth))
+    } else {
+      check(`${tag}: narrow pinned overlay has no resize handle`, await inspector.getByTestId("inspector-resize-handle").count() === 0)
+    }
+    await inspector.getByTestId("inspector-lock").click()
+    await inspector.getByTestId("inspector-pin").click()
+    await inspector.getByRole("button", { name: "Collapse inspector" }).click()
+    check(`${tag}: collapsed inspector leaves no overlay`, await inspector.count() === 0)
+    const summaryButton = page.getByTestId("inspector-summary")
+    await summaryButton.waitFor()
+    const summaryMetrics = await summaryButton.evaluate((node) => Object.fromEntries([...node.querySelectorAll("[data-summary-metric]")].map((el) => [el.getAttribute("data-summary-metric"), el.textContent?.trim() ?? ""])))
+    const summaryGeometry = await summaryButton.evaluate((node) => {
+      const rect = node.getBoundingClientRect(), frame = document.querySelector("[data-thread-inspector-frame]").getBoundingClientRect(), style = getComputedStyle(node)
+      return { width: rect.width, height: rect.height, top: rect.top, right: rect.right, frameTop: frame.top, frameRight: frame.right, radius: style.borderRadius, overflowX: style.overflowX }
+    })
+    check(`${tag}: collapsed inspector leaves a one-row rounded summary trigger at top right`, summaryGeometry.height <= 40 && summaryGeometry.radius === "16px" && summaryGeometry.width < detailLayout.inspector.width && summaryGeometry.frameRight - summaryGeometry.right <= 16 && summaryGeometry.top - summaryGeometry.frameTop <= 16 && summaryGeometry.overflowX === "hidden", JSON.stringify(summaryGeometry))
+    check(`${tag}: summary reports open agents and PR states`, summaryMetrics.agents === "2" && summaryMetrics.open === "0" && summaryMetrics.merged === "1", JSON.stringify(summaryMetrics))
+    check(`${tag}: duplicate top-bar inspector icon remains`, await page.getByTestId("inspector-toggle").count() === 1)
+    // The collapse click leaves the pointer over the trigger's anchor, so it can already
+    // be hovered when it appears; park the pointer away and let the transition settle.
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(180)
+    const summaryRest = await summaryButton.evaluate((node) => { const style = getComputedStyle(node); return { bg: style.backgroundColor, shadow: style.boxShadow, border: style.borderColor } })
+    await summaryButton.hover()
+    await page.waitForTimeout(180)
+    const summaryHover = await summaryButton.evaluate((node) => { const style = getComputedStyle(node); return { bg: style.backgroundColor, shadow: style.boxShadow, border: style.borderColor } })
+    check(`${tag}: summary shows a hover affordance`, summaryRest.bg !== summaryHover.bg || summaryRest.shadow !== summaryHover.shadow || summaryRest.border !== summaryHover.border, JSON.stringify([summaryRest, summaryHover]))
+    await summaryButton.click()
+    await inspector.waitFor()
+    check(`${tag}: clicking collapsed summary opens the inspector`, await inspector.getAttribute("data-mode") === "floating")
+    await inspector.getByRole("button", { name: "Collapse inspector" }).click()
+    await summaryButton.waitFor()
+    await page.keyboard.press("Control+I")
+    await inspector.waitFor()
+    check(`${tag}: Ctrl+I opens the inspector`, await inspector.getAttribute("data-mode") === "floating")
+    await page.keyboard.press("Control+I")
+    await inspector.waitFor({ state: "detached" })
+    check(`${tag}: Ctrl+I toggles back to the collapsed summary`, await summaryButton.count() === 1)
+    // The existing expanded source fact stays available after the inspector closes.
+    await pass.locator('.system-event-toggle').click()
+    check(`${tag}: checkpoints hidden until More activity`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 0)
+    await page.getByRole('button', { name: 'More activity' }).click()
+    check(`${tag}: More activity shows checkpoint`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 1)
+    await page.getByRole('button', { name: 'Less activity' }).click()
+    if (theme === "dark") check(`${tag}: Markdown fenced and inline code both use #414141`, sample.inlineFill === "rgb(65, 65, 65)" && sample.fencedFill === sample.inlineFill, JSON.stringify([sample.inlineFill, sample.fencedFill]))
+    check(`${tag}: operator bubble uses the selected blue with white ink`, sample.operatorFill.bg === "rgb(0, 159, 229)" && sample.operatorFill.ink === "rgb(255, 255, 255)")
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    check(`${tag}: nothing overflows horizontally`, overflow <= 1, `${overflow} px`)
 
     // Placement: the failure sits above the turn it woke; no row sits inside a turn.
     const order = await page.evaluate(() => {
@@ -455,41 +693,64 @@ for (const [width, height] of [
       await page.evaluate(() => !document.querySelector(".viewer-turn [data-specialist-row], .viewer-turn [data-specialist-group]")),
     )
 
-    // The fold opens in place, and its rows are the same line shape.
-    const group = page.locator("[data-specialist-group]").first()
-    check(`${tag}: one folded row, naming the specialist and the count`, (await page.locator("[data-specialist-group]").count()) === 1)
-    await group.locator("button[aria-expanded]").first().click()
-    await page.waitForTimeout(150)
-    const opened = await group.locator("[data-specialist-row]").count()
-    check(`${tag}: the fold opens in place`, opened === 2, `${opened} rows, ${await group.locator("button[aria-expanded]").first().getAttribute("aria-expanded")}`)
-    await group.locator("button[aria-expanded]").first().click()
-    await page.waitForTimeout(150)
-    const closed = await group.locator("[data-specialist-row]").count()
-    check(`${tag}: the fold closes again`, closed === 0, `${closed} rows`)
+    // Substrate hover previews the projected facts; clicking a chat reference opens
+    // the inspector detail instead of the click popover (XTRM-1346).
+    const issue = page.locator('[data-reference="@issue:DEMO-7"]')
+    await issue.hover()
+    const preview = page.locator("[data-substrate-preview]:visible")
+    await preview.waitFor()
+    const previewText = await preview.innerText()
+    check(`${tag}: Substrate hover exposes real status and contract metadata`, ["Verify transcript previews", "Blocked", "P1", "HIGH", "rev 3", "DEMO-6", "DEMO-1"].every((part) => previewText.includes(part)), previewText)
+    await issue.click()
+    const chatInspector = page.getByTestId("thread-inspector")
+    await chatInspector.getByRole("heading", { name: "Verify transcript previews" }).waitFor()
+    check(`${tag}: clicking a chat issue reference opens its inspector detail`, await chatInspector.getAttribute("data-detail") === "true" && await page.locator('[data-substrate-preview]:visible').count() === 0)
+    await chatInspector.getByRole("button", { name: "Collapse inspector" }).click()
+    await chatInspector.waitFor({ state: "detached" })
+    await peerRef.click()
+    await chatInspector.getByRole("heading", { name: "Align message layout" }).waitFor()
+    check(`${tag}: clicking a chat PR reference opens its inspector detail`, await chatInspector.getAttribute("data-detail") === "true")
+    await chatInspector.getByRole("button", { name: "Collapse inspector" }).click()
+    await chatInspector.waitFor({ state: "detached" })
+    await page.keyboard.press("Escape")
+    await page.mouse.move(0, 0)
 
-    // The row's open control is a real button, so it is reachable from the keyboard (reviewer finding).
-    const openers = page.locator('[data-specialist-row] button[title="Open the activation"]')
-    check(`${tag}: every row has a focusable open control`, (await openers.count()) === 5, `${await openers.count()} of 5`)
-    await openers.first().focus()
-    const focused = await page.evaluate(() => document.activeElement?.getAttribute("title") ?? "")
-    check(`${tag}: the open control takes focus`, focused === "Open the activation", focused)
+    const group = page.locator('[data-specialist-group]').first()
+    check(`${tag}: group summarizes two lifecycle events`, (await group.innerText()).includes("2 events"))
+    const groupToggle = group.locator('.system-event-toggle').first()
+    await groupToggle.click()
+    check(`${tag}: group expands two compact events`, (await group.locator('[data-specialist-compact]').count()) === 2)
+    check(`${tag}: group contains no fabricated messages`, (await group.locator('[data-slot="agent-mark"], [data-specialist-bubble]').count()) === 0)
+    await groupToggle.click()
+    check(`${tag}: fold closes`, (await group.locator('[data-specialist-compact]').count()) === 0)
+
+    const askRow = page.locator('[data-specialist-verb="asked"]').first()
+    const askFold = askRow.locator('[data-fold]')
+    const body = askRow.locator('[data-slot="specialist-body"]')
+    check(`${tag}: ask body folds without hiding the parties`, (await askFold.count()) === 1 && (await askRow.locator('[data-transcript-sender]').innerText()) === "pr-reviewer")
+    const clipped = await body.evaluate(el => ({ client: el.clientHeight, scroll: el.scrollHeight }))
+    check(`${tag}: body clips at three lines`, clipped.scroll > clipped.client)
+    await askFold.click()
+    check(`${tag}: Show more reveals the ask`, (await body.evaluate(el => el.clientHeight)) > clipped.client)
+    await askFold.click()
+
+    // Failure is an event, with the recorded reason accessible and activation navigation intact.
+    const failure = page.locator('[data-system-event="specialist.failed"]')
+    check(`${tag}: failure reason is visible at rest`, (await failure.innerText()).includes("Timeout after 900 s"))
+    await failure.locator('.system-event-toggle').click()
+    check(`${tag}: failure detail preserves the complete recorded reason`, (await failure.innerText()).includes("at run (worker.ts:41)"))
+    const activationLink = failure.getByTitle("Open the activation")
+    await activationLink.focus()
+    check(`${tag}: activation link is keyboard focusable`, await activationLink.evaluate(el => document.activeElement === el))
     await page.keyboard.press("Enter")
     await page.waitForSelector('[data-testid="activation-view"]', { timeout: 10_000 })
-    await page.getByRole("button", { name: /back/i }).click()
-    await page.waitForSelector("[data-specialist-row]", { timeout: 10_000 })
+    await page.getByRole('button', { name: /back/i }).click()
+    await page.waitForSelector('[data-specialist-row]', { timeout: 10_000 })
+    check(`${tag}: Back returns to the thread`, (await page.locator('[data-specialist-row]').count()) === 6)
 
-    // Click-through: a row opens its activation read-only; Back returns to the thread.
-    await page.locator("[data-specialist-row]").first().click()
-    await page.waitForSelector('[data-testid="activation-view"]', { timeout: 10_000 })
-    const head = await page.locator('[data-testid="activation-head"]').textContent()
-    check(`${tag}: clicking a row opens the activation`, Boolean(head?.includes("act:aaa")), head ?? "")
-    await page.getByRole("button", { name: /back/i }).click()
-    await page.waitForSelector("[data-specialist-row]", { timeout: 10_000 })
-    check(`${tag}: Back returns to the thread`, (await page.locator("[data-specialist-row]").count()) === 5)
-
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    check(`${tag}: nothing overflows horizontally`, overflow <= 1, `${overflow} px`)
-    check(`${tag}: the console stays clean`, errors.length === 0, errors.join(" | "))
+    const noise = errors.filter((entry) => /Failed to load resource/.test(entry))
+    const real = errors.filter((entry) => !/Failed to load resource/.test(entry))
+    check(`${tag}: the console stays clean`, real.length === 0, real.join(" | "))
 
     if (shots) await page.screenshot({ path: `${shots}/events-${tag}.png`, fullPage: false })
     await context.close()
@@ -501,3 +762,4 @@ await server.close()
 const failed = results.filter((entry) => !entry.ok)
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
 process.exit(failed.length ? 1 : 0)
+

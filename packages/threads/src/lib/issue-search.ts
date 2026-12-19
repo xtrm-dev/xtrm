@@ -6,6 +6,7 @@
 /** A projection row as GET /api/issues returns it (server/pickers.ts PickerIssue). */
 export interface IssueRow {
   ref: string
+  locator?: string
   title: string
   lifecycle: string
   readiness: string
@@ -13,6 +14,10 @@ export interface IssueRow {
   claim: string
   blockedBy: string[]
   parentRef: string | null
+  kind?: string
+  priority?: number
+  scrutiny?: string
+  revision?: number
 }
 
 export interface IssueProject {

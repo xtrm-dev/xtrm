@@ -1,4 +1,5 @@
 import type { ViewerAgent, ViewerEvent, ViewerSession } from "@/shared/types"
+import { displayAgentName } from "./format.ts"
 
 /**
  * What the thread shows. The sidebar levels are real entities:
@@ -326,7 +327,10 @@ export function scopeTrail(scope: Scope | null, agents: ViewerAgent[]): TrailCru
         : null,
     title: `Window ${index ?? "?"} of session ${scope.session}`,
   })
-  if (scope.kind === "pane") trail.push({ key: "agent", label: agents[0]?.name ?? scope.paneId, scope: null })
+  if (scope.kind === "pane") {
+    const agent = agents[0]
+    trail.push({ key: "agent", label: agent ? displayAgentName(agent.name, agent.repo, agent.provider) : scope.paneId, scope: null, title: agent?.name })
+  }
   return trail
 }
 

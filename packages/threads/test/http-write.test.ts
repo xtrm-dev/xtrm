@@ -16,6 +16,7 @@ import test from "node:test"
 
 import { handleApi, overrideWriteDiscovery, resetDiscovery, seedDiscovery } from "../server/api.ts"
 import { TMUX_SOCKET } from "../server/tmux.ts"
+import { detectPermissionPrompt } from "../server/attention.ts"
 import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
 
 const PANE = "%12"
@@ -374,16 +375,22 @@ const PI_SCREEN = [
   "",
 ].join("\n")
 
+function permissionBody(action: string, provider: "pi" | "claude" = "pi") {
+  const screen = readFileSync(screenFile, "utf8")
+  return { paneId: PANE, action, generation: SESSION.serverId, panePid: AGENT.panePid,
+    requestId: detectPermissionPrompt(screen, provider)?.request.id ?? "closed" }
+}
+
 test("a cross-site POST to /api/attention/answer is refused with 403 and never reaches tmux", async () => {
   writeFileSync(screenFile, PI_SCREEN)
-  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: CROSS_SITE })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: CROSS_SITE })
   assert.equal(answer.status, 403)
   assert.deepEqual(calls(), [])
 })
 
 test("no prompt on the pane is a 409 and nothing is sent", async () => {
   writeFileSync(screenFile, " Running bash…\n")
-  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
   assert.equal(answer.status, 409)
   assert.match(String(answer.body.error), /no permission prompt/)
   assert.deepEqual(calls(), [], "a key may not reach a pane whose dialog has closed")
@@ -391,15 +398,25 @@ test("no prompt on the pane is a 409 and nothing is sent", async () => {
 
 test("an allow on an open Pi prompt sends exactly one literal key", async () => {
   writeFileSync(screenFile, PI_SCREEN)
-  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   assert.equal(answer.body.action, "allow")
   assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "y"]])
 })
 
+test("an answer for a pane in the cached snapshot does not force a fresh discovery", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  overrideWriteDiscovery(async () => {
+    throw new Error("forced discovery must not run for a cached pane")
+  })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.body))
+  assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "y"]])
+})
+
 test("an answer reports the dialog still open, so the card can keep showing progress", async () => {
   writeFileSync(screenFile, PI_SCREEN)
-  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   assert.equal(answer.body.cleared, false, "the shim leaves the prompt on screen, so the route must not claim it closed")
 })
@@ -408,7 +425,7 @@ test("an answer reports the dialog closed when the key closes it", async () => {
   writeFileSync(screenFile, PI_SCREEN)
   writeFileSync(join(fakeDir, "clear-on-send"), "")
   try {
-    const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "allow" }, headers: SAME_ORIGIN })
+    const answer = await call({ url: "/api/attention/answer", body: permissionBody("allow"), headers: SAME_ORIGIN })
     assert.equal(answer.status, 200, JSON.stringify(answer.body))
     assert.equal(answer.body.cleared, true)
   } finally {
@@ -419,7 +436,9 @@ test("an answer reports the dialog closed when the key closes it", async () => {
 /** The same pane, claimed by Claude Code: the detector and the keys are chosen per provider. */
 function asClaude(): void {
   const claude = { ...AGENT, provider: "claude" } as unknown as ViewerAgent
-  overrideWriteDiscovery(async () => ({ sessions: [{ ...SESSION, agents: [claude] } as unknown as ViewerSession] }))
+  const found = { sessions: [{ ...SESSION, agents: [claude] } as unknown as ViewerSession] }
+  seedDiscovery(found)
+  overrideWriteDiscovery(async () => found)
 }
 
 test("an action the prompt does not offer is refused", async () => {
@@ -437,7 +456,7 @@ test("an action the prompt does not offer is refused", async () => {
       "",
     ].join("\n"),
   )
-  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "always" }, headers: SAME_ORIGIN })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("always", "claude"), headers: SAME_ORIGIN })
   assert.equal(answer.status, 409)
   assert.deepEqual(calls(), [])
 })
@@ -458,7 +477,26 @@ test("an allow on an open Claude prompt sends the option digit", async () => {
       "",
     ].join("\n"),
   )
-  const answer = await call({ url: "/api/attention/answer", body: { paneId: PANE, action: "always" }, headers: SAME_ORIGIN })
+  const answer = await call({ url: "/api/attention/answer", body: permissionBody("always", "claude"), headers: SAME_ORIGIN })
   assert.equal(answer.status, 200, JSON.stringify(answer.body))
   assert.deepEqual(calls(), [["send-keys", "-t", PANE, "-l", "--", "2"]])
+})
+
+
+test("a different open request refuses a stale approval", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  const body = permissionBody("allow")
+  writeFileSync(screenFile, PI_SCREEN.replace("/home/u/.cache/build", "/home/u/.cache/other"))
+  const answer = await call({ url: "/api/attention/answer", body, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 409)
+  assert.match(String(answer.body.error), /request changed/)
+  assert.deepEqual(calls(), [])
+})
+
+test("approval refuses a replaced pane", async () => {
+  writeFileSync(screenFile, PI_SCREEN)
+  const body = { ...permissionBody("allow"), panePid: AGENT.panePid + 1 }
+  const answer = await call({ url: "/api/attention/answer", body, headers: SAME_ORIGIN })
+  assert.equal(answer.status, 409)
+  assert.deepEqual(calls(), [])
 })

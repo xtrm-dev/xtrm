@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 
-import { SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, SIDEBAR_MARK, STATUS_DOT, STATUS_WORD, sidebarDotLabel } from "../src/lib/status-dot.ts"
+import { SIDEBAR_DOT, SIDEBAR_DOT_SHOWN, SIDEBAR_MARK, STATUS_DOT, STATUS_WORD, groupRollup, sidebarDotLabel } from "../src/lib/status-dot.ts"
 import type { AgentStatus } from "../src/shared/types.ts"
 
 const STATUSES: AgentStatus[] = ["working", "attention", "quiet", "waiting", "error", "idle", "unknown"]
@@ -170,4 +170,14 @@ test("the sidebar's dot animations stop under prefers-reduced-motion", () => {
       assert.match(reduced, new RegExp(`\\.${animation} \\{ animation: none; opacity: 1; \\}`), `${animation} has no reduced-motion branch`)
     }
   }
+})
+
+test("a collapsed group rolls its hidden states up: attention before error before working", () => {
+  // XTRM-1307, t3code's folder dot priority.
+  assert.equal(groupRollup([]), null)
+  assert.equal(groupRollup(["idle", "waiting", "quiet", "unknown"]), null)
+  assert.equal(groupRollup(["idle", "working"]), "working")
+  assert.equal(groupRollup(["working", "error"]), "error")
+  assert.equal(groupRollup(["working", "error", "attention"]), "attention")
+  assert.equal(groupRollup(["attention", "working"]), "attention")
 })

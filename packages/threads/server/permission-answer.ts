@@ -4,6 +4,7 @@
 // a tmux: which key an answer sends, and whether the pane still shows the prompt it answers. The
 // dialog text is provider wording, so the keys are per provider and never free-form.
 import { detectPermissionPrompt } from "./attention.ts"
+import { claudePermissionChoices } from "../src/shared/operator-request.ts"
 import type { AgentProvider } from "../src/shared/types.ts"
 
 export type PermissionAction = "allow" | "always" | "deny" | "stop"
@@ -25,27 +26,10 @@ const PI_KEYS: Record<PermissionAction, string | null> = {
   stop: "s",
 }
 
-const CLAUDE_OPTION = /^\s*(?:[❯›>]\s*)?(\d)\.\s+(.*)$/
-
-/**
- * Claude Code answers a numbered option, and the numbering says what each one does. The option text
- * is read from the prompt the pane shows, so a dialog with three options and one with four both map
- * correctly, and an option the dialog does not offer is not sent.
- */
+/** Map only the native choices the captured dialog actually provides. */
 export function claudeKeys(promptText: string): Record<PermissionAction, string | null> {
   const keys: Record<PermissionAction, string | null> = { allow: null, always: null, deny: null, stop: null }
-  for (const line of promptText.split("\n")) {
-    const match = CLAUDE_OPTION.exec(line)
-    if (!match) continue
-    const [, digit, label] = match
-    if (/^no\b/i.test(label)) {
-      keys.deny ??= digit
-      continue
-    }
-    if (!/^yes\b/i.test(label)) continue
-    if (/don'?t ask again|always/i.test(label)) keys.always ??= digit
-    else keys.allow ??= digit
-  }
+  for (const option of claudePermissionChoices(promptText)) keys[option.action] = option.key
   return keys
 }
 
@@ -53,7 +37,11 @@ export function claudeKeys(promptText: string): Record<PermissionAction, string 
 export function answerKeys(screen: string, provider: AgentProvider): Record<PermissionAction, string | null> | null {
   const prompt = detectPermissionPrompt(screen, provider)
   if (!prompt) return null
-  return provider === "claude" ? claudeKeys(prompt.text) : { ...PI_KEYS }
+  const keys: Record<PermissionAction, string | null> = provider === "claude"
+    ? { allow: null, always: null, deny: null, stop: null, ...prompt.nativeKeys }
+    : { ...PI_KEYS }
+  for (const action of PERMISSION_ACTIONS) if (!prompt.request.options.some((option) => option.action === action)) keys[action] = null
+  return keys
 }
 
 export interface AnswerCandidate {

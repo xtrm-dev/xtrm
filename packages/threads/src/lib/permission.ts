@@ -1,13 +1,6 @@
 // Answering a permission prompt from the viewer (XTRM-1192). The wording here is the operator's; the
 // keys stay on the server (server/permission-answer.ts), because they are provider dialog detail.
-export type PermissionAction = "allow" | "always" | "deny" | "stop"
-
-export const PERMISSION_BUTTONS: Array<{ action: PermissionAction; label: string; title: string }> = [
-  { action: "allow", label: "Allow", title: "Allow this one command" },
-  { action: "always", label: "Always", title: "Allow this kind of command for the session" },
-  { action: "deny", label: "Deny", title: "Deny and let the agent carry on" },
-  { action: "stop", label: "Deny & stop", title: "Deny and stop the turn" },
-]
+export type { PermissionAction } from "../shared/operator-request.ts"
 
 /** `permission: Bash` → `Bash`; anything else is shown as the note itself. */
 export function permissionTool(note: string | null | undefined): string {
