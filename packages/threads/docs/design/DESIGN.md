@@ -1467,8 +1467,10 @@ Pinned mode no longer is a separate canvas column. A static wrapper reserves the
 width in flow (card width plus the right inset) so the chat lane shrinks by exactly that
 space, while the card itself is absolutely positioned against the frame with the floating
 glass treatment (raised fill, 1rem radius, border, shadow, top/right/bottom insets) beside
-the user-message right edge. The reserved lane width changes only when the column width
-changes. A handle on the card's left edge drags horizontally (drag left widens, pointer
+the user-message right edge. Its elevation is the composer's (`--x-composer-shadow`,
+focus token on the collapsed summary's hover), so inspector and composer share one
+shadow language in every palette. The reserved lane width changes only when the column
+width changes. A handle on the card's left edge drags horizontally (drag left widens, pointer
 capture, no easing), is keyboard-operable as a separator (arrows step 16px, Home/End jump to
 the clamps), and is clamped to 272px..min(44rem, 60% of the frame); the column width persists
 in the shared layout storage object next to the sidebar fields (validated, clamped restore).
