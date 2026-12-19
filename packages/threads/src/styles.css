@@ -48,9 +48,9 @@
   --x-segment: var(--x-surface); /* Mercury composes a selected segment as surface on a control track */
   --x-hover: rgb(15 15 20 / 0.045);
   --x-pressed: rgb(15 15 20 / 0.08);
-  /* Operator message: desaturated navy with white ink in every theme. Role badges and monograms
-     retain their saturated role tokens; this refinement changes only the message surface. */
-  --x-operator-bubble: #263c59;
+  /* Operator message: the operator-selected #009fe5 blue with white ink in every theme. Role badges
+     and monograms retain their saturated role tokens; this refinement changes only the message surface. */
+  --x-operator-bubble: #009fe5;
   --x-operator-ink: #ffffff;
   /* The agent's own words in a bubble (operator's experiment, 2026-12-12). A neutral grey per theme, chosen
      against every ink the prose can print — prose, muted meta, links, danger, code chips, table hairlines —
@@ -285,7 +285,7 @@
   --x-canvas: #181818;
   --x-composer-fill: #333333;
   --x-composer-focus: #383838;
-  --x-operator-bubble: #173e76;
+  --x-operator-bubble: #009fe5;
   --x-operator-ink: #ffffff;
   --x-danger: #f58f8f;
 }
@@ -1321,7 +1321,13 @@
    prompts their own stronger glass plane below. Unsupported engines and reduced-transparency users retain opaque fills. */
 @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
   [data-chat-canvas][data-chat-overlay-active="true"] > .chat-composer-region {
-    background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--x-canvas) 62%, transparent) 55%, var(--x-canvas) 92%);
+    /* Leave the transcript visible behind the glass dock; mask only the under-row and bottom
+       padding below the surface (2.75rem from the region bottom = 16px pad + 22px row + 6px gap). */
+    background: linear-gradient(to bottom,
+      transparent 0%,
+      transparent calc(100% - 2.75rem),
+      color-mix(in srgb, var(--x-canvas) 85%, transparent) calc(100% - 2.25rem),
+      var(--x-canvas) calc(100% - 0.5rem));
   }
   [data-chat-overlay-active="true"] .chat-composer-region::before {
     content: "";
@@ -1333,16 +1339,12 @@
     pointer-events: none;
   }
   [data-chat-overlay-active="true"] .composer-dock-surface {
-    background: color-mix(in srgb, var(--x-composer-fill) 88%, transparent);
-    -webkit-backdrop-filter: blur(12px) saturate(1.14);
-    backdrop-filter: blur(12px) saturate(1.14);
-  }
-  [data-theme="dark"] [data-chat-overlay-active="true"] .composer-dock-surface {
-    -webkit-backdrop-filter: blur(16px) saturate(1.08);
-    backdrop-filter: blur(16px) saturate(1.08);
+    background: color-mix(in srgb, color-mix(in srgb, var(--color-raised) 50%, var(--x-composer-fill) 50%) 85%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(115%);
+    backdrop-filter: blur(20px) saturate(115%);
   }
   [data-chat-overlay-active="true"] .composer-dock:has(.xtrm-composer-box:focus-within) .composer-dock-surface {
-    background: color-mix(in srgb, var(--x-composer-focus) 92%, transparent);
+    background: color-mix(in srgb, color-mix(in srgb, var(--color-raised) 50%, var(--x-composer-focus) 50%) 92%, transparent);
   }
   [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box,
   [data-chat-overlay-active="true"] .composer-dock .xtrm-composer-box:focus-within {

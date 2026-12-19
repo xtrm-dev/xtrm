@@ -331,19 +331,18 @@ export function Composer({
         </ComposerDock>
 
         {/* The agent selector lives under the box, as in Claude Desktop (XTRM-1054): right-aligned on
-            one line, the target, its model and its bare effort, muted at the 13px step against the
-            14px prompt, 12px apart, no chips and no borders. */}
-        {/* The row's right edge meets the send button's right edge, not the box's outer edge
-            (XTRM-1056): the group ends at the same 12px inset the box uses for its text and send. */}
-        <div data-composer-under-row="" className="mt-1.5 flex min-w-0 items-center gap-3 pr-3 pl-3">
-          <span className="hidden min-w-0 truncate text-2xs text-ink-muted sm:block">
+            one line, model + context, bare effort, then the target at the chat text size (14px),
+            12px apart, no chips and no borders. The target chevron ends at the send glyph's right edge
+            (20px inside the box: the send hit area is 12px inset and its 16px glyph is centred in 32px). */}
+        <div data-composer-under-row="" className="mt-1.5 flex min-w-0 items-center gap-3 pr-5 pl-3">
+          <span className="hidden min-w-0 truncate text-base text-ink-muted sm:block">
             @ to mention
           </span>
 
           <div data-composer-target-meta="" className="relative ml-auto flex min-w-0 items-center gap-3">
             {/* The agent menu opens upward from the selector it belongs to (operator, 2026-11-26): it is
-                anchored to this right-aligned group, so its right edge meets the selector group's right
-                edge (the send button's right edge), it overlays the box above as Claude Desktop's model
+                anchored to this right-aligned group, so its right edge meets the target chevron's right
+                edge (the send glyph's right edge), it overlays the box above as Claude Desktop's model
                 menu does, and it sizes to its rows between 14rem and 20rem, never wider than the screen. */}
             {menu === "to" ? (
               <div
@@ -371,31 +370,13 @@ export function Composer({
                 ))}
               </div>
             ) : null}
-            <button
-              type="button"
-              disabled={!agents.length}
-              onClick={() => setMenu((value) => (value === "to" ? "none" : "to"))}
-              aria-expanded={menu === "to"}
-              aria-label={`Target: ${target ? [target.name, meta.label].filter(Boolean).join(", ") : "no agent"}`}
-              title={target?.name}
-              className="flex min-w-0 shrink items-center gap-1.5 rounded-md text-xs text-ink-muted transition-colors hover:text-ink"
-            >
-              <StatusDot status={target?.status ?? "unknown"} decorative />
-              {target ? (
-                <span className="min-w-0 max-w-44 truncate">{targetLabel}</span>
-              ) : (
-                <span>no agent</span>
-              )}
-              <ChevronDownIcon className="size-[0.8125rem]" />
-            </button>
-
             {meta.model ? (
               <span data-composer-context="" className="flex min-w-0 items-center gap-1.5">
                 {target?.context ? <ContextRing usage={target.context} /> : null}
                 <span
                   data-composer-target-model=""
                   title={meta.label ?? meta.model}
-                  className="min-w-0 max-w-56 truncate text-xs text-ink-muted"
+                  className="min-w-0 truncate text-base text-ink-muted"
                 >
                   {meta.model}
                 </span>
@@ -405,11 +386,28 @@ export function Composer({
               <span
                 data-composer-target-effort=""
                 title={`thinking ${meta.effort}`}
-                className="shrink-0 text-xs text-ink-muted"
+                className="shrink-0 text-base text-ink-muted"
               >
                 {meta.effort}
               </span>
             ) : null}
+            <button
+              type="button"
+              disabled={!agents.length}
+              onClick={() => setMenu((value) => (value === "to" ? "none" : "to"))}
+              aria-expanded={menu === "to"}
+              aria-label={`Target: ${target ? [target.name, meta.label].filter(Boolean).join(", ") : "no agent"}`}
+              title={target?.name}
+              className="flex min-w-0 shrink items-center gap-1.5 rounded-md text-base text-ink-muted transition-colors hover:text-ink"
+            >
+              <StatusDot status={target?.status ?? "unknown"} decorative />
+              {target ? (
+                <span className="min-w-0 max-w-56 truncate">{targetLabel}</span>
+              ) : (
+                <span>no agent</span>
+              )}
+              <ChevronDownIcon className="size-4 shrink-0" />
+            </button>
           </div>
         </div>
 

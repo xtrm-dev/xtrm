@@ -617,7 +617,7 @@ for (const [width, height] of [
     check(`${tag}: More activity shows checkpoint`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 1)
     await page.getByRole('button', { name: 'Less activity' }).click()
     if (theme === "dark") check(`${tag}: Markdown fenced and inline code both use #414141`, sample.inlineFill === "rgb(65, 65, 65)" && sample.fencedFill === sample.inlineFill, JSON.stringify([sample.inlineFill, sample.fencedFill]))
-    check(`${tag}: operator bubble retains navy with white ink`, sample.operatorFill.bg === (theme === "dark" ? "rgb(23, 62, 118)" : "rgb(38, 60, 89)") && sample.operatorFill.ink === "rgb(255, 255, 255)")
+    check(`${tag}: operator bubble uses the selected blue with white ink`, sample.operatorFill.bg === "rgb(0, 159, 229)" && sample.operatorFill.ink === "rgb(255, 255, 255)")
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     check(`${tag}: nothing overflows horizontally`, overflow <= 1, `${overflow} px`)
 
