@@ -282,6 +282,24 @@ test("livePrState is answered from the shared repo list; only a PR outside it co
   }
 })
 
+test("eviction is least-recently-used: a list read every pass survives a flood of one-off keys (XTRM-1365)", async () => {
+  let lists = 0
+  overridePickerRun(async (file, args) => {
+    if (file === "gh") { lists += 1; return "[]" }
+    return envelope({ humanRef: args[2], title: "t", claim: null })
+  })
+  try {
+    await branchPulls("owner/repo", "xt/x")
+    for (let round = 0; round < 3; round += 1) {
+      for (let i = 0; i < 300; i += 1) await issueByRef(`A-${round}-${i}`)
+      await branchPulls("owner/repo", "xt/x") // read every pass: stays most recent
+    }
+    assert.equal(lists, 1, "900 one-off keys past the 512 bound did not evict the list read in between")
+  } finally {
+    overridePickerRun(null)
+  }
+})
+
 test("merged and closed PRs are kept TERMINAL_PR_TTL_MS, open ones are read again after 60 s (XTRM-1365)", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] })
   const views = new Map<number, number>()

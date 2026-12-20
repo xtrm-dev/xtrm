@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { githubSystemEvents, journalSystemEvents, pinnedVerdict, attachSystemActivity, noteViewed, resetSystemActivity, VIEW_TTL_MS } from "../server/system-activity.ts"
-import { overridePickerRun, type PullActivityWire } from "../server/pickers.ts"
+import { GH_RATE_LIMIT_PAUSE_MS, overridePickerRun, type PullActivityWire } from "../server/pickers.ts"
 import { externalSystemTimeline } from "../src/lib/system-events.ts"
 import { specialistTimeline } from "../src/lib/specialist-events.ts"
 import type { SpecialistEventRow } from "../src/shared/specialist-events.ts"
@@ -156,6 +156,36 @@ test("a failing source backs off exponentially instead of retrying every refresh
     t.mock.timers.tick(60_000); await pass(); assert.equal(calls, 2)
     t.mock.timers.tick(121_000); await pass(); assert.equal(calls, 2, "third wait is 240 s")
     t.mock.timers.tick(120_000); await pass(); assert.equal(calls, 3)
+  } finally { t.mock.timers.reset(); resetSystemActivity(); overridePickerRun(null) }
+})
+
+test("a rate-limit pause starts nothing and is not counted as source failures; reads resume right after it (XTRM-1365)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 20) })
+  const warn = t.mock.method(console, "warn", () => undefined)
+  const info = t.mock.method(console, "info", () => undefined)
+  resetSystemActivity()
+  let calls = 0
+  overridePickerRun(async () => {
+    calls++
+    if (calls === 1) throw Object.assign(new Error("Command failed: gh api"), { stderr: "gh: API rate limit exceeded (HTTP 403)" })
+    return "[]"
+  })
+  const make = () => [{ serverId: "local", generation: "1", name: "s", agents: [agent("%1", { githubRepo: repo, worktree: "/w/1", branch: "xt/one" })] }] as ViewerSession[]
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)) }
+  const pass = async () => { const sessions = make(); noteViewed(sessions[0]!, null); attachSystemActivity(sessions, []); await flush() }
+  try {
+    await pass()
+    assert.equal(calls, 1)
+    assert.equal(warn.mock.callCount(), 1, "the pause start is logged once")
+    // A viewer keeps the pane on screen through the whole pause: one pass a minute.
+    let elapsed = 0
+    for (; elapsed + 60_000 < GH_RATE_LIMIT_PAUSE_MS; elapsed += 60_000) { t.mock.timers.tick(60_000); await pass() }
+    assert.equal(calls, 1, "no gh process during the pause")
+    // The pause counted as no failure: the one real failure waits 120 s, long passed, so the first
+    // pass after the pause reads again instead of waiting up to 960 s.
+    t.mock.timers.tick(GH_RATE_LIMIT_PAUSE_MS - elapsed + 1_000); await pass()
+    assert.equal(calls, 2, "reads resume on the first pass after the pause")
+    assert.equal(info.mock.calls.filter(call => String(call.arguments[0]).includes("resumed")).length, 1, "the resume is logged once")
   } finally { t.mock.timers.reset(); resetSystemActivity(); overridePickerRun(null) }
 })
 

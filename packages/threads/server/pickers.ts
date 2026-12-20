@@ -78,7 +78,13 @@ const caches = new Map<string, CacheEntry>()
  */
 function cached<T>(key: string, ttl: number | ((value: T) => number), load: () => Promise<T>): Promise<T> {
   const hit = caches.get(key)
-  if (hit && (hit.pending || Date.now() < hit.expiresAt)) return hit.value as Promise<T>
+  if (hit && (hit.pending || Date.now() < hit.expiresAt)) {
+    // LRU (XTRM-1365): a hit moves to the most-recent end, so eviction takes what nobody read,
+    // not the stable entries every pass reads (the shared per-repository PR lists).
+    caches.delete(key)
+    caches.set(key, hit)
+    return hit.value as Promise<T>
+  }
   let value: Promise<T>
   try {
     value = load()
