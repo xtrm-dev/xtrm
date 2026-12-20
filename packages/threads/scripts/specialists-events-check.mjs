@@ -9,6 +9,8 @@
 // - dispatch, finish, stop and failure are centered, avatar-free operational events;
 // - lifecycle-only groups expand in place, while prose, source timestamps, and wake order survive;
 // - verified GitHub/Substrate activity follows the same centered row and density filter;
+// - inspector PR lists: standalone rows bare vs tree elbows, earlier PRs default-collapsed
+//   behind the aria-expanded toggle in both contexts (XTRM-1362);
 // - activation navigation, rich reference previews, palette and mobile overflow remain covered.
 //
 // Budget: the script refuses to run above the gate limits (load1 15, CPU PSI 10, MemAvailable 4 GB,
@@ -208,6 +210,7 @@ const agent = {
   cwd: "/home/u/corefix",
   repo: "xtrm",
   githubRepo: "owner/repo",
+  issue: "DEMO-7",
   sessionFile: "/tmp/corefix.jsonl",
   sessionId: "s41",
   sessionName: "corefix",
@@ -225,6 +228,11 @@ const agent = {
     { id: "github:owner/repo#43:opened", source: "github", kind: "pr.opened", at: NOW - 490_000, actor: "author", ref: "owner/repo#43", title: "Align message layout" },
     { id: "github:owner/repo#43:review:1", source: "github", kind: "review.pass", at: NOW - 350_000, actor: "reviewer", ref: "owner/repo#43", commit: "a".repeat(40) },
     { id: "github:owner/repo#43:merged", source: "github", kind: "pr.merged", at: NOW - 340_000, actor: "merger", ref: "owner/repo#43" },
+    // Standalone pull history for the inspector PullList gate: #47 latest active, #43 latest
+    // merged (featured), #46/#45 earlier history collapsed under the toggle.
+    { id: "github:owner/repo#47:reopened", source: "github", kind: "pr.reopened", at: NOW - 120_000, actor: "author", ref: "owner/repo#47", title: "Standalone active PR" },
+    { id: "github:owner/repo#46:closed", source: "github", kind: "pr.closed", at: NOW - 360_000, actor: "closer", ref: "owner/repo#46", title: "Standalone earlier closed" },
+    { id: "github:owner/repo#45:closed", source: "github", kind: "pr.closed", at: NOW - 480_000, actor: "closer", ref: "owner/repo#45", title: "Standalone oldest closed" },
     { id: "substrate:checkpoint", source: "substrate", kind: "journal.checkpoint", at: NOW - 330_000, actor: "corefix", ref: "XTRM-1190", secondary: true },
   ],
 }
@@ -407,7 +415,16 @@ async function open(width, height, theme) {
     if (url.pathname === "/api/topology") return json({ windows: [], capturedAt: NOW })
     // Protocol 0: the gate reads the polled API, not the host stream, so the mock stays a single request.
     if (url.pathname === "/api/host") return json({ id: "gate-host", protocol: 0, status: "ready", sockets: [] })
-    if (url.pathname === "/api/references/inspector/links") return json({ ref: url.searchParams.get("ref"), links: [] })
+    if (url.pathname === "/api/references/inspector/links") {
+      const ref = url.searchParams.get("ref")
+      // Tree-context pull history for DEMO-7: #51 latest active, #52 latest merged (featured), #53 earlier.
+      const links = ref === "DEMO-7" ? [
+        { repository: "owner/repo", number: 51, relation: "created_from", title: "Tree active PR", state: "open", stateSource: "observed", createdAt: NOW - 200_000, mergedAt: null },
+        { repository: "owner/repo", number: 52, relation: "created_from", title: "Tree merged PR", state: "merged", stateSource: "observed", createdAt: NOW - 400_000, mergedAt: NOW - 300_000 },
+        { repository: "owner/repo", number: 53, relation: "created_from", title: "Tree earlier closed", state: "closed", stateSource: "observed", createdAt: NOW - 600_000, mergedAt: null },
+      ] : []
+      return json({ ref, links })
+    }
     if (url.pathname === "/api/references/inspector/pr") {
       const ref = url.searchParams.get("ref")
       const number = Number(ref.split("#").at(-1))
@@ -560,6 +577,26 @@ for (const [width, height] of [
     check(`${tag}: reference opens the rich Console issue body in the floating inspector`, issueRich.includes("Rich issue") && await inspector.getByText("Read-only: Substrate writes are disabled for this source.").count() === 1 && await inspector.getByText("Journal", { exact: true }).count() >= 1, JSON.stringify(issueRich))
     await inspector.getByRole("button", { name: "Back to overview" }).click()
     check(`${tag}: inspector overview shows scoped agents`, await inspector.getByTestId("inspector-agent").count() === agents.length)
+    // PullList: standalone rows render bare (no tree elbows outside .thread-inspector-tree),
+    // tree rows keep the child wrapper; earlier PRs default-collapsed in both contexts.
+    const standalonePulls = inspector.locator(".thread-inspector-section").filter({ hasText: "Pull requests" })
+    const standaloneToggle = standalonePulls.getByTestId("inspector-earlier-pulls")
+    await standaloneToggle.waitFor()
+    const standaloneRef = (ref) => standalonePulls.locator(`[data-inspector-ref="${ref}"]`).count()
+    check(`${tag}: standalone earlier PRs default-collapsed behind aria-expanded toggle`, (await standaloneToggle.getAttribute("aria-expanded")) === "false" && (await standaloneToggle.innerText()).includes("Show 2 earlier PRs") && (await standaloneRef("owner/repo#47")) === 1 && (await standaloneRef("owner/repo#43")) === 1 && (await standaloneRef("owner/repo#46")) === 0 && (await standaloneRef("owner/repo#45")) === 0)
+    check(`${tag}: standalone PR rows carry no tree child wrapper`, (await standalonePulls.locator(".thread-inspector-child").count()) === 0 && (await standalonePulls.locator(".thread-inspector-tree").count()) === 0)
+    await standaloneToggle.click()
+    check(`${tag}: standalone toggle expands earlier PRs bare and flips aria-expanded`, (await standaloneToggle.getAttribute("aria-expanded")) === "true" && (await standaloneRef("owner/repo#46")) === 1 && (await standaloneRef("owner/repo#45")) === 1 && (await standalonePulls.locator(".thread-inspector-child").count()) === 0)
+    await standaloneToggle.click()
+    check(`${tag}: standalone toggle collapses earlier PRs again`, (await standaloneToggle.getAttribute("aria-expanded")) === "false" && (await standaloneRef("owner/repo#46")) === 0)
+    const treePulls = inspector.locator(".thread-inspector-tree")
+    const treeToggle = treePulls.getByTestId("inspector-earlier-pulls")
+    await treeToggle.waitFor()
+    const treeChildRef = (ref) => treePulls.locator(`.thread-inspector-child [data-inspector-ref="${ref}"]`).count()
+    check(`${tag}: tree earlier PRs default-collapsed behind aria-expanded toggle`, (await treeToggle.getAttribute("aria-expanded")) === "false" && (await treeToggle.innerText()).includes("Show 1 earlier PRs") && (await treeChildRef("owner/repo#51")) === 1 && (await treeChildRef("owner/repo#52")) === 1 && (await treeChildRef("owner/repo#53")) === 0)
+    await treeToggle.click()
+    check(`${tag}: tree toggle expands earlier PRs inside child wrappers`, (await treeToggle.getAttribute("aria-expanded")) === "true" && (await treeChildRef("owner/repo#53")) === 1)
+    await treeToggle.click()
     const overviewLong = await inspector.evaluate((node) => {
       const body = node.querySelector(".thread-inspector-body")
       const filler = document.createElement("div")
@@ -643,7 +680,7 @@ for (const [width, height] of [
       return { width: rect.width, height: rect.height, top: rect.top, right: rect.right, frameTop: frame.top, frameRight: frame.right, radius: style.borderRadius, overflowX: style.overflowX }
     })
     check(`${tag}: collapsed inspector leaves a one-row rounded summary trigger at top right`, summaryGeometry.height <= 40 && summaryGeometry.radius === "16px" && summaryGeometry.width < detailLayout.inspector.width && summaryGeometry.frameRight - summaryGeometry.right <= 16 && summaryGeometry.top - summaryGeometry.frameTop <= 16 && summaryGeometry.overflowX === "hidden", JSON.stringify(summaryGeometry))
-    check(`${tag}: summary reports open agents and PR states`, summaryMetrics.agents === "2" && summaryMetrics.open === "0" && summaryMetrics.merged === "1", JSON.stringify(summaryMetrics))
+    check(`${tag}: summary reports open agents and PR states`, summaryMetrics.agents === "2" && summaryMetrics.open === "2" && summaryMetrics.merged === "2" && summaryMetrics.closed === "3", JSON.stringify(summaryMetrics))
     check(`${tag}: duplicate top-bar inspector icon remains`, await page.getByTestId("inspector-toggle").count() === 1)
     // The collapse click leaves the pointer over the trigger's anchor, so it can already
     // be hovered when it appears; park the pointer away and let the transition settle.
@@ -668,9 +705,14 @@ for (const [width, height] of [
     // The existing expanded source fact stays available after the inspector closes.
     await pass.locator('.system-event-toggle').click()
     check(`${tag}: checkpoints hidden until More activity`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 0)
-    await page.getByRole('button', { name: 'More activity' }).click()
+    // Keyboard activation: at 390px the collapsed summary trigger overlays this button's scrolled-to spot.
+    const moreActivity = page.getByRole('button', { name: 'More activity' })
+    await moreActivity.focus()
+    await page.keyboard.press("Enter")
     check(`${tag}: More activity shows checkpoint`, (await page.locator('[data-system-event="journal.checkpoint"]').count()) === 1)
-    await page.getByRole('button', { name: 'Less activity' }).click()
+    const lessActivity = page.getByRole('button', { name: 'Less activity' })
+    await lessActivity.focus()
+    await page.keyboard.press("Enter")
     if (theme === "dark") check(`${tag}: Markdown fenced and inline code both use #414141`, sample.inlineFill === "rgb(65, 65, 65)" && sample.fencedFill === sample.inlineFill, JSON.stringify([sample.inlineFill, sample.fencedFill]))
     check(`${tag}: operator bubble uses the selected blue with white ink`, sample.operatorFill.bg === "rgb(0, 159, 229)" && sample.operatorFill.ink === "rgb(255, 255, 255)")
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)

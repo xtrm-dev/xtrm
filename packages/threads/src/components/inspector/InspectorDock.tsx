@@ -93,17 +93,21 @@ function PullRow({ pull, onInspect }: { pull: InspectorPull; onInspect: (ref: In
     secondary={<>{mark.label}{state && !meta && !pull.verified ? " (reported)" : ""}{review ? ` · ${review}` : ""}</>} at={pull.at} onClick={() => onInspect({ kind: "pr", ref: pull.ref })} />
 }
 /** Featured PRs (latest active, latest finished) inline; earlier PRs under a collapsed chevron (XTRM-1362). */
-function PullList({ pulls, onInspect }: { pulls: InspectorPull[]; onInspect: (ref: InspectorRef) => void }) {
+function PullList({ pulls, onInspect, nested = false }: { pulls: InspectorPull[]; onInspect: (ref: InspectorRef) => void; nested?: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const groups = useMemo(() => groupPulls(pulls), [pulls])
   const featured = [groups.active, groups.finished].filter((pull): pull is InspectorPull => pull !== undefined)
+  // The child wrapper draws tree elbows anchored to .thread-inspector-tree; standalone rows stay bare.
+  const pullRow = (pull: InspectorPull) => nested
+    ? <div key={pull.ref} className="thread-inspector-child"><PullRow pull={pull} onInspect={onInspect} /></div>
+    : <PullRow key={pull.ref} pull={pull} onInspect={onInspect} />
   return <>
-    {featured.map(pull => <div key={pull.ref} className="thread-inspector-child"><PullRow pull={pull} onInspect={onInspect} /></div>)}
+    {featured.map(pullRow)}
     {groups.earlier.length > 0 && <>
       <button type="button" className="thread-inspector-plain inline-flex items-center gap-1" data-testid="inspector-earlier-pulls" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
         <Icon name={expanded ? "chevronDown" : "chevronRight"} size="micro" />{expanded ? "Hide earlier PRs" : `Show ${groups.earlier.length} earlier PRs`}
       </button>
-      {expanded && groups.earlier.map(pull => <div key={pull.ref} className="thread-inspector-child"><PullRow pull={pull} onInspect={onInspect} /></div>)}
+      {expanded && groups.earlier.map(pullRow)}
     </>}
   </>
 }
@@ -112,7 +116,7 @@ function IssueRow({ issue, onInspect }: { issue: InspectorIssue; onInspect: (ref
   return <div data-testid="inspector-issue-group">
     <Row id={issue.ref} icon="work" primary={<><span className="font-mono">{issue.ref}</span>{issue.title ? ` · ${issue.title}` : ""}</>}
       secondary={`${state} · ${issue.owners.join(", ")}`} at={issue.at} onClick={() => onInspect({ kind: "issue", ref: issue.ref })} />
-    {issue.pulls.length > 0 && <div className="thread-inspector-tree"><PullList pulls={issue.pulls} onInspect={onInspect} /></div>}
+    {issue.pulls.length > 0 && <div className="thread-inspector-tree"><PullList pulls={issue.pulls} onInspect={onInspect} nested /></div>}
   </div>
 }
 function eventTarget(event: SystemEvent): InspectorRef | null {
