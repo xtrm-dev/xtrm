@@ -43,6 +43,25 @@ export interface InspectorSummary {
   events: number
 }
 
+/**
+ * Summarize a PR list for display (XTRM-1362): the newest open-or-draft PR and the newest
+ * finished PR (merged preferred, else newest closed) stay featured; everything else is
+ * history the UI collapses under a chevron. Unknown-state PRs count as history.
+ */
+export interface PullGroups<T> {
+  active?: T
+  finished?: T
+  earlier: T[]
+}
+
+export function groupPulls<T extends { state: InspectorPull["state"]; at: number }>(pulls: readonly T[]): PullGroups<T> {
+  const sorted = [...pulls].sort((a, b) => b.at - a.at)
+  const active = sorted.find((pull) => pull.state === "open" || pull.state === "draft")
+  const finished = sorted.find((pull) => pull.state === "merged") ?? sorted.find((pull) => pull.state === "closed")
+  const featured = new Set<T>([active, finished].filter((pull): pull is T => pull !== undefined))
+  return { active, finished, earlier: sorted.filter((pull) => !featured.has(pull)) }
+}
+
 /** Collapsed-trigger counts; PRs under an issue and standalone PR rows count once. */
 export function inspectorSummary(overview: InspectorOverview): InspectorSummary {
   const pulls = new Map<string, InspectorPull["state"]>()

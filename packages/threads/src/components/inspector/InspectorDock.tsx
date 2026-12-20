@@ -5,7 +5,7 @@ import { SidebarDot } from "@/components/sidebar/SidebarDot"
 import { resolveReference, peekPullReference, type ResolvedReference } from "@/lib/reference-resolver"
 import { displayAgentName, fullDate, relativeAge } from "@/lib/format"
 import { hostGlyph, hostLabel } from "@/lib/host-glyph"
-import { inspectorOverview, inspectorSummary, type InspectorIssue, type InspectorLinks, type InspectorPull, type InspectorRef } from "@/lib/inspector-overview"
+import { groupPulls, inspectorOverview, inspectorSummary, type InspectorIssue, type InspectorLinks, type InspectorPull, type InspectorRef } from "@/lib/inspector-overview"
 import type { ChannelItem } from "@/lib/thread"
 import { agentInstanceKey } from "@/shared/agent-key"
 import { activationStatus, activationVerb, shortActivationId, type SpecialistActivation } from "@/shared/specialists"
@@ -92,12 +92,27 @@ function PullRow({ pull, onInspect }: { pull: InspectorPull; onInspect: (ref: In
   return <Row id={pull.ref} icon={mark.icon} tone={mark.tone} primary={<><span className={`font-mono ${mark.tone}`}>#{pull.ref.split("#").at(-1)}</span> {title ? ` · ${title}` : ` · ${pull.ref.split("#")[0]}`}</>}
     secondary={<>{mark.label}{state && !meta && !pull.verified ? " (reported)" : ""}{review ? ` · ${review}` : ""}</>} at={pull.at} onClick={() => onInspect({ kind: "pr", ref: pull.ref })} />
 }
+/** Featured PRs (latest active, latest finished) inline; earlier PRs under a collapsed chevron (XTRM-1362). */
+function PullList({ pulls, onInspect }: { pulls: InspectorPull[]; onInspect: (ref: InspectorRef) => void }) {
+  const [expanded, setExpanded] = useState(false)
+  const groups = useMemo(() => groupPulls(pulls), [pulls])
+  const featured = [groups.active, groups.finished].filter((pull): pull is InspectorPull => pull !== undefined)
+  return <>
+    {featured.map(pull => <div key={pull.ref} className="thread-inspector-child"><PullRow pull={pull} onInspect={onInspect} /></div>)}
+    {groups.earlier.length > 0 && <>
+      <button type="button" className="thread-inspector-plain inline-flex items-center gap-1" data-testid="inspector-earlier-pulls" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+        <Icon name={expanded ? "chevronDown" : "chevronRight"} size="micro" />{expanded ? "Hide earlier PRs" : `Show ${groups.earlier.length} earlier PRs`}
+      </button>
+      {expanded && groups.earlier.map(pull => <div key={pull.ref} className="thread-inspector-child"><PullRow pull={pull} onInspect={onInspect} /></div>)}
+    </>}
+  </>
+}
 function IssueRow({ issue, onInspect }: { issue: InspectorIssue; onInspect: (ref: InspectorRef) => void }) {
   const state = issue.association === "claim" ? "Live claim" : issue.association === "journal" ? "Last journaled" : "Assigned"
   return <div data-testid="inspector-issue-group">
     <Row id={issue.ref} icon="work" primary={<><span className="font-mono">{issue.ref}</span>{issue.title ? ` · ${issue.title}` : ""}</>}
       secondary={`${state} · ${issue.owners.join(", ")}`} at={issue.at} onClick={() => onInspect({ kind: "issue", ref: issue.ref })} />
-    {issue.pulls.length > 0 && <div className="thread-inspector-tree">{issue.pulls.map(pull => <div key={pull.ref} className="thread-inspector-child"><PullRow pull={pull} onInspect={onInspect} /></div>)}</div>}
+    {issue.pulls.length > 0 && <div className="thread-inspector-tree"><PullList pulls={issue.pulls} onInspect={onInspect} /></div>}
   </div>
 }
 function eventTarget(event: SystemEvent): InspectorRef | null {
@@ -248,7 +263,7 @@ export function InspectorDock({ mode, onMode, onOpen, locked, onLock, agents, ti
         <div className="thread-inspector-scope"><span className="truncate" title={scopeLabel}>{scopeLabel}</span>{locked && <span>Locked</span>}</div>
         <div className="flex flex-col gap-1.5">{specialistFocus ? <SpecialistCard {...specialistFocus} /> : agents.map(a => <AgentCard key={agentInstanceKey(a)} agent={a} localHost={localHost} />)}</div>
         {overview.issues.length > 0 && <Section title="Current work" count={overview.issues.length}>{overview.issues.map(i => <IssueRow key={i.ref} issue={i} onInspect={inspect} />)}</Section>}
-        {overview.pulls.length > 0 && <Section title="Pull requests" count={overview.pulls.length}>{overview.pulls.map(p => <PullRow key={p.ref} pull={p} onInspect={inspect} />)}</Section>}
+        {overview.pulls.length > 0 && <Section title="Pull requests" count={overview.pulls.length}><PullList pulls={overview.pulls} onInspect={inspect} /></Section>}
         {!specialistFocus && overview.specialists.length > 0 && <Section title="Specialists" count={overview.specialists.length}>{overview.specialists.map(({agent,activation}) => {
           const state = activationStatus(activation)
           return <Row key={`${agentInstanceKey(agent)}:${activation.id}`} icon="network" tone={state.status === "error" ? "text-danger" : state.status === "working" ? "text-success" : "text-ink-muted"}

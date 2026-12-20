@@ -1457,7 +1457,7 @@ When an entity is selected in floating mode, the panel grows to `min(50%, 44rem)
 right-anchored under the top bar's inset, and ends above the composer region using the measured
 footer height (`--thread-composer-height`, published by `ChatComposerLayout`). It remains overlaid with the
 localized raised glass fill (92%) and blur; the chat lane never resizes for floating mode.
-Mobile uses a full-width inset panel anchored above the composer. `scripts/specialists-events-check.mjs` verifies the expanded
+Mobile uses a full-width inset panel anchored above the composer. PR lists in the overview are summarized: the newest open/draft PR and the newest merged PR stay inline, and every earlier PR sits under a collapsed-by-default chevron (XTRM-1362). `scripts/specialists-events-check.mjs` verifies the expanded
 floating width, composer clearance, rich PR and issue bodies before the existing pin/collapse
 checks.
 

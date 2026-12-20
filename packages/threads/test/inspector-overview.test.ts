@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { inspectorOverview, inspectorSummary } from "../src/lib/inspector-overview.ts"
+import { groupPulls, inspectorOverview, inspectorSummary, type InspectorPull } from "../src/lib/inspector-overview.ts"
 import type { ViewerAgent } from "../src/shared/types.ts"
 import type { SystemEvent } from "../src/shared/system-events.ts"
 import type { ChannelItem } from "../src/lib/thread.ts"
@@ -45,6 +45,27 @@ test("no PR relationship from similar repository, prose, or invalid reference; l
   const overview = inspectorOverview([agent({issue:"XTRM-2"})], [event("a","xtrm-dev/xtrm#12",12,"pr.opened"),event("b","xtrm-dev/xtrm#9",99,"pr.merged"),event("c","bad",200,"pr.opened")])
   assert.equal(overview.issues[0]?.pulls.length,0)
   assert.deepEqual(overview.pulls.map(p=>p.ref),["xtrm-dev/xtrm#9","xtrm-dev/xtrm#12"])
+})
+
+const pull = (ref: string, state: InspectorPull["state"], at: number): InspectorPull => ({ ref, title: null, state, verified: false, at, review: null, issueRefs: [] })
+test("groupPulls features the newest active and newest merged, the rest collapse (XTRM-1362)", () => {
+  const groups = groupPulls([
+    pull("o/r#1", "merged", 10), pull("o/r#2", "open", 30), pull("o/r#3", "draft", 40),
+    pull("o/r#4", "merged", 50), pull("o/r#5", "closed", 60), pull("o/r#6", null, 70),
+  ])
+  assert.equal(groups.active?.ref, "o/r#3", "newest active wins, draft over older open")
+  assert.equal(groups.finished?.ref, "o/r#4", "newest merged, even though a closed PR is newer")
+  assert.deepEqual(groups.earlier.map(p => p.ref), ["o/r#6", "o/r#5", "o/r#2", "o/r#1"], "earlier remainder newest-first, unknown-state included")
+})
+test("groupPulls falls back to the newest closed PR and handles empty/singleton lists", () => {
+  const closedOnly = groupPulls([pull("o/r#1", "closed", 10), pull("o/r#2", "closed", 20)])
+  assert.equal(closedOnly.active, undefined)
+  assert.equal(closedOnly.finished?.ref, "o/r#2")
+  assert.deepEqual(closedOnly.earlier.map(p => p.ref), ["o/r#1"])
+  assert.deepEqual(groupPulls([]), { active: undefined, finished: undefined, earlier: [] })
+  const single = groupPulls([pull("o/r#9", "merged", 5)])
+  assert.equal(single.finished?.ref, "o/r#9")
+  assert.equal(single.earlier.length, 0, "no toggle when everything is featured")
 })
 
 test("summary counts issues, unique PR states, specialists and events", () => {
