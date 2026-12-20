@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { githubSystemEvents, journalSystemEvents, pinnedVerdict, attachSystemActivity, resetSystemActivity } from "../server/system-activity.ts"
-import { overridePickerRun, type PullActivityWire } from "../server/pickers.ts"
+import { githubSystemEvents, journalSystemEvents, pinnedVerdict, attachSystemActivity, noteViewed, resetSystemActivity, VIEW_TTL_MS } from "../server/system-activity.ts"
+import { GH_RATE_LIMIT_PAUSE_MS, overridePickerRun, type PullActivityWire } from "../server/pickers.ts"
 import { externalSystemTimeline } from "../src/lib/system-events.ts"
 import { specialistTimeline } from "../src/lib/specialist-events.ts"
 import type { SpecialistEventRow } from "../src/shared/specialist-events.ts"
@@ -96,6 +96,7 @@ test("background source reads keep one shared PR request and attach only associa
   const make = () => [{ serverId: "local", generation: "1", name: "s", agents: [agent("%1", { issueNow }), agent("%2", { issueNow }), agent("%3")] }] as ViewerSession[]
   try {
     const first = make()
+    noteViewed(first[0]!, null)
     attachSystemActivity(first, [])
     assert.equal(first[0]!.agents[0]!.systemEvents, undefined)
     await new Promise(resolve => setImmediate(resolve))
@@ -107,10 +108,91 @@ test("background source reads keep one shared PR request and attach only associa
   } finally { resetSystemActivity(); overridePickerRun(null) }
 })
 
+test("panes nobody views start no GitHub reads; one list read serves every on-screen branch (XTRM-1365)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 20) })
+  resetSystemActivity()
+  const calls: string[] = []
+  overridePickerRun(async (file, args) => {
+    assert.equal(file, "gh")
+    calls.push(args.find(arg => arg.startsWith("repos/")) ?? args.join(" "))
+    return "[]"
+  })
+  const issueNow: ViewerAgent["issueNow"] = { ref: "XTRM-1", title: "Work", state: "claim", pr: { repository: repo, number, draft: false, state: "open", url: null, verified: true } }
+  const branchAgent = (id: string) => agent(id, { githubRepo: repo, worktree: `/w/${id}`, branch: `xt/${id}` })
+  const make = () => [
+    { serverId: "local", generation: "1", name: "seen", agents: [branchAgent("%1"), branchAgent("%2"), branchAgent("%3"), agent("%4", { issueNow })] },
+    { serverId: "local", generation: "1", name: "unseen", agents: [branchAgent("%5"), agent("%6", { issueNow })] },
+  ] as ViewerSession[]
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  try {
+    attachSystemActivity(make(), []); await flush()
+    assert.deepEqual(calls, [], "no viewer: no gh call at all")
+
+    const sessions = make()
+    noteViewed(sessions[0]!, ["%1", "%2", "%3"]) // the three branch panes are on screen, %4 is not
+    attachSystemActivity(sessions, []); await flush()
+    assert.deepEqual(calls, [`repos/${repo}/pulls`], "three on-screen branches share one list read; %4 and the unseen session read nothing")
+    for (let pass = 0; pass < 10; pass++) { attachSystemActivity(make(), []); await flush() }
+    assert.equal(calls.length, 1, "repeated discovery passes inside the refresh interval spawn nothing")
+
+    t.mock.timers.tick(VIEW_TTL_MS)
+    attachSystemActivity(make(), []); await flush()
+    assert.equal(calls.length, 1, "a view older than VIEW_TTL_MS no longer drives reads")
+  } finally { t.mock.timers.reset(); resetSystemActivity(); overridePickerRun(null) }
+})
+
+test("a failing source backs off exponentially instead of retrying every refresh (XTRM-1365)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 20) })
+  resetSystemActivity()
+  let calls = 0
+  overridePickerRun(async () => { calls++; throw new Error("gh unavailable") })
+  const make = () => [{ serverId: "local", generation: "1", name: "s", agents: [agent("%1", { githubRepo: repo, worktree: "/w/1", branch: "xt/one" })] }] as ViewerSession[]
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)) }
+  const pass = async () => { const sessions = make(); noteViewed(sessions[0]!, null); attachSystemActivity(sessions, []); await flush() }
+  try {
+    await pass(); assert.equal(calls, 1)
+    // 60 s later: the picker failure backoff (45 s) has passed, but the activity backoff is now 120 s.
+    t.mock.timers.tick(61_000); await pass(); assert.equal(calls, 1)
+    t.mock.timers.tick(60_000); await pass(); assert.equal(calls, 2)
+    t.mock.timers.tick(121_000); await pass(); assert.equal(calls, 2, "third wait is 240 s")
+    t.mock.timers.tick(120_000); await pass(); assert.equal(calls, 3)
+  } finally { t.mock.timers.reset(); resetSystemActivity(); overridePickerRun(null) }
+})
+
+test("a rate-limit pause starts nothing and is not counted as source failures; reads resume right after it (XTRM-1365)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 20) })
+  const warn = t.mock.method(console, "warn", () => undefined)
+  const info = t.mock.method(console, "info", () => undefined)
+  resetSystemActivity()
+  let calls = 0
+  overridePickerRun(async () => {
+    calls++
+    if (calls === 1) throw Object.assign(new Error("Command failed: gh api"), { stderr: "gh: API rate limit exceeded (HTTP 403)" })
+    return "[]"
+  })
+  const make = () => [{ serverId: "local", generation: "1", name: "s", agents: [agent("%1", { githubRepo: repo, worktree: "/w/1", branch: "xt/one" })] }] as ViewerSession[]
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)) }
+  const pass = async () => { const sessions = make(); noteViewed(sessions[0]!, null); attachSystemActivity(sessions, []); await flush() }
+  try {
+    await pass()
+    assert.equal(calls, 1)
+    assert.equal(warn.mock.callCount(), 1, "the pause start is logged once")
+    // A viewer keeps the pane on screen through the whole pause: one pass a minute.
+    let elapsed = 0
+    for (; elapsed + 60_000 < GH_RATE_LIMIT_PAUSE_MS; elapsed += 60_000) { t.mock.timers.tick(60_000); await pass() }
+    assert.equal(calls, 1, "no gh process during the pause")
+    // The pause counted as no failure: the one real failure waits 120 s, long passed, so the first
+    // pass after the pause reads again instead of waiting up to 960 s.
+    t.mock.timers.tick(GH_RATE_LIMIT_PAUSE_MS - elapsed + 1_000); await pass()
+    assert.equal(calls, 2, "reads resume on the first pass after the pause")
+    assert.equal(info.mock.calls.filter(call => String(call.arguments[0]).includes("resumed")).length, 1, "the resume is logged once")
+  } finally { t.mock.timers.reset(); resetSystemActivity(); overridePickerRun(null) }
+})
+
 test("branch lookup accepts only the exact verified origin and head ref", async () => {
   const { branchPulls } = await import("../server/pickers.ts")
   overridePickerRun(async (file, args) => {
-    assert.equal(file, "gh"); assert.ok(args.includes("head=owner:xt/example"))
+    assert.equal(file, "gh"); assert.ok(args.includes(`repos/${repo}/pulls`))
     return JSON.stringify([
       { number: 10, head: { ref: "xt/example", repo: { full_name: repo } } },
       { number: 11, head: { ref: "xt/example", repo: { full_name: "fork/repo" } } },

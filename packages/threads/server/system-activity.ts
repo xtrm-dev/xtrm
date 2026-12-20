@@ -1,13 +1,17 @@
 import type { SystemEvent, SystemEventKind } from "../src/shared/system-events.ts"
 import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
 import { pullTarget, REPO } from "../src/lib/reference-syntax.ts"
-import { pullActivity, branchPulls, type FeedEntry, type PullActivityWire } from "./pickers.ts"
+import { githubPausedUntil, pullActivity, branchPulls, type FeedEntry, type PullActivityWire } from "./pickers.ts"
 
 const MAX_LINKS = 8
 const MAX_EVENTS = 64
 const MAX_CACHE = 160
 const REFRESH_MS = 60_000
 const MAX_CONCURRENT = 4
+/** A failing source waits REFRESH_MS doubled per consecutive failure, up to this bound (XTRM-1365). */
+const MAX_BACKOFF_MS = 16 * REFRESH_MS
+/** A pane counts as on screen this long after a viewer last asked for its thread (XTRM-1365). */
+export const VIEW_TTL_MS = 90_000
 
 type Json = Record<string, unknown>
 const record = (value: unknown): Json => value && typeof value === "object" && !Array.isArray(value) ? value as Json : {}
@@ -90,34 +94,49 @@ export function journalSystemEvents(agent: ViewerAgent, entries: readonly FeedEn
 
 /** Bounded, non-blocking cache shared by all scopes. Nothing is fetched by message rendering.
  * Retain the last successful value on transient source failure; each refresh uses exact event IDs. */
-type Cache = { checked: number; events: SystemEvent[]; pending?: boolean }
+type Cache = { checked: number; events: SystemEvent[]; pending?: boolean; failures?: number }
 const prCache = new Map<string, Cache>()
-const branchCache = new Map<string, { checked: number; refs: string[]; pending?: boolean }>()
+const branchCache = new Map<string, { checked: number; refs: string[]; pending?: boolean; failures?: number }>()
 const known = new Map<string, string[]>()
 const journals = new Map<string, SystemEvent[]>()
+/** [serverId, session, agent id or "*" for a whole-session view] → when a viewer last read it. */
+const viewed = new Map<string, number>()
 let inFlight = 0
 let generation = 0
 
 export function resetSystemActivity() {
   generation += 1
-  prCache.clear(); branchCache.clear(); known.clear(); journals.clear(); inFlight = 0
+  prCache.clear(); branchCache.clear(); known.clear(); journals.clear(); viewed.clear(); inFlight = 0
+}
+
+/** A viewer read this session's thread for these agents (`null`: the whole session). Only panes read
+ * within VIEW_TTL_MS start GitHub reads; every other pane keeps what is already cached (XTRM-1365). */
+export function noteViewed(session: Pick<ViewerSession, "serverId" | "name">, agentIds: readonly string[] | null) {
+  const now = Date.now()
+  for (const id of agentIds ?? ["*"]) boundedSet(viewed, JSON.stringify([session.serverId, session.name, id]), now)
+}
+function onScreen(session: ViewerSession, agent: ViewerAgent, now: number): boolean {
+  const at = Math.max(viewed.get(JSON.stringify([session.serverId, session.name, "*"])) ?? 0, viewed.get(JSON.stringify([session.serverId, session.name, agent.id])) ?? 0)
+  return now - at < VIEW_TTL_MS
 }
 
 function boundedSet<T>(map: Map<string, T>, key: string, value: T) {
   map.delete(key); map.set(key, value)
   if (map.size > MAX_CACHE) map.delete(map.keys().next().value!)
 }
-function start<T extends { checked: number; pending?: boolean }>(map: Map<string, T>, key: string, initial: T, load: () => Promise<Partial<T>>) {
+function start<T extends { checked: number; pending?: boolean; failures?: number }>(map: Map<string, T>, key: string, initial: T, load: () => Promise<Partial<T>>) {
   const now = Date.now()
   const prev = map.get(key) ?? initial
-  if (prev.pending || now - prev.checked < REFRESH_MS || inFlight >= MAX_CONCURRENT) return
+  const wait = Math.min(MAX_BACKOFF_MS, REFRESH_MS * 2 ** (prev.failures ?? 0))
+  // During a rate-limit pause nothing starts, and the pause is not counted as this source failing.
+  if (prev.pending || now - prev.checked < wait || inFlight >= MAX_CONCURRENT || githubPausedUntil()) return
   const epoch = generation
   inFlight++
   boundedSet(map, key, { ...prev, checked: now, pending: true })
   void load().then(next => {
-    if (generation === epoch) boundedSet(map, key, { ...prev, ...next, checked: Date.now(), pending: false })
+    if (generation === epoch) boundedSet(map, key, { ...prev, ...next, checked: Date.now(), pending: false, failures: 0 })
   }).catch(() => {
-    if (generation === epoch) boundedSet(map, key, { ...prev, checked: Date.now(), pending: false })
+    if (generation === epoch) boundedSet(map, key, { ...prev, checked: Date.now(), pending: false, failures: Math.min(4, (prev.failures ?? 0) + 1) })
   }).finally(() => { if (generation === epoch) inFlight-- })
 }
 
@@ -142,18 +161,20 @@ function identity(session: ViewerSession, agent: ViewerAgent): string {
 
 export function attachSystemActivity(sessions: readonly ViewerSession[], entries: readonly FeedEntry[]) {
   // First collect known links for every agent; PR reads get priority over optional branch discovery.
+  const now = Date.now()
   const jobs = sessions.flatMap(session => session.agents.map(agent => {
     const key = identity(session, agent)
     const branch = branchIdentity(agent)
     const refs = [...new Set([...linked(agent), ...(branch ? branchCache.get(branch)?.refs ?? [] : []), ...(known.get(key) ?? [])])].slice(0, MAX_LINKS)
     if (refs.length) boundedSet(known, key, refs)
-    return { agent, key, refs, branch }
+    return { agent, key, refs, branch, visible: onScreen(session, agent, now) }
   }))
   // Least-recently checked first: a large fleet cannot starve the later panes or
   // branch discovery by continually refreshing the first four linked pulls.
   const work = new Map<string, { checked: number; run: () => void }>()
-  for (const { agent, key, refs, branch } of jobs) {
-    for (const ref of refs) {
+  for (const { agent, key, refs, branch, visible } of jobs) {
+    // A pane nobody is looking at attaches what is cached and starts no GitHub read (XTRM-1365).
+    if (visible) for (const ref of refs) {
       const target = pullTarget(ref, null)!
       work.set(`pr:${ref}`, { checked: prCache.get(ref)?.checked ?? 0, run: () => start(prCache, ref, { checked: 0, events: [] }, async () => {
         const wire = await pullActivity(target.repository, target.number)
@@ -170,7 +191,7 @@ export function attachSystemActivity(sessions: readonly ViewerSession[], entries
         return { events: [...events.values()].sort((a, b) => b.at - a.at).slice(0, MAX_EVENTS) }
       }) })
     }
-    if (branch) {
+    if (visible && branch) {
       const [repository, name] = branch.split("\n") as [string, string]
       work.set(`branch:${branch}`, { checked: branchCache.get(branch)?.checked ?? 0, run: () => start(branchCache, branch, { checked: 0, refs: [] }, async () => ({ refs: (await branchPulls(repository, name)).flatMap(number => prRef(repository, number) ?? []).slice(0, MAX_LINKS) })) })
     }

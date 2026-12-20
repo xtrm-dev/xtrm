@@ -1,8 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  GH_RATE_LIMIT_PAUSE_MS,
   PICKER_FAILURE_BACKOFF_MS,
+  REPO_PULLS_TTL_MS,
+  TERMINAL_PR_TTL_MS,
   branchPulls,
+  githubPausedUntil,
+  livePrState,
   issueByRef,
   issues,
   overridePickerRun,
@@ -185,31 +190,145 @@ test("pullActivity coalesces its gh reads, caches success, and backs off failure
   }
 })
 
-test("branchPulls is cached on success and failure-backed-off", async (t) => {
+test("branchPulls answers every branch of a repo from one shared list read, cached and failure-backed-off (XTRM-1365)", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] })
   let calls = 0
   let failing = false
   overridePickerRun(async (file, args) => {
     assert.equal(file, "gh")
-    assert.ok(args.some((a) => a.startsWith("head=owner:")))
+    assert.ok(args.includes("repos/owner/repo/pulls") && args.includes("state=all"))
+    assert.ok(!args.some((a) => a.startsWith("head=")), "no per-branch query")
     calls += 1
     if (failing) throw new Error("gh unavailable")
-    return JSON.stringify([{ number: 10, head: { ref: "xt/x", repo: { full_name: "owner/repo" } } }])
+    return JSON.stringify([
+      { number: 10, head: { ref: "xt/x", repo: { full_name: "owner/repo" } } },
+      { number: 11, head: { ref: "xt/y", repo: { full_name: "Owner/Repo" } } },
+    ])
   })
   try {
-    assert.deepEqual(await branchPulls("owner/repo", "xt/x"), [10])
-    assert.deepEqual(await Promise.all([branchPulls("owner/repo", "xt/x"), branchPulls("owner/repo", "xt/x")]), [[10], [10]])
-    assert.equal(calls, 1)
+    assert.deepEqual(
+      await Promise.all([branchPulls("owner/repo", "xt/x"), branchPulls("owner/repo", "xt/y"), branchPulls("owner/repo", "xt/z")]),
+      [[10], [11], []],
+    )
+    assert.equal(calls, 1, "three branches, one list read")
+    t.mock.timers.tick(REPO_PULLS_TTL_MS - 1)
+    await branchPulls("owner/repo", "xt/x")
+    assert.equal(calls, 1, "shared inside the refresh interval")
 
+    t.mock.timers.tick(2)
     failing = true
-    const settled = await Promise.allSettled([branchPulls("owner/repo", "xt/y"), branchPulls("owner/repo", "xt/y")])
+    const settled = await Promise.allSettled([branchPulls("owner/repo", "xt/x"), branchPulls("owner/repo", "xt/y")])
     assert.ok(settled.every((r) => r.status === "rejected"))
-    await assert.rejects(branchPulls("owner/repo", "xt/y"), /gh unavailable/)
-    assert.equal(calls, 2, "failed branch load spawned once and is remembered")
+    await assert.rejects(branchPulls("owner/repo", "xt/x"), /gh unavailable/)
+    assert.equal(calls, 2, "failed list load spawned once and is remembered")
     t.mock.timers.tick(PICKER_FAILURE_BACKOFF_MS + 1)
     failing = false
-    assert.deepEqual(await branchPulls("owner/repo", "xt/y"), [])
+    assert.deepEqual(await branchPulls("owner/repo", "xt/x"), [10])
     assert.equal(calls, 3, "retried after the backoff window")
+  } finally {
+    t.mock.timers.reset()
+    overridePickerRun(null)
+  }
+})
+
+test("a GitHub rate limit pauses every gh read until the pause ends (XTRM-1365)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] })
+  let calls = 0
+  let limited = true
+  overridePickerRun(async (file) => {
+    assert.equal(file, "gh")
+    calls += 1
+    if (limited) throw Object.assign(new Error("Command failed: gh api"), { stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)" })
+    return JSON.stringify([{ number: 3, state: "open", draft: false, html_url: "https://github.com/owner/repo/pull/3", head: { ref: "xt/x", repo: { full_name: "owner/repo" } } }])
+  })
+  try {
+    await assert.rejects(branchPulls("owner/repo", "xt/x"))
+    assert.equal(calls, 1)
+    assert.ok(githubPausedUntil() > Date.now())
+    // Other keys, other routes: no spawn while paused.
+    assert.equal(await livePrState("owner/repo", 1), null)
+    await assert.rejects(pullActivity("owner/repo", 2), /paused/)
+    assert.equal(calls, 1, "no gh process while GitHub is rate limited")
+    t.mock.timers.tick(GH_RATE_LIMIT_PAUSE_MS + 1)
+    limited = false
+    assert.equal((await livePrState("owner/repo", 3))?.state, "open")
+    assert.equal(calls, 2, "answered by the shared list read")
+    assert.equal(githubPausedUntil(), 0)
+  } finally {
+    t.mock.timers.reset()
+    overridePickerRun(null)
+  }
+})
+
+test("livePrState is answered from the shared repo list; only a PR outside it costs a pr view (XTRM-1365)", async () => {
+  const calls: string[] = []
+  overridePickerRun(async (file, args) => {
+    assert.equal(file, "gh")
+    calls.push(args[0] === "pr" ? `view ${args[2]}` : "list")
+    if (args[0] === "pr") return JSON.stringify({ state: "CLOSED", isDraft: false, url: "https://github.com/owner/repo/pull/9" })
+    return JSON.stringify([
+      { number: 1, state: "open", draft: true, html_url: "https://github.com/owner/repo/pull/1", head: { ref: "a", repo: { full_name: "owner/repo" } } },
+      { number: 2, state: "closed", merged_at: "2026-12-20T00:00:00Z", html_url: "https://github.com/owner/repo/pull/2", head: { ref: "b", repo: null } },
+    ])
+  })
+  try {
+    const [one, two, nine] = await Promise.all([livePrState("owner/repo", 1), livePrState("owner/repo", 2), livePrState("owner/repo", 9)])
+    assert.deepEqual(one, { state: "open", draft: true, url: "https://github.com/owner/repo/pull/1" })
+    assert.equal(two?.state, "merged")
+    assert.equal(nine?.state, "closed")
+    assert.deepEqual(calls.sort(), ["list", "view 9"], "three PRs: one list read plus one view for the PR outside the list")
+  } finally {
+    overridePickerRun(null)
+  }
+})
+
+test("eviction is least-recently-used: a list read every pass survives a flood of one-off keys (XTRM-1365)", async () => {
+  let lists = 0
+  overridePickerRun(async (file, args) => {
+    if (file === "gh") { lists += 1; return "[]" }
+    return envelope({ humanRef: args[2], title: "t", claim: null })
+  })
+  try {
+    await branchPulls("owner/repo", "xt/x")
+    for (let round = 0; round < 3; round += 1) {
+      for (let i = 0; i < 300; i += 1) await issueByRef(`A-${round}-${i}`)
+      await branchPulls("owner/repo", "xt/x") // read every pass: stays most recent
+    }
+    assert.equal(lists, 1, "900 one-off keys past the 512 bound did not evict the list read in between")
+  } finally {
+    overridePickerRun(null)
+  }
+})
+
+test("merged and closed PRs are kept TERMINAL_PR_TTL_MS, open ones are read again after 60 s (XTRM-1365)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] })
+  const views = new Map<number, number>()
+  const pulls = new Map<number, number>()
+  overridePickerRun(async (file, args) => {
+    assert.equal(file, "gh")
+    if (args[0] === "pr") {
+      const number = Number(args[2])
+      views.set(number, (views.get(number) ?? 0) + 1)
+      return JSON.stringify({ state: number === 1 ? "OPEN" : "MERGED", isDraft: false, url: `https://github.com/owner/repo/pull/${number}` })
+    }
+    const path = args.find((a) => a.startsWith("repos/"))!
+    const match = /pulls\/(\d+)$/.exec(path)
+    if (match) {
+      const number = Number(match[1])
+      pulls.set(number, (pulls.get(number) ?? 0) + 1)
+      return JSON.stringify({ number, state: number === 1 ? "open" : "closed" })
+    }
+    return "[]"
+  })
+  try {
+    for (const n of [1, 2]) { await livePrState("owner/repo", n); await pullActivity("owner/repo", n) }
+    t.mock.timers.tick(61_000)
+    for (const n of [1, 2]) { await livePrState("owner/repo", n); await pullActivity("owner/repo", n) }
+    assert.deepEqual([views.get(1), views.get(2)], [2, 1])
+    assert.deepEqual([pulls.get(1), pulls.get(2)], [2, 1])
+    t.mock.timers.tick(TERMINAL_PR_TTL_MS)
+    await livePrState("owner/repo", 2); await pullActivity("owner/repo", 2)
+    assert.deepEqual([views.get(2), pulls.get(2)], [2, 2])
   } finally {
     t.mock.timers.reset()
     overridePickerRun(null)
