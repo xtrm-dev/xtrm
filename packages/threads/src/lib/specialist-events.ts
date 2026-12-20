@@ -40,7 +40,11 @@ function wakingRows(item: TimelineItem): SpecialistEventRow[] {
   return []
 }
 
-/** Lift a waking row directly above the turn it woke; a row with no matching turn keeps its time. */
+/** Lift a waking row directly above the turn it woke; a row with no matching turn keeps its time.
+ *  A pending turn is no target: pending turns sort after every settled item and leave the
+ *  timeline for the presence line (splitPresence), so lifting above one strands the row at
+ *  the timeline end, hours out of chronological order. The row keeps its own time while the
+ *  turn is pending and lifts above it on the poll where the turn settles. */
 export function wakePlacement(items: ChannelItem[]): ChannelItem[]
 export function wakePlacement(items: TimelineItem[]): TimelineItem[]
 export function wakePlacement(items: TimelineItem[]): TimelineItem[] {
@@ -53,6 +57,7 @@ export function wakePlacement(items: TimelineItem[]): TimelineItem[] {
     let best = Number.POSITIVE_INFINITY
     for (const candidate of out) {
       if (candidate.kind !== "turn" || candidate.agentId !== item.agentId) continue
+      if (candidate.turn.pending) continue
       const start = candidate.turn.start
       // The row belongs above a turn that started after it, never above one that was already over.
       if (start < wake.at - WAKE_BACK_MS) continue
