@@ -1,7 +1,7 @@
 import type { SystemEvent, SystemEventKind } from "../src/shared/system-events.ts"
 import type { ViewerAgent, ViewerSession } from "../src/shared/types.ts"
 import { pullTarget, REPO } from "../src/lib/reference-syntax.ts"
-import { pullActivity, branchPulls, type FeedEntry, type PullActivityWire } from "./pickers.ts"
+import { githubPausedUntil, pullActivity, branchPulls, type FeedEntry, type PullActivityWire } from "./pickers.ts"
 
 const MAX_LINKS = 8
 const MAX_EVENTS = 64
@@ -128,7 +128,8 @@ function start<T extends { checked: number; pending?: boolean; failures?: number
   const now = Date.now()
   const prev = map.get(key) ?? initial
   const wait = Math.min(MAX_BACKOFF_MS, REFRESH_MS * 2 ** (prev.failures ?? 0))
-  if (prev.pending || now - prev.checked < wait || inFlight >= MAX_CONCURRENT) return
+  // During a rate-limit pause nothing starts, and the pause is not counted as this source failing.
+  if (prev.pending || now - prev.checked < wait || inFlight >= MAX_CONCURRENT || githubPausedUntil()) return
   const epoch = generation
   inFlight++
   boundedSet(map, key, { ...prev, checked: now, pending: true })

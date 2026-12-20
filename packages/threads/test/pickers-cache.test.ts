@@ -239,7 +239,7 @@ test("a GitHub rate limit pauses every gh read until the pause ends (XTRM-1365)"
     assert.equal(file, "gh")
     calls += 1
     if (limited) throw Object.assign(new Error("Command failed: gh api"), { stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)" })
-    return JSON.stringify({ state: "OPEN", isDraft: false, url: "https://github.com/owner/repo/pull/1" })
+    return JSON.stringify([{ number: 3, state: "open", draft: false, html_url: "https://github.com/owner/repo/pull/3", head: { ref: "xt/x", repo: { full_name: "owner/repo" } } }])
   })
   try {
     await assert.rejects(branchPulls("owner/repo", "xt/x"))
@@ -252,10 +252,32 @@ test("a GitHub rate limit pauses every gh read until the pause ends (XTRM-1365)"
     t.mock.timers.tick(GH_RATE_LIMIT_PAUSE_MS + 1)
     limited = false
     assert.equal((await livePrState("owner/repo", 3))?.state, "open")
-    assert.equal(calls, 2)
+    assert.equal(calls, 2, "answered by the shared list read")
     assert.equal(githubPausedUntil(), 0)
   } finally {
     t.mock.timers.reset()
+    overridePickerRun(null)
+  }
+})
+
+test("livePrState is answered from the shared repo list; only a PR outside it costs a pr view (XTRM-1365)", async () => {
+  const calls: string[] = []
+  overridePickerRun(async (file, args) => {
+    assert.equal(file, "gh")
+    calls.push(args[0] === "pr" ? `view ${args[2]}` : "list")
+    if (args[0] === "pr") return JSON.stringify({ state: "CLOSED", isDraft: false, url: "https://github.com/owner/repo/pull/9" })
+    return JSON.stringify([
+      { number: 1, state: "open", draft: true, html_url: "https://github.com/owner/repo/pull/1", head: { ref: "a", repo: { full_name: "owner/repo" } } },
+      { number: 2, state: "closed", merged_at: "2026-12-20T00:00:00Z", html_url: "https://github.com/owner/repo/pull/2", head: { ref: "b", repo: null } },
+    ])
+  })
+  try {
+    const [one, two, nine] = await Promise.all([livePrState("owner/repo", 1), livePrState("owner/repo", 2), livePrState("owner/repo", 9)])
+    assert.deepEqual(one, { state: "open", draft: true, url: "https://github.com/owner/repo/pull/1" })
+    assert.equal(two?.state, "merged")
+    assert.equal(nine?.state, "closed")
+    assert.deepEqual(calls.sort(), ["list", "view 9"], "three PRs: one list read plus one view for the PR outside the list")
+  } finally {
     overridePickerRun(null)
   }
 })

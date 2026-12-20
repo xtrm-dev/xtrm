@@ -20,6 +20,8 @@ function stub(entries: Record<string, unknown>[], issues: Record<string, unknown
     if (file === "git") return `${ROOT}/.git\n`
     if (file === "gh") {
       if (!gh) throw new Error("gh not stubbed")
+      // The shared per-repository PR list (XTRM-1365): empty, so each PR falls back to its own view.
+      if (args[0] === "api" && args.some((arg) => /^repos\/[^/]+\/[^/]+\/pulls$/.test(arg))) return "[]"
       return gh(args)
     }
     assert.equal(file, "sb")

@@ -43,11 +43,18 @@ export function githubPausedUntil(): number {
  */
 async function gh(args: string[]): Promise<string> {
   if (ghPausedUntil > Date.now()) throw new Error("GitHub reads paused after a rate limit")
+  if (ghPausedUntil) {
+    ghPausedUntil = 0
+    console.info("[threads] GitHub reads resumed after the rate-limit pause")
+  }
   try {
     return await run("gh", args, SB_CWD)
   } catch (error) {
     const text = error instanceof Error ? `${error.message}\n${String((error as { stderr?: unknown }).stderr ?? "")}` : String(error)
-    if (RATE_LIMITED.test(text)) ghPausedUntil = Date.now() + GH_RATE_LIMIT_PAUSE_MS
+    if (RATE_LIMITED.test(text) && ghPausedUntil <= Date.now()) {
+      ghPausedUntil = Date.now() + GH_RATE_LIMIT_PAUSE_MS
+      console.warn(`[threads] GitHub rate limit: every gh read paused until ${new Date(ghPausedUntil).toISOString()}`)
+    }
     throw error
   }
 }
@@ -389,6 +396,11 @@ export function livePrState(repository: string, number: number): Promise<GhPrSta
   if (!repo || !number) return Promise.resolve(null)
   // An open PR is read again after 60 s; a merged or closed one after TERMINAL_PR_TTL_MS (XTRM-1365).
   return cached<GhPrState>(`pr:${repo}#${number}`, (live) => (live.state === "open" ? 60_000 : TERMINAL_PR_TTL_MS), async () => {
+    // The shared per-repository list answers most PRs with no call of their own (XTRM-1365); only a PR
+    // outside its window costs a `gh pr view`.
+    // A failed list read fails this read too (and takes the shared backoff) instead of doubling the calls.
+    const listed = (await repoPulls(repo)).find((pull) => pull.number === number)?.live
+    if (listed) return listed
     const raw = await gh(["pr", "view", String(number), "--repo", repo, "--json", "state,isDraft,url"])
     const data = JSON.parse(raw) as { state?: string; isDraft?: boolean; url?: string }
     const state: GhPrState["state"] = data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : "open"
@@ -493,15 +505,23 @@ export const REPO_PULLS_TTL_MS = 60_000
 /** One `gh api repos/<repo>/pulls` read per repository per REPO_PULLS_TTL_MS, shared by every agent's
  * branch: the most recently updated PRs, open and closed. Before XTRM-1365 each branch asked GitHub
  * on its own (`head=<owner>:<branch>`), so the call count grew with the fleet. */
-function repoPulls(repository: string): Promise<{ number: number; branch: string; headRepo: string }[]> {
+type RepoPull = { number: number; branch: string; headRepo: string; live: GhPrState | null }
+
+function repoPulls(repository: string): Promise<RepoPull[]> {
   return cached(`repo-pulls:${repository.toLowerCase()}`, REPO_PULLS_TTL_MS, async () => {
     const result = JSON.parse(await gh(["api", "--method", "GET", `repos/${repository}/pulls`, "-f", "state=all", "-f", "sort=updated", "-f", "direction=desc", "-f", "per_page=100"])) as unknown
     if (!Array.isArray(result)) throw new Error("unexpected GitHub pulls response")
     return result.flatMap(value => {
-      const pull = value as { number?: unknown; head?: { ref?: unknown; repo?: { full_name?: unknown } | null } }
+      const pull = value as { number?: unknown; state?: unknown; merged_at?: unknown; draft?: unknown; html_url?: unknown; head?: { ref?: unknown; repo?: { full_name?: unknown } | null } }
       const branch = pull.head?.ref, headRepo = pull.head?.repo?.full_name
-      return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && typeof branch === "string" && typeof headRepo === "string"
-        ? [{ number: pull.number, branch, headRepo: headRepo.toLowerCase() }] : []
+      if (typeof pull.number !== "number" || !Number.isSafeInteger(pull.number) || pull.number <= 0) return []
+      const live: GhPrState | null = pull.state === "open" || pull.state === "closed" ? {
+        state: pull.state === "open" ? "open" : pull.merged_at ? "merged" : "closed",
+        draft: pull.draft === true,
+        url: typeof pull.html_url === "string" ? pull.html_url : null,
+      } : null
+      // A PR whose head repository was deleted still answers state; it can match no branch.
+      return [{ number: pull.number, branch: typeof branch === "string" ? branch : "", headRepo: typeof headRepo === "string" ? headRepo.toLowerCase() : "", live }]
     })
   })
 }
@@ -511,7 +531,7 @@ function repoPulls(repository: string): Promise<{ number: number; branch: string
  * Answered from the shared per-repository list, never by a call of its own. */
 export async function branchPulls(repository: string, branch: string): Promise<number[]> {
   const origin = repository.toLowerCase()
-  return (await repoPulls(repository)).flatMap(pull => pull.branch === branch && pull.headRepo === origin ? [pull.number] : []).slice(0, 20)
+  return (await repoPulls(repository)).flatMap(pull => pull.branch && pull.branch === branch && pull.headRepo === origin ? [pull.number] : []).slice(0, 20)
 }
 
 // Inspector reads are explicit, bounded and cached, never part of transcript discovery.
