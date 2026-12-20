@@ -21,6 +21,35 @@ let run: Run = defaultRun
 export function overridePickerRun(next: Run | null): void {
   run = next ?? defaultRun
   caches.clear()
+  ghPausedUntil = 0
+}
+
+/** How long every GitHub read stops after GitHub answers with a rate limit (XTRM-1365). */
+export const GH_RATE_LIMIT_PAUSE_MS = 15 * 60_000
+/** A merged or closed PR changes rarely: its reads are kept this long instead of the open-PR TTL. */
+export const TERMINAL_PR_TTL_MS = 30 * 60_000
+let ghPausedUntil = 0
+const RATE_LIMITED = /rate limit|HTTP 429|abuse detection/i
+
+/** When GitHub reads may run again; 0 when they are not paused. */
+export function githubPausedUntil(): number {
+  return ghPausedUntil > Date.now() ? ghPausedUntil : 0
+}
+
+/**
+ * Every `gh` spawn of this module goes through here (XTRM-1365). After a rate-limit answer no `gh`
+ * process starts until the pause ends: a poller cannot spend the remaining quota or the host's CPU
+ * on calls GitHub refuses anyway.
+ */
+async function gh(args: string[]): Promise<string> {
+  if (ghPausedUntil > Date.now()) throw new Error("GitHub reads paused after a rate limit")
+  try {
+    return await run("gh", args, SB_CWD)
+  } catch (error) {
+    const text = error instanceof Error ? `${error.message}\n${String((error as { stderr?: unknown }).stderr ?? "")}` : String(error)
+    if (RATE_LIMITED.test(text)) ghPausedUntil = Date.now() + GH_RATE_LIMIT_PAUSE_MS
+    throw error
+  }
 }
 
 /** How long a failed load is remembered before the next caller may spawn again (XTRM-1349). */
@@ -40,7 +69,7 @@ const caches = new Map<string, CacheEntry>()
  *   PICKER_FAILURE_BACKOFF_MS, so pollers do not respawn a failing sb/gh on every tick, and a
  *   fixed source is picked up once the backoff window passes.
  */
-function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
+function cached<T>(key: string, ttl: number | ((value: T) => number), load: () => Promise<T>): Promise<T> {
   const hit = caches.get(key)
   if (hit && (hit.pending || Date.now() < hit.expiresAt)) return hit.value as Promise<T>
   let value: Promise<T>
@@ -63,10 +92,10 @@ function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T>
     for (const [old] of settled.slice(0, Math.max(0, settled.length - 199))) caches.delete(old)
   }
   value.then(
-    () => {
+    (settled) => {
       if (caches.get(key) === entry) {
         entry.pending = false
-        entry.expiresAt = Date.now() + ttl
+        entry.expiresAt = Date.now() + (typeof ttl === "function" ? ttl(settled) : ttl)
       }
     },
     () => {
@@ -353,13 +382,14 @@ export interface GhPrState {
 
 /**
  * The PR's actual state from GitHub (t3code's model: what GitHub reports now, not Substrate's creation-time
- * assumption). Cached 60 s; any failure returns null so the sidebar falls back to Substrate's own state.
+ * assumption). Cached 60 s while open, TERMINAL_PR_TTL_MS once merged or closed; any failure returns null so the sidebar falls back to Substrate's own state.
  */
 export function livePrState(repository: string, number: number): Promise<GhPrState | null> {
   const repo = repository.trim()
   if (!repo || !number) return Promise.resolve(null)
-  return cached(`pr:${repo}#${number}`, 60_000, async () => {
-    const raw = await run("gh", ["pr", "view", String(number), "--repo", repo, "--json", "state,isDraft,url"], SB_CWD)
+  // An open PR is read again after 60 s; a merged or closed one after TERMINAL_PR_TTL_MS (XTRM-1365).
+  return cached<GhPrState>(`pr:${repo}#${number}`, (live) => (live.state === "open" ? 60_000 : TERMINAL_PR_TTL_MS), async () => {
+    const raw = await gh(["pr", "view", String(number), "--repo", repo, "--json", "state,isDraft,url"])
     const data = JSON.parse(raw) as { state?: string; isDraft?: boolean; url?: string }
     const state: GhPrState["state"] = data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : "open"
     return { state, draft: data.isDraft === true, url: typeof data.url === "string" ? data.url : null }
@@ -402,7 +432,7 @@ export function issueInfo(ref: string): Promise<IssueInfo> {
 /** One shared read for all references to the same PR; no shell, arbitrary URL or guessed state. */
 export function referencePull(repository: string, number: number): Promise<{ state: GhPrState["state"]; draft: boolean; title: string; url: string; author: string | null; headBranch: string | null; baseBranch: string | null } | null> {
   return cached(`ref-pr:${repository}#${number}`, 60_000, async () => {
-    const data = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", repository, "--json", "state,isDraft,title,url,author,headRefName,baseRefName"], SB_CWD)) as { state?: string; isDraft?: boolean; title?: string; url?: string; author?: { login?: string }; headRefName?: string; baseRefName?: string }
+    const data = JSON.parse(await gh(["pr", "view", String(number), "--repo", repository, "--json", "state,isDraft,title,url,author,headRefName,baseRefName"])) as { state?: string; isDraft?: boolean; title?: string; url?: string; author?: { login?: string }; headRefName?: string; baseRefName?: string }
     const state = data.state === "OPEN" ? "open" : data.state === "MERGED" ? "merged" : data.state === "CLOSED" ? "closed" : null
     if (!state || typeof data.title !== "string" || typeof data.url !== "string" ||
         data.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}`) return null
@@ -423,17 +453,18 @@ export async function referenceIssue(ref: string): Promise<PickerIssue | null> {
 
 export interface PullActivityWire { pull: unknown; reviews: unknown[]; timeline: unknown[] }
 
-/** Bound the number of records and keep the original event clocks/actors from REST. Cached 30 s
- * (success; failures take the shared backoff): one load is 3+ `gh api` spawns, so pollers must not
- * repeat it, while 30 s stays under system-activity's own 60 s refresh gate so this cache never
- * extends that cadence. */
+/** Bound the number of records and keep the original event clocks/actors from REST. Cached 30 s while
+ * the PR is open (success; failures take the shared backoff): one load is 3+ `gh api` spawns, so
+ * pollers must not repeat it, while 30 s stays under system-activity's own 60 s refresh gate so this
+ * cache never extends that cadence. A merged or closed PR is kept TERMINAL_PR_TTL_MS (XTRM-1365). */
 export function pullActivity(repository: string, number: number): Promise<PullActivityWire> {
-  return cached(`pull-activity:${repository.toLowerCase()}#${number}`, 30_000, async () => {
+  const ttl = (wire: PullActivityWire) => ((wire.pull as { state?: unknown } | null)?.state === "closed" ? TERMINAL_PR_TTL_MS : 30_000)
+  return cached<PullActivityWire>(`pull-activity:${repository.toLowerCase()}#${number}`, ttl, async () => {
     const path = `repos/${repository}/pulls/${number}`
-    const pull = JSON.parse(await run("gh", ["api", path], SB_CWD))
+    const pull = JSON.parse(await gh(["api", path]))
     const readList = async (endpoint: string): Promise<unknown[]> => {
       const read = async (page: number) => {
-        const raw = await run("gh", ["api", "--include", "--method", "GET", endpoint, "-f", "per_page=100", "-f", `page=${page}`], SB_CWD)
+        const raw = await gh(["api", "--include", "--method", "GET", endpoint, "-f", "per_page=100", "-f", `page=${page}`])
         // `gh api --include` emits the HTTP header block before the JSON body.
         const split = /^HTTP\/[^\n]+[\s\S]*?\r?\n\r?\n/.exec(raw)
         const value = JSON.parse(split ? raw.slice(split[0].length) : raw)
@@ -456,19 +487,31 @@ export function pullActivity(repository: string, number: number): Promise<PullAc
   })
 }
 
-/** An exact branch in the verified origin, not merely a repository-wide association. Forks with
- * identical branch names cannot qualify. No transcript keyword or GitHub login is ownership. */
-export function branchPulls(repository: string, branch: string): Promise<number[]> {
-  // 30 s success TTL, like pullActivity: under system-activity's 60 s gate (see above).
-  return cached(`branch-pulls:${repository.toLowerCase()}\n${branch}`, 30_000, async () => {
-    const owner = repository.split("/")[0]
-    const result = JSON.parse(await run("gh", ["api", "--method", "GET", `repos/${repository}/pulls`, "-f", `head=${owner}:${branch}`, "-f", "state=all", "-f", "per_page=20"], SB_CWD)) as unknown
+/** How long one repository's PR list is shared by every branch lookup (XTRM-1365). */
+export const REPO_PULLS_TTL_MS = 60_000
+
+/** One `gh api repos/<repo>/pulls` read per repository per REPO_PULLS_TTL_MS, shared by every agent's
+ * branch: the most recently updated PRs, open and closed. Before XTRM-1365 each branch asked GitHub
+ * on its own (`head=<owner>:<branch>`), so the call count grew with the fleet. */
+function repoPulls(repository: string): Promise<{ number: number; branch: string; headRepo: string }[]> {
+  return cached(`repo-pulls:${repository.toLowerCase()}`, REPO_PULLS_TTL_MS, async () => {
+    const result = JSON.parse(await gh(["api", "--method", "GET", `repos/${repository}/pulls`, "-f", "state=all", "-f", "sort=updated", "-f", "direction=desc", "-f", "per_page=100"])) as unknown
     if (!Array.isArray(result)) throw new Error("unexpected GitHub pulls response")
     return result.flatMap(value => {
-      const pull = value as { number?: unknown; head?: { ref?: string; repo?: { full_name?: string } } }
-      return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && pull.head?.ref === branch && pull.head.repo?.full_name?.toLowerCase() === repository.toLowerCase() ? [pull.number] : []
+      const pull = value as { number?: unknown; head?: { ref?: unknown; repo?: { full_name?: unknown } | null } }
+      const branch = pull.head?.ref, headRepo = pull.head?.repo?.full_name
+      return typeof pull.number === "number" && Number.isSafeInteger(pull.number) && pull.number > 0 && typeof branch === "string" && typeof headRepo === "string"
+        ? [{ number: pull.number, branch, headRepo: headRepo.toLowerCase() }] : []
     })
   })
+}
+
+/** An exact branch in the verified origin, not merely a repository-wide association. Forks with
+ * identical branch names cannot qualify. No transcript keyword or GitHub login is ownership.
+ * Answered from the shared per-repository list, never by a call of its own. */
+export async function branchPulls(repository: string, branch: string): Promise<number[]> {
+  const origin = repository.toLowerCase()
+  return (await repoPulls(repository)).flatMap(pull => pull.branch === branch && pull.headRepo === origin ? [pull.number] : []).slice(0, 20)
 }
 
 // Inspector reads are explicit, bounded and cached, never part of transcript discovery.
@@ -518,9 +561,9 @@ export function inspectorPullDetail(repository: string, number: number): Promise
     type Detail = Parameters<typeof mapPullDetail>[2]
     type Checks = Parameters<typeof aggregateChecks>
     const path = `repos/${repository}/pulls/${number}`
-    const gh = async <T>(endpoint: string, page = false): Promise<T> =>
-      JSON.parse(await run("gh", ["api", "--method", "GET", endpoint, ...(page ? ["-f", "per_page=100"] : [])], SB_CWD)) as T
-    const raw = await gh<RawPull>(path)
+    const ghJson = async <T>(endpoint: string, page = false): Promise<T> =>
+      JSON.parse(await gh(["api", "--method", "GET", endpoint, ...(page ? ["-f", "per_page=100"] : [])])) as T
+    const raw = await ghJson<RawPull>(path)
     if (raw.number !== number || raw.html_url?.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}`)
       throw new Error("unexpected PR identity")
     const row = mapPrRow(repository, raw)
@@ -528,7 +571,7 @@ export function inspectorPullDetail(repository: string, number: number): Promise
     // One bounded page per section; a full page might be incomplete, so never claim a complete section.
     const readList = async <T>(key: string, endpoint: string): Promise<T[]> => {
       try {
-        const rows = await gh<T[]>(endpoint, true)
+        const rows = await ghJson<T[]>(endpoint, true)
         if (!Array.isArray(rows)) throw new Error("unexpected list")
         if (rows.length >= 100) errors[key] = "Source window may be incomplete"
         return rows
@@ -547,8 +590,8 @@ export function inspectorPullDetail(repository: string, number: number): Promise
       readList<NonNullable<Detail["review_comments"]>[number] & WithUser>("review_comments", `${path}/comments`),
       readList<Detail["commits"][number]>("commits", `${path}/commits`),
       readList<Detail["files"][number]>("files", `${path}/files`),
-      validSha ? gh<Checks[0]>(`repos/${repository}/commits/${sha}/check-runs`, true).catch(() => null) : Promise.resolve(null),
-      validSha ? gh<Checks[1]>(`repos/${repository}/commits/${sha}/status`, true).catch(() => null) : Promise.resolve(null),
+      validSha ? ghJson<Checks[0]>(`repos/${repository}/commits/${sha}/check-runs`, true).catch(() => null) : Promise.resolve(null),
+      validSha ? ghJson<Checks[1]>(`repos/${repository}/commits/${sha}/status`, true).catch(() => null) : Promise.resolve(null),
     ])
     const detail: Detail = {
       pr: row, comments: comments.map(addAuthor), reviews: reviews.map(addAuthor),

@@ -26,6 +26,7 @@ import { ACTION_TIMEOUT_MS, actionForPid, controlHostForPid, hostPidOf } from ".
 import { stopPlan } from "./stop.ts"
 import { answerPlan } from "./permission-answer.ts"
 import { capturePane, detectPermissionPrompt, paneCaptureSpawns, setPaneWatchOwnsReads, watchPanePrompts } from "./attention.ts"
+import { noteViewed } from "./system-activity.ts"
 import { cachedThread, eventSeq, pruneCaches, releaseIdleThreadCaches, threadCacheKey } from "./thread-cache.ts"
 import { observe, previousRange, retain, retained, stageStats, timed, transcriptStats } from "./transcripts.ts"
 import { cpuSnapshot, elapsedCpu, measureCpu, recordCpu, spawnSnapshot } from "./telemetry.ts"
@@ -357,6 +358,8 @@ function threadOf(
     agentIds?: readonly string[] | null
   },
 ): ThreadPayload {
+  // Only what a viewer reads starts background GitHub reads for its PR events (XTRM-1365).
+  noteViewed(session, query.agentIds ?? null)
   return cachedThread(
     { ...session, version: versionOf(session) },
     { scope, ...query },

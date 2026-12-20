@@ -262,3 +262,33 @@ test("an assumed PR is re-read from GitHub: its actual state and draft flag win"
   const said = sessions[0]!.agents.map((agent) => agent.issueNow ?? null)
   assert.deepEqual(said[0]!.pr, { repository: "xtrm-dev/xtrm", number: 552, state: "closed", draft: true, verified: true, url: "https://example.test/pr/552" })
 })
+
+test("only issues a live pane shows have their PR state read from GitHub (XTRM-1365)", async () => {
+  const now = Date.now()
+  const pr = (number: number) => ({ repository: "xtrm-dev/xtrm", number, state: "open", stateSource: "assumed", mergedAt: null, url: null })
+  const views: string[] = []
+  stub(
+    [
+      { issueRef: "XTRM-10", participantId: "here", activationId: null, createdAt: now - 1000 },
+      { issueRef: "XTRM-11", participantId: "gone", activationId: null, createdAt: now - 1000 },
+    ],
+    {
+      "XTRM-10": { title: "Shown", claim: null, primaryPr: pr(10) },
+      "XTRM-11": { title: "No pane", claim: null, primaryPr: pr(11) },
+    },
+    (args) => {
+      views.push(args[2]!)
+      return JSON.stringify({ state: "MERGED", isDraft: false, url: `https://github.com/xtrm-dev/xtrm/pull/${args[2]}` })
+    },
+  )
+  resetIssuePresence()
+  try {
+    const sessions = session([{ name: "a", holder: "here" }] as never)
+    await applyIssuePresence(sessions)
+    assert.deepEqual(views, ["10"], "the holder without a pane costs no gh call")
+    assert.equal(sessions[0]!.agents[0]!.issueNow?.pr?.state, "merged")
+  } finally {
+    overridePickerRun(null)
+    resetIssuePresence()
+  }
+})

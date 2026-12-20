@@ -39,7 +39,7 @@ function prOf(pr: IssuePr | null, live: GhPrState | null): IssueNow["pr"] {
   return { repository: pr.repository, number: pr.number, state, draft: false, verified: pr.stateSource === "observed", url: pr.url }
 }
 
-function live(claim: IssueClaim | null, now: number): claim is IssueClaim {
+function isLive(claim: IssueClaim | null, now: number): claim is IssueClaim {
   if (!claim) return false
   if (claim.releasedAt) return false
   return claim.expiresAt === null || claim.expiresAt > now
@@ -71,7 +71,10 @@ function latest(entries: readonly FeedEntry[], key: (entry: FeedEntry) => string
   return out
 }
 
-async function load(extraRefs: readonly string[]): Promise<Presence> {
+/** Holders and activations that have a live pane in this discovery pass. */
+type Live = { holders: ReadonlySet<string>; activations: ReadonlySet<string> }
+
+async function load(extraRefs: readonly string[], live: Live): Promise<Presence> {
   const empty: Presence = { byHolder: new Map(), byActivation: new Map() }
   const projectId = await projectFor()
   if (!projectId) return empty
@@ -93,10 +96,30 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
       }
     }),
   )
+  const now = Date.now()
+  const claimByHolder = new Map<string, string>()
+  const claimByActivation = new Map<string, string>()
+  for (const [ref, info] of infos) {
+    const claim: IssueClaim | null = info.claim
+    if (!isLive(claim, now)) continue
+    if (claim.holder) claimByHolder.set(claim.holder, ref)
+    if (claim.activationId) claimByActivation.set(claim.activationId, ref)
+  }
+
   // Substrate's own state is `observed` when its reconciler read GitHub; an `assumed` link (written "open"
-  // at PR creation) is read again from `gh` here, so the badge shows the PR's actual state now.
+  // at PR creation) is read again from `gh` here, so the badge shows the PR's actual state now. Only for
+  // issues a live pane shows (XTRM-1365): a holder that journaled once and has no pane costs no gh call.
+  const shown = new Set<string>(extraRefs)
+  for (const holder of live.holders) {
+    const ref = claimByHolder.get(holder) ?? latestByHolder.get(holder)?.issueRef
+    if (ref) shown.add(ref)
+  }
+  for (const activation of live.activations) {
+    const ref = claimByActivation.get(activation) ?? latestByActivation.get(activation)?.issueRef
+    if (ref) shown.add(ref)
+  }
   const lives = new Map<string, GhPrState | null>()
-  const prQueue = [...infos].flatMap(([ref, info]) => (info.pr && info.pr.number && info.pr.stateSource !== "observed" ? [{ ref, pr: info.pr }] : []))
+  const prQueue = [...infos].flatMap(([ref, info]) => (shown.has(ref) && info.pr && info.pr.number && info.pr.stateSource !== "observed" ? [{ ref, pr: info.pr }] : []))
   await Promise.all(
     Array.from({ length: Math.min(4, prQueue.length) }, async () => {
       for (let job = prQueue.shift(); job !== undefined; job = prQueue.shift()) {
@@ -106,16 +129,6 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
   )
   const titleOf = (ref: string) => infos.get(ref)?.title ?? ""
   const prFor = (ref: string) => prOf(infos.get(ref)?.pr ?? null, lives.get(ref) ?? null)
-
-  const now = Date.now()
-  const claimByHolder = new Map<string, string>()
-  const claimByActivation = new Map<string, string>()
-  for (const [ref, info] of infos) {
-    const claim: IssueClaim | null = info.claim
-    if (!live(claim, now)) continue
-    if (claim.holder) claimByHolder.set(claim.holder, ref)
-    if (claim.activationId) claimByActivation.set(claim.activationId, ref)
-  }
 
   const byHolder = new Map<string, IssueNow>()
   for (const holder of new Set([...latestByHolder.keys(), ...claimByHolder.keys()])) {
@@ -146,9 +159,9 @@ async function load(extraRefs: readonly string[]): Promise<Presence> {
   return { byHolder, byActivation, feed }
 }
 
-function refresh(extraRefs: readonly string[]): Promise<void> {
+function refresh(extraRefs: readonly string[], live: Live): Promise<void> {
   if (!refreshing) {
-    refreshing = load(extraRefs)
+    refreshing = load(extraRefs, live)
       .then((value) => {
         snapshot = { at: Date.now(), value }
       })
@@ -193,17 +206,21 @@ export async function applyIssuePresence(sessions: readonly ViewerSession[]): Pr
       ),
     ),
   ]
+  const live: Live = {
+    holders: new Set(sessions.flatMap((session) => session.agents.flatMap((agent) => (agent.holder ? [agent.holder] : [])))),
+    activations: new Set(sessions.flatMap((session) => session.agents.flatMap((agent) => (agent.specialists ?? []).map((activation) => activation.id)))),
+  }
   const fresh = snapshot.value !== null && Date.now() - snapshot.at < refreshMs()
   if (fresh) {
     attach(sessions, snapshot.value as Presence)
     return
   }
   if (snapshot.value === null) {
-    await refresh(extraRefs)
+    await refresh(extraRefs, live)
     if (snapshot.value) attach(sessions, snapshot.value)
     return
   }
-  void refresh(extraRefs)
+  void refresh(extraRefs, live)
   attach(sessions, snapshot.value)
 }
 
