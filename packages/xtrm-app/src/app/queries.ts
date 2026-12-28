@@ -1,6 +1,6 @@
 // One query layer for all adapters (§9.2): no module-singleton caches.
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useAdapters, type GithubAuthStatus, type IssueDetail, type PullListState, type Repo, type SubstrateProject } from "../adapters/index.tsx";
 // Pure board merge; fixture details pass through it unchanged (it is idempotent).
 import { applyBoard } from "../adapters/substrate/live.ts";
@@ -9,6 +9,45 @@ import { activityScopeKey } from "../activity/types.ts";
 import type { ActivityRow, ActivityScope, ActivitySource, ScopedActivitySourceState } from "../activity/types.ts";
 
 const LIVE_MS = 10_000;
+
+/**
+ * Maximum number of Activity scope x source query functions allowed to run at
+ * once. Four keeps the initial GitHub fan-out bounded: each GitHub query opens
+ * three list reads in parallel, so the worst case is 12 simultaneous adapter
+ * reads rather than every tracked repository at once. Per-scope query keys and
+ * states stay isolated; queued queries simply wait for a slot.
+ */
+export const MAX_ACTIVITY_CONCURRENT_QUERIES = 4;
+
+function createQueryLimiter(limit: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const acquire = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (active < limit) {
+        active += 1;
+        resolve();
+        return;
+      }
+      waiting.push(resolve);
+    });
+  const release = (): void => {
+    const next = waiting.shift();
+    if (next !== undefined) {
+      next();
+      return;
+    }
+    active -= 1;
+  };
+  return async <T,>(task: () => Promise<T>): Promise<T> => {
+    await acquire();
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  };
+}
 
 export function useRepos() {
   const { github } = useAdapters();
@@ -44,6 +83,9 @@ export function useActivityFeed(opts: {
   // `git` is retired (operator reversal 2026-11-26): GitHub pushes replace the
   // local commit log, so the feed asks only the two sources that still exist.
   const sources = ["substrate", "github"] as const;
+  const limiterRef = useRef<ReturnType<typeof createQueryLimiter> | null>(null);
+  if (limiterRef.current === null) limiterRef.current = createQueryLimiter(MAX_ACTIVITY_CONCURRENT_QUERIES);
+  const runLimited = limiterRef.current;
   const scopes: ActivityScope[] = [];
   const seenScopes = new Set<string>();
   for (const scope of opts.scopes) {
@@ -56,7 +98,10 @@ export function useActivityFeed(opts: {
     queries: scopes.flatMap((scope) =>
       sources.map((source) => ({
         queryKey: ["activity", source, scope.repository, scope.projectId],
-        queryFn: () => loadSourceState(source, { repository: scope.repository, projectId: scope.projectId, github, substrate }),
+        queryFn: () =>
+          runLimited(() =>
+            loadSourceState(source, { repository: scope.repository, projectId: scope.projectId, github, substrate }),
+          ),
         staleTime: 30_000,
         refetchInterval: false,
         enabled: opts.enabled?.[source] ?? true,
@@ -97,10 +142,12 @@ export function useActivityFeed(opts: {
     const key = `${activityScopeKey(scope)}:${source}`;
     const state = states.find((s) => activityScopeKey(s.scope) === activityScopeKey(scope) && s.source === source);
     if (!state?.cursor) return;
-    const page = await loadSourceState(
-      source,
-      { repository: scope.repository, projectId: scope.projectId, github, substrate },
-      state.cursor,
+    const page = await runLimited(() =>
+      loadSourceState(
+        source,
+        { repository: scope.repository, projectId: scope.projectId, github, substrate },
+        state.cursor,
+      ),
     );
     setOlder((prev) => {
       const previous = prev[key];

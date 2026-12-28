@@ -96,6 +96,11 @@ export interface Destination {
   deferred?: string;
 }
 
+/** Global Activity: crosses repositories, so it lives outside the repository-scoped list. */
+export const GLOBAL_ACTIVITY: Destination = { id: "global-activity", label: "Global activity", icon: "activity", path: "/activity" };
+
+export const GLOBAL_DESTINATIONS: Destination[] = [GLOBAL_ACTIVITY];
+
 export interface RepoSection {
   label: "Workspace" | "GitHub" | "System";
   items: Destination[];
