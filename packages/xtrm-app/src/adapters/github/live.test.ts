@@ -86,6 +86,19 @@ describe("mapPull (XTRM-857)", () => {
     expect(pull.review).toBe("changes_requested");
     expect(pull.reviewCount).toBe(2);
   });
+
+  // Regression guard (XTRM-1368 review): the activity feed dates terminal PR
+  // rows by verified merged_at/closed_at only. If this threading breaks, every
+  // live merged/closed row silently disappears instead of failing loudly.
+  it("carries verified merged_at/closed_at onto the summary verbatim", () => {
+    const merged = mapPull("xtrm-dev/xtrm", row());
+    expect(merged.mergedAt).toBe("2026-09-17T14:16:18Z");
+    expect(merged.closedAt).toBeNull();
+    const closed = mapPull("xtrm-dev/xtrm", row({ merged_at: null, closed_at: "2026-09-18T10:00:00Z" }));
+    expect(closed.mergedAt).toBeNull();
+    expect(closed.closedAt).toBe("2026-09-18T10:00:00Z");
+    expect(closed.updatedAt).not.toBe(closed.closedAt);
+  });
 });
 
 describe("mapPullDetail (XTRM-857)", () => {

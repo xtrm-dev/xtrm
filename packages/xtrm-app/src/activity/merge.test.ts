@@ -150,6 +150,41 @@ describe("activity merge (XTRM-757, XTRM-1368)", () => {
     expect(empty).toEqual({ all: 0, bySource: { substrate: 0, github: 0, jira: 0 } });
   });
 
+  it("one failing repository scope never blanks the scopes that answered", () => {
+    const scoped = (source: ActivitySourceState["source"], repository: string, rows: ActivityRow[], error: string | null = null) => ({
+      ...state(source, rows, error),
+      scope: { repository, projectId: null },
+    });
+    const states = [
+      scoped("github", "o/a", [], "o/a unreachable"),
+      scoped("github", "o/b", [
+        row("gb1", "github", 10, { repository: "o/b", kind: "push" }),
+        row("gb2", "github", 11, { repository: "o/b", kind: "push" }),
+      ]),
+      scoped("substrate", "o/b", [row("sb1", "substrate", 12, { repository: "o/b", kind: "journal.note" })]),
+      scoped("substrate", "o/a", [row("sa1", "substrate", 13, { repository: "o/a", kind: "journal.note" })]),
+    ];
+    // Unfiltered: github counts the scope that answered (2), not null; all agrees.
+    const unfiltered = activityCounts(states);
+    expect(unfiltered.bySource.github).toBe(2);
+    expect(unfiltered.bySource.substrate).toBe(2);
+    expect(unfiltered.all).toBe(4);
+    // Repository filter excludes the failing scope entirely: same answer, scoped down.
+    const filtered = activityCounts(states, { repository: "o/b" });
+    expect(filtered.bySource.github).toBe(2);
+    expect(filtered.bySource.substrate).toBe(1);
+    expect(filtered.all).toBe(3);
+    // Every github scope failing makes github unavailable, while substrate still counts.
+    const githubDown = activityCounts([
+      scoped("github", "o/a", [], "down"),
+      scoped("github", "o/b", [], "down"),
+      scoped("substrate", "o/b", [row("sb1", "substrate", 12, { repository: "o/b", kind: "journal.note" })]),
+    ]);
+    expect(githubDown.bySource.github).toBeNull();
+    expect(githubDown.bySource.substrate).toBe(1);
+    expect(githubDown.all).toBe(1);
+  });
+
   it("counts a row observed twice only once", () => {
     const duplicate = row("x", "substrate", 10);
     const counts = activityCounts([state("substrate", [duplicate, duplicate]), state("github", [])]);

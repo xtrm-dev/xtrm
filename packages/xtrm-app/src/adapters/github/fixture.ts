@@ -258,8 +258,11 @@ export const fixturePulls = (repo: string): PullRequestSummary[] => {
       url: `https://github.com/${owner}/${name}/pull/${p.number}`,
       createdAt: ago(p.ageMin + 60),
       updatedAt,
-      mergedAt: p.state === "merged" ? updatedAt : null,
-      closedAt: p.state === "closed" ? updatedAt : null,
+      // Distinct from updatedAt on purpose: a terminal time must never be
+      // modelled as "whenever the row last changed" (contract: never
+      // updatedAt as mergedAt, fixture data included).
+      mergedAt: p.state === "merged" ? ago(p.ageMin + 30) : null,
+      closedAt: p.state === "closed" ? ago(p.ageMin + 30) : null,
     };
   });
 };

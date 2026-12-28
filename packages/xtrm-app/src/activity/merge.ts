@@ -2,7 +2,7 @@
 // filtering and the empty/error states. Pure functions only, so the surface
 // renders exactly what a test can assert.
 
-import type { ActivityRow, ActivitySource, ActivitySourceState } from "./types.ts";
+import type { ActivityRow, ActivityScope, ActivitySource, ActivitySourceState } from "./types.ts";
 
 /** Newest first, then by id so two rows with the same timestamp never swap. */
 export function sortActivity(rows: readonly ActivityRow[]): ActivityRow[] {
@@ -114,37 +114,47 @@ export interface ActivityCounts {
 
 /**
  * Counts over the loaded rows matching every filter except `source`: the
- * source tabs must keep their numbers while one source is selected. A failed
- * or pending source is `null` (rendered as an em dash, never `0`); a source
- * that answered and has no matching loaded rows is a known `0`. Duplicate
- * observations (same row id) count once.
+ * source tabs must keep their numbers while one source is selected. A source
+ * is `null` (rendered as an em dash, never `0`) only when every in-scope
+ * state of it failed or is pending; one failing repository scope never blanks
+ * the scopes that answered, and a scope excluded by the owner/repository
+ * filters does not count toward unavailability. A source that answered and
+ * has no matching loaded rows is a known `0`. Duplicate observations (same
+ * row id) count once. Scope is optional on the state for callers that still
+ * hold unscoped states; unscoped states always count as included.
  */
 export function activityCounts(
-  states: readonly ActivitySourceState[],
+  states: readonly (ActivitySourceState & { scope?: ActivityScope })[],
   filters: ActivityFilters = {},
   now: number = Date.now(),
 ): ActivityCounts {
-  const unavailable = new Set<ActivitySource>();
-  const observed = new Set<ActivitySource>();
+  const owners = filterValues(filters.owner);
+  const repositories = filterValues(filters.repository);
+  const included = states.filter(
+    (state) =>
+      state.scope === undefined ||
+      (matchesValue(repositoryOwner(state.scope.repository), owners) && matchesValue(state.scope.repository, repositories)),
+  );
+  const answered = new Set<ActivitySource>();
+  const includedSources = new Set<ActivitySource>();
+  for (const state of included) {
+    includedSources.add(state.source);
+    if (state.error === null && !state.pending) answered.add(state.source);
+  }
   const loaded = new Map<string, ActivityRow>();
   for (const state of states) {
-    observed.add(state.source);
-    if (state.error !== null || state.pending) {
-      unavailable.add(state.source);
-      continue;
-    }
+    if (state.error !== null || state.pending) continue;
     for (const row of state.rows) if (!loaded.has(row.id)) loaded.set(row.id, row);
   }
   const matching = filterActivity([...loaded.values()], { ...filters, source: null }, now);
   const bySource = { substrate: 0, github: 0, jira: 0 } as Record<ActivitySource, ActivityCount>;
   for (const source of ["substrate", "github", "jira"] as const) {
-    if (unavailable.has(source)) {
-      bySource[source] = null;
-      continue;
-    }
-    bySource[source] = matching.reduce((count, row) => count + (row.source === source ? 1 : 0), 0);
+    bySource[source] =
+      includedSources.has(source) && !answered.has(source)
+        ? null
+        : matching.reduce((count, row) => count + (row.source === source ? 1 : 0), 0);
   }
-  const all = observed.size > 0 && unavailable.size === observed.size ? null : matching.length;
+  const all = included.length > 0 && answered.size === 0 ? null : matching.length;
   return { all, bySource };
 }
 
