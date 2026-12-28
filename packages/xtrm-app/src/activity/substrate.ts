@@ -28,6 +28,11 @@ export interface JournalFeedWire {
   entries: JournalFeedWireRow[];
 }
 
+export interface JournalRowAttribution {
+  projectId?: string | null;
+  repository?: string | null;
+}
+
 /** The verb and object phrasing per journal kind; the fallback stays neutral. */
 const KIND_VERB: Record<string, string> = {
   note: "noted",
@@ -47,15 +52,19 @@ export function journalVerb(kind: string): string {
 }
 
 /** One journal entry as a row: the summary is the object, the refs are the issue and the entry. */
-export function journalRow(entry: JournalFeedWireRow): ActivityRow {
+export function journalRow(entry: JournalFeedWireRow, attribution: JournalRowAttribution = {}): ActivityRow {
   const summary = entry.semantic?.summary ?? entry.result?.summary ?? null;
   const refs: ActivityRef[] = [{ kind: "issue", ref: entry.issueRef }];
+  const projectId = attribution.projectId ?? null;
+  const repository = attribution.repository ?? null;
   // ADR-009: a per-row read failure is a marker row, not a source error and
   // not a summary. The rest of the page renders normally around it.
   if (entry.unreadable) {
     return {
       id: `substrate:${entry.id}`,
       source: "substrate",
+      repository,
+      projectId,
       kind: `journal.${entry.kind}`,
       actor: entry.participantId ?? null,
       verb: "could not be read",
@@ -75,6 +84,8 @@ export function journalRow(entry: JournalFeedWireRow): ActivityRow {
   return {
     id: `substrate:${entry.id}`,
     source: "substrate",
+    repository,
+    projectId,
     kind: `journal.${entry.kind}`,
     actor: entry.participantId ?? null,
     verb: journalVerb(entry.kind),
@@ -92,8 +103,8 @@ export function journalRow(entry: JournalFeedWireRow): ActivityRow {
   };
 }
 
-export function journalFeedRows(wire: JournalFeedWire): ActivityRow[] {
-  return wire.entries.map(journalRow);
+export function journalFeedRows(wire: JournalFeedWire, repository: string | null = null): ActivityRow[] {
+  return wire.entries.map((entry) => journalRow(entry, { projectId: wire.projectId, repository }));
 }
 
 function firstLine(text: string): string {

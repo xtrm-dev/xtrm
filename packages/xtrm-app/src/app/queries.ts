@@ -5,7 +5,8 @@ import { useAdapters, type GithubAuthStatus, type IssueDetail, type PullListStat
 // Pure board merge; fixture details pass through it unchanged (it is idempotent).
 import { applyBoard } from "../adapters/substrate/live.ts";
 import { loadSourceState } from "../activity/feed.ts";
-import type { ActivityRow, ActivitySource } from "../activity/types.ts";
+import { activityScopeKey } from "../activity/types.ts";
+import type { ActivityRow, ActivityScope, ActivitySource, ScopedActivitySourceState } from "../activity/types.ts";
 
 const LIVE_MS = 10_000;
 
@@ -31,58 +32,85 @@ export function useConnection() {
 }
 
 /**
- * Mixed Activity feed (XTRM-757): one query per source so a failing source has
- * its own state instead of taking the feed down with it. `enabled` lets the
- * surface ask for only the sources it will render.
+ * Mixed Activity feed (XTRM-757, multi-scope XTRM-1368): one query per explicit
+ * scope x source so one failing repository or source keeps its own state and
+ * never blanks the rest. Query keys stay isolated by scope as before.
  */
-export function useActivityFeed(opts: { repo: string; projectId: string | null; enabled?: Partial<Record<"substrate" | "github", boolean>> }) {
+export function useActivityFeed(opts: {
+  scopes: readonly ActivityScope[];
+  enabled?: Partial<Record<"substrate" | "github", boolean>>;
+}) {
   const { github, substrate } = useAdapters();
   // `git` is retired (operator reversal 2026-11-26): GitHub pushes replace the
   // local commit log, so the feed asks only the two sources that still exist.
   const sources = ["substrate", "github"] as const;
+  const scopes: ActivityScope[] = [];
+  const seenScopes = new Set<string>();
+  for (const scope of opts.scopes) {
+    const key = activityScopeKey(scope);
+    if (seenScopes.has(key)) continue;
+    seenScopes.add(key);
+    scopes.push(scope);
+  }
   const results = useQueries({
-    queries: sources.map((source) => ({
-      queryKey: ["activity", source, opts.repo, opts.projectId],
-      queryFn: () => loadSourceState(source, { repo: opts.repo, projectId: opts.projectId, github, substrate }),
-      staleTime: 30_000,
-      refetchInterval: false,
-      enabled: opts.enabled?.[source] ?? true,
-    })),
+    queries: scopes.flatMap((scope) =>
+      sources.map((source) => ({
+        queryKey: ["activity", source, scope.repository, scope.projectId],
+        queryFn: () => loadSourceState(source, { repository: scope.repository, projectId: scope.projectId, github, substrate }),
+        staleTime: 30_000,
+        refetchInterval: false,
+        enabled: opts.enabled?.[source] ?? true,
+      })),
+    ),
   });
-  // A page per source is the default; "older" pages are appended on demand and
-  // kept per source, so one source's history never blocks another's.
+  // A page per scope x source is the default; "older" pages are appended on
+  // demand and kept per scope x source, so one source's history never blocks another's.
   const [older, setOlder] = useState<
-    Partial<Record<Exclude<ActivitySource, "jira">, { rows: ActivityRow[]; cursor: string | null; olderError?: string }>>
+    Record<
+      string,
+      { rows: ActivityRow[]; cursor: string | null; olderError?: string }
+    >
   >({});
-  const states = sources.map((source, i) => {
-    const r = results[i]!;
-    const extra = older[source];
-    return {
-      source,
-      rows: [...(r.data?.rows ?? []), ...(extra?.rows ?? [])],
-      cursor: extra?.cursor ?? r.data?.cursor ?? null,
-      error: r.isError ? String((r.error as Error)?.message ?? r.error) : (r.data?.error ?? null),
-      // A failed older page is reported separately: it must not flip the source
-      // into its error state while the rows it already returned stay on screen.
-      olderError: extra?.olderError ?? null,
-      pending: r.isPending && (opts.enabled?.[source] ?? true),
-    };
+  const states: ScopedActivitySourceState[] = scopes.flatMap((scope, scopeIndex) => {
+    const scopeKey = activityScopeKey(scope);
+    return sources.map((source, sourceIndex) => {
+      const r = results[scopeIndex * sources.length + sourceIndex]!;
+      const extra = older[`${scopeKey}:${source}`];
+      return {
+        scope,
+        source,
+        rows: [...(r.data?.rows ?? []), ...(extra?.rows ?? [])],
+        // An exhausted older page has `cursor: null`; that must win over the
+        // initial page's cursor instead of falling back to it.
+        cursor: extra !== undefined ? extra.cursor : (r.data?.cursor ?? null),
+        error: r.isError ? String((r.error as Error)?.message ?? r.error) : (r.data?.error ?? null),
+        // A failed older page is reported separately: it must not flip the scope
+        // into its error state while the rows it already returned stay on screen.
+        olderError: extra?.olderError ?? null,
+        pending: r.isPending && (opts.enabled?.[source] ?? true),
+      };
+    });
   });
   // The parameter stays as wide as the surface's cast: a retired source still
   // typechecks, and `loadSourceState` answers it with its own error state.
-  const loadOlder = async (source: Exclude<ActivitySource, "jira">): Promise<void> => {
-    const state = states.find((s) => s.source === source);
+  const loadOlder = async (scope: ActivityScope, source: Exclude<ActivitySource, "jira">): Promise<void> => {
+    const key = `${activityScopeKey(scope)}:${source}`;
+    const state = states.find((s) => activityScopeKey(s.scope) === activityScopeKey(scope) && s.source === source);
     if (!state?.cursor) return;
-    const page = await loadSourceState(source, { repo: opts.repo, projectId: opts.projectId, github, substrate }, state.cursor);
+    const page = await loadSourceState(
+      source,
+      { repository: scope.repository, projectId: scope.projectId, github, substrate },
+      state.cursor,
+    );
     setOlder((prev) => {
-      const previous = prev[source];
+      const previous = prev[key];
       if (page.error !== null) {
         // The older page failed, but the rows already on screen are still good:
         // keep them, keep the cursor so the button can retry, and report the
         // miss beside them instead of marking the whole source failed.
-        return { ...prev, [source]: { rows: previous?.rows ?? [], cursor: state.cursor, olderError: page.error } };
+        return { ...prev, [key]: { rows: previous?.rows ?? [], cursor: state.cursor, olderError: page.error } };
       }
-      return { ...prev, [source]: { rows: [...(previous?.rows ?? []), ...page.rows], cursor: page.cursor } };
+      return { ...prev, [key]: { rows: [...(previous?.rows ?? []), ...page.rows], cursor: page.cursor } };
     });
   };
   const refetch = (): void => {

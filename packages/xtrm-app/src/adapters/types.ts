@@ -77,6 +77,10 @@ export interface PullRequestSummary {
   deletions: number | null;
   changedFiles: number | null;
   comments: number | null;
+  /** Verified merge time from the adapter; null when not merged or unavailable. */
+  mergedAt: string | null;
+  /** Verified close time from the adapter; null when not closed or unavailable. */
+  closedAt: string | null;
   updatedAt: string;
   createdAt: string;
   url: string;

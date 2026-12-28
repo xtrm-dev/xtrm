@@ -2,7 +2,7 @@
 // filtering and the empty/error states. Pure functions only, so the surface
 // renders exactly what a test can assert.
 
-import type { ActivityRow, ActivitySource, ActivitySourceState } from "./types.ts";
+import type { ActivityRow, ActivityScope, ActivitySource, ActivitySourceState } from "./types.ts";
 
 /** Newest first, then by id so two rows with the same timestamp never swap. */
 export function sortActivity(rows: readonly ActivityRow[]): ActivityRow[] {
@@ -19,32 +19,143 @@ export function mergeActivity(pages: readonly ActivityRow[][]): ActivityRow[] {
   return sortActivity([...seen.values()]);
 }
 
+/**
+ * Event-type groups the global feed filters by. `push` covers releases too,
+ * matching the shipped `push`/`release` KIND family (P1-B control group
+ * "Pushes/releases").
+ */
+export type ActivityTypeGroup = "pr" | "review" | "issue" | "push" | "journal" | "other";
+
+export type ActivityTimePreset = "all" | "24h" | "7d" | "30d";
+
+export type ActivityFilterValue<T extends string> = T | readonly T[] | null;
+
+export interface ActivityFilters {
+  source?: ActivitySource | null;
+  /** Owner login(s), matched against the repository's owner segment. */
+  owner?: ActivityFilterValue<string>;
+  /** Repository fullName(s), e.g. `xtrm-dev/xtrm`. */
+  repository?: ActivityFilterValue<string>;
+  /** Event-type group(s). An empty array matches nothing; null means unrestricted. */
+  type?: ActivityFilterValue<ActivityTypeGroup>;
+  /** Time window ending at `now`; null or "all" means the whole loaded set. */
+  time?: ActivityTimePreset | null;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const TIME_PRESET_MS: Record<Exclude<ActivityTimePreset, "all">, number> = {
+  "24h": 24 * HOUR_MS,
+  "7d": 7 * 24 * HOUR_MS,
+  "30d": 30 * 24 * HOUR_MS,
+};
+
+export function activityTypeGroup(kind: string): ActivityTypeGroup {
+  if (kind.startsWith("journal.")) return "journal";
+  if (kind.startsWith("pr.")) return "pr";
+  if (kind.startsWith("review.") || kind === "issue_comment") return "review";
+  if (kind.startsWith("issue.")) return "issue";
+  if (kind === "push" || kind === "release") return "push";
+  return "other";
+}
+
+function filterValues<T extends string>(value: ActivityFilterValue<T> | undefined): readonly T[] | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === "string" ? [value] : value;
+}
+
+function matchesValue(actual: string | null, selected: readonly string[] | null, normalize: (v: string) => string = (v) => v.toLowerCase()): boolean {
+  if (selected === null) return true;
+  if (actual === null) return false;
+  const normalized = normalize(actual);
+  return selected.some((value) => normalize(value) === normalized);
+}
+
+function repositoryOwner(repository: string | null): string | null {
+  if (repository === null) return null;
+  const slash = repository.indexOf("/");
+  return slash <= 0 ? null : repository.slice(0, slash);
+}
+
+function normalizePresetTime(time: ActivityTimePreset | null | undefined): Exclude<ActivityTimePreset, "all"> | null {
+  if (time === null || time === undefined || time === "all") return null;
+  return time;
+}
+
+/** Filter loaded rows by source, owner, repository, event-type group and time window. */
+export function filterActivity(
+  rows: readonly ActivityRow[],
+  filters: ActivityFilters = {},
+  now: number = Date.now(),
+): ActivityRow[] {
+  const source = filters.source ?? null;
+  const owners = filterValues(filters.owner);
+  const repositories = filterValues(filters.repository);
+  const types = filterValues(filters.type);
+  const preset = normalizePresetTime(filters.time);
+  const cutoff = preset === null ? null : now - TIME_PRESET_MS[preset];
+  return rows.filter((row) => {
+    if (source !== null && row.source !== source) return false;
+    if (!matchesValue(repositoryOwner(row.repository), owners)) return false;
+    if (!matchesValue(row.repository, repositories)) return false;
+    if (types !== null && !types.includes(activityTypeGroup(row.kind))) return false;
+    if (cutoff !== null && row.at < cutoff) return false;
+    return true;
+  });
+}
+
+/** `null` means unavailable: the source failed or has not answered, so no count is known. */
+export type ActivityCount = number | null;
+
 export interface ActivityCounts {
-  /** Total across every source, including the ones not yet loaded. */
-  all: number;
-  bySource: Record<ActivitySource, number>;
+  /** Total loaded matching rows across the sources that answered; null when every source is unavailable. */
+  all: ActivityCount;
+  bySource: Record<ActivitySource, ActivityCount>;
 }
 
 /**
- * Per-source counts for the filter row. A source with no rows counts 0 — which
- * is a fact ("nothing happened"), not an absence of data; a source whose read
- * FAILED is excluded from the count and reported through its own error state,
- * so a failure never reads as "zero activity".
+ * Counts over the loaded rows matching every filter except `source`: the
+ * source tabs must keep their numbers while one source is selected. A source
+ * is `null` (rendered as an em dash, never `0`) only when every in-scope
+ * state of it failed or is pending; one failing repository scope never blanks
+ * the scopes that answered, and a scope excluded by the owner/repository
+ * filters does not count toward unavailability. A source that answered and
+ * has no matching loaded rows is a known `0`. Duplicate observations (same
+ * row id) count once. Scope is optional on the state for callers that still
+ * hold unscoped states; unscoped states always count as included.
  */
-export function activityCounts(states: readonly ActivitySourceState[]): ActivityCounts {
-  const bySource = { substrate: 0, github: 0, jira: 0 } as Record<ActivitySource, number>;
-  let all = 0;
-  for (const state of states) {
-    if (state.error !== null) continue;
-    bySource[state.source] += state.rows.length;
-    all += state.rows.length;
+export function activityCounts(
+  states: readonly (ActivitySourceState & { scope?: ActivityScope })[],
+  filters: ActivityFilters = {},
+  now: number = Date.now(),
+): ActivityCounts {
+  const owners = filterValues(filters.owner);
+  const repositories = filterValues(filters.repository);
+  const included = states.filter(
+    (state) =>
+      state.scope === undefined ||
+      (matchesValue(repositoryOwner(state.scope.repository), owners) && matchesValue(state.scope.repository, repositories)),
+  );
+  const answered = new Set<ActivitySource>();
+  const includedSources = new Set<ActivitySource>();
+  for (const state of included) {
+    includedSources.add(state.source);
+    if (state.error === null && !state.pending) answered.add(state.source);
   }
+  const loaded = new Map<string, ActivityRow>();
+  for (const state of states) {
+    if (state.error !== null || state.pending) continue;
+    for (const row of state.rows) if (!loaded.has(row.id)) loaded.set(row.id, row);
+  }
+  const matching = filterActivity([...loaded.values()], { ...filters, source: null }, now);
+  const bySource = { substrate: 0, github: 0, jira: 0 } as Record<ActivitySource, ActivityCount>;
+  for (const source of ["substrate", "github", "jira"] as const) {
+    bySource[source] =
+      includedSources.has(source) && !answered.has(source)
+        ? null
+        : matching.reduce((count, row) => count + (row.source === source ? 1 : 0), 0);
+  }
+  const all = included.length > 0 && answered.size === 0 ? null : matching.length;
   return { all, bySource };
-}
-
-/** Filter by source; `null` means every source. */
-export function filterActivity(rows: readonly ActivityRow[], source: ActivitySource | null): ActivityRow[] {
-  return source === null ? [...rows] : rows.filter((row) => row.source === source);
 }
 
 /** The sources the filter row offers: every live source, plus any that produced rows. */

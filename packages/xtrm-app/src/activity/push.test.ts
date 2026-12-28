@@ -26,6 +26,8 @@ describe("push activity rows (XTRM-757 revision)", () => {
     const row = pushRow(push())!;
     expect(row.id).toBe("github:push:evt-1");
     expect(row.source).toBe("github");
+    expect(row.repository).toBe("o/r");
+    expect(row.projectId).toBeNull();
     expect(row.kind).toBe("push");
     expect(row.verb).toBe("pushed");
     expect(row.object).toBe("fix(activity): show pushes");

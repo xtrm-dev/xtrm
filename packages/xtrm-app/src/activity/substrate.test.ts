@@ -51,11 +51,29 @@ describe("substrate activity rows (XTRM-757)", () => {
   it("carries the issue ref, the summary and the expansion meta", () => {
     const row = journalRow(wire("finding") as never);
     expect(row.source).toBe("substrate");
+    expect(row.repository).toBeNull();
+    expect(row.projectId).toBeNull();
     expect(row.actor).toBe("w2w9");
     expect(row.refs).toEqual([{ kind: "issue", ref: "XTRM-1" }]);
     expect(row.object).toContain("a finding happened");
     expect(row.meta).toContainEqual(["entry", "jrn_finding"]);
     expect(row.meta).toContainEqual(["rev", "2"]);
+  });
+
+  it("stamps every journal row with its project and mapped repository, including unreadable markers", () => {
+    const rows = journalFeedRows(
+      {
+        projectId: "prj",
+        nextCursor: null,
+        entries: [wire("note"), wire("result", { semantic: null, result: null, unreadable: "broken" })],
+      },
+      "o/r",
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.projectId).toBe("prj");
+      expect(row.repository).toBe("o/r");
+    }
   });
 
 });

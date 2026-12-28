@@ -202,7 +202,7 @@ export function ActivitySurface() {
   const projectId = projectForRepo(projects.data, repo)?.id ?? null;
   // No activity inspector is opened from this surface, so a "follow the drawer"
   // interval would be dead plumbing; Refresh is the explicit control instead.
-  const { states, loadOlder, refetch } = useActivityFeed({ repo: repo.fullName, projectId });
+  const { states, loadOlder, refetch } = useActivityFeed({ scopes: [{ repository: repo.fullName, projectId }] });
   const [active, setActive] = useState<ActivitySource | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -210,7 +210,7 @@ export function ActivitySurface() {
   const counts = useMemo(() => activityCounts(states), [states]);
   // One feed, not three stacked lists: merge (dedupe by row id) then sort
   // newest-first, then filter. `mergeActivity` is the single ordering authority.
-  const merged = useMemo(() => filterActivity(mergeActivity(states.map((s) => s.rows)), active), [states, active]);
+  const merged = useMemo(() => filterActivity(mergeActivity(states.map((s) => s.rows)), { source: active }), [states, active]);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q === "") return merged;
@@ -221,9 +221,10 @@ export function ActivitySurface() {
   const loading = states.every((s) => s.pending);
   // A failure is not "nothing happened": the tab loses its number instead of claiming a zero.
   const live = (["substrate", "github"] as const).filter((s) => !failedSources.has(s));
+  const total = (count: number | null): number | string => count ?? "—";
   const tabs = [
-    { id: "all", label: "All", count: counts.all },
-    ...live.map((s) => ({ id: s, label: SOURCE_LABEL[s], count: counts.bySource[s] })),
+    { id: "all", label: "All", count: total(counts.all) },
+    ...live.map((s) => ({ id: s, label: SOURCE_LABEL[s], count: total(counts.bySource[s]) })),
     ...failed.map((s) => ({ id: s.source, label: SOURCE_LABEL[s.source], count: "—" })),
   ];
   // Older pages exist per source; with "All" selected the row says which source
@@ -313,7 +314,7 @@ export function ActivitySurface() {
                   testId="activity-older"
                   leading={<Icon name="back" size="xs" className="shrink-0 text-ink-faint" />}
                   title={<span className="text-xs text-ink-muted">Load older {SOURCE_LABEL[s.source].toLowerCase()} activity</span>}
-                  onActivate={() => void loadOlder(s.source as Exclude<ActivitySource, "jira">)}
+                  onActivate={() => void loadOlder(s.scope, s.source as Exclude<ActivitySource, "jira">)}
                 />
               </li>
             ))}

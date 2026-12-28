@@ -2,12 +2,12 @@
 // error state rather than a partial array.
 
 import { describe, expect, it } from "vitest";
-import { loadGithub, loadSourceState, loadSubstrate } from "./feed.ts";
-import type { GithubAdapter, PullRequestDetail, RepoEvent, SubstrateAdapter } from "../adapters/types.ts";
+import { GITHUB_CALLS_PER_REPO, GITHUB_LIST_CALLS, REVIEWED_PRS, loadGithub, loadSourceState, loadSubstrate } from "./feed.ts";
+import type { GithubAdapter, GithubIssueSummary, PullRequestDetail, PullRequestSummary, RepoEvent, SubstrateAdapter } from "../adapters/types.ts";
 
 const ctx = (over: Partial<Parameters<typeof loadGithub>[0]> = {}) =>
   ({
-    repo: "o/r",
+    repository: "o/r",
     projectId: "prj_x",
     github: { events: async () => [] } as unknown as GithubAdapter,
     substrate: {} as SubstrateAdapter,
@@ -33,7 +33,46 @@ const event = (over: Partial<RepoEvent> = {}): RepoEvent => ({
   ...over,
 });
 
-describe("activity loaders (XTRM-757)", () => {
+const pr = (over: Partial<PullRequestSummary> = {}): PullRequestSummary => ({
+  number: 1,
+  title: "t",
+  author: "a",
+  headBranch: "h",
+  baseBranch: "main",
+  state: "open",
+  draft: false,
+  checks: "none",
+  review: "none",
+  reviewCount: 0,
+  additions: 0,
+  deletions: 0,
+  changedFiles: 0,
+  comments: 0,
+  updatedAt: "2026-11-12T00:00:00Z",
+  createdAt: "2026-11-11T00:00:00Z",
+  mergedAt: null,
+  closedAt: null,
+  url: "u",
+  body: null,
+  ...over,
+});
+
+const issue = (over: Partial<GithubIssueSummary> = {}): GithubIssueSummary => ({
+  number: 4,
+  title: "an issue",
+  body: null,
+  state: "open",
+  author: "a",
+  labels: [],
+  comments: 0,
+  url: "u",
+  createdAt: "2026-11-10T00:00:00Z",
+  updatedAt: "2026-11-11T00:00:00Z",
+  closedAt: null,
+  ...over,
+});
+
+describe("activity loaders (XTRM-757, XTRM-1368)", () => {
   it("carries GitHub push events into the github page and drops other event kinds", async () => {
     const github = {
       listPulls: async () => [],
@@ -43,6 +82,7 @@ describe("activity loaders (XTRM-757)", () => {
     const page = await loadGithub(ctx({ github }));
     expect(page.source).toBe("github");
     expect(page.rows.map((r) => r.id)).toEqual(["github:push:evt-1"]);
+    expect(page.rows[0]!.repository).toBe("o/r");
   });
 
   it("reports a failing source as its own error instead of empty rows", async () => {
@@ -70,17 +110,68 @@ describe("activity loaders (XTRM-757)", () => {
     expect(page.error).toMatch(/no Substrate project/);
   });
 
+  it("stamps substrate rows with the scope's project and mapped repository", async () => {
+    const substrate = {
+      journalFeed: async () => ({
+        entries: [
+          { id: "j1", issueRef: "XTRM-1", issueId: "i1", sequence: 1, kind: "note", issueRevision: 1, createdAt: 1_700_000_000_000, semantic: { summary: "a note" } },
+        ],
+        nextCursor: null,
+      }),
+    } as unknown as SubstrateAdapter;
+    const page = await loadSubstrate(ctx({ repository: "o/r", projectId: "prj_x", substrate }));
+    expect(page.rows).toHaveLength(1);
+    expect(page.rows[0]!.repository).toBe("o/r");
+    expect(page.rows[0]!.projectId).toBe("prj_x");
+  });
+
   it("returns one row per github object and skips a row with no readable date", async () => {
     const github = {
-      listPulls: async () => [
-        { number: 1, title: "t", author: "a", headBranch: "h", baseBranch: "main", state: "open", draft: false, checks: "none", review: "none", reviewCount: 0, additions: 0, deletions: 0, changedFiles: 0, comments: 0, updatedAt: "2026-11-12T00:00:00Z", createdAt: "2026-11-11T00:00:00Z", url: "u", body: null },
-        { number: 2, title: "bad", author: "a", headBranch: "h", baseBranch: "main", state: "open", draft: false, checks: "none", review: "none", reviewCount: 0, additions: 0, deletions: 0, changedFiles: 0, comments: 0, updatedAt: "2026-11-12T00:00:00Z", createdAt: "not-a-date", url: "u", body: null },
-      ],
+      listPulls: async () => [pr({ number: 1 }), pr({ number: 2, createdAt: "not-a-date" })],
       listIssues: async () => [],
       events: async () => [],
-      getPull: async () => ({ reviews: [], conversationComments: [] }) as unknown as PullRequestDetail,
+      getPull: async () => ({ number: 1, title: "t", reviews: [], conversationComments: [] }) as unknown as PullRequestDetail,
     } as unknown as GithubAdapter;
     const page = await loadGithub(ctx({ github }));
     expect(page.rows.map((r) => r.id)).toEqual(["github:o/r#1"]);
+    expect(page.rows.every((r) => r.repository === "o/r")).toBe(true);
+  });
+
+  it("does not emit a merged row through the loader when the verified time is absent", async () => {
+    const github = {
+      listPulls: async () => [pr({ number: 3, state: "merged", mergedAt: null, updatedAt: "2026-11-12T00:00:00Z" })],
+      listIssues: async () => [],
+      events: async () => [],
+      getPull: async () => ({ number: 3, title: "t", reviews: [], conversationComments: [] }) as unknown as PullRequestDetail,
+    } as unknown as GithubAdapter;
+    const page = await loadGithub(ctx({ github }));
+    expect(page.rows.map((r) => r.kind)).toEqual(["pr.opened"]);
+  });
+
+  it("runs one GitHub loader per scope within the stated request budget", async () => {
+    const calls = { listPulls: 0, listIssues: 0, events: 0, getPull: 0 };
+    const github = {
+      listPulls: async () => {
+        calls.listPulls += 1;
+        return Array.from({ length: 10 }, (_, i) => pr({ number: i + 1 }));
+      },
+      listIssues: async () => {
+        calls.listIssues += 1;
+        return [issue()];
+      },
+      events: async () => {
+        calls.events += 1;
+        return [event()];
+      },
+      getPull: async (_repo: string, number: number) => {
+        calls.getPull += 1;
+        return { ...pr({ number }), reviews: [], conversationComments: [], reviewComments: [] } as unknown as PullRequestDetail;
+      },
+    } as unknown as GithubAdapter;
+    const page = await loadGithub(ctx({ github }));
+    expect(calls).toEqual({ listPulls: 1, listIssues: 1, events: 1, getPull: REVIEWED_PRS });
+    expect(calls.listPulls + calls.listIssues + calls.events).toBe(GITHUB_LIST_CALLS);
+    expect(calls.listPulls + calls.listIssues + calls.events + calls.getPull).toBe(GITHUB_CALLS_PER_REPO);
+    expect(page.rows.filter((r) => r.source === "github").every((r) => r.repository === "o/r")).toBe(true);
   });
 });
