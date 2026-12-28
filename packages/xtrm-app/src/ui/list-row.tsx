@@ -7,6 +7,11 @@ import { Row, cx } from "./primitives.tsx";
  * title, then the rollups at the right edge. There is no column grid, so no field is dropped by
  * width and no header row has to name a track.
  *
+ * Scoped exception: global Activity (XTRM-1370) is an additive separate variant rendered through
+ * the shared `Row` primitive, not `ListRow`. It anchors event time, kind, repository and actor in
+ * fixed slots because the feed spans repositories; repository Activity keeps this base grammar.
+ * The no-column-grid ruling still stands for every local list.
+ *
  * Geometry is shared with the sidebar through `--x-row` (32px), so every list row lines up with the
  * sidebar's own rows instead of a table's band.
  */

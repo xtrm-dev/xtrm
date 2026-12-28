@@ -10,9 +10,9 @@
 
 import { QueryClient } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { fixtureAdapters } from "../adapters/index.tsx";
 import { createFixtureSubstrate } from "../adapters/substrate/fixture.ts";
 import { createAppRouter } from "../app/router.tsx";
@@ -37,6 +37,16 @@ const repo = (fullName: string): Repo => {
 };
 
 const recentIso = () => new Date(Date.now() - 60_000).toISOString();
+
+const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+
+function setContainerWidth(width: number): void {
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => width });
+}
+
+afterEach(() => {
+  if (originalOffsetWidth !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetWidth", originalOffsetWidth);
+});
 
 const pull = (fullName: string, number: number, title = `Recent PR in ${fullName}`): PullRequestSummary => {
   const at = recentIso();
@@ -63,6 +73,11 @@ const pull = (fullName: string, number: number, title = `Recent PR in ${fullName
     body: null,
   };
 };
+
+const pullWith = (fullName: string, number: number, title: string, overrides: Partial<PullRequestSummary> = {}): PullRequestSummary => ({
+  ...pull(fullName, number, title),
+  ...overrides,
+});
 
 const pullDetail = (summary: PullRequestSummary): PullRequestDetail => ({
   ...summary,
@@ -146,8 +161,11 @@ describe("Activity surface (XTRM-757)", () => {
     await userEvent.click(githubTab);
     const after = sourceOrder(await feed());
     expect(after.every((s) => s === "github")).toBe(true);
-    // Filtering is a projection, not a re-sort: the surviving rows keep their order.
-    expect(after).toEqual(before.filter((s) => s === "github"));
+    // Filtering is a projection, not a re-sort: the surviving rows keep their order. The list is
+    // virtualized, so only the rendered window is compared; filtering may expose more GitHub rows.
+    const beforeGithub = before.filter((s) => s === "github");
+    const common = Math.min(after.length, beforeGithub.length);
+    expect(after.slice(0, common)).toEqual(beforeGithub.slice(0, common));
   });
 
   it("never draws a divider between rows and keeps every row at 32px", async () => {
@@ -598,5 +616,249 @@ describe("Global Activity surface (XTRM-1369)", () => {
     const details = screen.getByRole("button", { name: "Details" });
     await userEvent.click(details);
     expect(screen.getByTestId("activity-partial-details").textContent).toMatch(/journal feed unavailable/);
+  });
+});
+
+describe("Global Activity geometry, day separators and anchoring (XTRM-1370)", () => {
+  const globalFixture = (pulls: PullRequestSummary[]) => {
+    const repos = [repo("alpha/app")];
+    return { repos, github: multiRepoGithub(repos, { "alpha/app": pulls }) };
+  };
+
+  const globalRowItems = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole("listitem")
+      .filter((item) => item.getAttribute("data-source") !== null);
+
+  it("anchors time, kind, repository, reference and actor in fixed wide slots", async () => {
+    setContainerWidth(960);
+    const { github } = globalFixture([pullWith("alpha/app", 1, "Alpha change", { author: "octocat" })]);
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const item = globalRowItems(list).find((entry) => entry.getAttribute("data-source") === "github")!;
+    const row = item.querySelector("[data-testid='activity-row']") as HTMLElement;
+    expect(row.getAttribute("data-activity-layout")).toBe("wide");
+    expect(row.className).toContain("h-row");
+    expect(row.className).not.toMatch(/border-b/);
+    const grid = row.firstElementChild as HTMLElement;
+    expect(grid.className).toContain("grid-cols-[1rem_4.5rem_8rem_10rem_minmax(0,1fr)_7rem]");
+    expect(grid.className).toContain("gap-2");
+    expect(grid.className).toContain("pl-3");
+    expect(grid.className).toContain("pr-3");
+
+    const time = row.querySelector("time")!;
+    expect(time.getAttribute("data-utc")).toMatch(/Z$/);
+    expect(time.getAttribute("title")).toBe(`${time.getAttribute("data-utc")} UTC`);
+    expect(time.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(time.className).toContain("tabular");
+
+    const kindSlot = row.querySelector("[data-testid='activity-kind']")!;
+    expect(kindSlot.querySelector("[data-slot='badge']")!.textContent).toBe("PR opened");
+    const repoSlot = row.querySelector("[data-testid='activity-repo']")!;
+    expect(repoSlot.textContent).toBe("alpha/app");
+    expect(repoSlot.getAttribute("title")).toBe("alpha/app");
+    expect(repoSlot.getAttribute("aria-label")).toBe("Repository alpha/app");
+    expect(repoSlot.firstElementChild!.className).toContain("text-ink-faint");
+    expect(repoSlot.lastElementChild!.className).toContain("text-ink");
+
+    const target = row.querySelector("[data-testid='activity-target'] button")!;
+    expect(target.getAttribute("data-reference")).toBe("@pr:alpha/app#1");
+    expect(target.textContent).toContain("#1");
+    expect(target.textContent).toContain("Alpha change");
+    expect(target.firstElementChild!.className).toContain("shrink-0");
+
+    const actor = row.querySelector("[data-testid='activity-actor']")!;
+    expect(actor.textContent).toBe("octocat");
+    expect(actor.getAttribute("title")).toBe("octocat");
+    expect(actor.getAttribute("aria-label")).toBe("Actor octocat");
+    expect(actor.className).toContain("truncate");
+
+    // Row actions are reserved in layout even while hidden, so hover/focus shifts nothing.
+    const copyButton = row.querySelector("button[aria-label='Copy reference']")!;
+    const actions = copyButton.parentElement!;
+    expect(actions.className).toContain("shrink-0");
+    expect(actions.className).toContain("opacity-0");
+  });
+
+  it("uses the 48px two-line constrained form below 820px", async () => {
+    setContainerWidth(700);
+    const { github } = globalFixture([pullWith("alpha/app", 1, "Alpha change", { author: "octocat" })]);
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const item = globalRowItems(list).find((entry) => entry.getAttribute("data-source") === "github")!;
+    const row = item.querySelector("[data-testid='activity-row']") as HTMLElement;
+    await waitFor(() => expect(row.getAttribute("data-activity-layout")).toBe("narrow"));
+    expect(row.className).toContain("h-row-tall");
+    const body = row.firstElementChild as HTMLElement;
+    expect(body.className).toContain("flex-col");
+    const lines = [...body.children] as HTMLElement[];
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.textContent).toContain("#1");
+    expect(lines[0]!.textContent).toContain("Alpha change");
+    expect(lines[0]!.querySelector("[data-testid='activity-kind']")).not.toBeNull();
+    expect(lines[1]!.querySelector("time")!.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(lines[1]!.querySelector("[data-testid='activity-repo']")!.getAttribute("title")).toBe("alpha/app");
+    expect(lines[1]!.querySelector("[data-testid='activity-actor']")!.textContent).toBe("octocat");
+    expect(row.querySelector(".hidden")).toBeNull();
+  });
+
+  it("wraps toolbar controls below 520px instead of truncating them", async () => {
+    setContainerWidth(480);
+    const { github } = globalFixture([pullWith("alpha/app", 1, "Alpha change")]);
+    renderActivity({ github }, "/activity?time=all");
+    await feed();
+    const toolbar = screen.getByTestId("activity-toolbar");
+    expect(toolbar.querySelectorAll(".flex-wrap").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("heading", { name: "Global activity" }).className).not.toContain("truncate");
+    for (const control of ["Organizations filter", "Repositories filter", "Event types filter", "Time filter"]) {
+      expect(screen.getByRole("button", { name: new RegExp(control) })).toBeTruthy();
+    }
+  });
+
+  it("renders Today/Yesterday day separators inside the virtualized scroll region", async () => {
+    setContainerWidth(960);
+    const now = new Date();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12).toISOString();
+    const { github } = globalFixture([
+      pullWith("alpha/app", 1, "Today change", { createdAt: new Date(now.getTime() - 60_000).toISOString(), updatedAt: new Date(now.getTime() - 60_000).toISOString() }),
+      pullWith("alpha/app", 2, "Yesterday change", { createdAt: yesterday, updatedAt: yesterday }),
+    ]);
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    await waitFor(() => expect(screen.getAllByTestId("activity-day-separator").length).toBeGreaterThanOrEqual(2));
+    const separators = screen.getAllByTestId("activity-day-separator");
+    expect(separators[0]!.textContent).toMatch(/^Today/);
+    expect(separators[1]!.textContent).toMatch(/^Yesterday/);
+    expect(separators[0]!.querySelectorAll("span")).toHaveLength(2);
+    expect(separators[0]!.querySelectorAll("span")[1]!.textContent).not.toBe("");
+    expect(separators[0]!.closest("li")!.nextElementSibling!.getAttribute("data-kind")).toBe("pr.opened");
+    const scroller = list.closest(".overflow-y-auto");
+    expect(scroller).not.toBeNull();
+    expect(scroller!.contains(separators[0]!)).toBe(true);
+    expect(screen.getByTestId("activity-toolbar").contains(list)).toBe(false);
+  });
+
+  it("inserts new rows at the top when already there, keeping an expanded selection", async () => {
+    setContainerWidth(960);
+    const pulls = [pullWith("alpha/app", 1, "First change", { body: "First body" })];
+    const { github } = globalFixture(pulls);
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const expand = within(list).getAllByTestId("activity-expand")[0]!;
+    await userEvent.click(expand);
+    expect(screen.getByTestId("activity-body")).toBeTruthy();
+
+    pulls.push(pullWith("alpha/app", 2, "Newest change"));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Newest change");
+    expect(screen.queryByTestId("activity-new-events")).toBeNull();
+    const firstItem = globalRowItems(await feed())[0]!;
+    expect(firstItem.textContent).toContain("Newest change");
+    expect(screen.getByTestId("activity-body")).toBeTruthy();
+    expect(screen.getByTestId("activity-expand").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("buffers new rows while scrolled and shows a single new-events bar that returns to the top", async () => {
+    setContainerWidth(960);
+    const pulls = [pullWith("alpha/app", 1, "First change")];
+    const { github } = globalFixture(pulls);
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    await screen.findByText("First change");
+    const scroller = list.closest(".overflow-y-auto") as HTMLElement;
+    scroller.scrollTop = 80;
+    fireEvent.scroll(scroller);
+
+    pulls.push(pullWith("alpha/app", 2, "Newest change", { createdAt: new Date(Date.now() - 5_000).toISOString(), updatedAt: new Date(Date.now() - 5_000).toISOString() }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const bar = await screen.findByTestId("activity-new-events");
+    expect(bar.textContent).toMatch(/1 new event - Show/);
+    expect(screen.queryByText("Newest change")).toBeNull();
+    await userEvent.click(within(bar).getByRole("button"));
+    await waitFor(() => expect(screen.queryByTestId("activity-new-events")).toBeNull());
+    expect(await screen.findByText("Newest change")).toBeTruthy();
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("preserves the visible anchor row across an older-page load", async () => {
+    setContainerWidth(960);
+    const at = (offsetMinutes: number) => Date.now() - offsetMinutes * 60_000;
+    const entry = (id: string, issue: string, sequence: number, createdAt: number, summary: string) => ({
+      id,
+      issueRef: issue,
+      issueId: `iss_${id}`,
+      sequence,
+      kind: "note",
+      issueRevision: 1,
+      createdAt,
+      participantId: "specialist::executor",
+      semantic: { summary },
+    });
+    const firstPage = Array.from({ length: 26 }, (_, index) =>
+      entry(`first_${index}`, `XTRM-${500 + index}`, index + 1, at(index + 1), `First entry ${index}`),
+    );
+    const olderPage = Array.from({ length: 5 }, (_, index) =>
+      entry(`older_${index}`, `XTRM-${700 + index}`, index + 1, at(100 + index), `Older entry ${index}`),
+    );
+    const substrate = {
+      ...createFixtureSubstrate(),
+      async journalFeed(_projectId: string, opts?: { limit?: number; cursor?: string | null }) {
+        if (opts?.cursor === "cursor-1") return { entries: olderPage, nextCursor: null };
+        return { entries: firstPage, nextCursor: "cursor-1" };
+      },
+    };
+    const github = multiRepoGithub([repo("xtrm-dev/xtrm")], {});
+    renderActivity({ github, substrate }, "/rep/xtrm-dev/xtrm/code/activity");
+    const list = await feed();
+    await waitFor(() => expect(list.querySelector("li[data-activity-row-id='substrate:first_0']")).not.toBeNull());
+    const scroller = list.closest(".overflow-y-auto") as HTMLElement;
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    const rowAtScroll = () =>
+      [...list.querySelectorAll<HTMLElement>("li[data-activity-row-id]")].find((item) => {
+        const top = Number.parseFloat(item.style.top);
+        return top <= scroller.scrollTop && top + 32 > scroller.scrollTop;
+      })!;
+    const anchor = rowAtScroll();
+    const anchorId = anchor.getAttribute("data-activity-row-id")!;
+    const offsetBefore = Number.parseFloat(anchor.style.top) - scroller.scrollTop;
+
+    await userEvent.click(screen.getByTestId("activity-older"));
+    await waitFor(() => expect(list.querySelector("li[data-activity-row-id='substrate:older_0']")).not.toBeNull());
+    await waitFor(() => {
+      const preserved = [...list.querySelectorAll<HTMLElement>("li[data-activity-row-id]")].find(
+        (item) => item.getAttribute("data-activity-row-id") === anchorId,
+      );
+      expect(preserved).not.toBeUndefined();
+      expect(Number.parseFloat(preserved!.style.top) - scroller.scrollTop).toBeCloseTo(offsetBefore, 0);
+    });
+  });
+
+  it("keeps Space on the chevron to expansion, inspects on Enter and returns focus on Inspector close", async () => {
+    setContainerWidth(960);
+    const { github } = globalFixture([pullWith("alpha/app", 1, "Keyboard change", { body: "Keyboard body" })]);
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const item = globalRowItems(list)[0]!;
+    const row = item.querySelector("[data-testid='activity-row']") as HTMLElement;
+    const expand = item.querySelector("[data-testid='activity-expand']") as HTMLElement;
+    expand.focus();
+    await userEvent.keyboard(" ");
+    expect(item.querySelector("[data-testid='activity-body']")).not.toBeNull();
+    expect(item.style.height).toBe("");
+    expect(screen.queryByTestId("inspector-drawer")).toBeNull();
+
+    row.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(item.querySelector("[data-testid='activity-body']")).toBeNull();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(item.querySelector("[data-testid='activity-body']")).not.toBeNull();
+
+    row.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByTestId("inspector-drawer");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("inspector-drawer")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(row));
   });
 });

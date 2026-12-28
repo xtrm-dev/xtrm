@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useIsFetching } from "@tanstack/react-query";
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { projectForRepo, useActivityFeed, useProjects, useRepos } from "../app/queries.ts";
 import { JournalBody } from "../issues/IssueJournal.tsx";
-import { ReferenceActionsProvider, ReferenceChip, type ContextReference } from "../refs/references.tsx";
+import { ReferenceActionsProvider, ReferenceChip, formatReference, type ContextReference, type DrawerableReference } from "../refs/references.tsx";
 import { useShell } from "../shell/context.tsx";
 import { Badge, type BadgeTone } from "../ui/badge.tsx";
 import { Icon, type IconName } from "../ui/icon.tsx";
 import { RowAction } from "../ui/row-action.tsx";
-import { ListRow } from "../ui/list-row.tsx";
-import { EmptyState, ErrorState, LoadingState, SurfaceToolbar, cx, relativeTime } from "../ui/primitives.tsx";
+import { KeyChip, ListRow } from "../ui/list-row.tsx";
+import { EmptyState, ErrorState, LoadingState, Row, SurfaceToolbar, cx, relativeTime } from "../ui/primitives.tsx";
 import { ListFilter, ToolbarButton, ToolbarTabs } from "../ui/toolbar.tsx";
+import { VirtualList } from "../ui/virtual-list.tsx";
 import { activityCounts, filterActivity, mergeActivity, type ActivityFilters, type ActivityTimePreset, type ActivityTypeGroup } from "../activity/merge.ts";
 import type { ActivityRefKind, ActivityRow, ActivitySource, ScopedActivitySourceState } from "../activity/types.ts";
 import { pullUrl } from "../github/pr.ts";
@@ -61,6 +62,116 @@ function styleOf(kind: string): KindStyle {
   return { label: kind, glyph: family };
 }
 
+const DAY_LABEL = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const DAY_FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+const ZONE_NAME = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" });
+
+function localDayKey(at: number): string {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function localZoneName(at: number): string {
+  return ZONE_NAME.formatToParts(new Date(at)).find((part) => part.type === "timeZoneName")?.value ?? "";
+}
+
+function daySeparator(at: number, now: number): { label: string; zone: string; title: string } {
+  const date = new Date(at);
+  const todayKey = localDayKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = localDayKey(yesterday.getTime());
+  const key = localDayKey(at);
+  const label = key === todayKey ? "Today" : key === yesterdayKey ? "Yesterday" : DAY_LABEL.format(date);
+  return { label, zone: localZoneName(at), title: DAY_FULL.format(date) };
+}
+
+function formatClock(at: number): string {
+  const date = new Date(at);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+function exactUtc(at: number): string {
+  return new Date(at).toISOString();
+}
+
+function targetOf(row: ActivityRow): ContextReference | null {
+  const github = row.source === "github";
+  const link = row.refs.find((ref) => ref.kind === "pr" || ref.kind === "gh-issue");
+  const issue = row.refs.find((ref) => ref.kind === "issue");
+  if (github && link !== undefined) return { kind: link.kind === "pr" ? "pr" : "gh-issue", ref: link.ref };
+  if (!github && issue !== undefined) return { kind: "issue", ref: issue.ref };
+  return null;
+}
+
+function referenceKeyAndTitle(row: ActivityRow, reference: ContextReference): { key: string; title: string } {
+  if (reference.kind === "issue") {
+    const dashPrefix = `${reference.ref} — `;
+    const spacePrefix = `${reference.ref} `;
+    const title = row.object.startsWith(dashPrefix)
+      ? row.object.slice(dashPrefix.length)
+      : row.object.startsWith(spacePrefix)
+        ? row.object.slice(spacePrefix.length)
+        : row.object === reference.ref
+          ? ""
+          : row.object;
+    return { key: reference.ref, title };
+  }
+  const hash = reference.ref.lastIndexOf("#");
+  const key = hash >= 0 ? `#${reference.ref.slice(hash + 1)}` : reference.ref;
+  const prefix = `${reference.ref} `;
+  const title = row.object.startsWith(prefix) ? row.object.slice(prefix.length) : row.object;
+  return { key, title };
+}
+
+function ExpandButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={open ? "Hide the entry body" : "Show the entry body"}
+      data-testid="activity-expand"
+      onClick={(event) => {
+        // The row inspects; the chevron only opens the body.
+        event.stopPropagation();
+        onToggle();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === " " || event.key === "Enter") event.stopPropagation();
+      }}
+      className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-ink-faint outline-none hover:text-ink focus-visible:bg-hover focus-visible:text-ink"
+    >
+      <Icon name={open ? "chevronDown" : "chevronRight"} size="micro" />
+    </button>
+  );
+}
+
+function RowActions({ row, href }: { row: ActivityRow; href: string | null }) {
+  return (
+    <>
+      {href !== null && <RowAction icon="external" label="Open on GitHub" onAct={() => void window.open(href, "_blank", "noreferrer")} />}
+      <RowAction
+        icon="copy"
+        label="Copy reference"
+        doneLabel="Copied"
+        failLabel="Copy failed"
+        onAct={() => navigator.clipboard?.writeText(row.refs[0]?.ref ?? row.id)}
+      />
+    </>
+  );
+}
+
+function rowKeyDown(event: ReactKeyboardEvent<HTMLDivElement>, open: boolean, expandable: boolean, onToggle?: () => void) {
+  if (!expandable || onToggle === undefined) return;
+  if (event.key === "ArrowRight" && !open) {
+    event.preventDefault();
+    onToggle();
+  } else if (event.key === "ArrowLeft" && open) {
+    event.preventDefault();
+    onToggle();
+  }
+}
+
 /**
  * One event. The line is `<glyph><chip><actor> <verb> <link>`: a GitHub event names its target once, in
  * the reference chip that carries the number and the title, so the event is not reported twice. The body
@@ -84,41 +195,22 @@ function FeedRow({
 }) {
   const style = styleOf(row.kind);
   const github = row.source === "github";
-  const link = row.refs.find((r) => r.kind === "pr" || r.kind === "gh-issue");
-  const issue = row.refs.find((r) => r.kind === "issue");
   // GitHub events point at the pull request or tracker issue; a Substrate event points at the work
   // issue it was recorded on, whose chip already carries the key and the title.
-  const target: ContextReference | null =
-    github && link !== undefined
-      ? { kind: link.kind === "pr" ? "pr" : "gh-issue", ref: link.ref }
-      : !github && issue !== undefined
-        ? { kind: "issue", ref: issue.ref }
-        : null;
+  const target = targetOf(row);
   const expandable = row.body !== null;
   return (
-    <li data-source={row.source} data-kind={row.kind} data-repository={row.repository ?? ""} data-project={row.projectId ?? ""} className="flex flex-col">
+    <div className="flex flex-col">
       <ListRow
         testId="activity-row"
         className="h-row"
         onActivate={onInspect}
         onDoubleClick={onOpen}
+        onKeyDown={(event) => rowKeyDown(event, open, expandable, onToggle)}
         leading={
           <>
             {expandable ? (
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-label={open ? "Hide the entry body" : "Show the entry body"}
-                data-testid="activity-expand"
-                onClick={(e) => {
-                  // The row inspects; the chevron only opens the body.
-                  e.stopPropagation();
-                  onToggle();
-                }}
-                className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-ink-faint outline-none hover:text-ink focus-visible:bg-hover focus-visible:text-ink"
-              >
-                <Icon name={open ? "chevronDown" : "chevronRight"} size="micro" />
-              </button>
+              <ExpandButton open={open} onToggle={onToggle} />
             ) : (
               <span aria-hidden className="size-3.5 shrink-0" />
             )}
@@ -170,25 +262,178 @@ function FeedRow({
             <span className="w-10 text-right text-xs text-ink-faint tabular">{relativeTime(row.at)}</span>
           </>
         }
-        actions={
-          <>
-            {href !== null && <RowAction icon="external" label="Open on GitHub" onAct={() => void window.open(href, "_blank", "noreferrer")} />}
-            <RowAction
-              icon="copy"
-              label="Copy reference"
-              doneLabel="Copied"
-              failLabel="Copy failed"
-              onAct={() => navigator.clipboard?.writeText(row.refs[0]?.ref ?? row.id)}
-            />
-          </>
-        }
+        actions={<RowActions row={row} href={href} />}
       />
       {open && row.body !== null && (
         <div data-testid="activity-body" className="pb-3 pl-5 pr-3">
           <JournalBody text={row.body} />
         </div>
       )}
-    </li>
+    </div>
+  );
+}
+
+function GlobalTarget({ row, target, onInspect }: { row: ActivityRow; target: ContextReference | null; onInspect?: () => void }) {
+  if (target === null) return <span className="min-w-0 flex-1 truncate text-ink">{row.object}</span>;
+  const { key, title } = referenceKeyAndTitle(row, target);
+  const kindLabel = target.kind === "issue" ? "Issue" : target.kind === "pr" ? "Pull request" : "GitHub issue";
+  return (
+    <button
+      type="button"
+      data-reference={formatReference(target)}
+      title={title === "" ? target.ref : `${target.ref} ${title}`}
+      aria-label={title === "" ? `${kindLabel} ${target.ref}` : `${kindLabel} ${target.ref}: ${title}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onInspect?.();
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+      }}
+      className="flex min-w-0 max-w-full flex-1 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:bg-hover"
+    >
+      {/* The key is an address: it never ellipsises; the title gives up the width instead. */}
+      <KeyChip className="shrink-0 text-ink-muted">{key}</KeyChip>
+      {title !== "" && <span className="min-w-0 truncate text-ink">{title}</span>}
+    </button>
+  );
+}
+
+function RepoLabel({ repository }: { repository: string | null }) {
+  const slash = repository === null ? -1 : repository.indexOf("/");
+  const owner = repository !== null && slash > 0 ? `${repository.slice(0, slash)}/` : "";
+  const name = repository === null ? "—" : repository.slice(owner.length);
+  return (
+    <span
+      data-testid="activity-repo"
+      title={repository ?? undefined}
+      aria-label={repository === null ? undefined : `Repository ${repository}`}
+      className="min-w-0 truncate text-xs"
+    >
+      <span className="text-ink-faint">{owner}</span>
+      <span className="text-ink">{name}</span>
+    </span>
+  );
+}
+
+/**
+ * Scoped global Activity row: fixed event/time/repository anchors over the
+ * shared Row primitive. Below 820px container width the same facts move to a
+ * two-line 48px form instead of hiding anything or scrolling sideways.
+ */
+function GlobalFeedRow({
+  row,
+  open,
+  onToggle,
+  onInspect,
+  onOpen,
+  href,
+  density,
+}: {
+  row: ActivityRow;
+  open: boolean;
+  onToggle: () => void;
+  onInspect?: () => void;
+  onOpen?: () => void;
+  href: string | null;
+  density: "wide" | "narrow";
+}) {
+  const style = styleOf(row.kind);
+  const target = targetOf(row);
+  const expandable = row.body !== null;
+  const iso = exactUtc(row.at);
+  const clock = formatClock(row.at);
+  const time = (
+    <time
+      dateTime={iso}
+      data-utc={iso}
+      title={`${iso} UTC`}
+      aria-label={`${clock} local time, ${iso} UTC`}
+      className="shrink-0 text-xs text-ink-faint tabular"
+    >
+      {clock}
+    </time>
+  );
+  const expandSlot = (
+    <span className="flex size-4 shrink-0 items-center justify-center">
+      {expandable ? <ExpandButton open={open} onToggle={onToggle} /> : <span aria-hidden className="size-3.5 shrink-0" />}
+    </span>
+  );
+  const badge = (
+    <Badge size="xs" tone={style.tone ?? "neutral"} variant={style.tone === undefined ? "tint" : "solid"}>
+      {style.label}
+    </Badge>
+  );
+  const targetContent = <GlobalTarget row={row} target={target} onInspect={onInspect} />;
+  const body =
+    density === "wide" ? (
+      <div className="grid h-full w-full min-w-0 grid-cols-[1rem_4.5rem_8rem_10rem_minmax(0,1fr)_7rem] items-center gap-2 pl-3 pr-3">
+        {expandSlot}
+        {time}
+        <span data-testid="activity-kind" className="flex w-full min-w-0 items-center overflow-hidden">
+          {badge}
+        </span>
+        <RepoLabel repository={row.repository} />
+        <span data-testid="activity-target" className="flex min-w-0 items-center overflow-hidden">
+          {targetContent}
+        </span>
+        <span
+          data-testid="activity-actor"
+          title={row.actor ?? undefined}
+          aria-label={row.actor === null ? undefined : `Actor ${row.actor}`}
+          className="min-w-0 truncate text-xs text-ink-muted"
+        >
+          {row.actor ?? ""}
+        </span>
+      </div>
+    ) : (
+      <div className="flex h-full w-full min-w-0 flex-col justify-center gap-0.5 pl-3 pr-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {expandSlot}
+          <span data-testid="activity-kind" className="flex shrink-0 items-center">
+            {badge}
+          </span>
+          <span data-testid="activity-target" className="flex min-w-0 flex-1 items-center overflow-hidden">
+            {targetContent}
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 pl-6">
+          {time}
+          <RepoLabel repository={row.repository} />
+          {row.actor !== null && (
+            <span
+              data-testid="activity-actor"
+              title={row.actor}
+              aria-label={`Actor ${row.actor}`}
+              className="min-w-0 flex-1 truncate text-xs text-ink-muted"
+            >
+              {row.actor}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  return (
+    <div className="flex flex-col">
+      <Row
+        density="table"
+        data-testid="activity-row"
+        data-activity-layout={density}
+        className={density === "wide" ? "h-row" : "h-row-tall"}
+        onActivate={onInspect}
+        onDoubleClick={onOpen}
+        onKeyDown={(event) => rowKeyDown(event, open, expandable, onToggle)}
+        actions={<RowActions row={row} href={href} />}
+      >
+        {body}
+      </Row>
+      {open && row.body !== null && (
+        <div data-testid="activity-body" className="pb-3 pl-5 pr-3">
+          <JournalBody text={row.body} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -417,8 +662,58 @@ function failureDescription(state: ScopedActivitySourceState): string {
   return "";
 }
 
+const EMPTY_ID_SET: ReadonlySet<string> = new Set();
+const GLOBAL_WIDE_MIN_WIDTH = 820;
+
+interface FeedBufferState {
+  feedKey: string;
+  knownIds: ReadonlySet<string>;
+  maxAt: number | null;
+  bufferedIds: ReadonlySet<string>;
+}
+
+type ActivityFeedItem =
+  | { type: "day"; key: string; label: string; zone: string; title: string }
+  | { type: "row"; key: string; row: ActivityRow }
+  | { type: "older"; key: string; state: ScopedActivitySourceState };
+
+function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+function maxActivityAt(rows: readonly ActivityRow[]): number | null {
+  let max: number | null = null;
+  for (const row of rows) if (max === null || row.at > max) max = row.at;
+  return max;
+}
+
+function buildFeedItems(
+  rows: readonly ActivityRow[],
+  olderSources: readonly ScopedActivitySourceState[],
+  now: number,
+  withDaySeparators: boolean,
+): ActivityFeedItem[] {
+  const items: ActivityFeedItem[] = [];
+  let lastDay: string | null = null;
+  for (const row of rows) {
+    const dayKey = localDayKey(row.at);
+    if (withDaySeparators && dayKey !== lastDay) {
+      lastDay = dayKey;
+      const separator = daySeparator(row.at, now);
+      items.push({ type: "day", key: `day:${dayKey}`, label: separator.label, zone: separator.zone, title: separator.title });
+    }
+    items.push({ type: "row", key: `row:${row.id}`, row });
+  }
+  for (const state of olderSources) {
+    items.push({ type: "older", key: `older:${state.source}:${state.scope.repository}`, state });
+  }
+  return items;
+}
+
 export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
-  const { inspect } = useShell();
+  const { inspect, layout } = useShell();
   const navigate = useNavigate();
   const router = useRouter();
   const repos = useRepos();
@@ -504,6 +799,18 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   const [warningOpen, setWarningOpen] = useState(false);
   const [lastSuccessAt, setLastSuccessAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [feedWidth, setFeedWidth] = useState<number | null>(null);
+  const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
+  const [bufferState, setBufferState] = useState<FeedBufferState>(() => ({
+    feedKey: "",
+    knownIds: EMPTY_ID_SET,
+    maxAt: null,
+    bufferedIds: EMPTY_ID_SET,
+  }));
+  const atTopRef = useRef(true);
+  const lastInspectedRowIdRef = useRef<string | null>(null);
+  const inspectorOpen = layout.inspector.state !== "CLOSED";
+  const wasInspectorOpenRef = useRef(inspectorOpen);
   const fetchingActivity = useIsFetching({ queryKey: ["activity"] });
   const hadPendingRef = useRef(false);
   const sawRefreshFetchingRef = useRef(false);
@@ -615,6 +922,50 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   const sourceRows = active === null ? filtered : filtered.filter((row) => row.source === active);
   const normalizedQuery = query.trim().toLowerCase();
   const rows = normalizedQuery === "" ? sourceRows : sourceRows.filter((row) => rowSearchText(row).includes(normalizedQuery));
+  const globalDensity: "wide" | "narrow" = (feedWidth ?? 960) < GLOBAL_WIDE_MIN_WIDTH ? "narrow" : "wide";
+  const olderSources = visibleStates.filter((state) => state.cursor !== null && (active === null || state.source === active));
+  const feedKey = JSON.stringify(
+    scope.kind === "global"
+      ? ["global", active, normalizedQuery, canonicalKey]
+      : ["repository", scope.repository, active, normalizedQuery],
+  );
+  const liveIds = new Set(rows.map((row) => row.id));
+  const tracked = bufferState.feedKey === feedKey ? bufferState : null;
+  const addedRows =
+    tracked === null
+      ? []
+      : rows.filter((row) => !tracked.knownIds.has(row.id) && (tracked.maxAt === null || row.at >= tracked.maxAt));
+  let effectiveBuffered: ReadonlySet<string>;
+  if (tracked === null) {
+    effectiveBuffered = EMPTY_ID_SET;
+  } else {
+    const kept = new Set<string>();
+    for (const id of tracked.bufferedIds) if (liveIds.has(id)) kept.add(id);
+    if (addedRows.length > 0 && !atTopRef.current) {
+      for (const row of addedRows) kept.add(row.id);
+      effectiveBuffered = kept;
+    } else if (addedRows.length > 0) {
+      effectiveBuffered = EMPTY_ID_SET;
+    } else {
+      effectiveBuffered = kept.size === tracked.bufferedIds.size ? tracked.bufferedIds : kept;
+    }
+  }
+  const liveMaxAt = maxActivityAt(rows);
+  const nextMaxAt = tracked === null || tracked.maxAt === null ? liveMaxAt : liveMaxAt === null ? tracked.maxAt : Math.max(tracked.maxAt, liveMaxAt);
+  useEffect(() => {
+    if (
+      bufferState.feedKey === feedKey &&
+      bufferState.maxAt === nextMaxAt &&
+      sameIdSet(bufferState.knownIds, liveIds) &&
+      sameIdSet(bufferState.bufferedIds, effectiveBuffered)
+    ) {
+      return;
+    }
+    setBufferState({ feedKey, knownIds: liveIds, maxAt: nextMaxAt, bufferedIds: effectiveBuffered });
+  });
+  const visibleRows = effectiveBuffered.size === 0 ? rows : rows.filter((row) => !effectiveBuffered.has(row.id));
+  const bufferedCount = effectiveBuffered.size;
+  const feedItems = buildFeedItems(visibleRows, olderSources, Date.now(), scope.kind === "global");
 
   const failures = visibleStates.filter((state) => state.error !== null || state.olderError !== null);
   const failureSources = new Set(failures.filter((state) => state.error !== null).map((state) => state.source));
@@ -629,7 +980,6 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
           : `${failures.length} activity reads could not be loaded`;
   const loading = !ready || (visibleStates.length > 0 && visibleStates.every((state) => state.pending));
   const allDown = ready && visibleStates.length > 0 && visibleStates.every((state) => state.error !== null);
-  const olderSources = visibleStates.filter((state) => state.cursor !== null && (active === null || state.source === active));
 
   const ownerOptions: ScopeOption[] = [...new Set(accessibleRepos.map((repo) => repo.owner))].sort(compareStrings).map((owner) => ({ value: owner, label: owner }));
   const allowedRepoOptions = accessibleRepos.filter(
@@ -691,8 +1041,32 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   const inspectRow = (row: ActivityRow) => {
     const ref = row.refs.find((r) => OPENABLE.has(r.kind));
     if (ref === undefined) return;
+    lastInspectedRowIdRef.current = row.id;
     inspect({ kind: ref.kind as "issue" | "pr" | "gh-issue" | "commit", ref: ref.ref });
   };
+
+  const inspectReference = (row: ActivityRow, reference: DrawerableReference) => {
+    lastInspectedRowIdRef.current = row.id;
+    inspect(reference);
+  };
+
+  const showNewEvents = () => {
+    setBufferState((previous) => ({ ...previous, bufferedIds: EMPTY_ID_SET }));
+    setScrollToTopSignal((value) => value + 1);
+  };
+
+  useEffect(() => {
+    if (wasInspectorOpenRef.current && !inspectorOpen) {
+      const id = lastInspectedRowIdRef.current;
+      if (id !== null) {
+        const wrapper = Array.from(document.querySelectorAll<HTMLElement>("[data-activity-row-id]")).find(
+          (element) => element.getAttribute("data-activity-row-id") === id,
+        );
+        wrapper?.querySelector<HTMLElement>('[data-testid="activity-row"]')?.focus();
+      }
+    }
+    wasInspectorOpenRef.current = inspectorOpen;
+  }, [inspectorOpen]);
 
   /** The same reference, opened on GitHub: the row's second action, when the reference has a URL. */
   const externalHref = (row: ActivityRow): string | null => {
@@ -771,11 +1145,11 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   const refreshLabel = lastSuccessAt === null ? "Not refreshed yet" : `Updated ${relativeTime(lastSuccessAt)}`;
 
   return (
-    <section aria-label="Activity" className="flex min-h-0 flex-1 flex-col">
+    <section aria-label="Activity" data-activity-density={scope.kind === "global" ? globalDensity : undefined} className="flex min-h-0 flex-1 flex-col">
       <div className="sticky top-0 z-10 shrink-0 bg-surface" data-testid="activity-toolbar">
         <SurfaceToolbar>
-          <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
-            <h1 className="truncate text-sm font-medium text-ink">{scope.kind === "global" ? "Global activity" : "Activity"}</h1>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1">
+            <h1 className="shrink-0 whitespace-nowrap text-sm font-medium text-ink">{scope.kind === "global" ? "Global activity" : "Activity"}</h1>
             {scope.kind === "repository" && (
               <>
                 <span className="truncate font-mono text-xs text-ink-muted" data-testid="activity-repo-name" title={scope.repository}>
@@ -869,7 +1243,7 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
           </span>
         </div>
       )}
-      <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
+      <div className="flex min-h-0 flex-1 flex-col">
         {!allDown && warningSummary !== null && (
           <div data-testid="activity-partial-warning" role="status" className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-border-muted px-3 py-1 text-xs text-ink-muted">
             <Icon name="alert" size="xs" className="shrink-0 text-danger" />
@@ -900,63 +1274,147 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
             )}
           </div>
         )}
+        {bufferedCount > 0 && (
+          <div className="flex shrink-0 justify-center border-b border-border-muted bg-surface px-3 py-1.5" data-testid="activity-new-events">
+            <button
+              type="button"
+              onClick={showNewEvents}
+              className="rounded-full border border-border-muted bg-raised px-2.5 py-1 text-xs font-medium text-accent-ink outline-none hover:bg-hover focus-visible:bg-hover"
+            >
+              {bufferedCount} new event{bufferedCount === 1 ? "" : "s"} - Show
+            </button>
+          </div>
+        )}
         {scope.kind === "global" && repos.isError ? (
-          <ErrorState title="Tracked repositories unavailable" error={repos.error} />
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
+            <ErrorState title="Tracked repositories unavailable" error={repos.error} />
+          </div>
         ) : allDown ? (
-          <ErrorState title="Activity sources unavailable" error={failures.map(failureDescription).join("\n")} />
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
+            <ErrorState title="Activity sources unavailable" error={failures.map(failureDescription).join("\n")} />
+          </div>
         ) : loading ? (
-          <LoadingState label="Loading activity" />
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
+            <LoadingState label="Loading activity" />
+          </div>
         ) : !ready ? (
-          <LoadingState label="Loading activity" />
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
+            <LoadingState label="Loading activity" />
+          </div>
         ) : rows.length === 0 ? (
-          accessibleRepos.length === 0 && scope.kind === "global" && filters.owners === null && filters.repositories === null ? (
-            <EmptyState icon="activity" title="No tracked repositories">
-              Add or track a repository to see activity across repositories.
-            </EmptyState>
-          ) : (
-            <EmptyState icon="activity" title={noActivityTitle}>
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="rounded-md border border-border-muted px-2 py-1 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/40"
-              >
-                Reset filters
-              </button>
-            </EmptyState>
-          )
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
+            {accessibleRepos.length === 0 && scope.kind === "global" && filters.owners === null && filters.repositories === null ? (
+              <EmptyState icon="activity" title="No tracked repositories">
+                Add or track a repository to see activity across repositories.
+              </EmptyState>
+            ) : (
+              <EmptyState icon="activity" title={noActivityTitle}>
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="rounded-md border border-border-muted px-2 py-1 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/40"
+                >
+                  Reset filters
+                </button>
+              </EmptyState>
+            )}
+          </div>
         ) : (
-          <ol aria-label="Activity feed" className="flex flex-col">
-            {rows.map((row) => (
-              <ReferenceActionsProvider
-                key={row.id}
-                repo={row.repository ?? undefined}
-                open={(reference) => inspect(reference)}
-              >
-                <FeedRow
-                  row={row}
-                  open={openId === row.id}
-                  onToggle={() => setOpenId(openId === row.id ? null : row.id)}
-                  onInspect={row.refs.some((r) => OPENABLE.has(r.kind)) ? () => inspectRow(row) : undefined}
-                  onOpen={row.refs.some((r) => OPENABLE.has(r.kind)) ? () => openRow(row) : undefined}
-                  href={externalHref(row)}
-                />
-              </ReferenceActionsProvider>
-            ))}
-            {olderSources.map((state) => (
-              <li key={`older-${state.source}:${state.scope.repository}`} className="h-row">
-                <ListRow
-                  testId="activity-older"
-                  leading={<Icon name="back" size="xs" className="shrink-0 text-ink-faint" />}
-                  title={
-                    <span className="text-xs text-ink-muted">
-                      {`Load older ${SOURCE_LABEL[state.source].toLowerCase()} activity${scope.kind === "global" ? ` for ${state.scope.repository}` : ""}`}
-                    </span>
+          <VirtualList
+            items={feedItems}
+            rowHeight={(item) => (item.type === "day" ? 28 : item.type === "row" && scope.kind === "global" && globalDensity === "narrow" ? 48 : 32)}
+            getKey={(item) => item.key}
+            label="Activity feed"
+            flush
+            listElement="ol"
+            measureRows={(item) => item.type === "row" && openId === item.row.id}
+            preserveAnchor
+            layoutKey={scope.kind === "global" ? `global:${globalDensity}:${openId ?? ""}` : `repository:${openId ?? ""}`}
+            scrollToTopSignal={scrollToTopSignal}
+            onWidth={(width) => setFeedWidth(width)}
+            onAtTopChange={(atTop) => {
+              atTopRef.current = atTop;
+              if (atTop) {
+                setBufferState((previous) =>
+                  previous.bufferedIds.size === 0 ? previous : { ...previous, bufferedIds: EMPTY_ID_SET },
+                );
+              }
+            }}
+            getItemRole={(item) => (item.type === "day" ? "presentation" : "listitem")}
+            getItemClassName={(item) => (item.type === "row" || item.type === "older" ? "flex flex-col" : undefined)}
+            getItemAttributes={(item) =>
+              item.type === "row"
+                ? {
+                    "data-source": item.row.source,
+                    "data-kind": item.row.kind,
+                    "data-repository": item.row.repository ?? "",
+                    "data-project": item.row.projectId ?? "",
+                    "data-activity-row-id": item.row.id,
                   }
-                  onActivate={() => void loadOlder(state.scope, state.source as Exclude<ActivitySource, "jira">)}
-                />
-              </li>
-            ))}
-          </ol>
+                : item.type === "older"
+                  ? { "data-testid": "activity-older-item" }
+                  : {}
+            }
+            renderRow={(item) => {
+              if (item.type === "day") {
+                return (
+                  <div
+                    role="separator"
+                    aria-label={`${item.label}${item.zone === "" ? "" : ` ${item.zone}`}`}
+                    data-testid="activity-day-separator"
+                    title={item.title}
+                    className="flex h-7 items-center gap-1.5 px-3 text-2xs font-medium uppercase tracking-wide text-ink-faint"
+                  >
+                    <span>{item.label}</span>
+                    {item.zone !== "" && <span className="font-normal normal-case tracking-normal">{item.zone}</span>}
+                  </div>
+                );
+              }
+              if (item.type === "older") {
+                const state = item.state;
+                return (
+                  <ListRow
+                    testId="activity-older"
+                    className="h-row"
+                    leading={<Icon name="back" size="xs" className="shrink-0 text-ink-faint" />}
+                    title={
+                      <span className="text-xs text-ink-muted">
+                        {`Load older ${SOURCE_LABEL[state.source].toLowerCase()} activity${scope.kind === "global" ? ` for ${state.scope.repository}` : ""}`}
+                      </span>
+                    }
+                    onActivate={() => void loadOlder(state.scope, state.source as Exclude<ActivitySource, "jira">)}
+                  />
+                );
+              }
+              const row = item.row;
+              const open = openId === row.id;
+              const canInspect = row.refs.some((r) => OPENABLE.has(r.kind));
+              return (
+                <ReferenceActionsProvider repo={row.repository ?? undefined} open={(reference) => inspectReference(row, reference)}>
+                  {scope.kind === "global" ? (
+                    <GlobalFeedRow
+                      row={row}
+                      open={open}
+                      density={globalDensity}
+                      onToggle={() => setOpenId(openId === row.id ? null : row.id)}
+                      onInspect={canInspect ? () => inspectRow(row) : undefined}
+                      onOpen={canInspect ? () => openRow(row) : undefined}
+                      href={externalHref(row)}
+                    />
+                  ) : (
+                    <FeedRow
+                      row={row}
+                      open={open}
+                      onToggle={() => setOpenId(openId === row.id ? null : row.id)}
+                      onInspect={canInspect ? () => inspectRow(row) : undefined}
+                      onOpen={canInspect ? () => openRow(row) : undefined}
+                      href={externalHref(row)}
+                    />
+                  )}
+                </ReferenceActionsProvider>
+              );
+            }}
+          />
         )}
       </div>
       <footer
