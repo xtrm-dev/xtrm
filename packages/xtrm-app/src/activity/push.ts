@@ -29,6 +29,8 @@ export function pushRow(event: RepoEvent): ActivityRow | null {
   return {
     id: `github:push:${event.id}`,
     source: "github",
+    repository: event.repo,
+    projectId: null,
     kind: "push",
     actor: event.actor,
     verb: multi ? (branch === null ? `pushed ${commits} commits` : `pushed ${commits} commits to`) : "pushed",

@@ -316,6 +316,8 @@ export function mapPull(repo: string, raw: WirePr): PullRequestSummary {
     deletions: raw.deletions ?? null,
     changedFiles: raw.changed_files ?? null,
     comments: raw.comment_count ?? null,
+    mergedAt: raw.merged_at ?? null,
+    closedAt: raw.closed_at ?? null,
     updatedAt: raw.updated_at ?? raw.created_at,
     createdAt: raw.created_at,
     url: raw.url ?? `https://github.com/${repo}/pull/${raw.number}`,
@@ -387,6 +389,8 @@ export function mapPullDetail(repo: string, row: WirePr, detail: WireDetail, che
     body: detail.pr.body ?? row.body,
     author: detail.pr.author ?? row.author,
     url: detail.pr.url ?? row.url,
+    merged_at: detail.pr.merged_at ?? row.merged_at,
+    closed_at: detail.pr.closed_at ?? row.closed_at,
   };
   const base = mapPull(repo, merged);
   // The backend names every failed section in `errors`; a failed section is

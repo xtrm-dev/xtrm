@@ -57,7 +57,7 @@ interface FixturePull extends PullRequestSummary {
 }
 
 const pullSeed: Array<
-  Omit<FixturePull, "url" | "createdAt" | "updatedAt" | "reviewCount"> & {
+  Omit<FixturePull, "url" | "createdAt" | "updatedAt" | "mergedAt" | "closedAt" | "reviewCount"> & {
     ageMin: number;
     /** Omit to derive from `reviews`; null models a source that carries no review data. */
     reviewCount?: number | null;
@@ -249,14 +249,19 @@ const pullSeed: Array<
 
 export const fixturePulls = (repo: string): PullRequestSummary[] => {
   const [owner = "xtrm-dev", name = repo] = repo.includes("/") ? repo.split("/") : ["xtrm-dev", repo];
-  return pullSeed.map((p) => ({
-    ...p,
-    title: p.title,
-    reviewCount: p.reviewCount === undefined ? p.reviews.length : p.reviewCount,
-    url: `https://github.com/${owner}/${name}/pull/${p.number}`,
-    createdAt: ago(p.ageMin + 60),
-    updatedAt: ago(p.ageMin),
-  }));
+  return pullSeed.map((p) => {
+    const updatedAt = ago(p.ageMin);
+    return {
+      ...p,
+      title: p.title,
+      reviewCount: p.reviewCount === undefined ? p.reviews.length : p.reviewCount,
+      url: `https://github.com/${owner}/${name}/pull/${p.number}`,
+      createdAt: ago(p.ageMin + 60),
+      updatedAt,
+      mergedAt: p.state === "merged" ? updatedAt : null,
+      closedAt: p.state === "closed" ? updatedAt : null,
+    };
+  });
 };
 
 export const fixturePullDetail = (repo: string, number: number): PullRequestDetail | null => {

@@ -25,10 +25,25 @@ export interface ActivityRef {
   ref: string;
 }
 
+/** One explicit repository scope: the repo and the Substrate project it maps to. */
+export interface ActivityScope {
+  repository: string;
+  projectId: string | null;
+}
+
+/** Stable identity for a scope, used by query and older-page state keys. */
+export function activityScopeKey(scope: ActivityScope): string {
+  return `${scope.repository}\u0000${scope.projectId ?? ""}`;
+}
+
 export interface ActivityRow {
   /** `${source}:${identity}` — unique across the merged feed. */
   id: string;
   source: ActivitySource;
+  /** GitHub repository fullName (`owner/name`); null for unscoped rows. */
+  repository: string | null;
+  /** Substrate project id; null for GitHub rows and unmapped projects. */
+  projectId: string | null;
   /** Machine kind: `journal.note`, `pr.opened`, `commit`, `issue.closed`, … */
   kind: string;
   /** Who acted; null when the source recorded no actor (never invented). */
@@ -64,4 +79,11 @@ export interface ActivitySourceState {
   error: string | null;
   /** True when the source has not been asked yet. */
   pending: boolean;
+}
+
+/** Per-scope x source state returned by the multi-scope activity query. */
+export interface ScopedActivitySourceState extends ActivitySourceState {
+  scope: ActivityScope;
+  /** A failed older page stays beside the good rows instead of failing the source. */
+  olderError: string | null;
 }

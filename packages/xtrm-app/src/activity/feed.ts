@@ -4,9 +4,9 @@
 
 import type { GithubAdapter, SubstrateAdapter } from "../adapters/types.ts";
 import { journalFeedRows } from "./substrate.ts";
-import { githubIssueRow, pullConversationRows, pullRow } from "./github.ts";
+import { githubIssueRow, pullConversationRows, pullRows } from "./github.ts";
 import { pushRows } from "./push.ts";
-import type { ActivityPage, ActivityRow, ActivitySource } from "./types.ts";
+import type { ActivityPage, ActivityRow, ActivityScope, ActivitySource } from "./types.ts";
 
 /** One page size for every source: the console never loads a whole history. */
 export const ACTIVITY_PAGE = 50;
@@ -15,9 +15,15 @@ export const REVIEWED_PRS = 8;
 /** Push events read per load. The events endpoint is the only source of pushes. */
 export const ACTIVITY_EVENTS = 200;
 
-export interface FeedContext {
-  repo: string;
-  projectId: string | null;
+/**
+ * Per-refresh GitHub request budget for one repository scope: three list reads
+ * (`listPulls`, `listIssues`, `events`) plus up to `REVIEWED_PRS` `getPull`
+ * conversation reads. Refresh is explicit; no poller runs here.
+ */
+export const GITHUB_LIST_CALLS = 3;
+export const GITHUB_CALLS_PER_REPO = GITHUB_LIST_CALLS + REVIEWED_PRS;
+
+export interface FeedContext extends ActivityScope {
   github: GithubAdapter;
   substrate: SubstrateAdapter;
   /** Bridge base path, so tests can point at a stub. */
@@ -25,7 +31,7 @@ export interface FeedContext {
   fetchImpl?: typeof fetch;
 }
 
-/** Substrate: the project-wide journal feed plus one status row per issue. */
+/** Substrate: the project-wide journal feed (journal rows only). */
 export async function loadSubstrate(ctx: FeedContext, cursor: string | null): Promise<ActivityPage> {
   if (ctx.projectId === null) return { source: "substrate", rows: [], cursor: null, error: "no Substrate project is mapped to this repository" };
   // Journal entries only. A status row would have to stamp the board's
@@ -33,7 +39,7 @@ export async function loadSubstrate(ctx: FeedContext, cursor: string | null): Pr
   // transition Substrate never recorded; the project-wide event read that would
   // make it honest is a separate Issue.
   const feed = await ctx.substrate.journalFeed(ctx.projectId, { limit: ACTIVITY_PAGE, cursor });
-  const rows = journalFeedRows({ projectId: ctx.projectId, entries: feed.entries, nextCursor: feed.nextCursor });
+  const rows = journalFeedRows({ projectId: ctx.projectId, entries: feed.entries, nextCursor: feed.nextCursor }, ctx.repository);
   return { source: "substrate", rows, cursor: feed.nextCursor };
 }
 
@@ -44,19 +50,19 @@ export async function loadSubstrate(ctx: FeedContext, cursor: string | null): Pr
  */
 export async function loadGithub(ctx: FeedContext): Promise<ActivityPage> {
   const [pulls, issues, events] = await Promise.all([
-    ctx.github.listPulls(ctx.repo, "all"),
-    ctx.github.listIssues(ctx.repo),
-    ctx.github.events(ctx.repo, ACTIVITY_EVENTS),
+    ctx.github.listPulls(ctx.repository, "all"),
+    ctx.github.listIssues(ctx.repository),
+    ctx.github.events(ctx.repository, ACTIVITY_EVENTS),
   ]);
   const rows: ActivityRow[] = [
-    ...pulls.slice(0, ACTIVITY_PAGE).map((pr) => pullRow(pr, ctx.repo)).filter((r): r is ActivityRow => r !== null),
-    ...issues.slice(0, ACTIVITY_PAGE).map((issue) => githubIssueRow(issue, ctx.repo)).filter((r): r is ActivityRow => r !== null),
+    ...pulls.slice(0, ACTIVITY_PAGE).flatMap((pr) => pullRows(pr, ctx.repository)),
+    ...issues.slice(0, ACTIVITY_PAGE).map((issue) => githubIssueRow(issue, ctx.repository)).filter((r): r is ActivityRow => r !== null),
     ...pushRows(events).slice(0, ACTIVITY_PAGE),
   ];
   const recent = [...pulls].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, REVIEWED_PRS);
   for (const pr of recent) {
-    const detail = await ctx.github.getPull(ctx.repo, pr.number);
-    rows.push(...pullConversationRows(detail, ctx.repo));
+    const detail = await ctx.github.getPull(ctx.repository, pr.number);
+    rows.push(...pullConversationRows(detail, ctx.repository));
   }
   return { source: "github", rows, cursor: null };
 }
