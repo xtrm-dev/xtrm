@@ -68,13 +68,21 @@ export const LEGACY_KEYS: readonly LegacyKey[] = [
   { key: "xtrm.agent.scope.v1", app: "console", store: "sessionStorage", feeds: ["layout.agentScope"], map: (raw) => ({ "layout.agentScope": raw }) },
   // Threads (packages/threads). The `pi-viewer-` names are the pre-rename keys (XTRM-1219): Threads
   // reads them once and copies each value to its `threads-` key, and leaves the old key in place, so this
-  // inventory keeps reading the same names an install that predates the rename still holds.
+  // inventory keeps reading the same names an install that predates the rename still holds. A fresh
+  // install only ever holds the `threads-` names (packages/threads/src/lib/storage.ts), so both are read:
+  // within a class the current name is listed after the old one and wins (XTRM-1257).
   // Threads reads anything but "light" as dark; only the two real values migrate, absence keeps the default.
   { key: "pi-viewer-theme", app: "threads", store: "localStorage", feeds: ["appearance.theme"], map: (raw) => ({ "appearance.theme": raw === "light" || raw === "dark" ? raw : undefined }) },
+  { key: "threads-theme", app: "threads", store: "localStorage", feeds: ["appearance.theme"], map: (raw) => ({ "appearance.theme": raw === "light" || raw === "dark" ? raw : undefined }) },
   { key: "pi-viewer-palette", app: "threads", store: "localStorage", feeds: ["appearance.palette"], map: (raw) => ({ "appearance.palette": PALETTE_PRESETS[raw as PalettePreset] }) },
+  { key: "threads-palette", app: "threads", store: "localStorage", feeds: ["appearance.palette"], map: (raw) => ({ "appearance.palette": PALETTE_PRESETS[raw as PalettePreset] }) },
+  // The mix wins over the preset within either name, exactly as `loadColours()` reads them today.
   { key: "pi-viewer-colours", app: "threads", store: "localStorage", feeds: ["appearance.palette"], map: (raw) => ({ "appearance.palette": json(raw) }) },
+  { key: "threads-colours", app: "threads", store: "localStorage", feeds: ["appearance.palette"], map: (raw) => ({ "appearance.palette": json(raw) }) },
   { key: "pi-viewer-chat-width", app: "threads", store: "localStorage", feeds: ["appearance.chatWidth"], map: mapChatWidth },
+  { key: "threads-chat-width", app: "threads", store: "localStorage", feeds: ["appearance.chatWidth"], map: mapChatWidth },
   { key: "pi-viewer-sidebar", app: "threads", store: "localStorage", feeds: ["layout.foldedGroups"], map: (raw) => ({ "layout.foldedGroups": obj(raw).closed }) },
+  { key: "threads-sidebar", app: "threads", store: "localStorage", feeds: ["layout.foldedGroups"], map: (raw) => ({ "layout.foldedGroups": obj(raw).closed }) },
   { key: "xtrm.console.layout.v1", app: "threads", store: "localStorage", feeds: ["layout.sidebarOpen", "layout.sidebarWidth"], map: (raw) => {
     const { "layout.inspectorWidth": _ignored, ...sidebar } = mapLayout(raw);
     return sidebar;
@@ -85,6 +93,8 @@ export const LEGACY_KEYS: readonly LegacyKey[] = [
 export const NOT_SETTINGS: readonly { key: string; reason: string }[] = [
   { key: "xtrm-viewer:last-seen:", reason: "read state is a log, not a setting (prefix map, one key per thread)" },
   { key: "pi-viewer-design-theme", reason: "docs site only, not app state" },
+  { key: "threads-graph-unlinked", reason: "the graph panel's unlinked toggle; view state, not a setting" },
+  { key: "xtrm.viewer.launch.v1", reason: "the draft composer's launch preferences; per-draft state, not a setting" },
   { key: "inspect / drawer URL params", reason: "link state, carried by the URL" },
 ];
 

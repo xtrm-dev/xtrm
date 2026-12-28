@@ -67,6 +67,14 @@ describe("/settings routes", () => {
     for (const key of SETTING_KEYS) if (!changeable.has(key)) expect(WHERE_TO_CHANGE[key], key).toBeTruthy();
   });
 
+  it("says which values Threads does not read yet", async () => {
+    await mount("/settings/appearance");
+    expect(within(rowOf("appearance.theme")!).getByText(/XTRM-1107/)).toBeTruthy();
+    expect(within(rowOf("appearance.chatWidth")!).getByText(/XTRM-1107/)).toBeTruthy();
+    // settings-placement.md keeps Palette in Settings > appearance; the row must not vanish.
+    expect(rowOf("appearance.palette")).not.toBeNull();
+  });
+
   it("shows a row reset and a section reset only when a value differs from the default", async () => {
     await mount("/settings/appearance");
     const theme = rowOf("appearance.theme")!;
