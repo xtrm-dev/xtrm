@@ -14,7 +14,7 @@
 :root {
   color-scheme: light;
   --x-deep: #f4f4f5;
-  --x-sidebar: #f4f4f5;
+  --x-sidebar: #ffffff;
   --x-surface: #ffffff;
   --x-raised: #ffffff;
   --x-control: #efeff1;
@@ -90,10 +90,12 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* Dark ladder: the rail sits at #232323 and the raised plane at #1e1e1e, so a control that has to
-     be readable against the rail (the sources strip at #1c1c1c) is seven steps below it, not two. */
+  /* Dark ladder: the sidebar sits at #1c1c1c, the rendered tone of the open inspector (raised
+     #1e1e1e at 75% pinned over surface #151515; 70% floating lands one step lower at #1b1b1b),
+     so the rail and the open pane read as one plane. In light the same rule gives #ffffff,
+     which is what the open inspector renders there. The sources strip shares the #1c1c1c tone. */
   --x-deep: #0d0d0d;
-  --x-sidebar: #232323;
+  --x-sidebar: #1c1c1c;
   --x-surface: #151515;
   --x-raised: #1e1e1e;
   --x-control: #262626;
@@ -467,5 +469,39 @@
   [data-expand-popover],
   [data-expand-popover-surface] {
     transition-duration: 0s;
+  }
+}
+
+/*
+ * Inspector glass (replicated from packages/threads `.thread-inspector`): the open
+ * inspector frame samples the main column behind it instead of painting an opaque
+ * plane. The overlay (floating) variant is the most transparent and the maximized
+ * variant the most opaque, over the same blur(20px) saturate(115%). The mixes are
+ * lowered from Threads' floating 85% / pinned 88% / detail 92% to 70% / 75% / 82%
+ * (operator ruling): the console's page planes sit close to raised, so the Threads
+ * strengths read as opaque there and nothing behind the pane showed through.
+ * Unsupported engines and reduced-transparency users keep the opaque raised plane.
+ */
+.inspector-glass {
+  background: var(--x-raised);
+}
+@supports ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
+  .inspector-glass {
+    background: color-mix(in srgb, var(--x-raised) 75%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(115%);
+    backdrop-filter: blur(20px) saturate(115%);
+  }
+  .inspector-glass[data-variant="overlay"] {
+    background: color-mix(in srgb, var(--x-raised) 70%, transparent);
+  }
+  .inspector-glass[data-variant="maximized"] {
+    background: color-mix(in srgb, var(--x-raised) 82%, transparent);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .inspector-glass {
+    background: var(--x-raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
