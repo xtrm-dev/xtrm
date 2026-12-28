@@ -26,6 +26,10 @@ const fixtureRepoList = (): Repo[] => {
   return [...repos, ...extra];
 };
 
+/** P1-D measurement knob: keep the tracked repository list but return no GitHub activity rows. */
+const fixtureActivityOnly = (): boolean =>
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fixtureActivityOnly") === "1";
+
 const now = Date.parse("2026-09-16T17:00:00Z");
 const ago = (m: number) => new Date(now - m * 60_000).toISOString();
 
@@ -345,9 +349,11 @@ export const fixtureGithub: GithubAdapter = {
     return repos.map((r, i) => ({ fullName: r.fullName, pushes: 12 - i * 2, prEvents24h: 5 - i, issueEvents24h: i, lastEventAt: ago(i * 90) }));
   },
   async events(repo, limit = 200) {
+    if (fixtureActivityOnly()) return [];
     return fixtureEvents(repo).slice(0, limit);
   },
   async listPulls(repo, state: PullListState = "open") {
+    if (fixtureActivityOnly()) return [];
     const rows = fixturePulls(repo);
     if (state === "all") return rows;
     if (state === "closed") return rows.filter((p) => p.state !== "open");
@@ -359,6 +365,7 @@ export const fixtureGithub: GithubAdapter = {
     return detail;
   },
   async listIssues(repo) {
+    if (fixtureActivityOnly()) return [];
     return fixtureIssues(repo);
   },
   async getIssue(repo, number: number) {

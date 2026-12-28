@@ -535,6 +535,100 @@ describe("Global Activity surface (XTRM-1369)", () => {
     history.back();
     await waitFor(() => expect(router.state.location.search).toMatchObject({ type: ["review"], time: "all" }));
     expect(await screen.findByRole("button", { name: "Reset filters" })).toBeTruthy();
+    history.forward();
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ time: "24h" }));
+  });
+
+  it("intersects owner and repository multi-selects and treats Clear as unrestricted", async () => {
+    const repos = [repo("alpha/app"), repo("alpha/tools"), repo("beta/app")];
+    const github = multiRepoGithub(repos, {
+      "alpha/app": [pull("alpha/app", 1, "Alpha app change")],
+      "alpha/tools": [pull("alpha/tools", 2, "Alpha tools change")],
+      "beta/app": [pull("beta/app", 3, "Beta app change")],
+    });
+    const { router } = renderActivity(
+      { github },
+      `/activity?owner=${encodeURIComponent(JSON.stringify(["alpha"]))}&repository=${encodeURIComponent(JSON.stringify(["alpha/app", "alpha/tools"]))}&time=all`,
+    );
+    const reposOf = (list: HTMLElement) =>
+      within(list)
+        .getAllByRole("listitem")
+        .filter((item) => item.getAttribute("data-source") === "github")
+        .map((item) => item.getAttribute("data-repository"));
+    let list = await feed();
+    expect(reposOf(list).sort()).toEqual(["alpha/app", "alpha/tools"]);
+
+    // Narrow the repository selection inside the owner filter: both dimensions intersect.
+    await userEvent.click(screen.getByRole("button", { name: /Repositories filter/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Repositories options" });
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "alpha/tools" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ owner: ["alpha"], repository: ["alpha/app"], time: "all" }));
+    list = await feed();
+    expect(reposOf(list)).toEqual(["alpha/app"]);
+
+    // Clear restores the unrestricted null scope, not an explicit empty selection.
+    await userEvent.click(screen.getByRole("button", { name: /Repositories filter/ }));
+    dialog = await screen.findByRole("dialog", { name: "Repositories options" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ owner: ["alpha"], time: "all" }));
+    expect((router.state.location.search as Record<string, unknown>).repository).toBeUndefined();
+    list = await feed();
+    expect(reposOf(list).sort()).toEqual(["alpha/app", "alpha/tools"]);
+
+    await userEvent.click(screen.getByRole("button", { name: /Organizations filter/ }));
+    dialog = await screen.findByRole("dialog", { name: "Organizations options" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect((router.state.location.search as Record<string, unknown>).owner).toBeUndefined());
+    list = await feed();
+    expect(reposOf(list).sort()).toEqual(["alpha/app", "alpha/tools", "beta/app"]);
+  });
+
+  it("shows the no-matches empty state with Reset filters when filters match nothing", async () => {
+    const { github } = twoOwners();
+    renderActivity({ github }, `/activity?type=${encodeURIComponent(JSON.stringify(["review"]))}&time=all`);
+    expect(await screen.findByText("No activity matches these filters")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: /activity feed/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset filters" })).toBeTruthy();
+  });
+
+  it("does not substitute the shell repository into global rows or filters", async () => {
+    localStorage.setItem("xtrm.console.repo.v1", "beta/app");
+    const { github } = twoOwners();
+    const { router } = renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const rows = within(list)
+      .getAllByRole("listitem")
+      .filter((item) => item.getAttribute("data-source") === "github")
+      .map((item) => item.getAttribute("data-repository"));
+    expect(new Set(rows)).toEqual(new Set(["alpha/app", "beta/app"]));
+    const search = router.state.location.search as Record<string, unknown>;
+    expect(search.repository).toBeUndefined();
+    expect(search.owner).toBeUndefined();
+  });
+
+  it("resolves the Inspector to the row's own repository across scopes", async () => {
+    const { repos, github: base } = twoOwners();
+    const calls: string[] = [];
+    const github: GithubAdapter = {
+      ...base,
+      async getPull(repoName, number) {
+        calls.push(`${repoName}#${number}`);
+        return base.getPull(repoName, number);
+      },
+    };
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const betaRow = within(list)
+      .getAllByRole("listitem")
+      .find((item) => item.getAttribute("data-repository") === "beta/app")!;
+    await userEvent.click(betaRow.querySelector("[data-testid='activity-target'] button") as HTMLElement);
+    const drawer = await screen.findByTestId("inspector-drawer");
+    await waitFor(() => expect(drawer.textContent).toContain("Beta change"));
+    expect(calls).toContain("beta/app#2");
+    expect(calls).not.toContain("alpha/app#2");
   });
 
   it("searches repositories by owner, groups them by owner, and commits time and repository controls once", async () => {

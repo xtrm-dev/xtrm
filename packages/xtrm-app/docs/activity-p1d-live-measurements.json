@@ -1,0 +1,234 @@
+{
+  "meta": {
+    "issue": "XTRM-1371",
+    "generated_at": "2026-12-28T21:32:35.222Z",
+    "mode": "live",
+    "viewport": "1440x900",
+    "browser": "chromium 153.0.8010.12",
+    "machine": {
+      "platform": "linux",
+      "release": "6.12.118+deb13-amd64",
+      "arch": "x64",
+      "cpuModel": "AMD EPYC 9645 96-Core Processor",
+      "cpuCount": 12,
+      "totalMemoryGiB": 31.3,
+      "node": "v24.15.0"
+    },
+    "method": {
+      "source": "live GitHub API via Console v2 backend, fixture Substrate adapter (10 canned journal rows for xtrm-dev/xtrm)",
+      "upstream_request_count": "counted by local forwarding proxy between Console backend and https://api.github.com",
+      "api_request_count": "browser requests to /api/github counted with page.on('request')",
+      "filter_latency": "time-preset click to committed DOM mutation plus next animation frame",
+      "update_latency": "Refresh click to settled refresh + Updated label change (includes live GitHub network and server reads)"
+    },
+    "repos": [
+      "xtrm-dev/xtrm",
+      "xtrm-dev/core",
+      "xtrm-dev/specialists"
+    ],
+    "baseline_repo": "xtrm-dev/xtrm",
+    "rate_limit_limit": 5000,
+    "rate_limit_before": {
+      "limit": 5000,
+      "remaining": 4944,
+      "reset": 1798494380,
+      "used": 56
+    }
+  },
+  "baseline_single_repo": {
+    "initial": {
+      "upstreamRequests": 102,
+      "apiRequests": 57,
+      "loadMs": 13977.28,
+      "dom": {
+        "domNodes": 1067,
+        "feedDomNodes": 808,
+        "renderedRows": 32,
+        "bodyChars": 2362,
+        "heapUsedMB": 39.76
+      }
+    },
+    "refresh": {
+      "samples": [
+        10807.5
+      ],
+      "p50": 10807.5,
+      "p95": 10807.5,
+      "upstreamRequests": 73,
+      "apiRequests": 27
+    }
+  },
+  "real_multi_repo": {
+    "initial": {
+      "repoList": [
+        "xtrm-dev/xtrm",
+        "xtrm-dev/core",
+        "xtrm-dev/specialists"
+      ],
+      "upstreamRequests": 216,
+      "apiRequests": 84,
+      "loadMs": 12895.56,
+      "tabs": [
+        "All476",
+        "GitHub466",
+        "Substrate10"
+      ],
+      "dom": {
+        "domNodes": 1174,
+        "feedDomNodes": 903,
+        "renderedRows": 29,
+        "bodyChars": 4325,
+        "heapUsedMB": 40.62
+      },
+      "scroll": {
+        "steps": 30,
+        "frameMs": {
+          "n": 30,
+          "p50": 83.3,
+          "p95": 216.7,
+          "max": 216.7,
+          "min": 15.8,
+          "samples": [
+            15.8,
+            50,
+            66.6,
+            66.6,
+            66.6,
+            66.6,
+            66.6,
+            66.7,
+            66.7,
+            66.7,
+            66.7,
+            66.7,
+            83.2,
+            83.3,
+            83.3,
+            83.3,
+            83.3,
+            83.4,
+            83.4,
+            83.4,
+            83.4,
+            99.9,
+            100,
+            100.1,
+            150,
+            150,
+            166.7,
+            216.6,
+            216.7,
+            216.7
+          ]
+        },
+        "maxScrollTop": 15383,
+        "renderedRowsAtBottom": 23,
+        "firstRenderedId": "github:xtrm-dev/core#979",
+        "lastRenderedId": "github:issue:xtrm-dev/specialists#414",
+        "domAfterScroll": {
+          "domNodes": 971,
+          "feedDomNodes": 700,
+          "renderedRows": 23,
+          "bodyChars": 3469,
+          "heapUsedMB": 41.54
+        }
+      }
+    },
+    "filter": {
+      "samples": {
+        "n": 20,
+        "p50": 177.3,
+        "p95": 413.2,
+        "max": 467,
+        "min": 127.4,
+        "samples": [
+          127.4,
+          129.4,
+          133.4,
+          151.7,
+          155,
+          164.5,
+          167.8,
+          173,
+          177,
+          177.3,
+          183.3,
+          189.2,
+          289.2,
+          313.5,
+          329.5,
+          336.1,
+          351.1,
+          403.5,
+          413.2,
+          467
+        ]
+      },
+      "upstreamRequestsDuringFilter": 0
+    },
+    "refresh": {
+      "samples": {
+        "n": 5,
+        "p50": 10741.54,
+        "p95": 11537.4,
+        "max": 11537.4,
+        "min": 9870.16,
+        "samples": [
+          9870.16,
+          10520.97,
+          10741.54,
+          11004.86,
+          11537.4
+        ]
+      },
+      "details": [
+        {
+          "sample": 1,
+          "ms": 11537.4,
+          "upstreamRequests": 117,
+          "apiRequests": 81
+        },
+        {
+          "sample": 2,
+          "ms": 9870.16,
+          "upstreamRequests": 117,
+          "apiRequests": 81
+        },
+        {
+          "sample": 3,
+          "ms": 11004.86,
+          "upstreamRequests": 135,
+          "apiRequests": 81
+        },
+        {
+          "sample": 4,
+          "ms": 10520.97,
+          "upstreamRequests": 117,
+          "apiRequests": 81
+        },
+        {
+          "sample": 5,
+          "ms": 10741.54,
+          "upstreamRequests": 159,
+          "apiRequests": 81
+        }
+      ],
+      "meanUpstreamRequests": 129,
+      "meanApiRequests": 81
+    }
+  },
+  "rate_limit": {
+    "before": {
+      "limit": 5000,
+      "remaining": 4944,
+      "reset": 1798494380,
+      "used": 56
+    },
+    "after": {
+      "limit": 5000,
+      "remaining": 4513,
+      "reset": 1798494380,
+      "used": 487
+    }
+  }
+}

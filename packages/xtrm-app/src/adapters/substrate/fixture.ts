@@ -1,8 +1,23 @@
 import type { IssueDetail, IssueSummary, JournalEntry, SubstrateAdapter } from "../types.ts";
+import { syntheticJournalEntries, syntheticRefreshEntry } from "../../test/activity-synthetic.ts";
 import { parseContract } from "./contract.ts";
 import { mapClosure, mapJournalEntry, mapTrace } from "./live.ts";
 
 // Development fixture with in-memory mutations. Shapes follow `substrate-cli/v1`; content is illustrative.
+
+/** Browser-only volume knob for P1-D measurements: `?fixtureActivityEvents=1000` returns synthetic journal rows. */
+function fixtureActivityEvents(): number {
+  if (typeof window === "undefined") return 0;
+  const requested = Number(new URLSearchParams(window.location.search).get("fixtureActivityEvents") ?? 0);
+  return Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : 0;
+}
+
+/** Browser-only refresh knob: `?fixtureActivityBump=1` adds one newer row per journal read. */
+function fixtureActivityBump(): boolean {
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fixtureActivityBump") === "1";
+}
+
+let syntheticFeedCalls = 0;
 
 const TITLES: Array<[string, string, string]> = [
   ["epic", "open", "Console v2 executable shell"],
@@ -129,6 +144,16 @@ export function createFixtureSubstrate(): SubstrateAdapter {
     source: "fixture",
     /** Canned project-wide journal page: every kind the feed can render, newest first. */
     async journalFeed(_projectId, opts) {
+      const requested = fixtureActivityEvents();
+      if (requested > 0) {
+        syntheticFeedCalls += 1;
+        const population = syntheticJournalEntries(requested);
+        const added = fixtureActivityBump()
+          ? Array.from({ length: syntheticFeedCalls - 1 }, (_, index) => syntheticRefreshEntry(index + 1, requested)).reverse()
+          : [];
+        // The synthetic volume is a measurement test condition, not a page-size contract.
+        return { entries: [...added, ...population], nextCursor: null };
+      }
       const base = Date.parse("2026-11-12T11:00:00Z");
       const kinds = ["note", "finding", "decision", "blocker", "milestone", "handoff", "result", "checkpoint", "compaction", "cancel"];
       const entries = kinds.map((kind, i) => ({

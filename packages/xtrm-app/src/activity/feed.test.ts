@@ -125,6 +125,31 @@ describe("activity loaders (XTRM-757, XTRM-1368)", () => {
     expect(page.rows[0]!.projectId).toBe("prj_x");
   });
 
+  it("passes the substrate cursor through and returns the next cursor for older pages", async () => {
+    const requested: Array<string | null | undefined> = [];
+    const substrate = {
+      journalFeed: async (_projectId: string, opts?: { cursor?: string | null }) => {
+        requested.push(opts?.cursor);
+        return opts?.cursor === "cursor-1"
+          ? {
+              entries: [{ id: "j2", issueRef: "XTRM-2", issueId: "i2", sequence: 1, kind: "note", issueRevision: 1, createdAt: 1_700_000_000_000, semantic: { summary: "older" } }],
+              nextCursor: null,
+            }
+          : {
+              entries: [{ id: "j1", issueRef: "XTRM-1", issueId: "i1", sequence: 2, kind: "note", issueRevision: 1, createdAt: 1_700_000_100_000, semantic: { summary: "newer" } }],
+              nextCursor: "cursor-1",
+            };
+      },
+    } as unknown as SubstrateAdapter;
+    const first = await loadSourceState("substrate", ctx({ repository: "o/r", projectId: "prj_x", substrate }));
+    expect(first.cursor).toBe("cursor-1");
+    expect(first.rows.map((row) => row.object)).toEqual(["XTRM-1 — newer"]);
+    const older = await loadSourceState("substrate", ctx({ repository: "o/r", projectId: "prj_x", substrate }), first.cursor);
+    expect(requested).toEqual([null, "cursor-1"]);
+    expect(older.cursor).toBeNull();
+    expect(older.rows.map((row) => row.object)).toEqual(["XTRM-2 — older"]);
+  });
+
   it("returns one row per github object and skips a row with no readable date", async () => {
     const github = {
       listPulls: async () => [pr({ number: 1 }), pr({ number: 2, createdAt: "not-a-date" })],
