@@ -424,7 +424,14 @@ function GlobalFeedRow({
         onActivate={onInspect}
         onDoubleClick={onOpen}
         onKeyDown={(event) => rowKeyDown(event, open, expandable, onToggle)}
-        actions={<RowActions row={row} href={href} />}
+        actions={
+          // Fixed two-button width (2 x 20px + 4px gap), end-aligned: rows with a
+          // GitHub href render two actions, others one — reserving the full width
+          // always keeps the actor column anchored at the same x on every row.
+          <span data-testid="activity-row-actions" className="flex w-11 shrink-0 items-center justify-end gap-1">
+            <RowActions row={row} href={href} />
+          </span>
+        }
       >
         {body}
       </Row>

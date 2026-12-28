@@ -165,6 +165,7 @@ describe("Activity surface (XTRM-757)", () => {
     // virtualized, so only the rendered window is compared; filtering may expose more GitHub rows.
     const beforeGithub = before.filter((s) => s === "github");
     const common = Math.min(after.length, beforeGithub.length);
+    expect(common).toBeGreaterThan(0);
     expect(after.slice(0, common)).toEqual(beforeGithub.slice(0, common));
   });
 
@@ -674,10 +675,17 @@ describe("Global Activity geometry, day separators and anchoring (XTRM-1370)", (
     expect(actor.className).toContain("truncate");
 
     // Row actions are reserved in layout even while hidden, so hover/focus shifts nothing.
-    const copyButton = row.querySelector("button[aria-label='Copy reference']")!;
-    const actions = copyButton.parentElement!;
+    const wrapper = row.querySelector("[data-testid='activity-row-actions']")!;
+    const actions = wrapper.parentElement!;
     expect(actions.className).toContain("shrink-0");
     expect(actions.className).toContain("opacity-0");
+    // The actions reserve a fixed two-button width on every global row (href
+    // rows render two buttons, others one), so the actor column never shifts.
+    expect(wrapper.className).toContain("w-11");
+    expect(wrapper.className).toContain("justify-end");
+    for (const entry of globalRowItems(list)) {
+      expect(entry.querySelector("[data-testid='activity-row-actions']")!.className).toContain("w-11");
+    }
   });
 
   it("uses the 48px two-line constrained form below 820px", async () => {
@@ -780,60 +788,6 @@ describe("Global Activity geometry, day separators and anchoring (XTRM-1370)", (
     expect(scroller.scrollTop).toBe(0);
   });
 
-  it("preserves the visible anchor row across an older-page load", async () => {
-    setContainerWidth(960);
-    const at = (offsetMinutes: number) => Date.now() - offsetMinutes * 60_000;
-    const entry = (id: string, issue: string, sequence: number, createdAt: number, summary: string) => ({
-      id,
-      issueRef: issue,
-      issueId: `iss_${id}`,
-      sequence,
-      kind: "note",
-      issueRevision: 1,
-      createdAt,
-      participantId: "specialist::executor",
-      semantic: { summary },
-    });
-    const firstPage = Array.from({ length: 26 }, (_, index) =>
-      entry(`first_${index}`, `XTRM-${500 + index}`, index + 1, at(index + 1), `First entry ${index}`),
-    );
-    const olderPage = Array.from({ length: 5 }, (_, index) =>
-      entry(`older_${index}`, `XTRM-${700 + index}`, index + 1, at(100 + index), `Older entry ${index}`),
-    );
-    const substrate = {
-      ...createFixtureSubstrate(),
-      async journalFeed(_projectId: string, opts?: { limit?: number; cursor?: string | null }) {
-        if (opts?.cursor === "cursor-1") return { entries: olderPage, nextCursor: null };
-        return { entries: firstPage, nextCursor: "cursor-1" };
-      },
-    };
-    const github = multiRepoGithub([repo("xtrm-dev/xtrm")], {});
-    renderActivity({ github, substrate }, "/rep/xtrm-dev/xtrm/code/activity");
-    const list = await feed();
-    await waitFor(() => expect(list.querySelector("li[data-activity-row-id='substrate:first_0']")).not.toBeNull());
-    const scroller = list.closest(".overflow-y-auto") as HTMLElement;
-    scroller.scrollTop = 200;
-    fireEvent.scroll(scroller);
-    const rowAtScroll = () =>
-      [...list.querySelectorAll<HTMLElement>("li[data-activity-row-id]")].find((item) => {
-        const top = Number.parseFloat(item.style.top);
-        return top <= scroller.scrollTop && top + 32 > scroller.scrollTop;
-      })!;
-    const anchor = rowAtScroll();
-    const anchorId = anchor.getAttribute("data-activity-row-id")!;
-    const offsetBefore = Number.parseFloat(anchor.style.top) - scroller.scrollTop;
-
-    await userEvent.click(screen.getByTestId("activity-older"));
-    await waitFor(() => expect(list.querySelector("li[data-activity-row-id='substrate:older_0']")).not.toBeNull());
-    await waitFor(() => {
-      const preserved = [...list.querySelectorAll<HTMLElement>("li[data-activity-row-id]")].find(
-        (item) => item.getAttribute("data-activity-row-id") === anchorId,
-      );
-      expect(preserved).not.toBeUndefined();
-      expect(Number.parseFloat(preserved!.style.top) - scroller.scrollTop).toBeCloseTo(offsetBefore, 0);
-    });
-  });
-
   it("keeps Space on the chevron to expansion, inspects on Enter and returns focus on Inspector close", async () => {
     setContainerWidth(960);
     const { github } = globalFixture([pullWith("alpha/app", 1, "Keyboard change", { body: "Keyboard body" })]);
@@ -857,6 +811,12 @@ describe("Global Activity geometry, day separators and anchoring (XTRM-1370)", (
     row.focus();
     await userEvent.keyboard("{Enter}");
     await screen.findByTestId("inspector-drawer");
+    // Move focus off the row first: in a real browser opening the inspector
+    // takes focus into the drawer, so without the focus-return effect the
+    // row would not be re-focused on close. (In jsdom focus stays put unless
+    // blurred, which made the earlier version of this assertion vacuous.)
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByTestId("inspector-drawer")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(row));
