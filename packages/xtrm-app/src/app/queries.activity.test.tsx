@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { AdaptersProvider, fixtureAdapters, type GithubAdapter, type PullRequestDetail, type PullRequestSummary, type SubstrateAdapter } from "../adapters/index.tsx";
 import type { ActivityScope } from "../activity/types.ts";
-import { useActivityFeed } from "./queries.ts";
+import { MAX_ACTIVITY_CONCURRENT_QUERIES, useActivityFeed } from "./queries.ts";
 
 const pr = (repo: string, number: number): PullRequestSummary => ({
   number,
@@ -103,6 +103,36 @@ describe("useActivityFeed multi-scope (XTRM-1368)", () => {
       ]),
     );
     expect(keys).toHaveLength(4);
+  });
+
+  it("bounds concurrent scope x source query execution to the configured cap", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const journalFeed = vi.fn(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active -= 1;
+      return { entries: [], nextCursor: null };
+    });
+    const substrate = { ...fixtureAdapters.substrate, journalFeed } as unknown as SubstrateAdapter;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <AdaptersProvider adapters={{ ...fixtureAdapters, github: fixtureAdapters.github, substrate }}>{children}</AdaptersProvider>
+      </QueryClientProvider>
+    );
+    const manyScopes: ActivityScope[] = Array.from({ length: 10 }, (_, index) => ({
+      repository: `o/r${index}`,
+      projectId: `p${index}`,
+    }));
+    const { result } = renderHook(() => useActivityFeed({ scopes: manyScopes, enabled: { github: false } }), { wrapper });
+    await waitFor(
+      () => expect(result.current.states.filter((state) => state.source === "substrate").every((state) => !state.pending)).toBe(true),
+      { timeout: 5_000 },
+    );
+    expect(journalFeed).toHaveBeenCalledTimes(10);
+    expect(maxActive).toBe(MAX_ACTIVITY_CONCURRENT_QUERIES);
   });
 
   it("appends an older page only to the scope and source that asked for it", async () => {

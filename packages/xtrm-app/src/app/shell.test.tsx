@@ -74,6 +74,29 @@ describe("Console v2 shell", () => {
     expect(screen.getByTestId("integration-unbound")).toBeTruthy();
   });
 
+  it("shows Global activity above RepositorySelector and keeps exactly one Activity row active on both routes", async () => {
+    const { router } = renderAt("/activity");
+    const sidebar = await screen.findByTestId("context-sidebar");
+    const globalRow = within(sidebar).getByRole("button", { name: "Global activity" });
+    const repoActivity = within(sidebar).getByRole("button", { name: /^Activity$/ });
+    const selector = within(sidebar).getByRole("button", { name: /^Repository:/ });
+    expect(globalRow.getAttribute("aria-current")).toBe("true");
+    expect(repoActivity.getAttribute("aria-current")).toBeNull();
+    expect(globalRow.compareDocumentPosition(selector) & 4).toBe(4);
+    expect(selector.compareDocumentPosition(repoActivity) & 4).toBe(4);
+    expect(globalRow.textContent).not.toMatch(/\d/);
+
+    fireEvent.click(repoActivity);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/rep/xtrm-dev/xtrm/code/activity"));
+    expect(globalRow.getAttribute("aria-current")).toBeNull();
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: /^Activity$/ }).getAttribute("aria-current")).toBe("true"));
+
+    fireEvent.click(globalRow);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/activity"));
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: "Global activity" }).getAttribute("aria-current")).toBe("true"));
+    expect(within(sidebar).getByRole("button", { name: /^Activity$/ }).getAttribute("aria-current")).toBeNull();
+  });
+
   it("renders deferred modes as explicit placeholders, not broken routes", async () => {
     renderAt("/agents");
     expect(await screen.findByText("Agents is not part of this vertical")).toBeTruthy();

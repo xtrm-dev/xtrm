@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { fixtureAdapters } from "../adapters/index.tsx";
 import { createFixtureSubstrate } from "../adapters/substrate/fixture.ts";
-import { MODES, PROJECT_SECTIONS, REPO_SECTIONS, destinationHref, modeHref } from "./destinations.ts";
+import { GLOBAL_ACTIVITY, GLOBAL_DESTINATIONS, MODES, PROJECT_SECTIONS, REPO_SECTIONS, destinationHref, modeHref } from "./destinations.ts";
 import { createAppRouter } from "./router.tsx";
 
 const REPO = { owner: "mercury", name: "market-data" };
@@ -22,6 +22,12 @@ function renderAt(url: string) {
 const projectItem = REPO_SECTIONS.flatMap((s) => s.items).find((i) => i.id === "project")!;
 
 describe("Project destinations", () => {
+  it("declares Global activity as a root-level destination", () => {
+    expect(GLOBAL_ACTIVITY.path).toBe("/activity");
+    expect(GLOBAL_DESTINATIONS).toContain(GLOBAL_ACTIVITY);
+    expect(GLOBAL_ACTIVITY.icon).toBe("activity");
+  });
+
   it("resolves the Project rail entry to the selected repository", () => {
     expect(destinationHref(REPO, projectItem)).toBe("/rep/mercury/market-data/project");
     expect(projectItem.path).toBeUndefined();
@@ -97,5 +103,17 @@ describe("retired routes redirect", () => {
     expect(await screen.findByRole("region", { name: "Integration" })).toBeTruthy();
     expect(await screen.findByTestId("integration-gap-count")).toBeTruthy();
     expect(screen.queryByText(/Binding configuration and drift detail arrive/)).toBeNull();
+  });
+});
+
+describe("Global activity route", () => {
+  it("registers /activity and keeps its filter search alongside the drawer search", async () => {
+    const { router } = renderAt("/activity?time=all&inspect=issue:XTRM-300");
+    expect(router.state.location.pathname).toBe("/activity");
+    expect(await screen.findByRole("region", { name: "Activity" })).toBeTruthy();
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({ time: "all", inspect: "issue:XTRM-300" }),
+    );
+    expect(screen.getByTestId("inspector-drawer")).toBeTruthy();
   });
 });

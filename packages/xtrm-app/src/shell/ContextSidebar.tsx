@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAdapters } from "../adapters/index.tsx";
 import { AgentSidebar } from "../agent/AgentSidebar.tsx";
 import { useAgentStore } from "../agent/workspace.tsx";
-import { AGENT_MODE, MODES, PROJECT_SECTIONS, REPO_SECTIONS, RESEARCH_SECTIONS, destinationHref, halfForPath, modeForPath, repoHref, type Half } from "../app/destinations.ts";
+import { AGENT_MODE, GLOBAL_ACTIVITY, MODES, PROJECT_SECTIONS, REPO_SECTIONS, RESEARCH_SECTIONS, destinationHref, halfForPath, modeForPath, repoHref, type Half } from "../app/destinations.ts";
 import { isInvalidManifestRow } from "../adapters/research/types.ts";
 import { projectForRepo, useConnection, useIssues, useProjects, useRepoStats, useRepos, useResearchRuns } from "../app/queries.ts";
 import { ExpandPopover } from "../ui/expand-popover.tsx";
@@ -318,6 +318,14 @@ function WorkSidebar({ pathname }: { pathname: string }) {
   const [projectOpen, setProjectOpen] = useState(true);
   return (
     <>
+      <div className="px-2">
+        <SidebarRow
+          icon={GLOBAL_ACTIVITY.icon}
+          label={GLOBAL_ACTIVITY.label}
+          selected={pathname === GLOBAL_ACTIVITY.path}
+          onActivate={() => go(GLOBAL_ACTIVITY.path!)}
+        />
+      </div>
       <div className="px-2">
         <RepositorySelector />
       </div>

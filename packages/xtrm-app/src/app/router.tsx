@@ -8,7 +8,7 @@ import { IssuesSurface } from "../issues/IssuesSurface.tsx";
 import { AppShell } from "../shell/AppShell.tsx";
 import { DEFAULT_REPO, REPO_KEY } from "../shell/context.tsx";
 import { validateDrawerSearch } from "../shell/layout.ts";
-import { ActivitySurface } from "../surfaces/ActivitySurface.tsx";
+import { ActivitySurface, validateActivitySearch } from "../surfaces/ActivitySurface.tsx";
 import { ContentSurface } from "../github/ContentSurface.tsx";
 import { GithubIssuesSurface } from "../github/IssuesSurface.tsx";
 import { ReleasesSurface } from "../github/ReleasesSurface.tsx";
@@ -155,11 +155,30 @@ export function createAppRouter({ adapters, history, queryClient = new QueryClie
     component: RunComparisonSurface,
   });
 
+  // Global Activity (XTRM-1369): a root-level surface with explicit multi-repository scope.
+  // Its search validator is additive with the drawer's, so `?inspect=` survives filter changes.
+  const activityRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/activity",
+    validateSearch: (search: Record<string, unknown>) => ({ ...validateDrawerSearch(search), ...validateActivitySearch(search) }),
+    component: function GlobalActivityRoute() {
+      return <ActivitySurface scope={{ kind: "global" }} />;
+    },
+  });
+
   const repoRoute = createRoute({ getParentRoute: () => rootRoute, path: "/rep/$owner/$repo", component: Outlet });
+  const repoActivityRoute = createRoute({
+    getParentRoute: () => repoRoute,
+    path: "/code/activity",
+    component: function RepoActivityRoute() {
+      const { owner, repo } = repoActivityRoute.useParams();
+      return <ActivitySurface scope={{ kind: "repository", repository: `${owner}/${repo}` }} />;
+    },
+  });
   const repoChildren = [
     createRoute({ getParentRoute: () => repoRoute, path: "/work/issues", component: IssuesSurface }),
     createRoute({ getParentRoute: () => repoRoute, path: "/work/issues/$issueRef", component: IssuePage }),
-    createRoute({ getParentRoute: () => repoRoute, path: "/code/activity", component: ActivitySurface }),
+    repoActivityRoute,
     createRoute({ getParentRoute: () => repoRoute, path: "/code/pulls", component: PullsSurface }),
     createRoute({ getParentRoute: () => repoRoute, path: "/code/issues", component: GithubIssuesSurface }),
     createRoute({ getParentRoute: () => repoRoute, path: "/code/releases", component: ReleasesSurface }),
@@ -203,6 +222,7 @@ export function createAppRouter({ adapters, history, queryClient = new QueryClie
     agentSessionRoute,
     workRoute,
     repositoriesRoute,
+    activityRoute,
     programRoute,
     researchIndexRoute,
     ...researchRoutes,
