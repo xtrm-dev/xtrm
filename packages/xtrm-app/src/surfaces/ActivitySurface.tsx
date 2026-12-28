@@ -327,6 +327,30 @@ function normalizeFilters(raw: ActivitySearch | null, accessibleRepos: readonly 
   return { owners, repositories, types, time };
 }
 
+/**
+ * True when normalization would drop nothing from `raw`: every owner,
+ * repository and type value still exists and no owner filter excludes a
+ * selected repository. The persistence effect writes only lossless states,
+ * so a degraded URL (stale IDs normalized to an explicit empty selection)
+ * never overwrites the last valid stored filters.
+ */
+function activitySearchIsLossless(
+  raw: ActivitySearch | null,
+  accessibleRepos: readonly { fullName: string; owner: string }[],
+): boolean {
+  if (raw === null) return true;
+  const ownerLower = new Set(accessibleRepos.map((repo) => repo.owner.toLowerCase()));
+  const repoLower = new Set(accessibleRepos.map((repo) => repo.fullName.toLowerCase()));
+  if (raw.owner?.some((value) => !ownerLower.has(value.toLowerCase()))) return false;
+  if (raw.repository?.some((value) => !repoLower.has(value.toLowerCase()))) return false;
+  if (raw.owner !== undefined && raw.repository !== undefined) {
+    const owners = new Set(raw.owner.map((value) => value.toLowerCase()));
+    if (raw.repository.some((value) => !owners.has(value.slice(0, value.indexOf("/")).toLowerCase()))) return false;
+  }
+  if (raw.type?.some((value) => !SUPPORTED_TYPE_GROUPS.has(value))) return false;
+  return true;
+}
+
 function searchFromFilters(filters: EffectiveFilters): ActivitySearch {
   const result: ActivitySearch = {};
   if (filters.owners !== null) result.owner = [...filters.owners];
@@ -411,9 +435,20 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   const ready = reposReady && projectsReady;
   const accessibleRepos = scope.kind === "global" ? (repos.data ?? []) : [];
   const sourceSearch = routeHasKeys ? routeSearch : storedSearchRef.current ?? null;
+  // The search this mount started from, captured before the normalization
+  // effect rewrites a degraded URL into canonical form. Losslessness is
+  // judged against this capture (evaluated once repositories load), because
+  // the rewritten canonical form would always pass a per-render check.
+  const initialSearchRef = useRef<ActivitySearch | null | undefined>(undefined);
+  if (initialSearchRef.current === undefined) initialSearchRef.current = sourceSearch;
   const filters = ready && scope.kind === "global" ? normalizeFilters(sourceSearch, accessibleRepos) : DEFAULT_FILTERS;
   const canonicalSearch = ready && scope.kind === "global" ? searchFromFilters(filters) : null;
   const canonicalKey = canonicalSearch === null ? "" : JSON.stringify(canonicalSearch);
+  const persistableFilters =
+    ready &&
+    scope.kind === "global" &&
+    activitySearchIsLossless(sourceSearch, accessibleRepos) &&
+    activitySearchIsLossless(initialSearchRef.current ?? null, accessibleRepos);
 
   const selectedOwnersLower = filters.owners === null ? null : new Set(filters.owners.map((owner) => owner.toLowerCase()));
   const selectedReposLower = filters.repositories === null ? null : new Set(filters.repositories.map((repository) => repository.toLowerCase()));
@@ -426,6 +461,16 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
     : [];
   const sortedInScopeRepos = [...inScopeRepos].sort((a, b) => compareStrings(a.fullName, b.fullName));
   const loadedGlobalRepos = sortedInScopeRepos.slice(0, MAX_GLOBAL_ACTIVITY_SCOPES);
+  // Substrate projects bind to repositories by name only (projectForRepo), so
+  // two tracked repositories sharing a name (alpha/app + beta/app) would both
+  // claim the same project and misattribute its rows. Those scopes load no
+  // Substrate state (projectId null => excluded as unmapped); GitHub is unaffected.
+  const repoNameCounts = new Map<string, number>();
+  for (const tracked of repos.data ?? []) {
+    const key = tracked.name.toLowerCase();
+    repoNameCounts.set(key, (repoNameCounts.get(key) ?? 0) + 1);
+  }
+  const hasAmbiguousRepoName = (name: string): boolean => (repoNameCounts.get(name.toLowerCase()) ?? 0) > 1;
   const truncatedRepositoryCount = sortedInScopeRepos.length - loadedGlobalRepos.length;
   const scopes = !ready
     ? []
@@ -434,14 +479,18 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
           {
             repository: scope.repository,
             projectId:
-              projects.data === undefined
+              projects.data === undefined ||
+              hasAmbiguousRepoName(scope.repository.slice(scope.repository.indexOf("/") + 1))
                 ? null
                 : (projectForRepo(projects.data, { name: scope.repository.slice(scope.repository.indexOf("/") + 1) })?.id ?? null),
           },
         ]
       : loadedGlobalRepos.map((repo) => ({
           repository: repo.fullName,
-          projectId: projects.data === undefined ? null : (projectForRepo(projects.data, repo)?.id ?? null),
+          projectId:
+            projects.data === undefined || hasAmbiguousRepoName(repo.name)
+              ? null
+              : (projectForRepo(projects.data, repo)?.id ?? null),
         }));
   const { states, loadOlder, refetch } = useActivityFeed({ scopes: ready ? scopes : [] });
   const visibleStates = states.filter((state) => !(state.source === "substrate" && state.scope.projectId === null));
@@ -521,7 +570,7 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   }, [canonicalKey, removedNotice]);
 
   useEffect(() => {
-    if (!ready || scope.kind !== "global" || canonicalKey === "") return;
+    if (!ready || scope.kind !== "global" || canonicalKey === "" || !persistableFilters) return;
     if (persistedKeyRef.current === canonicalKey) return;
     persistedKeyRef.current = canonicalKey;
     try {
@@ -529,7 +578,7 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
     } catch {
       // Storage can be unavailable (private mode/quota); filters still live in the URL.
     }
-  }, [ready, scope.kind, canonicalKey]);
+  }, [ready, scope.kind, canonicalKey, persistableFilters]);
 
   useEffect(() => {
     if (!ready || scope.kind !== "global" || canonicalSearch === null) return;
@@ -680,6 +729,16 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
         ? `Showing ${loadedGlobalRepos.length} of ${sortedInScopeRepos.length} matching repositories — global activity loads at most ${MAX_GLOBAL_ACTIVITY_SCOPES} repository scopes at a time. Narrow filters to load others.`
         : `${accessibleRepos.length} tracked repositories — global activity loads at most ${MAX_GLOBAL_ACTIVITY_SCOPES} repository scopes at a time; current filters load ${sortedInScopeRepos.length}.`
       : null;
+  const ambiguousLoadedNames =
+    scope.kind === "global"
+      ? loadedGlobalRepos.filter((repo) => hasAmbiguousRepoName(repo.name)).map((repo) => repo.fullName)
+      : fixedRepoName !== null && hasAmbiguousRepoName(fixedRepoName.slice(fixedRepoName.indexOf("/") + 1))
+        ? [fixedRepoName]
+        : [];
+  const ambiguousNotice =
+    ready && ambiguousLoadedNames.length > 0
+      ? `Substrate activity is not shown for ${ambiguousLoadedNames.join(", ")}: the Substrate project mapping is by repository name and cannot distinguish duplicate names, so its rows would be misattributed. GitHub activity is unaffected.`
+      : null;
   const noActivityTitle =
     !ready
       ? "Loading activity"
@@ -789,6 +848,12 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
         <div role="status" data-testid="activity-scope-notice" className="flex shrink-0 items-center gap-2 border-b border-border-muted px-3 py-1.5 text-xs text-ink-muted">
           <Icon name="alert" size="xs" className="shrink-0 text-ink-faint" />
           <span>{scopeNotice}</span>
+        </div>
+      )}
+      {ambiguousNotice !== null && (
+        <div role="status" data-testid="activity-ambiguous-notice" className="flex shrink-0 items-center gap-2 border-b border-border-muted px-3 py-1.5 text-xs text-ink-muted">
+          <Icon name="alert" size="xs" className="shrink-0 text-ink-faint" />
+          <span>{ambiguousNotice}</span>
         </div>
       )}
       {removedNotice > 0 && (

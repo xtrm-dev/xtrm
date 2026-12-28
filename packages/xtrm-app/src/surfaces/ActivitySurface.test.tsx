@@ -318,6 +318,68 @@ describe("Global Activity surface (XTRM-1369)", () => {
     expect(notice.textContent).toContain(`at most ${MAX_GLOBAL_ACTIVITY_SCOPES} repository scopes`);
   });
 
+  // Regression (PR #612 review): Substrate projects bind by repository name
+  // only, so alpha/app + beta/app would both claim the "app" project and stamp
+  // its rows with whichever scope sorted first (or with the filtered owner).
+  // Duplicate-named repositories must load no Substrate rows at all.
+  it("never attributes Substrate rows for duplicate-named repositories", async () => {
+    const { github } = twoOwners();
+    const substrate = {
+      ...createFixtureSubstrate(),
+      async listProjects() {
+        return [{ id: "prj_app", prefix: "APP", name: "app", gitRoots: [] }];
+      },
+    };
+    renderActivity({ github, substrate }, "/activity?time=all");
+    const list = await feed();
+    await waitFor(() => expect(screen.getByTestId("activity-ambiguous-notice")).toBeTruthy());
+    const items = within(list).getAllByRole("listitem");
+    expect(items.some((item) => item.getAttribute("data-source") === "substrate")).toBe(false);
+    expect(
+      new Set(
+        items
+          .filter((item) => item.getAttribute("data-source") === "github")
+          .map((item) => item.getAttribute("data-repository")),
+      ),
+    ).toEqual(new Set(["alpha/app", "beta/app"]));
+    const notice = screen.getByTestId("activity-ambiguous-notice").textContent ?? "";
+    expect(notice).toContain("alpha/app");
+    expect(notice).toContain("beta/app");
+    expect(notice).toContain("GitHub activity is unaffected");
+  });
+
+  it("keeps Substrate rows unattributed for a duplicate name even under an owner filter", async () => {
+    const { github } = twoOwners();
+    const substrate = {
+      ...createFixtureSubstrate(),
+      async listProjects() {
+        return [{ id: "prj_app", prefix: "APP", name: "app", gitRoots: [] }];
+      },
+    };
+    renderActivity({ github, substrate }, "/activity?owner=beta&time=all");
+    const list = await feed();
+    await waitFor(() => expect(screen.getByTestId("activity-ambiguous-notice")).toBeTruthy());
+    const items = within(list).getAllByRole("listitem");
+    expect(items.some((item) => item.getAttribute("data-source") === "substrate")).toBe(false);
+    expect(new Set(items.map((item) => item.getAttribute("data-repository")))).toEqual(new Set(["beta/app"]));
+  });
+
+  // Regression (PR #612 review): a degraded URL (stale IDs normalized to an
+  // explicit empty selection) must not overwrite the last valid stored filters.
+  it("does not persist a degraded filter state over the last valid one", async () => {
+    const { github } = twoOwners();
+    const stored = JSON.stringify({ owner: ["alpha"], repository: ["alpha/app"], time: "all" });
+    localStorage.setItem("xtrm.console.activity.v1", stored);
+    const { router } = renderActivity({ github }, "/activity?repository=ghost/missing&time=all");
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({ repository: [], time: "all" }),
+    );
+    // The degraded state is what renders (explicit empty selection, no rows),
+    // and the last valid stored filters survive it untouched.
+    expect(await screen.findByRole("button", { name: "Reset filters" })).toBeTruthy();
+    expect(localStorage.getItem("xtrm.console.activity.v1")).toBe(stored);
+  });
+
   it("keeps the repository route fixed-scoped with the repository name and a Global activity link", async () => {
     renderActivity();
     await feed();
