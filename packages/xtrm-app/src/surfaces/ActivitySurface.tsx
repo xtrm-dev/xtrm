@@ -438,7 +438,8 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
   // The search this mount started from, captured before the normalization
   // effect rewrites a degraded URL into canonical form. Losslessness is
   // judged against this capture (evaluated once repositories load), because
-  // the rewritten canonical form would always pass a per-render check.
+  // the rewritten canonical form would always pass a per-render check. The
+  // first user commit clears it so later changes after a degraded mount persist.
   const initialSearchRef = useRef<ActivitySearch | null | undefined>(undefined);
   if (initialSearchRef.current === undefined) initialSearchRef.current = sourceSearch;
   const filters = ready && scope.kind === "global" ? normalizeFilters(sourceSearch, accessibleRepos) : DEFAULT_FILTERS;
@@ -651,6 +652,7 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
 
   const commitGlobalFilters = (next: EffectiveFilters, removed = 0) => {
     if (scope.kind !== "global") return;
+    initialSearchRef.current = null;
     const canonical = searchFromFilters(next);
     const nextKey = JSON.stringify(canonical);
     setRemovedNotice(removed);

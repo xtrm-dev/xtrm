@@ -380,6 +380,24 @@ describe("Global Activity surface (XTRM-1369)", () => {
     expect(localStorage.getItem("xtrm.console.activity.v1")).toBe(stored);
   });
 
+  it("persists a valid user change after a degraded mount", async () => {
+    const { github } = twoOwners();
+    localStorage.setItem(
+      "xtrm.console.activity.v1",
+      JSON.stringify({ owner: ["alpha"], repository: ["alpha/app"], time: "all" }),
+    );
+    const { router } = renderActivity({ github }, "/activity?repository=ghost/missing&time=all");
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({ repository: [], time: "all" }),
+    );
+    const reset = await screen.findByRole("button", { name: "Reset filters" });
+    await userEvent.click(reset);
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ time: "24h" }));
+    await waitFor(() =>
+      expect(localStorage.getItem("xtrm.console.activity.v1")).toBe(JSON.stringify({ time: "24h" })),
+    );
+  });
+
   it("keeps the repository route fixed-scoped with the repository name and a Global activity link", async () => {
     renderActivity();
     await feed();
