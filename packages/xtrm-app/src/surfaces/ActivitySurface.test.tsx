@@ -398,6 +398,22 @@ describe("Global Activity surface (XTRM-1369)", () => {
     );
   });
 
+  // A no-op commit (re-selecting the already-selected time preset) on a
+  // degraded mount must not clear the mount-time capture: the degraded
+  // canonical form would then overwrite the last valid stored filters.
+  it("does not persist degraded filters after a no-op time re-selection", async () => {
+    const { github } = twoOwners();
+    const stored = JSON.stringify({ owner: ["alpha"], repository: ["alpha/app"], time: "all" });
+    localStorage.setItem("xtrm.console.activity.v1", stored);
+    const { router } = renderActivity({ github }, "/activity?repository=ghost/missing&time=all");
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({ repository: [], time: "all" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Time filter: All available/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /All available/ }));
+    expect(localStorage.getItem("xtrm.console.activity.v1")).toBe(stored);
+  });
+
   it("keeps the repository route fixed-scoped with the repository name and a Global activity link", async () => {
     renderActivity();
     await feed();

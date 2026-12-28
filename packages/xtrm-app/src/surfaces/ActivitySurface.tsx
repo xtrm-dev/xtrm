@@ -652,13 +652,16 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
 
   const commitGlobalFilters = (next: EffectiveFilters, removed = 0) => {
     if (scope.kind !== "global") return;
-    initialSearchRef.current = null;
     const canonical = searchFromFilters(next);
     const nextKey = JSON.stringify(canonical);
     setRemovedNotice(removed);
     noticeKeyRef.current = removed > 0 ? nextKey : null;
     noticeArmedRef.current = false;
+    // A no-op commit (re-selecting the already-selected value) must not clear
+    // the mount-time capture: on a degraded mount that would let the degraded
+    // canonical form overwrite the last valid stored filters.
     if (sameActivitySearch(canonical, canonicalSearch ?? {})) return;
+    initialSearchRef.current = null;
     void navigate({
       to: "/activity",
       search: (previous: Record<string, unknown>) => withActivitySearch(previous, canonical),
