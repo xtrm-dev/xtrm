@@ -411,6 +411,12 @@ describe("Global Activity surface (XTRM-1369)", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /Time filter: All available/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /All available/ }));
+    // The degraded write happens in a later render/effect, not synchronously
+    // with the click: force a re-render (Refresh) and settle before asserting,
+    // otherwise this passes even with the capture cleared on the no-op commit.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(localStorage.getItem("xtrm.console.activity.v1")).toBe(stored);
   });
 
