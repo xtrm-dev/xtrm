@@ -149,8 +149,8 @@ describe("NavRail", () => {
     expect(overview.getAttribute("aria-current")).toBe("page");
 
     const deferred = screen.getByText("Timeline").closest("[role='button']") as HTMLElement;
-    // Inactive children keep ink-muted in both themes (5.75:1 light, 6.05:1 dark on --x-sidebar);
-    // deferred is a data fact, not ink-faint, which is 2.74:1 / 2.93:1 and fails for 13px text.
+    // Inactive children keep ink-muted in both themes (6.32:1 light, 6.56:1 dark on --x-sidebar);
+    // deferred is a data fact, not ink-faint, which is 3.01:1 / 3.18:1 and fails for 13px text.
     expect(deferred.className).toContain("text-ink-muted");
     expect(deferred.className).not.toContain("text-ink-faint");
     expect(deferred.getAttribute("data-deferred")).toBe("true");

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { QueryClient } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -154,6 +155,43 @@ describe("inspector push", () => {
     await waitFor(() => expect(screen.queryByTestId("inspector-drawer")).toBeNull());
     await waitFor(() => expect(screen.getByTestId("sidebar-collapse-edge")).toBeTruthy());
     expect(screen.getByTestId("context-sidebar").closest("[data-state]")?.getAttribute("data-state")).toBe("expanded");
+  });
+});
+
+describe("inspector glass", () => {
+  it("wears the glass on the open frame only, and the drawer paints no opaque plane over it", async () => {
+    renderAt("/rep/xtrm-dev/xtrm/work/issues");
+    const closedFrame = await screen.findByTestId("inspector-frame");
+    expect(closedFrame.className).not.toContain("inspector-glass");
+    expect(closedFrame.className).toContain("bg-sidebar");
+
+    fireEvent.click(await screen.findByText("XTRM-300.1"));
+    const drawer = await screen.findByTestId("inspector-drawer");
+    const frame = screen.getByTestId("inspector-frame");
+    expect(frame.className).toContain("inspector-glass");
+    expect(frame.className).toContain("shadow-panel");
+    expect(frame.dataset.variant).toBe("overlay");
+    expect(drawer.className).not.toContain("bg-raised");
+
+    act(() => void fireEvent.keyDown(window, { key: "Enter", ctrlKey: true, shiftKey: true }));
+    await waitFor(() => expect(screen.getByTestId("inspector-frame").dataset.variant).toBe("maximized"));
+    expect(screen.getByTestId("inspector-frame").className).toContain("inspector-glass");
+  });
+
+  it("keeps the lowered mixes: blur(20px) saturate(115%) over 70/75/82% raised, opaque under reduced transparency", () => {
+    const css = readFileSync("src/styles.css", "utf8");
+    expect(css).toContain(".inspector-glass");
+    expect(css).toContain("backdrop-filter: blur(20px) saturate(115%)");
+    expect(css).toContain("color-mix(in srgb, var(--x-raised) 70%, transparent)");
+    expect(css).toContain("color-mix(in srgb, var(--x-raised) 75%, transparent)");
+    expect(css).toContain("color-mix(in srgb, var(--x-raised) 82%, transparent)");
+    expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
+    // The reduced-transparency fallback must repeat the variant selectors: at (0,1,0) the
+    // plain class loses to the @supports (0,2,0) variant rules and the pane stays translucent.
+    const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+    expect(reduced).toContain('.inspector-glass[data-variant="overlay"]');
+    expect(reduced).toContain('.inspector-glass[data-variant="maximized"]');
+    expect(reduced).toContain("background: var(--x-raised)");
   });
 });
 

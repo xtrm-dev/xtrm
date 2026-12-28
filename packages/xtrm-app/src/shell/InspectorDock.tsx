@@ -51,6 +51,10 @@ function RailPill({ icon, iconClassName, ...props }: { icon: "back" | "forward" 
  * - CONTEXTUAL (default open) floats over the main column on --shadow-panel, no border;
  * - PINNED keeps the same borderless panel, so both states read as their own background;
  * - MAXIMIZED fills the group.
+ *
+ * The open frame wears the inspector glass (`.inspector-glass` in styles.css, replicated
+ * from Threads): a translucent raised plane with backdrop blur over whatever sits behind
+ * the frame, falling back to opaque raised where backdrop-filter is unsupported.
  * Only the frame's min-width animates (SHELL_MOTION, same curve as the panels);
  * everything else follows the panel motion, so maximize/restore stay in sync.
  * Resizing by drag is instant.
@@ -115,13 +119,15 @@ export function InspectorDock() {
       <div
         ref={frame}
         data-testid="inspector-frame"
+        data-variant={variant}
         style={{ "--frame-min": `${initialMinWidth}px`, minWidth: "var(--frame-min)" } as React.CSSProperties}
         className={cx(
           // No border: the panel reads as its own background. --shadow-panel lifts it without the 1px
           // ring that --shadow-float paints, so no hairline outlines the panel in another colour.
-          "absolute top-0 bottom-1.5 z-30 flex min-h-0 overflow-hidden rounded-lg bg-raised",
+          // Open, the frame itself carries the glass background; the drawer inside stays transparent.
+          "absolute top-0 bottom-1.5 z-30 flex min-h-0 overflow-hidden rounded-lg",
           maximized ? "inset-x-2" : "right-0 w-full",
-          !open ? "bg-sidebar" : "shadow-panel",
+          !open ? "bg-sidebar" : "inspector-glass shadow-panel",
         )}
       >
         <button

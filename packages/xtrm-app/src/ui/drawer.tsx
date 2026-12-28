@@ -121,8 +121,10 @@ export function Drawer({
       data-testid="inspector-drawer"
       data-variant={variant}
       className={cx(
-        // Border, radius and shadow belong to the inspector dock that hosts the drawer.
-        "flex h-full min-w-0 flex-col bg-raised",
+        // Border, radius, shadow and background belong to the inspector dock that hosts
+        // the drawer: the open dock wears the inspector glass, so no opaque plane here
+        // may paint over it. The closed dock's sidebar plane shows only on the rail.
+        "flex h-full min-w-0 flex-col",
       )}
     >
       <div className="flex h-12 shrink-0 items-center gap-1 px-2">{header}</div>
