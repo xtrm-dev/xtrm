@@ -499,7 +499,11 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .inspector-glass {
+  /* Variant selectors repeat at (0,2,0): the plain class alone would lose to the
+     @supports variant rules above and leave floating/maximized translucent. */
+  .inspector-glass,
+  .inspector-glass[data-variant="overlay"],
+  .inspector-glass[data-variant="maximized"] {
     background: var(--x-raised);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

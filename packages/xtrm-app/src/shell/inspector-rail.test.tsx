@@ -186,6 +186,12 @@ describe("inspector glass", () => {
     expect(css).toContain("color-mix(in srgb, var(--x-raised) 75%, transparent)");
     expect(css).toContain("color-mix(in srgb, var(--x-raised) 82%, transparent)");
     expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
+    // The reduced-transparency fallback must repeat the variant selectors: at (0,1,0) the
+    // plain class loses to the @supports (0,2,0) variant rules and the pane stays translucent.
+    const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+    expect(reduced).toContain('.inspector-glass[data-variant="overlay"]');
+    expect(reduced).toContain('.inspector-glass[data-variant="maximized"]');
+    expect(reduced).toContain("background: var(--x-raised)");
   });
 });
 
