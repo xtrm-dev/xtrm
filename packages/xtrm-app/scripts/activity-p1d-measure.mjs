@@ -345,8 +345,23 @@ async function measureSynthetic(browser, baseUrl) {
 function startCountingProxy(getPhase) {
   const hits = [];
   const server = createHttpServer((req, res) => {
-    hits.push({ phase: getPhase(), method: req.method ?? "GET", path: req.url ?? "/", at: Date.now() });
-    const target = new URL(req.url ?? "/", "https://api.github.com");
+    const path = req.url ?? "/";
+    // Pin the origin: a protocol-relative (//host/...) or absolute-form
+    // (http://host/...) request target must never retarget the proxy — the
+    // forwarded headers include the backend's Authorization. Only an
+    // origin-relative path is proxied, and the resolved origin is asserted.
+    if (!path.startsWith("/") || path.startsWith("//")) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: "counting proxy: only origin-relative paths are proxied" }));
+      return;
+    }
+    const target = new URL(path, "https://api.github.com");
+    if (target.origin !== "https://api.github.com") {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: "counting proxy: origin is pinned to https://api.github.com" }));
+      return;
+    }
+    hits.push({ phase: getPhase(), method: req.method ?? "GET", path, at: Date.now() });
     const headers = { ...req.headers, host: target.host };
     const upstream = https.request(target, { method: req.method, headers }, (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);

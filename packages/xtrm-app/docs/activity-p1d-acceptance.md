@@ -1,7 +1,7 @@
 # Global Activity P1-D acceptance report (XTRM-1371)
 
 Date: 2026-12-28
-Status: **Evidence complete — operator approval pending**
+Status: **Evidence complete — operator approved 2026-12-28 (see Operator approval)**
 Parent: Global Activity epic (XTRM-394)
 
 The §9.3 capture matrix, §9.4/§9.5 semantics cases, §9.6 measured performance and budgets, and §9.7 keyboard/focus/accessibility checks are recorded below. Nothing here is marked verified from memory: each case is a named test or a dated capture/measurement artifact.
@@ -19,6 +19,7 @@ Synthetic volume and fixture Substrate rows are **test conditions**, not claims 
 | Measurement harness | `scripts/activity-p1d-measure.mjs` |
 | Synthetic generator + unit test | `src/test/activity-synthetic.ts`, `src/test/activity-synthetic.test.ts` |
 | Measurement fixture knobs | `src/adapters/substrate/fixture.ts` (`fixtureActivityEvents`, `fixtureActivityBump`), `src/adapters/github/fixture.ts` (`fixtureActivityOnly`) |
+| Fixture note | The production fixture adapter imports the synthetic generator from `src/test/activity-synthetic.ts` (knobs read from the page URL). This is intentional for the measurement harness; it is inert outside fixture mode but the generator is bundled with the fixture adapter in production builds (reviewed at P1-D PR review, accepted). |
 
 Capture harness command (run 2026-12-28, 6 tests passed, 53.1s):
 
@@ -47,6 +48,11 @@ All captures use fixture adapters, `/activity?time=all`, viewport height 900, Ch
 | 480 (narrow) | dark | `docs/activity-p1d-captures/global-480-dark-closed.png` | — |
 
 The 700px and 480px captures cover the constrained two-line form below the 820px container breakpoint; 700px is a mid-narrow width and 480px is the compact width already used by P1-C.
+
+Two disclosed limitations of this capture set:
+
+- **Inspector-open captures show the loading skeleton.** All four open-state captures were taken while the Inspector body was still loading (skeleton bars visible, e.g. `global-1440-dark-inspector.png`). They evidence the open-pane layout and resize behaviour; loaded cross-repository Inspector content is evidenced by the unit test `resolves the Inspector to the row's own repository across scopes` (§9.4/§9.5), not by these images.
+- **Below ~340px feed-container width, key/repository text clips.** In the 480px captures (480px viewport with the sidebar expanded, leaving a ~176px feed container) the reference key and repository are cut mid-glyph and the Substrate tab is clipped. At 700px (~445px container) every fact renders fully. This presentation was accepted under the P1-C coordinator waiver (XTRM-394.17 decision seq 8) and the operator approval below; the stacked mini-row fix is tracked as follow-up **XTRM-394.20**.
 
 ### Repository Activity before/after
 
@@ -142,9 +148,9 @@ Rate-limit headroom from counted requests:
 - Worst-case measured per-repo figure is 39–53 upstream/refresh; the 12-scope global cap extrapolates to 468–636 upstream per refresh (9.36–12.72% of 5,000), i.e. 7.9–10.7 refreshes/hour from a fresh budget. This is an extrapolation from counted per-repo requests, not a claim of a 12-repo live run.
 - Full measurement session counted 1,036 upstream requests = 20.72% of 5,000, leaving 79.28% computed headroom; observed `gh api rate_limit` remaining was 4,513/5,000 = 90.26%.
 
-### Agreed numeric budgets and pass/fail
+### Proposed numeric budgets and pass/fail (operator-approved with this report)
 
-Budgets are derived from the P0 baseline measured in the same runs (baseline columns shown); a threshold is stated for every row. Synthetic update/scroll budgets allow ~1.2–1.6× the P0 baseline (rounded); filter/live budgets are stated below.
+Budgets are **proposed** thresholds derived from the P0 baseline measured in the same runs, stated here with their measured results; the operator approved the evidence pack including these thresholds at the gate (see Operator approval). P0 source: the repository Activity route at base commit `002a41ee` — its grammar is unchanged since the shipped repository Activity (P1-B/P1-C kept it), measured in these same runs (baseline columns shown); a threshold is stated for every row. Synthetic update/scroll budgets allow ~1.2–1.6× that baseline (rounded); filter/live budgets are stated below.
 
 | Metric / scenario | P0 baseline measured | Budget (pass threshold) | Measured global/live | Result |
 | --- | --- | --- | --- | --- |
@@ -167,6 +173,7 @@ Budgets are derived from the P0 baseline measured in the same runs (baseline col
 | Upstream GitHub requests initial load | 102 single repo | ≤ 120 per repo; ≤ 360 for 3 repos | baseline 102; multi 216 | PASS |
 | Headroom after one 3-repo refresh (counted) | limit 5000 | ≥ 95% remaining (≤ 240 requests consumed) | mean 129 → 97.42% remaining (max 159 → 96.82%) | PASS |
 | Headroom after full measurement session (counted) | limit 5000 | ≥ 75% remaining computed from counted requests | 1,036 counted → 79.28% remaining; observed `rate_limit` 90.26% remaining | PASS |
+| 12-scope extrapolated refresh at the global cap | — (extrapolation from per-repo counts, no 12-repo live run) | ≤ 15% of 5,000/hr per refresh (proposed) | 468–636 upstream = 9.36–12.72% | PASS (extrapolated) |
 
 No budget misses. The fallback of disabling the global entry was not invoked; local repository Activity remained within its P0-shaped budget and its tests/captures pass.
 
@@ -186,9 +193,9 @@ Both themes (`light` and `dark`) are exercised by `e2e/activity-p1d-acceptance.s
 
 ## Operator approval and recommendation
 
-**Operator approval of captures and G1 evidence: PENDING.** No operator approval is inferred or recorded by this worker run. P1 must not be marked complete until the operator's approval (or requested changes) is recorded in the journal.
+**Operator approval of captures and G1 evidence: APPROVED 2026-12-28**, recorded as journal decision seq 4 on XTRM-394.18 (operator reviewed this pack, including the sub-340px presentation disclosed above and the proposed budget thresholds). The earlier pending wording in this report was superseded by that decision at PR review.
 
-**Go/no-go recommendation: GO — conditional on recorded operator approval.** All §9.3–§9.7 evidence is present, all targeted tests pass, and every stated numeric budget passes. No blocking defect or budget miss was exposed. Once operator approval is recorded, P1 can be marked complete; no fallback is needed.
+**Go/no-go recommendation: GO.** All §9.3–§9.7 evidence is present, all targeted tests pass, and every proposed numeric budget passes. No blocking defect or budget miss was exposed and no fallback is needed. P1 is complete once this evidence PR merges.
 
 ## Follow-up candidates (not created here)
 
