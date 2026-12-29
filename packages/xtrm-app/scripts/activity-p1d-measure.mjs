@@ -355,18 +355,19 @@ function startCountingProxy(getPhase) {
       res.end(JSON.stringify({ message: "counting proxy: only origin-relative paths are proxied" }));
       return;
     }
-    const target = new URL(path, "https://api.github.com");
-    if (target.origin !== "https://api.github.com") {
-      res.writeHead(400, { "content-type": "application/json" });
-      res.end(JSON.stringify({ message: "counting proxy: origin is pinned to https://api.github.com" }));
-      return;
-    }
     hits.push({ phase: getPhase(), method: req.method ?? "GET", path, at: Date.now() });
-    const headers = { ...req.headers, host: target.host };
-    const upstream = https.request(target, { method: req.method, headers }, (upstreamRes) => {
-      res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
-      upstreamRes.pipe(res);
-    });
+    const headers = { ...req.headers, host: "api.github.com" };
+    // Constant host (never derived from user input): CodeQL's SSRF query does
+    // not recognise a validated `new URL(userValue, base)` construction, so
+    // the host is pinned here and the path guard above is kept as defence in
+    // depth (the forwarded headers include the backend's Authorization).
+    const upstream = https.request(
+      { hostname: "api.github.com", port: 443, path, method: req.method, headers },
+      (upstreamRes) => {
+        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      },
+    );
     upstream.on("error", (error) => {
       if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
       res.end(JSON.stringify({ message: `counting proxy failed: ${String(error)}` }));
