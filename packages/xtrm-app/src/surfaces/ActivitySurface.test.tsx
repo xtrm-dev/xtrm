@@ -337,23 +337,30 @@ describe("Global Activity surface (XTRM-1369)", () => {
     expect(notice.textContent).toContain(`at most ${MAX_GLOBAL_ACTIVITY_SCOPES} repository scopes`);
   });
 
-  // Regression (PR #612 review): Substrate projects bind by repository name
-  // only, so alpha/app + beta/app would both claim the "app" project and stamp
-  // its rows with whichever scope sorted first (or with the filtered owner).
-  // Duplicate-named repositories must load no Substrate rows at all.
-  it("never attributes Substrate rows for duplicate-named repositories", async () => {
+  // Regression (PR #612 review, XTRM-1376): duplicate repository names can map
+  // to one Substrate project via gitRoots. Exactly one repository owns that
+  // project's rows: the shell repository when it maps there, otherwise the
+  // lexicographically first fullName. Other mappings get no Substrate scope.
+  it("attributes a duplicate-named project to the lexicographically first repository without a shell match", async () => {
     const { github } = twoOwners();
     const substrate = {
       ...createFixtureSubstrate(),
       async listProjects() {
-        return [{ id: "prj_app", prefix: "APP", name: "app", gitRoots: [] }];
+        return [{ id: "prj_app", prefix: "APP", name: "app", gitRoots: ["/home/dev/app"] }];
       },
     };
     renderActivity({ github, substrate }, "/activity?time=all");
     const list = await feed();
-    await waitFor(() => expect(screen.getByTestId("activity-ambiguous-notice")).toBeTruthy());
+    await waitFor(() => {
+      const substrateRows = within(list)
+        .getAllByRole("listitem")
+        .filter((item) => item.getAttribute("data-source") === "substrate");
+      expect(substrateRows.length).toBeGreaterThan(0);
+    });
     const items = within(list).getAllByRole("listitem");
-    expect(items.some((item) => item.getAttribute("data-source") === "substrate")).toBe(false);
+    const substrateItems = items.filter((item) => item.getAttribute("data-source") === "substrate");
+    expect(new Set(substrateItems.map((item) => item.getAttribute("data-repository")))).toEqual(new Set(["alpha/app"]));
+    expect(new Set(substrateItems.map((item) => item.getAttribute("data-project")))).toEqual(new Set(["prj_app"]));
     expect(
       new Set(
         items
@@ -362,17 +369,17 @@ describe("Global Activity surface (XTRM-1369)", () => {
       ),
     ).toEqual(new Set(["alpha/app", "beta/app"]));
     const notice = screen.getByTestId("activity-ambiguous-notice").textContent ?? "";
-    expect(notice).toContain("alpha/app");
     expect(notice).toContain("beta/app");
+    expect(notice).toMatch(/Substrate project/);
     expect(notice).toContain("GitHub activity is unaffected");
   });
 
-  it("keeps Substrate rows unattributed for a duplicate name even under an owner filter", async () => {
+  it("leaves a duplicate repository without a Substrate scope when the attributed owner is filtered out", async () => {
     const { github } = twoOwners();
     const substrate = {
       ...createFixtureSubstrate(),
       async listProjects() {
-        return [{ id: "prj_app", prefix: "APP", name: "app", gitRoots: [] }];
+        return [{ id: "prj_app", prefix: "APP", name: "app", gitRoots: ["/home/dev/app"] }];
       },
     };
     renderActivity({ github, substrate }, "/activity?owner=beta&time=all");
@@ -381,6 +388,100 @@ describe("Global Activity surface (XTRM-1369)", () => {
     const items = within(list).getAllByRole("listitem");
     expect(items.some((item) => item.getAttribute("data-source") === "substrate")).toBe(false);
     expect(new Set(items.map((item) => item.getAttribute("data-repository")))).toEqual(new Set(["beta/app"]));
+    const notice = screen.getByTestId("activity-ambiguous-notice").textContent ?? "";
+    expect(notice).toContain("beta/app");
+    expect(notice).toContain("alpha/app");
+  });
+
+  it("loads the shell repository and attributes a duplicate-named project to it on the global default", async () => {
+    const repos = [repo("jaggerxtrm/xtrm"), repo("xtrm-dev/xtrm")];
+    const github = multiRepoGithub(repos, {
+      "xtrm-dev/xtrm": [pull("xtrm-dev/xtrm", 1, "Shell change")],
+      "jaggerxtrm/xtrm": [pull("jaggerxtrm/xtrm", 2, "Mirror change")],
+    });
+    const substrate = {
+      ...createFixtureSubstrate(),
+      async listProjects() {
+        return [{ id: "prj_xtrm", prefix: "XTRM", name: "xtrm", gitRoots: ["/home/dawid/dev/xtrm"] }];
+      },
+    };
+    renderActivity({ github, substrate }, "/activity?time=all");
+    const list = await feed();
+    await waitFor(() => {
+      const substrateRows = within(list)
+        .getAllByRole("listitem")
+        .filter((item) => item.getAttribute("data-source") === "substrate");
+      expect(substrateRows.length).toBeGreaterThan(0);
+    });
+    const items = within(list).getAllByRole("listitem");
+    expect(
+      items.some((item) => item.getAttribute("data-source") === "github" && item.getAttribute("data-repository") === "xtrm-dev/xtrm"),
+    ).toBe(true);
+    const substrateItems = items.filter((item) => item.getAttribute("data-source") === "substrate");
+    expect(new Set(substrateItems.map((item) => item.getAttribute("data-repository")))).toEqual(new Set(["xtrm-dev/xtrm"]));
+    expect(new Set(substrateItems.map((item) => item.getAttribute("data-project")))).toEqual(new Set(["prj_xtrm"]));
+    await waitFor(() => expect(screen.getByTestId("activity-ambiguous-notice")).toBeTruthy());
+    const notice = screen.getByTestId("activity-ambiguous-notice").textContent ?? "";
+    expect(notice).toContain("Substrate activity is not shown for jaggerxtrm/xtrm");
+    expect(notice).toMatch(/Substrate project/);
+    expect(notice).toContain("GitHub activity is unaffected");
+    expect(screen.getByTestId("activity-coverage").textContent).not.toMatch(/Substrate: unavailable/);
+  });
+
+  it("restores Substrate rows on the duplicate-named repository route for the shell repository", async () => {
+    const repos = [repo("jaggerxtrm/xtrm"), repo("xtrm-dev/xtrm")];
+    const github = multiRepoGithub(repos, {
+      "xtrm-dev/xtrm": [pull("xtrm-dev/xtrm", 1, "Shell change")],
+    });
+    const substrate = {
+      ...createFixtureSubstrate(),
+      async listProjects() {
+        return [{ id: "prj_xtrm", prefix: "XTRM", name: "xtrm", gitRoots: ["/home/dawid/dev/xtrm"] }];
+      },
+    };
+    renderActivity({ github, substrate });
+    const list = await feed();
+    await waitFor(() => {
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .some((item) => item.getAttribute("data-source") === "substrate"),
+      ).toBe(true);
+    });
+    const substrateItems = within(list)
+      .getAllByRole("listitem")
+      .filter((item) => item.getAttribute("data-source") === "substrate");
+    expect(new Set(substrateItems.map((item) => item.getAttribute("data-repository")))).toEqual(new Set(["xtrm-dev/xtrm"]));
+    expect(new Set(substrateItems.map((item) => item.getAttribute("data-project")))).toEqual(new Set(["prj_xtrm"]));
+    expect(screen.queryByTestId("activity-ambiguous-notice")).toBeNull();
+    expect(screen.getByTestId("activity-coverage").textContent).not.toMatch(/Substrate: unavailable/);
+  });
+
+  it("includes the shell repository in the cap when it sorts last", async () => {
+    const shellRepository = repo("xtrm-dev/xtrm");
+    const alphabetical = Array.from({ length: MAX_GLOBAL_ACTIVITY_SCOPES }, (_, index) =>
+      repo(`owner${String(index).padStart(2, "0")}/app`),
+    );
+    const repos = [...alphabetical, shellRepository];
+    const github = multiRepoGithub(
+      repos,
+      Object.fromEntries(repos.map((item) => [item.fullName, [pull(item.fullName, 1)]])),
+    );
+    renderActivity({ github }, "/activity?time=all");
+    const list = await feed();
+    const loaded = new Set(
+      within(list)
+        .getAllByRole("listitem")
+        .filter((item) => item.getAttribute("data-source") === "github")
+        .map((item) => item.getAttribute("data-repository")),
+    );
+    expect(loaded.size).toBe(MAX_GLOBAL_ACTIVITY_SCOPES);
+    expect(loaded.has(shellRepository.fullName)).toBe(true);
+    expect(loaded.has(alphabetical[0]!.fullName)).toBe(true);
+    expect(loaded.has(alphabetical[MAX_GLOBAL_ACTIVITY_SCOPES - 1]!.fullName)).toBe(false);
+    expect(screen.getByTestId("activity-scope-notice").textContent).toContain(
+      `Showing ${MAX_GLOBAL_ACTIVITY_SCOPES} of ${repos.length} matching repositories`,
+    );
   });
 
   // Regression (PR #612 review): a degraded URL (stale IDs normalized to an
