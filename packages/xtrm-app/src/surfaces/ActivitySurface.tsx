@@ -13,6 +13,7 @@ import { EmptyState, ErrorState, LoadingState, Row, SurfaceToolbar, cx, relative
 import { ListFilter, ToolbarButton, ToolbarTabs } from "../ui/toolbar.tsx";
 import { VirtualList } from "../ui/virtual-list.tsx";
 import { activityCounts, filterActivity, mergeActivity, type ActivityFilters, type ActivityTimePreset, type ActivityTypeGroup } from "../activity/merge.ts";
+import type { Repo, SubstrateProject } from "../adapters/types.ts";
 import type { ActivityRefKind, ActivityRow, ActivitySource, ScopedActivitySourceState } from "../activity/types.ts";
 import { pullUrl } from "../github/pr.ts";
 import { githubIssueUrl } from "../github/issues.ts";
@@ -543,6 +544,77 @@ function compareStrings(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
+interface ProjectAttribution {
+  projectByRepository: ReadonlyMap<string, string>;
+  attributedByExcludedRepository: ReadonlyMap<string, string>;
+}
+
+function repositoryFromFullName(fullName: string): Repo {
+  const slash = fullName.indexOf("/");
+  const owner = slash > 0 ? fullName.slice(0, slash) : "";
+  const name = slash >= 0 ? fullName.slice(slash + 1) : fullName;
+  return { fullName, displayName: name, owner, name, lastPolledAt: null };
+}
+
+/**
+ * Resolve Substrate project attribution across tracked repositories. A project
+ * mapped by several repositories gets exactly one attributed repository: the
+ * shell-selected repository when it maps there, otherwise the lexicographically
+ * first fullName. Other mappings are excluded so rows are never stamped with
+ * two repositories.
+ */
+function buildProjectAttribution(
+  projects: SubstrateProject[] | undefined,
+  trackedRepositories: readonly Repo[],
+  shellRepository: string,
+  scopedRepository: string | null,
+): ProjectAttribution {
+  const projectByRepository = new Map<string, string>();
+  const attributedByExcludedRepository = new Map<string, string>();
+  if (projects === undefined) return { projectByRepository, attributedByExcludedRepository };
+
+  const candidates = new Map<string, Repo>();
+  for (const tracked of trackedRepositories) candidates.set(tracked.fullName.toLowerCase(), tracked);
+  if (scopedRepository !== null && !candidates.has(scopedRepository.toLowerCase())) {
+    candidates.set(scopedRepository.toLowerCase(), repositoryFromFullName(scopedRepository));
+  }
+
+  const repositoriesByProject = new Map<string, Repo[]>();
+  for (const candidate of candidates.values()) {
+    const project = projectForRepo(projects, candidate);
+    if (project === null) continue;
+    const mapped = repositoriesByProject.get(project.id) ?? [];
+    mapped.push(candidate);
+    repositoriesByProject.set(project.id, mapped);
+  }
+
+  const shellLower = shellRepository.toLowerCase();
+  for (const [projectId, mapped] of repositoriesByProject) {
+    const shellMatch = mapped.find((repository) => repository.fullName.toLowerCase() === shellLower);
+    const attributed =
+      shellMatch ??
+      mapped.reduce((first, repository) => (compareStrings(repository.fullName, first.fullName) < 0 ? repository : first));
+    for (const repository of mapped) {
+      const key = repository.fullName.toLowerCase();
+      if (repository === attributed) projectByRepository.set(key, projectId);
+      else attributedByExcludedRepository.set(key, attributed.fullName);
+    }
+  }
+  return { projectByRepository, attributedByExcludedRepository };
+}
+
+function excludedRepositoryAttributions(
+  attribution: ProjectAttribution,
+  repositories: readonly string[],
+): Array<{ repository: string; attributedRepository: string }> {
+  const excluded: Array<{ repository: string; attributedRepository: string }> = [];
+  for (const repository of repositories) {
+    const attributedRepository = attribution.attributedByExcludedRepository.get(repository.toLowerCase());
+    if (attributedRepository !== undefined) excluded.push({ repository, attributedRepository });
+  }
+  return excluded;
+}
+
 function normalizeFilters(raw: ActivitySearch | null, accessibleRepos: readonly { fullName: string; owner: string }[]): EffectiveFilters {
   if (raw === null) return DEFAULT_FILTERS;
   const ownerByLower = new Map(accessibleRepos.map((repo) => [repo.owner.toLowerCase(), repo.owner]));
@@ -720,7 +792,7 @@ function buildFeedItems(
 }
 
 export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
-  const { inspect, layout } = useShell();
+  const { inspect, layout, repo: shellRepo } = useShell();
   const navigate = useNavigate();
   const router = useRouter();
   const repos = useRepos();
@@ -763,37 +835,29 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
       )
     : [];
   const sortedInScopeRepos = [...inScopeRepos].sort((a, b) => compareStrings(a.fullName, b.fullName));
-  const loadedGlobalRepos = sortedInScopeRepos.slice(0, MAX_GLOBAL_ACTIVITY_SCOPES);
-  // Substrate projects bind to repositories by name only (projectForRepo), so
-  // two tracked repositories sharing a name (alpha/app + beta/app) would both
-  // claim the same project and misattribute its rows. Those scopes load no
-  // Substrate state (projectId null => excluded as unmapped); GitHub is unaffected.
-  const repoNameCounts = new Map<string, number>();
-  for (const tracked of repos.data ?? []) {
-    const key = tracked.name.toLowerCase();
-    repoNameCounts.set(key, (repoNameCounts.get(key) ?? 0) + 1);
-  }
-  const hasAmbiguousRepoName = (name: string): boolean => (repoNameCounts.get(name.toLowerCase()) ?? 0) > 1;
+  const shellRepoLower = shellRepo.fullName.toLowerCase();
+  const shellInScope = sortedInScopeRepos.find((repo) => repo.fullName.toLowerCase() === shellRepoLower);
+  const orderedInScopeRepos =
+    shellInScope === undefined
+      ? sortedInScopeRepos
+      : [shellInScope, ...sortedInScopeRepos.filter((repo) => repo !== shellInScope)];
+  const loadedGlobalRepos = orderedInScopeRepos.slice(0, MAX_GLOBAL_ACTIVITY_SCOPES);
+  const attribution = buildProjectAttribution(
+    projects.data,
+    repos.data ?? [],
+    shellRepo.fullName,
+    scope.kind === "repository" ? scope.repository : null,
+  );
+  const projectIdForRepository = (repository: string): string | null =>
+    attribution.projectByRepository.get(repository.toLowerCase()) ?? null;
   const truncatedRepositoryCount = sortedInScopeRepos.length - loadedGlobalRepos.length;
   const scopes = !ready
     ? []
     : scope.kind === "repository"
-      ? [
-          {
-            repository: scope.repository,
-            projectId:
-              projects.data === undefined ||
-              hasAmbiguousRepoName(scope.repository.slice(scope.repository.indexOf("/") + 1))
-                ? null
-                : (projectForRepo(projects.data, { name: scope.repository.slice(scope.repository.indexOf("/") + 1) })?.id ?? null),
-          },
-        ]
+      ? [{ repository: scope.repository, projectId: projectIdForRepository(scope.repository) }]
       : loadedGlobalRepos.map((repo) => ({
           repository: repo.fullName,
-          projectId:
-            projects.data === undefined || hasAmbiguousRepoName(repo.name)
-              ? null
-              : (projectForRepo(projects.data, repo)?.id ?? null),
+          projectId: projectIdForRepository(repo.fullName),
         }));
   const { states, loadOlder, refetch } = useActivityFeed({ scopes: ready ? scopes : [] });
   const visibleStates = states.filter((state) => !(state.source === "substrate" && state.scope.projectId === null));
@@ -1115,15 +1179,13 @@ export function ActivitySurface({ scope }: { scope: ActivitySurfaceScope }) {
         ? `Showing ${loadedGlobalRepos.length} of ${sortedInScopeRepos.length} matching repositories — global activity loads at most ${MAX_GLOBAL_ACTIVITY_SCOPES} repository scopes at a time. Narrow filters to load others.`
         : `${accessibleRepos.length} tracked repositories — global activity loads at most ${MAX_GLOBAL_ACTIVITY_SCOPES} repository scopes at a time; current filters load ${sortedInScopeRepos.length}.`
       : null;
-  const ambiguousLoadedNames =
-    scope.kind === "global"
-      ? loadedGlobalRepos.filter((repo) => hasAmbiguousRepoName(repo.name)).map((repo) => repo.fullName)
-      : fixedRepoName !== null && hasAmbiguousRepoName(fixedRepoName.slice(fixedRepoName.indexOf("/") + 1))
-        ? [fixedRepoName]
-        : [];
+  const shownRepositories = scope.kind === "global" ? loadedGlobalRepos.map((repo) => repo.fullName) : [scope.repository];
+  const excludedRepositories = ready ? excludedRepositoryAttributions(attribution, shownRepositories) : [];
   const ambiguousNotice =
-    ready && ambiguousLoadedNames.length > 0
-      ? `Substrate activity is not shown for ${ambiguousLoadedNames.join(", ")}: the Substrate project mapping is by repository name and cannot distinguish duplicate names, so its rows would be misattributed. GitHub activity is unaffected.`
+    excludedRepositories.length > 0
+      ? `Substrate activity is not shown for ${excludedRepositories
+          .map(({ repository, attributedRepository }) => `${repository} (attributed to ${attributedRepository})`)
+          .join(", ")}: duplicate repository names or shared git roots map to the same Substrate project, so only one repository may claim its rows without misattributing them. GitHub activity is unaffected.`
       : null;
   const noActivityTitle =
     !ready
