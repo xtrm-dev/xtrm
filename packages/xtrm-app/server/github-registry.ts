@@ -102,9 +102,10 @@ export interface CanonicalProbe {
   unresolved: boolean;
   /**
    * The probe itself failed transiently (403/429/5xx, timeout, network): the
-   * slug is kept verbatim for this load but the result is NOT cached, so the
-   * next load re-probes instead of remembering a temporary failure forever.
-   * A 404 (genuinely gone/inaccessible) is unresolved but not transient.
+   * slug is kept verbatim for this load and the result is cached only for the
+   * transient TTL window (see `CanonicaliseOptions.transientTtlMs`), after
+   * which the next load re-probes. A 404 (genuinely gone/inaccessible) is
+   * unresolved but not transient and stays cached for the process lifetime.
    */
   transient: boolean;
 }
@@ -117,8 +118,15 @@ export interface CanonicaliseOptions {
   token?: string | null;
   /** Defaults to `https://api.github.com`. */
   apiBase?: string;
-  /** Defaults to the process-wide cache: one probe per distinct slug per process lifetime. */
+  /**
+   * Defaults to the process-wide cache: one probe per distinct slug per
+   * process lifetime, except transient failures which expire after the TTL.
+   */
   cache?: CanonicalProbeCache;
+  /** Clock seam for the transient TTL (tests drive it). Defaults to `Date.now`. */
+  now?: () => number;
+  /** How long a transient failure stays cached before re-probing. Defaults to 60s. */
+  transientTtlMs?: number;
 }
 
 export interface CanonicaliseResult {
@@ -175,13 +183,29 @@ async function probeRepoSlug(slug: string, opts: CanonicaliseOptions): Promise<C
   }
 }
 
+const DEFAULT_TRANSIENT_TTL_MS = 60_000;
+/** slug -> epoch ms at which its cached transient failure may be re-probed. */
+const transientExpiry = new Map<string, number>();
+
 function probeCached(slug: string, opts: CanonicaliseOptions): Promise<CanonicalProbe> {
   const cache = opts.cache ?? processProbeCache;
+  const now = opts.now ?? Date.now;
   const hit = cache.get(slug);
-  if (hit) return hit;
+  if (hit) {
+    const expiresAt = transientExpiry.get(slug);
+    if (expiresAt !== undefined && now() >= expiresAt) {
+      cache.delete(slug);
+      transientExpiry.delete(slug);
+    } else {
+      return hit;
+    }
+  }
   const probe = probeRepoSlug(slug, opts).then((result) => {
-    // Transient failures are not memoised: the next load re-probes.
-    if (result.transient && cache.get(slug) === probe) cache.delete(slug);
+    if (result.transient) {
+      transientExpiry.set(slug, now() + (opts.transientTtlMs ?? DEFAULT_TRANSIENT_TTL_MS));
+    } else {
+      transientExpiry.delete(slug);
+    }
     return result;
   });
   cache.set(slug, probe);

@@ -123,9 +123,10 @@ describe("canonicalisation of renamed repositories", () => {
     expect(result.transient).toEqual(["mercuryintelligence/broken"]);
   });
 
-  it("does not cache transient failures, but caches resolved and 404 probes", async () => {
+  it("caches transient failures for the TTL window only; 404 probes stay cached", async () => {
     let brokenCalls = 0;
     let goneCalls = 0;
+    let clock = 1_000_000;
     const fetchImpl = (async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/repos/mercuryintelligence/broken")) {
@@ -140,8 +141,15 @@ describe("canonicalisation of renamed repositories", () => {
       return { status: 200, ok: true, json: async () => ({ full_name: slug }) } as unknown as Response;
     }) as unknown as typeof fetch;
     const cache = new Map();
-    await canonicaliseRepos(["mercuryintelligence/broken", "mercuryintelligence/gone"], { fetchImpl, cache });
-    await canonicaliseRepos(["mercuryintelligence/broken", "mercuryintelligence/gone"], { fetchImpl, cache });
+    const opts = { fetchImpl, cache, now: () => clock, transientTtlMs: 60_000 };
+    const slugs = ["mercuryintelligence/broken", "mercuryintelligence/gone"];
+    await canonicaliseRepos(slugs, opts);
+    clock += 30_000;
+    await canonicaliseRepos(slugs, opts);
+    expect(brokenCalls).toBe(1);
+    expect(goneCalls).toBe(1);
+    clock += 31_000;
+    await canonicaliseRepos(slugs, opts);
     expect(brokenCalls).toBe(2);
     expect(goneCalls).toBe(1);
   });

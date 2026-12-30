@@ -227,6 +227,17 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     expect(calls).toContain(`/repos/${stale}`);
   });
 
+  it("warms registry canonicalisation at plugin startup, before any request", async () => {
+    const warmSlug = hook === "configureServer" ? "mercuryintelligence/warm" : "mercuryintelligence/warm-preview";
+    const { fetchImpl, calls } = responder((url) => {
+      if (url.pathname === `/repos/${warmSlug}`) return { status: 200, body: { full_name: "outeredge-sh/warm" } };
+      return undefined;
+    });
+    mount(plugin({ fetchImpl, repos: [warmSlug] }), hook);
+    for (let i = 0; i < 100 && !calls.includes(`/repos/${warmSlug}`); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls).toContain(`/repos/${warmSlug}`);
+  });
+
   it("reports auth/status honestly (no app configured, shared reads) and never leaks the token", async () => {
     const { fetchImpl } = responder(() => undefined);
     const middleware = mount(plugin({ fetchImpl }), hook);
