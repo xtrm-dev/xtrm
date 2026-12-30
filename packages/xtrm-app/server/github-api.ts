@@ -525,17 +525,27 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
     }
     if (!found) return loaded;
     const canonical = await canonicaliseRepos(loaded.repos, { fetchImpl: doFetch, token: found.token, apiBase });
-    const fresh = canonical.unresolved.filter((slug) => !loggedUnresolved.has(slug));
-    if (fresh.length > 0) {
-      for (const slug of fresh) loggedUnresolved.add(slug);
-      console.log(`[github] registry slugs unresolved on GitHub (kept verbatim): ${fresh.join(", ")}`);
+    const freshUnresolved = canonical.unresolved.filter((slug) => !loggedUnresolved.has(`404:${slug}`));
+    if (freshUnresolved.length > 0) {
+      for (const slug of freshUnresolved) loggedUnresolved.add(`404:${slug}`);
+      console.log(`[github] registry slugs unresolved on GitHub (404, kept verbatim): ${freshUnresolved.join(", ")}`);
     }
-    if (canonical.repos.length === 0) return loaded;
+    const freshTransient = canonical.transient.filter((slug) => !loggedUnresolved.has(`tmp:${slug}`));
+    if (freshTransient.length > 0) {
+      for (const slug of freshTransient) loggedUnresolved.add(`tmp:${slug}`);
+      console.log(
+        `[github] registry slug probes failed transiently (rate limit, 5xx, timeout or network; kept verbatim and re-probed on next load): ${freshTransient.join(", ")}`,
+      );
+    }
     return { ...loaded, repos: canonical.repos };
   };
   const initial = loadRegistry(registryPath);
   if (initial.error) console.log(`[github] ${initial.error}`);
   else if (initial.source === "none") console.log(`[github] no tracked-repository registry at ${registryPath}: /repos serves an empty list (set XTRM_GITHUB_REPOS or seed the file)`);
+  // Warm the canonicalisation cache now so unresolved/transient slugs are
+  // logged near startup instead of on the first /repos request. Probes are
+  // memoised per slug, so the warm-up costs one probe set per process.
+  void registry();
 
   /** One authenticated read against the API. The token never leaves this closure. */
   const request = async (path: string, token: string | null, accept = "application/vnd.github+json"): Promise<Response> => {

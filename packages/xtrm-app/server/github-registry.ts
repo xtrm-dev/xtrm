@@ -100,6 +100,13 @@ export function loadRegistry(path: string, readFile: (path: string) => string = 
 export interface CanonicalProbe {
   slug: string;
   unresolved: boolean;
+  /**
+   * The probe itself failed transiently (403/429/5xx, timeout, network): the
+   * slug is kept verbatim for this load but the result is NOT cached, so the
+   * next load re-probes instead of remembering a temporary failure forever.
+   * A 404 (genuinely gone/inaccessible) is unresolved but not transient.
+   */
+  transient: boolean;
 }
 
 export type CanonicalProbeCache = Map<string, Promise<CanonicalProbe>>;
@@ -116,19 +123,16 @@ export interface CanonicaliseOptions {
 
 export interface CanonicaliseResult {
   repos: string[];
-  /** Input slugs GitHub did not resolve (404, no access, or a failed read); kept verbatim. */
+  /** Input slugs GitHub answered 404 for (gone or no access); kept verbatim. */
   unresolved: string[];
+  /** Input slugs whose probe failed transiently; kept verbatim this load, re-probed next load. */
+  transient: string[];
 }
 
 const CANONICAL_PROBE_TIMEOUT_MS = 10_000;
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const CANONICAL_LOCATION_RE = /\/repos\/([^/?#]+)\/([^/?#]+)/;
 const processProbeCache: CanonicalProbeCache = new Map();
-
-/** Clears the in-process probe memo; tests use it between injected fetch fixtures. */
-export function clearCanonicalCache(): void {
-  processProbeCache.clear();
-}
 
 function canonicalSlugFromLocation(location: string | null): string | null {
   if (!location) return null;
@@ -157,14 +161,17 @@ async function probeRepoSlug(slug: string, opts: CanonicaliseOptions): Promise<C
     });
     if (response.status >= 300 && response.status < 400) {
       const redirected = canonicalSlugFromLocation(locationOf(response));
-      if (redirected) return { slug: redirected, unresolved: false };
+      if (redirected) return { slug: redirected, unresolved: false, transient: false };
     }
-    if (response.status !== 200) return { slug, unresolved: true };
+    if (response.status === 404) return { slug, unresolved: true, transient: false };
+    if (response.status !== 200) return { slug, unresolved: true, transient: true };
     const body = (await response.json()) as { full_name?: unknown };
     const canonical = normaliseSlug(body?.full_name);
-    return canonical ? { slug: canonical, unresolved: false } : { slug, unresolved: true };
+    return canonical
+      ? { slug: canonical, unresolved: false, transient: false }
+      : { slug, unresolved: true, transient: true };
   } catch {
-    return { slug, unresolved: true };
+    return { slug, unresolved: true, transient: true };
   }
 }
 
@@ -172,24 +179,49 @@ function probeCached(slug: string, opts: CanonicaliseOptions): Promise<Canonical
   const cache = opts.cache ?? processProbeCache;
   const hit = cache.get(slug);
   if (hit) return hit;
-  const probe = probeRepoSlug(slug, opts);
+  const probe = probeRepoSlug(slug, opts).then((result) => {
+    // Transient failures are not memoised: the next load re-probes.
+    if (result.transient && cache.get(slug) === probe) cache.delete(slug);
+    return result;
+  });
   cache.set(slug, probe);
   return probe;
 }
 
-/** Resolves each slug to GitHub's canonical `full_name`, then collapses duplicates in first-seen order. */
+/** At most this many canonicalisation probes in flight at once. */
+const CANONICAL_PROBE_CONCURRENCY = 8;
+
+/**
+ * Resolves each slug to GitHub's canonical `full_name` (bounded concurrency),
+ * then collapses duplicates in first-seen order. Transient probe failures are
+ * reported separately and not cached (see `CanonicalProbe.transient`).
+ */
 export async function canonicaliseRepos(repos: readonly string[], opts: CanonicaliseOptions): Promise<CanonicaliseResult> {
-  const probes = await Promise.all(repos.map((slug) => probeCached(slug, opts)));
+  const probes: CanonicalProbe[] = new Array(repos.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(CANONICAL_PROBE_CONCURRENCY, repos.length) }, async () => {
+    while (next < repos.length) {
+      const index = next;
+      next += 1;
+      probes[index] = await probeCached(repos[index]!, opts);
+    }
+  });
+  await Promise.all(workers);
   const seen = new Set<string>();
   const resolved: string[] = [];
   const unresolved: string[] = [];
+  const transient: string[] = [];
   for (const probe of probes) {
-    if (probe.unresolved && !unresolved.includes(probe.slug)) unresolved.push(probe.slug);
+    if (probe.transient) {
+      if (!transient.includes(probe.slug)) transient.push(probe.slug);
+    } else if (probe.unresolved && !unresolved.includes(probe.slug)) {
+      unresolved.push(probe.slug);
+    }
     if (seen.has(probe.slug)) continue;
     seen.add(probe.slug);
     resolved.push(probe.slug);
   }
-  return { repos: resolved, unresolved };
+  return { repos: resolved, unresolved, transient };
 }
 
 /** A cheap `git config --get remote.origin.url` per root, never a path in the answer's shape. */

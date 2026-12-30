@@ -81,7 +81,7 @@ describe("canonicalisation of renamed repositories", () => {
       "mercuryintelligence/current": { status: 200, body: { full_name: "mercuryintelligence/current" } },
     });
     const result = await canonicaliseRepos(["mercuryintelligence/old", "mercuryintelligence/current"], { fetchImpl, cache: new Map() });
-    expect(result).toEqual({ repos: ["outeredge-sh/new", "mercuryintelligence/current"], unresolved: [] });
+    expect(result).toEqual({ repos: ["outeredge-sh/new", "mercuryintelligence/current"], unresolved: [], transient: [] });
   });
 
   it("follows a 301 Location redirect when fetch does not follow it", async () => {
@@ -89,7 +89,7 @@ describe("canonicalisation of renamed repositories", () => {
       "mercuryintelligence/old": { status: 301, location: "https://api.github.com/repos/outeredge-sh/moved" },
     });
     const result = await canonicaliseRepos(["mercuryintelligence/old"], { fetchImpl, cache: new Map() });
-    expect(result).toEqual({ repos: ["outeredge-sh/moved"], unresolved: [] });
+    expect(result).toEqual({ repos: ["outeredge-sh/moved"], unresolved: [], transient: [] });
   });
 
   it("collapses duplicates after canonicalisation in first-seen order", async () => {
@@ -107,7 +107,7 @@ describe("canonicalisation of renamed repositories", () => {
       "outeredge-sh/new": { status: 200, body: { full_name: "outeredge-sh/new" } },
     });
     const result = await canonicaliseRepos(["mercuryintelligence/gone", "outeredge-sh/new"], { fetchImpl, cache: new Map() });
-    expect(result).toEqual({ repos: ["mercuryintelligence/gone", "outeredge-sh/new"], unresolved: ["mercuryintelligence/gone"] });
+    expect(result).toEqual({ repos: ["mercuryintelligence/gone", "outeredge-sh/new"], unresolved: ["mercuryintelligence/gone"], transient: [] });
   });
 
   it("keeps the registry usable when a probe fails", async () => {
@@ -119,7 +119,50 @@ describe("canonicalisation of renamed repositories", () => {
     }) as unknown as typeof fetch;
     const result = await canonicaliseRepos(["mercuryintelligence/broken", "outeredge-sh/ok"], { fetchImpl, cache: new Map() });
     expect(result.repos).toEqual(["mercuryintelligence/broken", "outeredge-sh/ok"]);
-    expect(result.unresolved).toEqual(["mercuryintelligence/broken"]);
+    expect(result.unresolved).toEqual([]);
+    expect(result.transient).toEqual(["mercuryintelligence/broken"]);
+  });
+
+  it("does not cache transient failures, but caches resolved and 404 probes", async () => {
+    let brokenCalls = 0;
+    let goneCalls = 0;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/repos/mercuryintelligence/broken")) {
+        brokenCalls += 1;
+        throw new Error("network down");
+      }
+      if (url.pathname.endsWith("/repos/mercuryintelligence/gone")) {
+        goneCalls += 1;
+        return { status: 404, ok: false, json: async () => ({ message: "Not Found" }) } as unknown as Response;
+      }
+      const slug = url.pathname.replace(/^\/repos\//, "");
+      return { status: 200, ok: true, json: async () => ({ full_name: slug }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const cache = new Map();
+    await canonicaliseRepos(["mercuryintelligence/broken", "mercuryintelligence/gone"], { fetchImpl, cache });
+    await canonicaliseRepos(["mercuryintelligence/broken", "mercuryintelligence/gone"], { fetchImpl, cache });
+    expect(brokenCalls).toBe(2);
+    expect(goneCalls).toBe(1);
+  });
+
+  it("bounds concurrent probes", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const slug = url.pathname.replace(/^\/repos\//, "");
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return { status: 200, ok: true, json: async () => ({ full_name: slug }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const slugs = Array.from({ length: 20 }, (_, i) => `owner/repo-${i}`);
+    const result = await canonicaliseRepos(slugs, { fetchImpl, cache: new Map() });
+    expect(result.repos).toEqual(slugs);
+    expect(maxInFlight).toBeLessThanOrEqual(8);
+    expect(maxInFlight).toBeGreaterThan(1);
   });
 
   it("probes each distinct slug only once per cache lifetime, even concurrently", async () => {
