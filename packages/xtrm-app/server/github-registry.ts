@@ -92,6 +92,106 @@ export function loadRegistry(path: string, readFile: (path: string) => string = 
   return { repos, path, source: "explicit", error: null };
 }
 
+/**
+ * GitHub renames and transfers leave a redirect behind: the old slug keeps answering, but the
+ * canonical `full_name` differs. Canonicalisation probes each slug once per process and keeps
+ * unresolvable slugs verbatim so a missing credential or a deleted repo cannot empty the registry.
+ */
+export interface CanonicalProbe {
+  slug: string;
+  unresolved: boolean;
+}
+
+export type CanonicalProbeCache = Map<string, Promise<CanonicalProbe>>;
+
+export interface CanonicaliseOptions {
+  fetchImpl: typeof fetch;
+  /** Sent as a bearer token when present; never logged. */
+  token?: string | null;
+  /** Defaults to `https://api.github.com`. */
+  apiBase?: string;
+  /** Defaults to the process-wide cache: one probe per distinct slug per process lifetime. */
+  cache?: CanonicalProbeCache;
+}
+
+export interface CanonicaliseResult {
+  repos: string[];
+  /** Input slugs GitHub did not resolve (404, no access, or a failed read); kept verbatim. */
+  unresolved: string[];
+}
+
+const CANONICAL_PROBE_TIMEOUT_MS = 10_000;
+const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
+const CANONICAL_LOCATION_RE = /\/repos\/([^/?#]+)\/([^/?#]+)/;
+const processProbeCache: CanonicalProbeCache = new Map();
+
+/** Clears the in-process probe memo; tests use it between injected fetch fixtures. */
+export function clearCanonicalCache(): void {
+  processProbeCache.clear();
+}
+
+function canonicalSlugFromLocation(location: string | null): string | null {
+  if (!location) return null;
+  const match = CANONICAL_LOCATION_RE.exec(location);
+  return match ? normaliseSlug(`${match[1]}/${match[2]}`) : null;
+}
+
+function locationOf(response: Response): string | null {
+  const headers = response.headers as unknown as { get?: (name: string) => string | null; location?: string } | undefined;
+  return headers?.get?.("location") ?? headers?.location ?? null;
+}
+
+async function probeRepoSlug(slug: string, opts: CanonicaliseOptions): Promise<CanonicalProbe> {
+  const apiBase = (opts.apiBase ?? DEFAULT_GITHUB_API_BASE).replace(/\/+$/, "");
+  const headers: Record<string, string> = {
+    accept: "application/vnd.github+json",
+    "user-agent": "xtrm-console-v2",
+    "x-github-api-version": "2022-11-28",
+  };
+  if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+  try {
+    const response = await opts.fetchImpl(new URL(`${apiBase}/repos/${slug}`), {
+      headers,
+      signal: AbortSignal.timeout(CANONICAL_PROBE_TIMEOUT_MS),
+      redirect: "follow",
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const redirected = canonicalSlugFromLocation(locationOf(response));
+      if (redirected) return { slug: redirected, unresolved: false };
+    }
+    if (response.status !== 200) return { slug, unresolved: true };
+    const body = (await response.json()) as { full_name?: unknown };
+    const canonical = normaliseSlug(body?.full_name);
+    return canonical ? { slug: canonical, unresolved: false } : { slug, unresolved: true };
+  } catch {
+    return { slug, unresolved: true };
+  }
+}
+
+function probeCached(slug: string, opts: CanonicaliseOptions): Promise<CanonicalProbe> {
+  const cache = opts.cache ?? processProbeCache;
+  const hit = cache.get(slug);
+  if (hit) return hit;
+  const probe = probeRepoSlug(slug, opts);
+  cache.set(slug, probe);
+  return probe;
+}
+
+/** Resolves each slug to GitHub's canonical `full_name`, then collapses duplicates in first-seen order. */
+export async function canonicaliseRepos(repos: readonly string[], opts: CanonicaliseOptions): Promise<CanonicaliseResult> {
+  const probes = await Promise.all(repos.map((slug) => probeCached(slug, opts)));
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  const unresolved: string[] = [];
+  for (const probe of probes) {
+    if (probe.unresolved && !unresolved.includes(probe.slug)) unresolved.push(probe.slug);
+    if (seen.has(probe.slug)) continue;
+    seen.add(probe.slug);
+    resolved.push(probe.slug);
+  }
+  return { repos: resolved, unresolved };
+}
+
 /** A cheap `git config --get remote.origin.url` per root, never a path in the answer's shape. */
 export type RemoteReader = (root: string) => Promise<string | null>;
 
