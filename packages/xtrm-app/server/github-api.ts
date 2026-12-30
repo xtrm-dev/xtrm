@@ -22,7 +22,7 @@ import { execFile } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import { createGithubAuth, defaultAppEnvFile, type GithubAuthService } from "./github-auth.ts";
-import { defaultRegistryPath, loadRegistry, REPO_SLUG_RE, type GithubRegistry } from "./github-registry.ts";
+import { canonicaliseRepos, defaultRegistryPath, loadRegistry, REPO_SLUG_RE, type GithubRegistry } from "./github-registry.ts";
 
 const PREFIX = "/api/github";
 /** Console v1's convention, kept so a test can point the plugin at a fake origin. */
@@ -513,10 +513,39 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
   // probe, which reuses the cached shared-chain resolution above instead of re-spawning `gh`.
   sharedTokenAvailable = async () => (await currentCredential()) !== null;
 
-  const registry = (): GithubRegistry => loadRegistry(registryPath);
-  const initial = registry();
+  const loggedUnresolved = new Set<string>();
+  const registry = async (): Promise<GithubRegistry> => {
+    const loaded = loadRegistry(registryPath);
+    if (loaded.error || loaded.repos.length === 0) return loaded;
+    let found: GithubCredential | null = null;
+    try {
+      found = await currentCredential();
+    } catch {
+      found = null;
+    }
+    if (!found) return loaded;
+    const canonical = await canonicaliseRepos(loaded.repos, { fetchImpl: doFetch, token: found.token, apiBase });
+    const freshUnresolved = canonical.unresolved.filter((slug) => !loggedUnresolved.has(`404:${slug}`));
+    if (freshUnresolved.length > 0) {
+      for (const slug of freshUnresolved) loggedUnresolved.add(`404:${slug}`);
+      console.log(`[github] registry slugs unresolved on GitHub (404, kept verbatim): ${freshUnresolved.join(", ")}`);
+    }
+    const freshTransient = canonical.transient.filter((slug) => !loggedUnresolved.has(`tmp:${slug}`));
+    if (freshTransient.length > 0) {
+      for (const slug of freshTransient) loggedUnresolved.add(`tmp:${slug}`);
+      console.log(
+        `[github] registry slug probes failed transiently (rate limit, 5xx, timeout or network; kept verbatim and re-probed on next load): ${freshTransient.join(", ")}`,
+      );
+    }
+    return { ...loaded, repos: canonical.repos };
+  };
+  const initial = loadRegistry(registryPath);
   if (initial.error) console.log(`[github] ${initial.error}`);
   else if (initial.source === "none") console.log(`[github] no tracked-repository registry at ${registryPath}: /repos serves an empty list (set XTRM_GITHUB_REPOS or seed the file)`);
+  // Warm the canonicalisation cache now so unresolved/transient slugs are
+  // logged near startup instead of on the first /repos request. Probes are
+  // memoised per slug, so the warm-up costs one probe set per process.
+  void registry();
 
   /** One authenticated read against the API. The token never leaves this closure. */
   const request = async (path: string, token: string | null, accept = "application/vnd.github+json"): Promise<Response> => {
@@ -810,7 +839,7 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
 
     // The registry is the only source that needs no credential: an unseeded file is an empty list.
     if (path === "/repos") {
-      const { repos, error } = registry();
+      const { repos, error } = await registry();
       // A registry corrupted after startup would otherwise answer an empty repository list with no
       // signal at all beyond the one startup line.
       if (error) console.log(`[github] /repos served from an unreadable registry: ${error}`);
@@ -818,7 +847,7 @@ export function githubApi(opts: GithubApiOptions = {}): Plugin {
       return { status: 200, body: { data: rows } };
     }
     if (path === "/repos/stats") {
-      const { repos, error } = registry();
+      const { repos, error } = await registry();
       if (error) console.log(`[github] /repos/stats served from an unreadable registry: ${error}`);
       return withToken(async (token) => {
         const rows: WireStats[] = [];

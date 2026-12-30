@@ -203,6 +203,41 @@ describe.each(HOOKS)("github middleware (%s)", (hook) => {
     expect(calls).toEqual([]);
   });
 
+  it("serves /repos with canonicalised slugs when a credential is available", async () => {
+    // Hook-specific stale slug: the probe cache is process-wide, so reusing one
+    // slug across both hook mounts would let the second mount ride the first
+    // mount's cached probe and never call its own fetch.
+    const stale = hook === "configureServer" ? "mercuryintelligence/old" : "mercuryintelligence/old-preview";
+    const { fetchImpl, calls } = responder((url) => {
+      if (url.pathname === `/repos/${stale}`) return { status: 200, body: { full_name: "outeredge-sh/new" } };
+      if (url.pathname === "/repos/xtrm-dev/xtrm") return { status: 200, body: { full_name: "xtrm-dev/xtrm" } };
+      return undefined;
+    });
+    const res = await send(
+      mount(plugin({ fetchImpl, repos: [stale, REPO] }), hook),
+      "GET",
+      "/api/github/repos",
+    );
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.data).toEqual([
+      { full_name: "outeredge-sh/new", display_name: "new", tracked: 1, last_polled_at: null },
+      { full_name: "xtrm-dev/xtrm", display_name: "xtrm", tracked: 1, last_polled_at: null },
+    ]);
+    expect(calls).toContain(`/repos/${stale}`);
+  });
+
+  it("warms registry canonicalisation at plugin startup, before any request", async () => {
+    const warmSlug = hook === "configureServer" ? "mercuryintelligence/warm" : "mercuryintelligence/warm-preview";
+    const { fetchImpl, calls } = responder((url) => {
+      if (url.pathname === `/repos/${warmSlug}`) return { status: 200, body: { full_name: "outeredge-sh/warm" } };
+      return undefined;
+    });
+    mount(plugin({ fetchImpl, repos: [warmSlug] }), hook);
+    for (let i = 0; i < 100 && !calls.includes(`/repos/${warmSlug}`); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls).toContain(`/repos/${warmSlug}`);
+  });
+
   it("reports auth/status honestly (no app configured, shared reads) and never leaks the token", async () => {
     const { fetchImpl } = responder(() => undefined);
     const middleware = mount(plugin({ fetchImpl }), hook);

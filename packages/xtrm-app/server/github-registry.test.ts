@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkoutRoots, defaultRegistryPath, loadRegistry, normaliseSlug, seedRepos, slugFromRemoteUrl } from "./github-registry.ts";
+import { canonicaliseRepos, checkoutRoots, defaultRegistryPath, loadRegistry, normaliseSlug, seedRepos, slugFromRemoteUrl } from "./github-registry.ts";
 
 // The registry replaced Console v1's SQLite `github_repos` table. It is an operator config file:
 // repositories only, no token, no path, no cache. These tests pin the file contract and the seed
@@ -54,6 +54,136 @@ describe("registry file contract", () => {
     }
     const file = write(join(dir(), "repos.json"), ["owner/name", "", "owner", 7, "a b/c"]);
     expect(loadRegistry(file).repos).toEqual(["owner/name"]);
+  });
+});
+
+type RepoAnswer = { status: number; body?: unknown; location?: string };
+
+function fakeGithubFetch(answers: Record<string, RepoAnswer>, calls: string[] = []) {
+  return (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    calls.push(url.pathname);
+    const slug = url.pathname.replace(/^\/repos\//, "");
+    const answer = answers[slug] ?? { status: 404, body: { message: "Not Found" } };
+    return {
+      status: answer.status,
+      ok: answer.status >= 200 && answer.status < 300,
+      headers: new Headers(answer.location ? { location: answer.location } : undefined),
+      json: async () => answer.body ?? {},
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+}
+
+describe("canonicalisation of renamed repositories", () => {
+  it("normalises a redirecting slug to GitHub's canonical full_name", async () => {
+    const fetchImpl = fakeGithubFetch({
+      "mercuryintelligence/old": { status: 200, body: { full_name: "OuterEdge-SH/new" } },
+      "mercuryintelligence/current": { status: 200, body: { full_name: "mercuryintelligence/current" } },
+    });
+    const result = await canonicaliseRepos(["mercuryintelligence/old", "mercuryintelligence/current"], { fetchImpl, cache: new Map() });
+    expect(result).toEqual({ repos: ["outeredge-sh/new", "mercuryintelligence/current"], unresolved: [], transient: [] });
+  });
+
+  it("follows a 301 Location redirect when fetch does not follow it", async () => {
+    const fetchImpl = fakeGithubFetch({
+      "mercuryintelligence/old": { status: 301, location: "https://api.github.com/repos/outeredge-sh/moved" },
+    });
+    const result = await canonicaliseRepos(["mercuryintelligence/old"], { fetchImpl, cache: new Map() });
+    expect(result).toEqual({ repos: ["outeredge-sh/moved"], unresolved: [], transient: [] });
+  });
+
+  it("collapses duplicates after canonicalisation in first-seen order", async () => {
+    const fetchImpl = fakeGithubFetch({
+      "mercuryintelligence/old": { status: 200, body: { full_name: "outeredge-sh/new" } },
+      "outeredge-sh/new": { status: 200, body: { full_name: "outeredge-sh/new" } },
+      "mercuryintelligence/other": { status: 200, body: { full_name: "outeredge-sh/other" } },
+    });
+    const result = await canonicaliseRepos(["mercuryintelligence/old", "outeredge-sh/new", "mercuryintelligence/other"], { fetchImpl, cache: new Map() });
+    expect(result.repos).toEqual(["outeredge-sh/new", "outeredge-sh/other"]);
+  });
+
+  it("keeps 404 slugs verbatim and reports them as unresolved", async () => {
+    const fetchImpl = fakeGithubFetch({
+      "outeredge-sh/new": { status: 200, body: { full_name: "outeredge-sh/new" } },
+    });
+    const result = await canonicaliseRepos(["mercuryintelligence/gone", "outeredge-sh/new"], { fetchImpl, cache: new Map() });
+    expect(result).toEqual({ repos: ["mercuryintelligence/gone", "outeredge-sh/new"], unresolved: ["mercuryintelligence/gone"], transient: [] });
+  });
+
+  it("keeps the registry usable when a probe fails", async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/repos/mercuryintelligence/broken")) throw new Error("network down");
+      const slug = url.pathname.replace(/^\/repos\//, "");
+      return { status: 200, ok: true, json: async () => ({ full_name: slug }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const result = await canonicaliseRepos(["mercuryintelligence/broken", "outeredge-sh/ok"], { fetchImpl, cache: new Map() });
+    expect(result.repos).toEqual(["mercuryintelligence/broken", "outeredge-sh/ok"]);
+    expect(result.unresolved).toEqual([]);
+    expect(result.transient).toEqual(["mercuryintelligence/broken"]);
+  });
+
+  it("caches transient failures for the TTL window only; 404 probes stay cached", async () => {
+    let brokenCalls = 0;
+    let goneCalls = 0;
+    let clock = 1_000_000;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/repos/mercuryintelligence/broken")) {
+        brokenCalls += 1;
+        throw new Error("network down");
+      }
+      if (url.pathname.endsWith("/repos/mercuryintelligence/gone")) {
+        goneCalls += 1;
+        return { status: 404, ok: false, json: async () => ({ message: "Not Found" }) } as unknown as Response;
+      }
+      const slug = url.pathname.replace(/^\/repos\//, "");
+      return { status: 200, ok: true, json: async () => ({ full_name: slug }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const cache = new Map();
+    const opts = { fetchImpl, cache, now: () => clock, transientTtlMs: 60_000 };
+    const slugs = ["mercuryintelligence/broken", "mercuryintelligence/gone"];
+    await canonicaliseRepos(slugs, opts);
+    clock += 30_000;
+    await canonicaliseRepos(slugs, opts);
+    expect(brokenCalls).toBe(1);
+    expect(goneCalls).toBe(1);
+    clock += 31_000;
+    await canonicaliseRepos(slugs, opts);
+    expect(brokenCalls).toBe(2);
+    expect(goneCalls).toBe(1);
+  });
+
+  it("bounds concurrent probes", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const slug = url.pathname.replace(/^\/repos\//, "");
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return { status: 200, ok: true, json: async () => ({ full_name: slug }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const slugs = Array.from({ length: 20 }, (_, i) => `owner/repo-${i}`);
+    const result = await canonicaliseRepos(slugs, { fetchImpl, cache: new Map() });
+    expect(result.repos).toEqual(slugs);
+    expect(maxInFlight).toBeLessThanOrEqual(8);
+    expect(maxInFlight).toBeGreaterThan(1);
+  });
+
+  it("probes each distinct slug only once per cache lifetime, even concurrently", async () => {
+    const calls: string[] = [];
+    const fetchImpl = fakeGithubFetch({ "mercuryintelligence/old": { status: 200, body: { full_name: "outeredge-sh/new" } } }, calls);
+    const cache = new Map();
+    const [first, second] = await Promise.all([
+      canonicaliseRepos(["mercuryintelligence/old"], { fetchImpl, cache }),
+      canonicaliseRepos(["mercuryintelligence/old"], { fetchImpl, cache }),
+    ]);
+    expect(first.repos).toEqual(["outeredge-sh/new"]);
+    expect(second.repos).toEqual(["outeredge-sh/new"]);
+    expect(calls).toEqual(["/repos/mercuryintelligence/old"]);
   });
 });
 
